@@ -217,28 +217,29 @@ sudo reboot
 
 - [ ] Do not hand-edit files under `/etc/systemd/network`; the renderer owns them.
 
-## Temporary management rules
+## Temporary SSH rule
 
-The rendered nftables table drops new LAN connections, including SSH and the UI on 443. While the
-console is available, add live rules after first boot. A separate nft table with an accept rule does
-not work here: accept is not final across base chains, so the rendered table's drop still runs.
-Insert the rules into `inet bittern input`:
+The rendered nftables table allows the Bittern UI on 443 from `lan0`, so the browser wizard needs no
+manual firewall rule. The table has no SSH accept rule. While the console is available, add one live
+SSH rule after first boot. A separate nft table with an accept rule does not work here: accept is not
+final across base chains, so the rendered table's drop still runs. Insert the rule into
+`inet bittern input`:
 
-- [ ] Add the temporary rules:
+- [ ] Add the temporary SSH rule:
 
 ```sh
 sudo nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-poc-ssh"
-sudo nft insert rule inet bittern input iifname "lan0" tcp dport 443 accept comment "bittern-poc-ui"
 ```
 
-- [ ] List the rules and note their handles:
+- [ ] List the rule and note its handle:
 
 ```sh
-sudo nft -a list chain inet bittern input | grep bittern-poc-
+sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
 ```
 
-- [ ] The rules are live only. They disappear on reboot; re-add them from the console when needed.
-      Do not hand-edit the generated `/etc/nftables.conf`.
+- [ ] The rule is live only. It disappears on reboot; re-add it from the console when needed. Remove it
+      after the setup token and TLS section once the UI answers. Do not hand-edit the generated
+      `/etc/nftables.conf`.
 
 ## Setup token and TLS
 
@@ -268,7 +269,7 @@ ip -4 -br address show lan0
 sudo openssl x509 -in /etc/bittern/tls/server.crt -noout -fingerprint -sha256
 ```
 
-- [ ] If the UI does not answer, check the service, the 443 rule, and the journal:
+- [ ] If the UI does not answer, check the service, the rendered 443 accept rule, and the journal:
 
 ```sh
 systemctl status bitternd.service --no-pager
@@ -281,6 +282,20 @@ sudo journalctl -u bitternd.service -b --no-pager
 ```sh
 sudo test ! -e /var/lib/bittern/setup-token && echo setup-token-file-removed
 sudo grep -q '^setup_token:' /etc/bittern/secrets.yaml && echo setup-token-still-present || echo setup-token-secret-removed
+```
+
+- [ ] Remove the temporary SSH rule now that the UI answers on 443. List the handle and delete the
+      rule:
+
+```sh
+sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
+sudo nft delete rule inet bittern input handle <handle>
+```
+
+- [ ] Confirm the temporary SSH rule is gone:
+
+```sh
+sudo nft list chain inet bittern input | grep -q bittern-poc-ssh && echo ssh-rule-still-present || echo ssh-rule-removed
 ```
 
 ## Add a camera
@@ -433,11 +448,11 @@ sudo systemctl disable --now bittern-frigate.service 2>/dev/null || true
 sudo systemctl disable --now bitternd.service bittern-first-boot.service
 ```
 
-- [ ] Remove the temporary management rules, or reboot to clear them. To remove them live, use the
-      handles recorded earlier:
+- [ ] Remove the temporary SSH rule, or reboot to clear it. To remove it live, use the handle
+      recorded earlier:
 
 ```sh
-sudo nft -a list chain inet bittern input | grep bittern-poc-
+sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
 sudo nft delete rule inet bittern input handle <handle>
 ```
 

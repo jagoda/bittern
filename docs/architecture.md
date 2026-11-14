@@ -14,7 +14,7 @@ A Bittern appliance sits between a house LAN, a private camera segment, and opti
   browser is [OQ-23](open-questions.md). Frigate's UI is not exposed on `lan0`; 8971 binds to
   loopback, and deliberate support access is via a documented support path that is not yet defined.
   This is the default route and the outbound path for signed updates, container pulls, and NTP; no
-  inbound ports exist.
+  inbound ports exist from the internet.
 - **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
   with no forwarding, no general DNS, and no route to the LAN or internet.
 - **Tailscale and cloud features.** Tailscale is an optional outbound-only support path. Frigate+ and
@@ -64,12 +64,12 @@ flowchart LR
 
 `lan0` has the only default route. `cam0` is static, gatewayless, and IPv6-disabled. `nftables`
 defaults to deny input and forward and allows admin access only to the Bittern UI, whose stack and
-port are fixed by [ADR 0019](adr/0019-ui-stack.md).
-Frigate's UI and API are not LAN services: `8971` and `5000` bind loopback, and go2rtc's `1984`
-and `8554` stay blocked from `lan0`. WebRTC on `8555` also stays closed until OQ-23 decides the
-live-video path. Cameras cannot reach the LAN, internet, or each other except for their streams.
-Docker host networking keeps container traffic under the same firewall instead of bypassing it
-through NAT.
+port are fixed by [ADR 0019](adr/0019-ui-stack.md). The renderer accepts 443 on `lan0`, and on
+`tailscale0` when Tailscale is enabled. Frigate's UI and API are not LAN services: `8971` and `5000`
+bind loopback, and go2rtc's `1984` and `8554` stay blocked from `lan0`. WebRTC on `8555` also stays
+closed until OQ-23 decides the live-video path. Cameras cannot reach the LAN, internet, or each other
+except for their streams. Docker host networking keeps container traffic under the same firewall
+instead of bypassing it through NAT.
 
 `dnsmasq` listens only on `cam0`: DHCP pool `.50` to `.199`, reservations `.10` to `.49`, option 42
 for NTP, and a gateway option pointing at the appliance for camera compatibility, with no forwarding

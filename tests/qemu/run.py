@@ -1078,17 +1078,16 @@ FIRSTBOOT_SECRETS = "/etc/bittern/secrets.yaml"
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
 HARNESS_FIREWALL_SCRIPT = """#!/bin/sh
-# QEMU harness management only. The product table has no SSH or UI accept rule;
-# this script adds them after nftables loads so the harness can keep driving the
-# guest across a reboot. It never runs outside this harness.
+# QEMU harness management only. The rendered product table has no SSH accept
+# rule; this script adds one after nftables loads so the harness can keep
+# driving the guest across a reboot. The Bittern UI on 443 is a rendered rule.
+# This script never runs outside this harness.
 set -eu
 if ! nft list table inet bittern >/dev/null 2>&1; then
     exit 0
 fi
 nft list chain inet bittern input 2>/dev/null | grep -q 'bittern-harness-ssh' ||
     nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-harness-ssh"
-nft list chain inet bittern input 2>/dev/null | grep -q 'bittern-harness-ui' ||
-    nft insert rule inet bittern input iifname "lan0" tcp dport 443 accept comment "bittern-harness-ui"
 """
 HARNESS_FIREWALL_DROPIN = """[Service]
 # QEMU harness management only; see /usr/local/sbin/bittern-harness-firewall.
@@ -1501,6 +1500,15 @@ class FirstbootScenario:
         return "token read with mode 0600 and absent from the service journal"
 
     def start_daemon(self) -> str:
+        loaded = self.appliance.ssh(
+            "sudo -n nft list chain inet bittern input", timeout=30
+        ).stdout
+        if 'iifname "lan0" tcp dport 443 accept' not in loaded:
+            raise HarnessError(
+                "the live firewall does not accept the Bittern UI on lan0 tcp 443:\n" + loaded
+            )
+        if "bittern-harness-ui" in loaded:
+            raise HarnessError("the live firewall still contains a harness-only UI rule")
         self.appliance.ssh("sudo -n systemctl restart bitternd.service", timeout=90)
         self.appliance.ssh(
             "sudo -n sh -c 'systemctl is-active --quiet bitternd.service; "
@@ -1735,6 +1743,8 @@ rm -f /tmp/bittern-frigate.cookies
         nft = self.guest_file("/etc/nftables.conf")
         if "table inet bittern" not in nft:
             raise HarnessError("/etc/nftables.conf does not define table inet bittern")
+        if 'iifname "lan0" tcp dport 443 accept' not in nft:
+            raise HarnessError("/etc/nftables.conf does not accept the Bittern UI on lan0 tcp 443")
         if "bittern-harness-ssh" in nft or "bittern-harness-ui" in nft:
             raise HarnessError("the rendered nftables file contains a harness management rule")
 

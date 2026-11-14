@@ -17,8 +17,9 @@ detects the two NICs, restores it when `appliance.yaml` appears, and lets apply 
 chrony with `cam0` up. A single reboot lets udev and systemd-networkd consume the generated `.link`
 and `.network` files.
 
-The harness adds two management-only nftables rules on `lan0`, SSH and 443, through a drop-in on
-`nftables.service`. The rendered `/etc/nftables.conf` is asserted not to contain them.
+The harness adds one management-only nftables rule on `lan0`, for SSH, through a drop-in on
+`nftables.service`. The Bittern UI on 443 is allowed by the rendered rules. The rendered
+`/etc/nftables.conf` is asserted not to contain the harness SSH rule.
 
 ## Results
 

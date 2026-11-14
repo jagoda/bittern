@@ -125,7 +125,8 @@ answered, 8555 stays closed on `lan0`, which matches the current renderer.
   contrast tests.
 - BIT-011 implements first-boot certificate generation, private-key storage, and the fingerprint
   display in the wizard and console.
-- Add the 443 allow rule to the nftables template and its golden when the UI listener lands.
+- The nftables template and golden allow 443 on `lan0` and, when Tailscale is enabled, on
+  `tailscale0` (2026-11-14).
 - Define the certificate SANs, the certificate file path, and the regeneration wording in BIT-011.
   Revisit rotation if DHCP address changes make the name mismatch confusing.
 - Add HTMX to `THIRD_PARTY_NOTICES.md` and the SBOM when it is vendored, and pin its version in the

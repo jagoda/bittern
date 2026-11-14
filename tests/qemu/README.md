@@ -117,9 +117,10 @@ Every run writes `build/qemu/logs/firstboot-<timestamp>/summary.json`, the captu
 the service journal, and `failure-guest.txt` with the guest diagnostics when a phase fails. The
 scenario leaves both guests running for inspection; `reset` returns them to the baseline.
 
-The harness adds two management-only nftables rules on `lan0`, for SSH and 443, through a drop-in on
-`nftables.service`. The rendered `/etc/nftables.conf` stays untouched and is asserted not to contain
-those rules. The drop-in exists only inside the QEMU guest.
+The harness adds one management-only nftables rule on `lan0`, for SSH, through a drop-in on
+`nftables.service`. The Bittern UI on 443 is allowed by the rendered rules. The rendered
+`/etc/nftables.conf` stays untouched and is asserted not to contain the harness SSH rule. The drop-in
+exists only inside the QEMU guest.
 
 ## Tests
 
@@ -134,9 +135,10 @@ those rules. The drop-in exists only inside the QEMU guest.
 `tests/render/four-cameras/expected/nftables/bittern.nft`, adds exactly one harness-only SSH rule on
 `lan0`, and loads the result in the appliance guest. It then checks that the live table matches the
 golden apart from that SSH rule, that the loopback UI answers on `127.0.0.1:8971` inside the guest, and
-that the forwarded `5000`, `1984`, `8554`, and `8555` ports are dropped from `lan0`. There is no host
-forward for `8971`, so the loopback-only UI cannot be reached from the host. It requires Frigate to be
-running in the guest.
+that the forwarded `5000`, `1984`, `8554`, and `8555` ports are dropped from `lan0`. The golden also
+accepts 443 on `lan0` for the Bittern UI; the firstboot scenario checks that path with no harness UI
+rule. There is no host forward for `8971`, so the loopback-only Frigate UI cannot be reached from the
+host. It requires Frigate to be running in the guest.
 
 The probe is application-level, not a bare `connect()`. QEMU user networking completes the host-side
 TCP handshake itself, so `connect()` succeeds even when the guest drops the packet. The runner sends
