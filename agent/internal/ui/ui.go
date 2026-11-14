@@ -1,0 +1,231 @@
+// Package ui serves the Bittern first-run wizard and read-only status pages.
+//
+// Templates and static assets live in ui/ at the repository root. The asset
+// sync step copies them into agent/internal/assets before a build, and this
+// package parses them from the embedded copy. Every flow works without
+// JavaScript; HTMX only refreshes the status fragment.
+package ui
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"bittern.invalid/agent/internal/assets"
+	"bittern.invalid/agent/internal/status"
+)
+
+const (
+	// BasePath is the path prefix where bitternd mounts the UI.
+	BasePath = "/ui"
+
+	statusTimeout = 6 * time.Second
+)
+
+// Options configures the UI handler. Nil providers use the preview defaults.
+type Options struct {
+	Status      StatusProvider
+	Checks      ChecksProvider
+	Applier     Applier
+	Now         func() time.Time
+	MockPreview bool
+}
+
+// NewHandler builds the UI routes on their own handler so the status API stays
+// independent. Callers mount BasePath to serve it.
+func NewHandler(options Options) (http.Handler, error) {
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	if options.Status == nil {
+		options.Status = BuilderStatusProvider{}
+	}
+	if options.Checks == nil {
+		options.Checks = MockChecks{}
+	}
+	if options.Applier == nil {
+		options.Applier = StubApplier{}
+	}
+
+	templates, err := parseTemplates()
+	if err != nil {
+		return nil, fmt.Errorf("parse UI templates: %w", err)
+	}
+
+	staticFS, err := fs.Sub(assets.UI, "ui/static")
+	if err != nil {
+		return nil, fmt.Errorf("open embedded UI static assets: %w", err)
+	}
+
+	handler := &handler{
+		templates: templates,
+		static:    http.FileServer(http.FS(staticFS)),
+		sessions:  newSessionStore(options.Now),
+		status:    options.Status,
+		checks:    options.Checks,
+		applier:   options.Applier,
+		preview:   options.MockPreview,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ui", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, BasePath+"/", http.StatusSeeOther)
+	})
+	mux.HandleFunc("GET /ui/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, BasePath+"/wizard", http.StatusSeeOther)
+	})
+	mux.HandleFunc("GET /ui/wizard", handler.welcome)
+	mux.HandleFunc("GET /ui/wizard/network", handler.showNetwork)
+	mux.HandleFunc("POST /ui/wizard/network", handler.enterNetwork)
+	mux.HandleFunc("GET /ui/wizard/storage", handler.showStorage)
+	mux.HandleFunc("POST /ui/wizard/storage", handler.enterStorage)
+	mux.HandleFunc("GET /ui/wizard/camera", handler.showCamera)
+	mux.HandleFunc("POST /ui/wizard/camera/continue", handler.enterCamera)
+	mux.HandleFunc("POST /ui/wizard/camera", handler.submitCamera)
+	mux.HandleFunc("GET /ui/wizard/review", handler.showReview)
+	mux.HandleFunc("POST /ui/wizard/apply", handler.apply)
+	mux.HandleFunc("GET /ui/wizard/done", handler.showDone)
+	mux.HandleFunc("POST /ui/wizard/cancel", handler.cancel)
+	mux.HandleFunc("GET /ui/status", handler.showStatus)
+	mux.HandleFunc("GET /ui/status/fragment", handler.showStatusFragment)
+	mux.Handle("GET /ui/static/", handler.staticFiles())
+	mux.HandleFunc("/ui/", handler.notFound)
+	return securityHeaders(mux), nil
+}
+
+type handler struct {
+	templates *template.Template
+	static    http.Handler
+	sessions  *sessionStore
+	status    StatusProvider
+	checks    ChecksProvider
+	applier   Applier
+	preview   bool
+}
+
+type pageData struct {
+	Title             string
+	Step              int
+	Preview           bool
+	Network           NetworkCheck
+	Storage           StorageCheck
+	Form              cameraForm
+	Errors            map[string]string
+	ErrorList         []fieldError
+	Plan              ApplyRequest
+	Cameras           []cameraView
+	ApplyError        string
+	Message           string
+	NextStep          string
+	Status            status.Document
+	StatusFragmentURL string
+	StatusQuery       string
+	MockPreview       bool
+	StateOptions      []stateOption
+}
+
+func parseTemplates() (*template.Template, error) {
+	functions := template.FuncMap{
+		"bytesPtr":     bytesPtr,
+		"datetime":     datetime,
+		"hasError":     hasError,
+		"humanBytes":   humanBytes,
+		"join":         strings.Join,
+		"overallLabel": overallLabel,
+		"ptrBool":      ptrBool,
+		"ptrInt":       ptrInt,
+		"ptrInt64":     ptrInt64,
+		"ptrString":    ptrString,
+		"ptrTime":      ptrTime,
+		"sectionLabel": sectionLabel,
+		"yesno":        yesno,
+	}
+	return template.New("bittern").Funcs(functions).ParseFS(assets.UI, "ui/templates/*.html")
+}
+
+func (h *handler) render(w http.ResponseWriter, code int, name string, data pageData) {
+	if data.Title == "" {
+		data.Title = "Bittern"
+	}
+	var output bytes.Buffer
+	if err := h.templates.ExecuteTemplate(&output, name, data); err != nil {
+		http.Error(w, "The page could not be rendered. Restart bitternd and try again.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_, _ = w.Write(output.Bytes())
+}
+
+func (h *handler) staticFiles() http.Handler {
+	files := http.StripPrefix(BasePath+"/static/", h.static)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == BasePath+"/static/" {
+			h.notFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		files.ServeHTTP(w, r)
+	})
+}
+
+func (h *handler) notFound(w http.ResponseWriter, r *http.Request) {
+	h.render(w, http.StatusNotFound, "error", pageData{
+		Title:    "Page not found",
+		Message:  "That page is not part of the setup flow.",
+		NextStep: "Open setup to continue, open status to see the appliance state, or check the address in the browser.",
+	})
+}
+
+func (h *handler) showStatus(w http.ResponseWriter, r *http.Request) {
+	document := h.buildStatus(r)
+	query := h.statusQuery(document.State)
+	h.render(w, http.StatusOK, "status", pageData{
+		Title:             "Status",
+		Status:            document,
+		StatusFragmentURL: BasePath + "/status/fragment" + query,
+		StatusQuery:       query,
+		MockPreview:       h.preview,
+		StateOptions:      mockStateOptions(document.State),
+	})
+}
+
+func (h *handler) showStatusFragment(w http.ResponseWriter, r *http.Request) {
+	document := h.buildStatus(r)
+	h.render(w, http.StatusOK, "status-panel", pageData{
+		Status:       document,
+		MockPreview:  h.preview,
+		StateOptions: mockStateOptions(document.State),
+	})
+}
+
+func (h *handler) buildStatus(r *http.Request) status.Document {
+	ctx, cancel := context.WithTimeout(r.Context(), statusTimeout)
+	defer cancel()
+	return h.status.Status(ctx, r.URL.Query().Get("state"))
+}
+
+func (h *handler) statusQuery(state status.State) string {
+	if !h.preview {
+		return ""
+	}
+	return "?state=" + url.QueryEscape(string(state))
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy",
+			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}

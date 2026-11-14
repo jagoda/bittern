@@ -17,6 +17,7 @@ import (
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
 	"bittern.invalid/agent/internal/status"
+	"bittern.invalid/agent/internal/ui"
 )
 
 func testBuilder(t *testing.T) *status.Builder {
@@ -151,5 +152,47 @@ func TestValidateListen(t *testing.T) {
 		if err := validateListen(address); err == nil {
 			t.Errorf("%s should be rejected", address)
 		}
+	}
+}
+
+func TestUIRoutesAreMountedSeparately(t *testing.T) {
+	uiHandler, err := ui.NewHandler(ui.Options{
+		Status:  ui.MockStatusProvider{},
+		Checks:  ui.MockChecks{},
+		Applier: ui.StubApplier{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newHandler(testBuilder(t), logging.New(&bytes.Buffer{}, redact.New()), "test-1", uiHandler)
+
+	request := httptest.NewRequest(http.MethodGet, "/ui/wizard", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /ui/wizard returned %d", response.Code)
+	}
+	if !strings.Contains(response.Body.String(), "Welcome to Bittern") {
+		t.Fatal("wizard page did not render")
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("GET / returned %d", response.Code)
+	}
+	if location := response.Header().Get("Location"); location != "/ui/" {
+		t.Fatalf("GET / location: %q", location)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /api/status returned %d", response.Code)
+	}
+	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
+		t.Fatalf("status API content type: %q", contentType)
 	}
 }

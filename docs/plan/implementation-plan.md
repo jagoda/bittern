@@ -10,19 +10,22 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 
 - Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
   Frigate fixture bundle, the BIT-003 Go renderer library with golden tests, read-only hardware
-  detection, and a minimal `bittern` CLI with `detect` and `render` exist. The fixture config and
-  compose files are still hand-written; its firewall is the renderer golden plus the harness-only
-  SSH rule, so the guest loads the renderer's nftables golden rather than a hand-written fixture, and
-  8971 is loopback-only. There is still no `bitternd` daemon, no UI, no image build, and no apply
-  pipeline; CI and the product container bundle are also still missing.
+  detection, a minimal `bittern` CLI with `detect` and `render`, the BIT-006 read-only status daemon,
+  and the BIT-007 first-run wizard and status page skeleton exist. The fixture config and compose
+  files are still hand-written; its firewall is the renderer golden plus the harness-only SSH rule,
+  so the guest loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is
+  loopback-only. There is still no apply pipeline, image build, CI, or product container bundle.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
-  config loader and renderer; read-only hardware detection; the `bittern` CLI; render goldens.
-- Missing: `bitternd`, the wizard and status commands, the UI, signing, and the apply pipeline. The
-  QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on a KVM-enabled
-  container; the measured numbers and what is still unverified are in
-  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
-  hardware, and no camera is onboarded.
+  config loader and renderer; read-only hardware detection; the `bittern` CLI; render goldens; the
+  status contract and daemon; the wizard and status page skeleton with vendored HTMX and mock setup
+  data.
+- Missing: the apply pipeline and first-boot provisioning (BIT-011), camera discovery, updates,
+  reset, signing, and the image. The UI skeleton's unfinished BIT-011 wiring is recorded in
+  [the UI skeleton note](../notes/2026-11-14-ui-skeleton.md). The QEMU harness and the Frigate
+  fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the measured numbers and
+  what is still unverified are in [the QEMU harness note](../notes/2026-11-14-qemu-harness.md).
+  Nothing has run against live hardware, and no camera is onboarded.
 
 ## Ground rules
 

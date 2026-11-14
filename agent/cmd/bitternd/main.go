@@ -23,6 +23,7 @@ import (
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/status"
+	bitternui "bittern.invalid/agent/internal/ui"
 )
 
 const (
@@ -46,11 +47,16 @@ func run() error {
 	flags.SetOutput(os.Stderr)
 	listen := flags.String("listen", defaultListen, "loopback address to serve on")
 	configPath := flags.String("config", defaultConfigPath, "appliance.yaml path to load and validate")
+	uiEnabled := flags.Bool("ui", false, "serve the first-run wizard and status pages")
+	uiMock := flags.Bool("ui-mock", false, "serve mock status states and setup checks (requires --ui)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if *uiMock && !*uiEnabled {
+		return fmt.Errorf("--ui-mock requires --ui")
 	}
 	if err := validateListen(*listen); err != nil {
 		return err
@@ -62,9 +68,28 @@ func run() error {
 		Probes:   status.DefaultProbes(),
 		Redactor: redactor,
 	})
+	var uiHandler http.Handler
+	if *uiEnabled {
+		statusProvider := bitternui.StatusProvider(bitternui.BuilderStatusProvider{Builder: builder})
+		if *uiMock {
+			statusProvider = bitternui.MockStatusProvider{Now: time.Now}
+		}
+		handler, err := bitternui.NewHandler(bitternui.Options{
+			Status:      statusProvider,
+			Checks:      bitternui.MockChecks{},
+			Applier:     bitternui.StubApplier{},
+			Now:         time.Now,
+			MockPreview: *uiMock,
+		})
+		if err != nil {
+			return err
+		}
+		uiHandler = handler
+	}
+
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           newHandler(builder, logger, version),
+		Handler:           newHandler(builder, logger, version, uiHandler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -106,7 +131,7 @@ func run() error {
 	return nil
 }
 
-func newHandler(builder *status.Builder, logger *slog.Logger, version string) http.Handler {
+func newHandler(builder *status.Builder, logger *slog.Logger, version string, uiHandlers ...http.Handler) http.Handler {
 	if logger == nil {
 		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
@@ -117,6 +142,13 @@ func newHandler(builder *status.Builder, logger *slog.Logger, version string) ht
 		document := builder.Build(ctx)
 		writeJSON(w, http.StatusOK, document)
 	})
+	for _, uiHandler := range uiHandlers {
+		if uiHandler == nil {
+			continue
+		}
+		mux.Handle("/ui/", uiHandler)
+		mux.Handle("GET /{$}", http.RedirectHandler(bitternui.BasePath+"/", http.StatusSeeOther))
+	}
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, struct {
 			Version      string `json:"version"`
