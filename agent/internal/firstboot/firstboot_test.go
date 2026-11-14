@@ -236,6 +236,13 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 	if result.SetupToken != secrets.SetupToken {
 		t.Fatal("the generated setup token was not returned once to the console path")
 	}
+	encodedResult, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(encodedResult, []byte(secrets.SetupToken)) {
+		t.Fatal("the setup token is present in the serialized result")
+	}
 	if _, err := parsePrivateKey(secrets.TLS.PrivateKeyPEM); err != nil {
 		t.Fatalf("stored TLS key is invalid: %v", err)
 	}
