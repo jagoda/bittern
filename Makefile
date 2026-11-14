@@ -6,7 +6,7 @@ AGENT_DIR = agent
 # shell line also contains a recursive make invocation.
 SUBMAKE = $(MAKE)
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc status ui-test bitternd
+.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc
 
 help:
 	@printf '%s\n' \
@@ -24,6 +24,8 @@ help:
 		'  make ui-test     Run the first-run wizard and status page tests' \
 		'  make detect      Print the read-only hardware inventory and proposal' \
 		'  make render-poc  Render CONFIG=... into OUT=...' \
+		'  make apply-test  Run the apply and first-boot tests' \
+		'  make first-boot-poc FIRST_BOOT_ROOT=...  Run first boot offline in a temp root' \
 		'  make bitternd    Build the daemon into agent/bin' \
 		'  make assets      Regenerate the embedded templates, schema, and UI assets' \
 		'  make help        Show this help' \
@@ -86,3 +88,14 @@ render-poc: assets
 bitternd: assets
 	@mkdir -p $(AGENT_DIR)/bin
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) build -trimpath -ldflags='-s -w' -o bin/bitternd ./cmd/bitternd
+
+FIRST_BOOT_ROOT ?= build/first-boot
+
+apply-test: assets
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/apply ./internal/firstboot
+
+first-boot-poc: assets
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) run ./cmd/bittern first-boot --offline \
+		--state-root "$(abspath $(FIRST_BOOT_ROOT))/state" \
+		--config-root "$(abspath $(FIRST_BOOT_ROOT))/etc" \
+		--live-root "$(abspath $(FIRST_BOOT_ROOT))/live"
