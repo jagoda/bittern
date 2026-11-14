@@ -38,6 +38,9 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 - No feature without a UI path. If the owner cannot reach it from the UI or wizard, it is a diagnostic.
 - No cloud dependency in the default path. Update checks, model downloads, STUN, push and remote access
   are explicit opt-ins with a written data-flow note.
+- Prototype locally by default, promote generic work upstream when useful, and adopt the upstream
+  version when accepted; track each prototype in [upstream.md](../upstream.md)
+  ([ADR 0020](../adr/0020-local-prototypes-upstream-destination.md)), capped per phase.
 - Stop and write an ADR when contradicting one, because silent deviations are how docs become fiction.
   Contracts come before stacks: [ADR 0015](../adr/0015-agent-language.md) fixes the agent language,
   and [ADR 0019](../adr/0019-ui-stack.md) fixes the UI stack. Live video is still

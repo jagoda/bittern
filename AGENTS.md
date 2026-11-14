@@ -49,6 +49,9 @@ around a decision.
   with Frigate, Inc. See ADR 0013.
 - Do not vendor, patch, or fork Frigate. Bittern consumes the upstream container image and its
   documented API and config formats.
+- Prototype locally by default, promote generic work upstream when useful, and adopt the upstream
+  version when accepted. See
+  [ADR 0020](docs/adr/0020-local-prototypes-upstream-destination.md).
 - Pin the Frigate container image by digest, not by a floating tag.
 - Never hand-edit generated files. Render them from `appliance.yaml`, the templates, and the
   defaults, then validate and apply through the agent pipeline.

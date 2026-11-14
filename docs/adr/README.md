@@ -66,6 +66,7 @@ need an ADR. When in doubt, write a short one.
 | 0017 | [Reset levels and decommissioning](./0017-reset-levels-and-decommissioning.md) | Accepted | 2026-11-14 | Three reset levels; wipe logically deletes media before handoff. |
 | 0018 | [Recording capacity as an incremental multi-drive pool](./0018-recording-capacity-pool.md) | Accepted | 2026-11-14 | Recordings on an incremental mergerfs pool of dedicated ext4 drives. |
 | 0019 | [UI stack and TLS](./0019-ui-stack.md) | Accepted | 2026-11-14 | Server-rendered Go templates with HTMX; TLS by default. |
+| 0020 | [Local prototypes, upstream destination](./0020-local-prototypes-upstream-destination.md) | Accepted | 2026-11-14 | Prototype locally, promote useful work, adopt upstream when accepted. |
 
 ## Related documents
 
