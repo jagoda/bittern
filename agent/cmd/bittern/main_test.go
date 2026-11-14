@@ -1,9 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"bittern.invalid/agent/internal/auth"
+	secretstore "bittern.invalid/agent/internal/secrets"
 )
 
 func repoRoot(t *testing.T) string {
@@ -86,6 +92,7 @@ func TestFirstBootOffline(t *testing.T) {
 	}
 	for _, path := range []string{
 		filepath.Join(stateRoot, "first-boot.json"),
+		filepath.Join(stateRoot, "setup-token"),
 		filepath.Join(configRoot, "appliance.yaml"),
 		filepath.Join(configRoot, "secrets.yaml"),
 		filepath.Join(configRoot, "tls", "server.crt"),
@@ -94,5 +101,146 @@ func TestFirstBootOffline(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("first boot did not write %s: %v", path, err)
 		}
+	}
+	tokenInfo, err := os.Stat(filepath.Join(stateRoot, "setup-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokenInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("setup token mode = %o, want 600", tokenInfo.Mode().Perm())
+	}
+}
+
+func setupTokenFixture(t *testing.T) (string, string, string) {
+	t.Helper()
+	base := t.TempDir()
+	stateRoot := filepath.Join(base, "state")
+	configRoot := filepath.Join(base, "etc")
+	if err := os.MkdirAll(stateRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(configRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const token = "setup-token-value-0123456789"
+	if err := secretstore.Save(filepath.Join(configRoot, "secrets.yaml"), secretstore.Document{
+		SchemaVersion: 1,
+		Identity:      secretstore.Identity{ID: "test-identity"},
+		SetupToken:    token,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretstore.SetupTokenPath(stateRoot), []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return stateRoot, configRoot, token
+}
+
+func TestSetupTokenCommandPrintsOnlyWhenRequested(t *testing.T) {
+	stateRoot, configRoot, token := setupTokenFixture(t)
+	if err := os.Remove(secretstore.SetupTokenPath(stateRoot)); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := runSetupTokenTo([]string{
+		"--state-root", stateRoot,
+		"--config-root", configRoot,
+	}, &output, func() int { return 0 }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(output.String()) != token {
+		t.Fatalf("command output = %q", output.String())
+	}
+	info, err := os.Stat(secretstore.SetupTokenPath(stateRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("repaired setup token mode = %o, want 600", info.Mode().Perm())
+	}
+
+	output.Reset()
+	if err := runSetupTokenTo([]string{
+		"--state-root", stateRoot,
+		"--config-root", configRoot,
+	}, &output, func() int { return 1000 }); err == nil || !strings.Contains(err.Error(), "root") {
+		t.Fatalf("non-root command error = %v", err)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("non-root command printed %q", output.String())
+	}
+}
+
+func TestSetupTokenCommandRefusesAfterSetup(t *testing.T) {
+	stateRoot, configRoot, token := setupTokenFixture(t)
+	secretsPath := filepath.Join(configRoot, "secrets.yaml")
+	store, err := auth.Open(auth.Options{
+		SecretsPath: secretsPath,
+		StatePath:   filepath.Join(stateRoot, "auth.json"),
+		Iterations:  1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CompleteSetup(token, "correct horse battery staple", "192.0.2.1:1000"); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := runSetupTokenTo([]string{
+		"--state-root", stateRoot,
+		"--config-root", configRoot,
+	}, &output, func() int { return 0 }); err == nil || !strings.Contains(err.Error(), "already complete") {
+		t.Fatalf("post-setup command error = %v", err)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("post-setup command printed a token: %q", output.String())
+	}
+}
+
+func TestFirstBootOutputDoesNotContainTheSetupToken(t *testing.T) {
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	configRoot := filepath.Join(root, "etc")
+	liveRoot := filepath.Join(root, "live")
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdout
+	os.Stdout = writer
+	runErr := make(chan error, 1)
+	go func() {
+		err := runFirstBoot([]string{
+			"--offline",
+			"--state-root", stateRoot,
+			"--config-root", configRoot,
+			"--live-root", liveRoot,
+		})
+		os.Stdout = original
+		_ = writer.Close()
+		runErr <- err
+	}()
+	output, readErr := io.ReadAll(reader)
+	_ = reader.Close()
+	if err := <-runErr; err != nil {
+		t.Fatal(err)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+
+	document, err := secretstore.Load(filepath.Join(configRoot, "secrets.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.SetupToken == "" {
+		t.Fatal("first boot did not generate a setup token")
+	}
+	if strings.Contains(string(output), document.SetupToken) {
+		t.Fatal("first-boot stdout, which becomes the journal, contains the setup token")
+	}
+	if !strings.Contains(string(output), "sudo bittern setup-token") {
+		t.Fatal("first-boot output does not tell the operator how to read the token")
 	}
 }

@@ -1,5 +1,5 @@
-// Command bittern is the operator CLI. This POC build has two subcommands:
-// read-only hardware detection and render-only configuration generation.
+// Command bittern is the operator CLI for first boot, hardware detection,
+// render-only configuration generation, and explicit setup-token reads.
 package main
 
 import (
@@ -7,21 +7,26 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/firstboot"
 	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
+	secretstore "bittern.invalid/agent/internal/secrets"
 )
 
 const usage = `usage:
   bittern detect
   bittern render --config PATH --out DIR
   bittern first-boot [--state-root DIR] [--config-root DIR] [--live-root DIR] [--offline]
+  bittern setup-token [--state-root DIR] [--config-root DIR] [--auth-state PATH]
 `
 
 func main() {
@@ -48,6 +53,11 @@ func main() {
 	case "first-boot":
 		if err := runFirstBoot(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bittern first-boot:", err)
+			os.Exit(1)
+		}
+	case "setup-token":
+		if err := runSetupToken(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bittern setup-token:", err)
 			os.Exit(1)
 		}
 	default:
@@ -141,14 +151,79 @@ func runFirstBoot(args []string) error {
 
 	result, err := firstboot.Run(options)
 	if err != nil {
-		if result.SetupToken != "" {
-			fmt.Printf("first boot did not complete. One-time setup token: %s\n", result.SetupToken)
-			fmt.Println("The token is shown once for this install. First boot will retry on the next start.")
+		if result.SetupTokenPath != "" {
+			fmt.Println("first boot did not complete. Read the one-time setup token with:")
+			fmt.Println("  sudo bittern setup-token")
 		}
 		return err
 	}
 	printFirstBootResult(result, *offline)
 	return nil
+}
+
+func runSetupToken(args []string) error {
+	return runSetupTokenTo(args, os.Stdout, os.Geteuid)
+}
+
+func runSetupTokenTo(args []string, stdout io.Writer, effectiveUID func() int) error {
+	flags := flag.NewFlagSet("setup-token", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	stateRoot := flags.String("state-root", "/var/lib/bittern", "state root holding setup-token and auth state")
+	configRoot := flags.String("config-root", "/etc/bittern", "directory holding secrets.yaml")
+	authState := flags.String("auth-state", "", "authentication state file (default STATE_ROOT/auth.json)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if effectiveUID() != 0 {
+		return errors.New("setup-token must run as root")
+	}
+	token, err := loadSetupToken(*stateRoot, *configRoot, *authState)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, token)
+	return err
+}
+
+func loadSetupToken(stateRoot, configRoot, authState string) (string, error) {
+	if authState == "" {
+		authState = filepath.Join(stateRoot, "auth.json")
+	}
+	configured, err := auth.PasswordConfigured(authState)
+	if err != nil {
+		return "", err
+	}
+	tokenPath := secretstore.SetupTokenPath(stateRoot)
+	if configured {
+		_ = secretstore.RemoveSetupTokenFile(tokenPath)
+		return "", errors.New("setup is already complete; no setup token is available")
+	}
+
+	document, err := secretstore.Load(filepath.Join(configRoot, "secrets.yaml"))
+	if err != nil {
+		return "", fmt.Errorf("read secrets: %w", err)
+	}
+	token := strings.TrimSpace(document.SetupToken)
+	if token == "" {
+		_ = secretstore.RemoveSetupTokenFile(tokenPath)
+		return "", errors.New("no setup token is available; first boot may not have run or setup is complete")
+	}
+
+	fileToken, readErr := os.ReadFile(tokenPath)
+	switch {
+	case readErr == nil && strings.TrimSpace(string(fileToken)) == token:
+		return token, nil
+	case readErr == nil || errors.Is(readErr, os.ErrNotExist):
+		if err := secretstore.WriteFileAtomic(tokenPath, []byte(token+"\n"), 0o600); err != nil {
+			return "", fmt.Errorf("repair setup token file: %w", err)
+		}
+		return token, nil
+	default:
+		return "", fmt.Errorf("read setup token file: %w", readErr)
+	}
 }
 
 func printFirstBootResult(result firstboot.Result, offline bool) {
@@ -166,12 +241,9 @@ func printFirstBootResult(result firstboot.Result, offline bool) {
 		fmt.Printf("  certificate: %s\n", result.CertificatePath)
 		fmt.Printf("  SHA-256 fingerprint: %s\n", result.CertificateFingerprint)
 	}
-	if result.SetupToken != "" {
-		// This is the one deliberate console print of the setup token. It is
-		// not routed through the redacting logger, and the result field is
-		// excluded from JSON so it cannot reach status or support output.
-		fmt.Printf("  setup token: %s\n", result.SetupToken)
-		fmt.Println("  The setup token is shown once. Enter it in the first-run wizard, then set the administrator password.")
+	if result.SetupTokenPath != "" {
+		fmt.Printf("  setup token: %s (mode 0600, single use)\n", result.SetupTokenPath)
+		fmt.Println("  Read it on the appliance terminal or over SSH with: sudo bittern setup-token")
 	}
 	if result.RecordingConfigured {
 		fmt.Printf("  recording: %s (%s)\n", result.RecordingDisk, result.RecordingByID)
