@@ -402,7 +402,7 @@ class Vm:
     def has_snapshot(self, tag: str = SNAPSHOT_TAG) -> bool:
         if not self.overlay.exists():
             return False
-        result = run_command(["qemu-img", "snapshot", "-l", str(self.overlay)])
+        result = run_command(["qemu-img", "snapshot", "-l", "-U", str(self.overlay)])
         if result.returncode != 0:
             return False
         for line in result.stdout.splitlines():
@@ -537,25 +537,26 @@ class Vm:
     def qmp(self) -> Qmp:
         return Qmp(self.qmp_path)
 
-    def save_snapshot(self, tag: str = SNAPSHOT_TAG) -> None:
+    def hmp(self, command: str) -> str:
         qmp = self.qmp()
         try:
-            try:
-                qmp.command(
-                    "human-monitor-command", {"command-line": f"delvm {tag}"}
-                )
-            except HarnessError:
-                pass
-            qmp.command("human-monitor-command", {"command-line": f"savevm {tag}"})
+            result = qmp.command("human-monitor-command", {"command-line": command})
         finally:
             qmp.close()
+        text = str(result or "")
+        if text.lower().startswith("error"):
+            raise HarnessError(f"HMP command failed on {self.name}: {command}: {text}")
+        return text
+
+    def save_snapshot(self, tag: str = SNAPSHOT_TAG) -> None:
+        try:
+            self.hmp(f"delvm {tag}")
+        except HarnessError:
+            pass
+        self.hmp(f"savevm {tag}")
 
     def load_snapshot(self, tag: str = SNAPSHOT_TAG) -> None:
-        qmp = self.qmp()
-        try:
-            qmp.command("human-monitor-command", {"command-line": f"loadvm {tag}"})
-        finally:
-            qmp.close()
+        self.hmp(f"loadvm {tag}")
 
     def stop(self) -> None:
         if not self.running():
@@ -703,8 +704,8 @@ def wait_ready(
     cold_boot: bool,
 ) -> None:
     deadline = time.monotonic() + budget_seconds
-    wait_for_tcp(appliance.ssh_port, min(30, budget_seconds))
-    wait_for_tcp(camera.ssh_port, min(30, budget_seconds))
+    wait_for_tcp(appliance.ssh_port, budget_seconds)
+    wait_for_tcp(camera.ssh_port, budget_seconds)
     last_error = "guest not ready"
     while time.monotonic() < deadline:
         try:
@@ -719,10 +720,16 @@ def wait_ready(
                 appliance.ssh("cloud-init status --wait >/dev/null", timeout=60)
                 appliance.ssh("sudo -n docker info >/dev/null", timeout=30)
             rtsp_probe(
-                config["network"]["cam"]["camera_address"],
-                8554,
+                "127.0.0.1",
+                int(config["camera"]["host_rtsp_port"]),
                 config["camera"]["rtsp_path"],
                 timeout=5,
+            )
+            appliance.ssh(
+                "bittern-rtsp-probe "
+                f"{config['network']['cam']['camera_address']} 8554 "
+                f"{config['camera']['rtsp_path']}",
+                timeout=10,
             )
             return
         except (HarnessError, subprocess.TimeoutExpired) as exc:
@@ -840,6 +847,11 @@ def run_tests(args: argparse.Namespace) -> int:
     ensure_directories()
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
+    if not all(
+        path.exists()
+        for path in (appliance.overlay, camera.overlay, appliance.seed, camera.seed)
+    ):
+        prepare(argparse.Namespace(force=False, refresh_image=False))
     accelerator, reason = choose_accelerator(config)
     limits = budgets(config, accelerator)
     log(f"accelerator: {accelerator} ({reason})")
@@ -851,7 +863,6 @@ def run_tests(args: argparse.Namespace) -> int:
 
     if appliance.running() or camera.running():
         log("using already running guests")
-        state = load_state()
         if not (appliance.has_snapshot() and camera.has_snapshot()):
             wait_ready(appliance, camera, config, accelerator, limits["boot"], cold_boot=True)
             appliance.save_snapshot()
@@ -964,7 +975,10 @@ def bootstrap(args: argparse.Namespace) -> int:
     ensure_directories()
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
-    if not appliance.overlay.exists() or not camera.overlay.exists():
+    if not all(
+        path.exists()
+        for path in (appliance.overlay, camera.overlay, appliance.seed, camera.seed)
+    ):
         prepare(argparse.Namespace(force=False, refresh_image=False))
     accelerator, reason = choose_accelerator(config)
     limits = budgets(config, accelerator)
