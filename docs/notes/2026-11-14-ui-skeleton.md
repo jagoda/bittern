@@ -40,4 +40,5 @@ the no-JavaScript path, the status contract, and the accessibility tests intact.
 The TLS listener, certificate fingerprint display, authentication, CSRF protection, and rate
 limiting described as unfinished above are implemented in
 [the TLS UI auth note](2026-11-14-ui-tls-auth.md). The no-JavaScript wizard and status paths are
-unchanged.
+unchanged. Live view, playback and detection review are out of scope for this skeleton and stay
+deferred as described in [the media surfaces note](2026-11-14-media-surfaces.md).

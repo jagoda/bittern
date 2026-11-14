@@ -5,8 +5,9 @@ Go `html/template` with HTMX for partial updates, and every page works without J
 ([ADR 0019](../docs/adr/0019-ui-stack.md)). It covers the first-run wizard, camera onboarding,
 status and health, update controls, logs, support bundle download, and reset. It talks to `bitternd`
 over a local API and never writes rendered system files itself; mutations go through the agent apply
-transaction. Live video delivery is still open ([OQ-23](../docs/open-questions.md)); the Frigate UI
-is not a product surface.
+transaction. Live video delivery is still open ([OQ-23](../docs/open-questions.md)) and is scoped in
+[the media surfaces note](../docs/notes/2026-11-14-media-surfaces.md); the Frigate UI is not a
+product surface.
 
 The product serves the UI over TLS on `0.0.0.0:443` with a self-signed certificate generated at
 first boot. The wizard and every page show its SHA-256 fingerprint; the browser warning is explained
