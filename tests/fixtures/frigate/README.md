@@ -26,6 +26,12 @@ treat this fixture as a tested release.
 `shm_size` is set to 1 GiB as a conservative fixture budget for four 1080p detect streams. The product
 renderer will own the camera-count calculation and will raise it when the configured streams need more.
 
+The Frigate database path is `/media/frigate/frigate.db`, following ADR 0014: recordings, snapshots,
+and the media database live on the recording drive, not the OS or config drive. This is the layout
+BIT-005 is meant to exercise. It is unverified until the first successful fixture run; if Frigate
+cannot keep the database on that mount, record the concrete failure instead of silently moving it
+back to `/config`.
+
 ## Image pin
 
 The image is pinned by tag and digest in `manifest.json`:

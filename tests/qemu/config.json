@@ -29,7 +29,7 @@
       "mode": "qemu-dgram-unix",
       "subnet": "10.77.0.0/24",
       "appliance_address": "10.77.0.1",
-      "camera_address": "10.77.0.50"
+      "camera_address": "10.77.0.20"
     }
   },
   "camera": {

@@ -27,7 +27,8 @@ detectors:
     type: cpu
 
 database:
-  path: /config/frigate.db
+  # ADR 0014: the Frigate media database belongs on the recording drive, not /config.
+  path: /media/frigate/frigate.db
 
 snapshots:
   enabled: true
@@ -59,7 +60,7 @@ cameras:
     enabled: true
     ffmpeg:
       inputs:
-        - path: rtsp://10.77.0.50:8554/cam0
+        - path: rtsp://10.77.0.20:8554/cam0
           roles:
             - detect
             - record

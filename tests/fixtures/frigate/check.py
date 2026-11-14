@@ -87,9 +87,10 @@ def validate(base: Path = BASE) -> list[str]:
     for required in (
         "cameras:",
         "cam0:",
-        "rtsp://10.77.0.50:8554/cam0",
+        "rtsp://10.77.0.20:8554/cam0",
         "internal: 127.0.0.1:5000",
         "external:",
+        "path: /media/frigate/frigate.db",
         "version_check: false",
         "auth:",
         "reset_admin_password: true",

@@ -1069,6 +1069,8 @@ def firewall(args: argparse.Namespace) -> int:
     appliance.ssh("sudo -n nft -f -", input_text=rules, timeout=30)
     log("applied fixture nftables rules in the appliance guest")
     forwards = config["network"]["lan"]["hostfwd"]
+    # The forwards for 15000, 11984, and 18554 exist only so the negative assertions below
+    # cannot pass merely because the host has no route to the guest. nftables must drop them.
     checks = (
         ("frigate", forwards["frigate"], True),
         ("frigate-internal", forwards["frigate_internal"], False),
@@ -1081,8 +1083,14 @@ def firewall(args: argparse.Namespace) -> int:
             reachable = probe.connect_ex(("127.0.0.1", int(port))) == 0
         if reachable != expected:
             state = "reachable" if reachable else "blocked"
-            raise HarnessError(f"{name} on lan0 is {state}, expected {'reachable' if expected else 'blocked'}")
-        log(f"  {name} on lan0: {'reachable' if reachable else 'blocked'} (expected)")
+            raise HarnessError(
+                f"{name} on host 127.0.0.1:{port} is {state}, "
+                f"expected {'reachable' if expected else 'blocked'}"
+            )
+        log(
+            f"  {name} on host 127.0.0.1:{port}: "
+            f"{'reachable' if reachable else 'blocked'} (expected)"
+        )
     return 0
 
 

@@ -6,13 +6,13 @@ exists and is verified, not when directories exist. Language and UI stack are op
 
 ## Current state
 
-- Documentation only: no application code, build system, CI, image build or container bundle. Base commit
-  at the time of writing: `10827e0` (`chore: initialize repository`).
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0014; the design session note;
-  research docs; this plan; open questions; component README stubs.
-- Missing: schema, templates, renderer, agent, UI, signing. The BIT-004 QEMU harness and the BIT-005
-  hand-written Frigate fixture bundle exist, but neither has been executed in the current container.
-  Nothing has run on hardware; no camera is onboarded.
+- Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, and the BIT-005
+  hand-written Frigate fixture bundle exist. There is no application code, build system, CI, image
+  build, or product container bundle yet.
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0015; the design session note;
+  research docs; this plan; open questions; component READMEs; schema v1 and its validator.
+- Missing: templates, renderer, agent, UI, signing. Neither the QEMU harness nor the Frigate fixture
+  has been executed in the current container. Nothing has run on hardware; no camera is onboarded.
 
 ## Ground rules
 

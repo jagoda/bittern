@@ -16,7 +16,7 @@ host
   |-- QEMU appliance: lan0 user networking, SSH and service forwards on 127.0.0.1
   |       cam0: 10.77.0.1/24
   |-- QEMU camera: mgmt0 user networking, SSH and RTSP forward on 127.0.0.1
-  |       cam0: 10.77.0.50/24
+  |       cam0: 10.77.0.20/24
   |
   `-- cam0 is a Unix datagram segment between the two QEMU processes only.
       The host has no interface or route on 10.77.0.0/24.
@@ -90,7 +90,7 @@ is in `build/qemu/logs/*-qemu.log`.
 | Test | Assertion |
 | --- | --- |
 | `addresses` | `cam0` has `10.77.0.1/24`, `lan0` gets DHCP and the default route, and IPv6 is off on `cam0`. |
-| `camera-reachable` | RTSP `OPTIONS` succeeds from the appliance to `10.77.0.50:8554` and from the host through the camera guest's loopback-bound forward. |
+| `camera-reachable` | RTSP `OPTIONS` succeeds from the appliance to `10.77.0.20:8554` and from the host through the camera guest's loopback-bound forward. |
 | `cam0-isolated` | The host cannot open a TCP connection to the appliance's `cam0` address. |
 | `snapshot-reset` | A file created after the snapshot disappears after `loadvm`, and the network state is ready again. |
 
