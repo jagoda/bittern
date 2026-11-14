@@ -14,6 +14,8 @@ var update = flag.Bool("update", false, "regenerate status golden files")
 
 func TestGoldenStatusDocuments(t *testing.T) {
 	healthy := healthyProbes(t)
+	// Hardware detection is not on this branch, so the daemon omits the section.
+	healthy.Hardware = nil
 
 	degraded := healthyProbes(t)
 	degraded.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {

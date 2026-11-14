@@ -212,6 +212,27 @@ func TestFaultsMapToDocumentedStates(t *testing.T) {
 			wantFrigate: SectionOK,
 			wantStorage: SectionDegraded,
 		},
+		{
+			name: "missing pool member",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+					return StorageObservation{
+						Present:        true,
+						FreeBytes:      uint64Pointer(1 << 40),
+						MemberCount:    intPointer(1),
+						MissingMembers: []string{"/dev/disk/by-id/absent"},
+					}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionDegraded,
+		},
 	}
 
 	for _, testCase := range tests {
