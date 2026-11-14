@@ -1,0 +1,236 @@
+// Package apply turns a validated render into live configuration through a
+// resumable transaction.
+//
+// A transaction renders into an immutable generation under the state root,
+// validates every artifact with its native checker, writes only changed files
+// atomically through a System, restarts only the units whose files changed,
+// probes health, and commits. A failed transaction restores the previous
+// generation. A journal records the last completed step so a process restart
+// or power loss continues the same transaction instead of guessing.
+package apply
+
+import (
+	"errors"
+	"io/fs"
+	"time"
+
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/render"
+)
+
+// SchemaVersion is the on-disk schema version for manifests, the journal and
+// the first-boot marker.
+const SchemaVersion = 1
+
+// ErrPowerLoss is returned when a test hook simulates power loss before a
+// step. The journal is left in place so a rerun can resume.
+var ErrPowerLoss = errors.New("simulated power loss")
+
+// Check kinds understood by the production System.
+const (
+	CheckNft     = "nft"
+	CheckDnsmasq = "dnsmasq"
+	CheckChrony  = "chrony"
+	CheckFrigate = "frigate"
+)
+
+// Probe kinds understood by the production System.
+const (
+	ProbeLink     = "link"
+	ProbeAddress  = "address"
+	ProbeNftTable = "nft-table"
+	ProbeHTTP     = "http"
+	ProbeUnit     = "unit"
+	ProbeOffline  = "offline"
+)
+
+// Check status values. A skipped check is recorded with a reason and does not
+// fail the transaction, but it is never reported as passed.
+const (
+	CheckPassed  = "passed"
+	CheckSkipped = "skipped"
+	CheckFailed  = "failed"
+)
+
+// Probe status values.
+const (
+	ProbePassed  = "passed"
+	ProbeSkipped = "skipped"
+	ProbeFailed  = "failed"
+)
+
+// Transaction status values.
+const (
+	StatusApplied     = "applied"
+	StatusRolledBack  = "rolled-back"
+	StatusInterrupted = "interrupted"
+	StatusFailed      = "failed"
+)
+
+// Logger is the small logging surface the transaction and first boot use.
+type Logger interface {
+	Printf(format string, args ...any)
+}
+
+// Check is one native validation of a generated artifact.
+type Check struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Path  string `json:"path"`
+	Image string `json:"image,omitempty"`
+}
+
+// CheckResult records a validation outcome. Reason contains the checker's
+// output for a failure or skip and is empty for a pass.
+type CheckResult struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Probe is one post-apply health check.
+type Probe struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Target string `json:"target,omitempty"`
+}
+
+// ProbeResult records a health outcome.
+type ProbeResult struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// System is every side effect of apply. Tests replace it; production code is
+// ExecSystem. No other package calls systemctl or a native checker directly.
+type System interface {
+	WriteFile(path string, data []byte, mode fs.FileMode) error
+	RemoveFile(path string) error
+	StartUnit(unit string) error
+	RestartUnit(unit string) error
+	RunCheck(check Check) CheckResult
+	ProbeHealth(probe Probe) ProbeResult
+}
+
+// Target maps a rendered file to its live path and owning unit.
+type Target struct {
+	Source      string // slash-separated path inside the generation
+	Destination string // slash-separated path under the live root
+	Unit        string
+	Check       string
+	Image       string // pinned image for a Frigate config check
+}
+
+// InputFile is an additional generated file from first boot, such as a
+// systemd .link derived from detected NICs. It travels through the same
+// generation, journal, validation and rollback path as renderer output.
+type InputFile struct {
+	Path        string // slash-separated path inside the generation
+	Data        []byte
+	Destination string // slash-separated path under the live root
+	Unit        string
+	Check       string
+	Image       string
+	Mode        fs.FileMode
+}
+
+// FileRecord is one file in a committed generation.
+type FileRecord struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	SHA256      string `json:"sha256"`
+	Mode        uint32 `json:"mode"`
+	Unit        string `json:"unit,omitempty"`
+	Check       string `json:"check,omitempty"`
+}
+
+// Manifest describes one generation. It is written before live files change
+// and updated on commit or rollback.
+type Manifest struct {
+	SchemaVersion      int           `json:"schema_version"`
+	Generation         int           `json:"generation"`
+	PreviousGeneration int           `json:"previous_generation,omitempty"`
+	ApplianceSchema    int           `json:"appliance_schema_version"`
+	CreatedAt          string        `json:"created_at"`
+	Status             string        `json:"status"`
+	Files              []FileRecord  `json:"files"`
+	Checks             []CheckResult `json:"checks,omitempty"`
+	Health             []ProbeResult `json:"health,omitempty"`
+}
+
+// Step is one journalled transaction operation. Steps are deterministic for a
+// given generation, so a rerun can resume from LastStep.
+type Step struct {
+	Key         string `json:"key"`
+	Kind        string `json:"kind"`
+	Source      string `json:"source,omitempty"`
+	Generation  int    `json:"generation,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	Unit        string `json:"unit,omitempty"`
+	Mode        uint32 `json:"mode,omitempty"`
+	Check       Check  `json:"check,omitempty"`
+	Probe       Probe  `json:"probe,omitempty"`
+}
+
+// Journal is the resumable transaction marker. It contains no secret value.
+type Journal struct {
+	SchemaVersion      int           `json:"schema_version"`
+	Phase              string        `json:"phase"`
+	Generation         int           `json:"generation"`
+	PreviousGeneration int           `json:"previous_generation"`
+	ApplianceSchema    int           `json:"appliance_schema_version"`
+	CreatedAt          string        `json:"created_at"`
+	LastStep           string        `json:"last_completed_step"`
+	FailedStep         string        `json:"failed_step,omitempty"`
+	Failure            string        `json:"failure,omitempty"`
+	RollbackFailedStep string        `json:"rollback_failed_step,omitempty"`
+	RollbackFailure    string        `json:"rollback_failure,omitempty"`
+	LiveTouched        bool          `json:"live_touched"`
+	Steps              []Step        `json:"steps"`
+	Checks             []CheckResult `json:"checks,omitempty"`
+	Health             []ProbeResult `json:"health,omitempty"`
+}
+
+// Result is what a caller needs to report the transaction without reading the
+// journal. It never contains a secret value.
+type Result struct {
+	Generation         int           `json:"generation"`
+	PreviousGeneration int           `json:"previous_generation"`
+	Status             string        `json:"status"`
+	FailingStep        string        `json:"failing_step,omitempty"`
+	Failure            string        `json:"failure,omitempty"`
+	RollbackFailedStep string        `json:"rollback_failed_step,omitempty"`
+	RollbackFailure    string        `json:"rollback_failure,omitempty"`
+	Checks             []CheckResult `json:"checks,omitempty"`
+	Health             []ProbeResult `json:"health,omitempty"`
+	LastCompletedStep  string        `json:"last_completed_step,omitempty"`
+}
+
+// State is the read-only summary a future status API can consume.
+type State struct {
+	CurrentGeneration int       `json:"current_generation"`
+	Journal           *Journal  `json:"journal,omitempty"`
+	LastManifest      *Manifest `json:"last_manifest,omitempty"`
+}
+
+// Options configures one apply. A zero StateRoot, LiveRoot, System, Render,
+// Clock or Logger uses a production default.
+type Options struct {
+	StateRoot  string
+	LiveRoot   string
+	System     System
+	Render     func(*config.Config) ([]render.File, error)
+	ExtraFiles []InputFile
+	Targets    []Target
+	Health     []Probe
+	Now        func() time.Time
+	Logger     Logger
+	Secrets    []string
+
+	// BeforeStep is a test seam. Returning ErrPowerLoss stops the process
+	// model without rolling back or marking the current step complete.
+	BeforeStep func(Step) error
+}

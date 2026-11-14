@@ -1,0 +1,526 @@
+package apply
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/render"
+)
+
+type fakeSystem struct {
+	files         map[string][]byte
+	modes         map[string]fs.FileMode
+	calls         []string
+	checks        map[string]CheckResult
+	probes        map[string]ProbeResult
+	failNextProbe int
+}
+
+func newFakeSystem() *fakeSystem {
+	return &fakeSystem{
+		files:  make(map[string][]byte),
+		modes:  make(map[string]fs.FileMode),
+		checks: make(map[string]CheckResult),
+		probes: make(map[string]ProbeResult),
+	}
+}
+
+func (f *fakeSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {
+	f.calls = append(f.calls, "write:"+path)
+	f.files[path] = append([]byte(nil), data...)
+	f.modes[path] = mode
+	return nil
+}
+
+func (f *fakeSystem) RemoveFile(path string) error {
+	f.calls = append(f.calls, "remove:"+path)
+	delete(f.files, path)
+	return nil
+}
+
+func (f *fakeSystem) StartUnit(unit string) error {
+	f.calls = append(f.calls, "start:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) RestartUnit(unit string) error {
+	f.calls = append(f.calls, "restart:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) RunCheck(check Check) CheckResult {
+	f.calls = append(f.calls, "check:"+check.Kind)
+	if result, ok := f.checks[check.Kind]; ok {
+		return result
+	}
+	return CheckResult{Name: check.Name, Kind: check.Kind, Status: CheckPassed}
+}
+
+func (f *fakeSystem) ProbeHealth(probe Probe) ProbeResult {
+	f.calls = append(f.calls, "health:"+probe.Name)
+	if f.failNextProbe > 0 {
+		f.failNextProbe--
+		return ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: ProbeFailed, Reason: "injected failure"}
+	}
+	if result, ok := f.probes[probe.Name]; ok {
+		return result
+	}
+	return ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: ProbePassed}
+}
+
+func (f *fakeSystem) unitCalls() []string {
+	var units []string
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "start:") || strings.HasPrefix(call, "restart:") {
+			units = append(units, call)
+		}
+	}
+	return units
+}
+
+func testConfig(t *testing.T, camAddress string) *config.Config {
+	t.Helper()
+	document := fmt.Sprintf(`schema_version: 1
+
+identity:
+  hostname: bittern
+  timezone: UTC
+
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.1.0/24
+  cam0:
+    mode: static
+    address: %s
+    dhcp:
+      pool_start: 10.77.0.50
+      pool_end: 10.77.0.199
+      reservation_start: 10.77.0.10
+      reservation_end: 10.77.0.49
+      gateway: 10.77.0.1
+      ntp_server: 10.77.0.1
+
+cameras: []
+
+storage:
+  recording:
+    device_role: recording
+    retention_days: 14
+    free_space_reserve_gb: 50
+
+updates:
+  channel: stable
+
+privacy:
+  tailscale:
+    enabled: false
+`, camAddress)
+	cfg, validationErrors := config.Parse([]byte(document))
+	if len(validationErrors) != 0 {
+		t.Fatalf("test config did not validate: %v", validationErrors)
+	}
+	return cfg
+}
+
+func testOptions(t *testing.T, system System) Options {
+	t.Helper()
+	return Options{
+		StateRoot: filepath.Join(t.TempDir(), "state"),
+		LiveRoot:  filepath.Join(t.TempDir(), "live"),
+		System:    system,
+		Health:    []Probe{{Name: "injected", Kind: "test"}},
+		Now:       func() time.Time { return time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC) },
+	}
+}
+
+func applySucceeds(t *testing.T, cfg *config.Config, options Options) Result {
+	t.Helper()
+	result, err := Apply(cfg, options)
+	if err != nil {
+		t.Fatalf("apply failed: %v\nresult: %+v", err, result)
+	}
+	if result.Status != StatusApplied {
+		t.Fatalf("apply status = %q, want %q", result.Status, StatusApplied)
+	}
+	return result
+}
+
+func liveFile(t *testing.T, system *fakeSystem, root, relative string) string {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(relative))
+	data, ok := system.files[path]
+	if !ok {
+		t.Fatalf("live file %s was not written", path)
+	}
+	return string(data)
+}
+
+func TestApplySuccess(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	result := applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+	if result.Generation != 1 {
+		t.Fatalf("generation = %d, want 1", result.Generation)
+	}
+	for _, relative := range []string{
+		"etc/nftables.conf",
+		"etc/dnsmasq.d/bittern.conf",
+		"etc/chrony/chrony.conf",
+		"etc/systemd/network/10-lan0.network",
+		"etc/systemd/network/10-cam0.network",
+	} {
+		liveFile(t, system, options.LiveRoot, relative)
+	}
+	for _, call := range []string{
+		"start:nftables.service",
+		"start:dnsmasq.service",
+		"start:chrony.service",
+		"start:systemd-networkd.service",
+	} {
+		if !contains(system.calls, call) {
+			t.Errorf("missing unit call %q in %v", call, system.calls)
+		}
+	}
+	firstCheck, firstWrite := -1, -1
+	for index, call := range system.calls {
+		if firstCheck == -1 && strings.HasPrefix(call, "check:") {
+			firstCheck = index
+		}
+		if firstWrite == -1 && strings.HasPrefix(call, "write:") {
+			firstWrite = index
+		}
+	}
+	if firstCheck == -1 || firstWrite == -1 || firstCheck > firstWrite {
+		t.Fatalf("validation did not precede live writes: %v", system.calls)
+	}
+	if len(result.Checks) != 3 {
+		t.Fatalf("checks = %v, want nft, dnsmasq and chrony", result.Checks)
+	}
+	for _, check := range result.Checks {
+		if check.Status != CheckPassed {
+			t.Errorf("check %s status = %s, want passed", check.Name, check.Status)
+		}
+	}
+	if len(result.Health) != 1 || result.Health[0].Status != ProbePassed {
+		t.Fatalf("health = %v, want one pass", result.Health)
+	}
+	if _, err := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(err) {
+		t.Fatalf("journal still exists after commit: %v", err)
+	}
+	current, err := os.ReadFile(filepath.Join(options.StateRoot, "current"))
+	if err != nil || strings.TrimSpace(string(current)) != "1" {
+		t.Fatalf("current = %q, err = %v", current, err)
+	}
+	state, err := Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.CurrentGeneration != 1 || state.LastManifest == nil || state.LastManifest.Status != StatusApplied {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	if state.Journal != nil {
+		t.Fatalf("state still reports a journal: %+v", state.Journal)
+	}
+}
+
+func TestApplyValidationFailureWritesNoLiveFiles(t *testing.T) {
+	system := newFakeSystem()
+	system.checks[CheckNft] = CheckResult{Status: CheckFailed, Reason: "syntax error at line 4"}
+	options := testOptions(t, system)
+	result, err := Apply(testConfig(t, "10.77.0.1/24"), options)
+	if err == nil {
+		t.Fatal("invalid ruleset was applied")
+	}
+	if result.Status != StatusFailed || result.FailingStep != "check:nftables/bittern.nft" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("validation failure wrote live files: %v", system.files)
+	}
+	if len(system.unitCalls()) != 0 {
+		t.Fatalf("validation failure started units: %v", system.unitCalls())
+	}
+	if _, err := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(err) {
+		t.Fatalf("journal left after validation failure: %v", err)
+	}
+	manifest, readErr := readManifest(options.StateRoot, result.Generation)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if manifest.Status != StatusFailed {
+		t.Fatalf("manifest status = %q, want failed", manifest.Status)
+	}
+}
+
+func TestApplyRecordsEnvironmentSkip(t *testing.T) {
+	system := newFakeSystem()
+	system.checks[CheckNft] = CheckResult{
+		Status: CheckSkipped,
+		Reason: "cache initialization failed: Operation not permitted",
+	}
+	options := testOptions(t, system)
+	result := applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	var nft CheckResult
+	for _, check := range result.Checks {
+		if check.Kind == CheckNft {
+			nft = check
+		}
+	}
+	if nft.Status != CheckSkipped || !strings.Contains(nft.Reason, "Operation not permitted") {
+		t.Fatalf("nft skip was not recorded: %+v", result.Checks)
+	}
+	if len(system.files) == 0 {
+		t.Fatal("a skipped check stopped an otherwise valid apply")
+	}
+}
+
+func TestApplyHealthFailureRollsBack(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	first := testConfig(t, "10.77.0.1/24")
+	applySucceeds(t, first, options)
+	oldCam0 := liveFile(t, system, options.LiveRoot, "etc/systemd/network/10-cam0.network")
+
+	system.failNextProbe = 1
+	second := testConfig(t, "10.77.0.2/24")
+	result, err := Apply(second, options)
+	if err == nil {
+		t.Fatal("health failure was reported as success")
+	}
+	if result.Status != StatusRolledBack {
+		t.Fatalf("status = %q, want rolled-back; result %+v", result.Status, result)
+	}
+	if result.FailingStep != "health:injected" {
+		t.Fatalf("failing step = %q", result.FailingStep)
+	}
+	if got := liveFile(t, system, options.LiveRoot, "etc/systemd/network/10-cam0.network"); got != oldCam0 {
+		t.Fatalf("previous cam0 file was not restored:\n%s", got)
+	}
+	current, _ := readCurrentGeneration(options.StateRoot)
+	if current != 1 {
+		t.Fatalf("current generation = %d, want 1", current)
+	}
+	if _, err := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(err) {
+		t.Fatalf("journal left after rollback: %v", err)
+	}
+	manifest, readErr := readManifest(options.StateRoot, result.Generation)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if manifest.Status != StatusRolledBack {
+		t.Fatalf("failed generation manifest status = %q, want rolled-back", manifest.Status)
+	}
+}
+
+func TestApplyRestartsOnlyChangedUnits(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+	system.calls = nil
+	second := testConfig(t, "10.77.0.1/24")
+	second.Network.LAN0.Subnet = "192.168.2.0/24"
+	applySucceeds(t, second, options)
+	units := system.unitCalls()
+	if len(units) != 1 || units[0] != "restart:systemd-networkd.service" {
+		t.Fatalf("changed lan0 subnet restarted units %v, want only systemd-networkd", units)
+	}
+}
+
+func TestApplyUnchangedGenerationWritesNothing(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	cfg := testConfig(t, "10.77.0.1/24")
+	applySucceeds(t, cfg, options)
+
+	system.calls = nil
+	result := applySucceeds(t, cfg, options)
+	if result.Generation != 2 {
+		t.Fatalf("generation = %d, want 2", result.Generation)
+	}
+	for _, call := range system.calls {
+		if strings.HasPrefix(call, "write:") || strings.HasPrefix(call, "start:") || strings.HasPrefix(call, "restart:") {
+			t.Fatalf("unchanged generation performed a live change: %v", system.calls)
+		}
+	}
+}
+
+func TestApplyRejectsSecretInRenderedFile(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Secrets = []string{"super-secret-value"}
+	options.Render = func(*config.Config) ([]render.File, error) {
+		return []render.File{{
+			Path: "networkd/10-lan0.network",
+			Data: []byte("password=super-secret-value\n"),
+		}}, nil
+	}
+	_, err := Apply(testConfig(t, "10.77.0.1/24"), options)
+	if err == nil || !strings.Contains(err.Error(), "contains a secret") {
+		t.Fatalf("secret-bearing render was accepted: %v", err)
+	}
+	if strings.Contains(err.Error(), "super-secret-value") {
+		t.Fatalf("error leaked the secret: %v", err)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("secret-bearing render wrote live files: %v", system.files)
+	}
+}
+
+func TestApplyPowerLossBetweenEachPairOfSteps(t *testing.T) {
+	// Measure the plan with a separate run so the cut tests know how many
+	// steps exist. The measured run is throwaway.
+	measureSystem := newFakeSystem()
+	measureOptions := testOptions(t, measureSystem)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), measureOptions)
+	var planned []Step
+	measureOptions.BeforeStep = func(step Step) error {
+		planned = append(planned, step)
+		return nil
+	}
+	applySucceeds(t, testConfig(t, "10.77.0.2/24"), measureOptions)
+	if len(planned) < 3 {
+		t.Fatalf("plan has only %d steps", len(planned))
+	}
+
+	for cut := 1; cut < len(planned)-1; cut++ {
+		t.Run(fmt.Sprintf("after_step_%d", cut), func(t *testing.T) {
+			system := newFakeSystem()
+			options := testOptions(t, system)
+			applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+			calls := 0
+			options.BeforeStep = func(step Step) error {
+				defer func() { calls++ }()
+				if calls == cut {
+					return ErrPowerLoss
+				}
+				return nil
+			}
+			_, err := Apply(testConfig(t, "10.77.0.2/24"), options)
+			if !errors.Is(err, ErrPowerLoss) {
+				t.Fatalf("cut %d did not interrupt: %v", cut, err)
+			}
+			if cut > 1 {
+				if _, statErr := os.Stat(filepath.Join(options.StateRoot, "journal.json")); statErr != nil {
+					t.Fatalf("cut %d left no journal: %v", cut, statErr)
+				}
+			}
+
+			options.BeforeStep = nil
+			applySucceeds(t, testConfig(t, "10.77.0.2/24"), options)
+			if got := liveFile(t, system, options.LiveRoot, "etc/systemd/network/10-cam0.network"); !strings.Contains(got, "10.77.0.2/24") {
+				t.Fatalf("resumed apply did not reach the new generation:\n%s", got)
+			}
+			current, _ := readCurrentGeneration(options.StateRoot)
+			if current != 2 {
+				t.Fatalf("current = %d, want 2", current)
+			}
+			if _, statErr := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(statErr) {
+				t.Fatalf("journal left after resumed apply: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestApplyPowerLossDuringRollbackResumesRollback(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	oldCam0 := liveFile(t, system, options.LiveRoot, "etc/systemd/network/10-cam0.network")
+
+	system.failNextProbe = 1
+	rollbackSteps := 0
+	options.BeforeStep = func(step Step) error {
+		if strings.HasPrefix(step.Key, "rollback:") {
+			rollbackSteps++
+			if rollbackSteps == 2 {
+				return ErrPowerLoss
+			}
+		}
+		return nil
+	}
+	_, err := Apply(testConfig(t, "10.77.0.2/24"), options)
+	if !errors.Is(err, ErrPowerLoss) {
+		t.Fatalf("rollback was not interrupted: %v", err)
+	}
+	journal, readErr := readJournal(options.StateRoot)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if journal == nil || journal.Phase != phaseRollback {
+		t.Fatalf("journal after rollback cut = %+v", journal)
+	}
+
+	options.BeforeStep = nil
+	result, err := Apply(testConfig(t, "10.77.0.2/24"), options)
+	if err == nil {
+		t.Fatal("a failed apply resumed into a success")
+	}
+	if result.Status != StatusRolledBack {
+		t.Fatalf("status = %q, want rolled-back", result.Status)
+	}
+	if got := liveFile(t, system, options.LiveRoot, "etc/systemd/network/10-cam0.network"); got != oldCam0 {
+		t.Fatalf("rollback did not restore cam0:\n%s", got)
+	}
+	current, _ := readCurrentGeneration(options.StateRoot)
+	if current != 1 {
+		t.Fatalf("current = %d, want 1", current)
+	}
+	if _, statErr := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("journal left after resumed rollback: %v", statErr)
+	}
+}
+
+func TestNftEnvironmentFailureClassifier(t *testing.T) {
+	environment := "netlink: Error: cache initialization failed: Operation not permitted\n"
+	if !nftEnvironmentFailure(environment) {
+		t.Fatal("netlink permission failure was not classified as an environment failure")
+	}
+	syntax := environment + "bad.nft:4:47-50: Error: syntax error, unexpected number\n"
+	if nftEnvironmentFailure(syntax) {
+		t.Fatal("syntax error was misclassified as an environment failure")
+	}
+	if nftEnvironmentFailure("") {
+		t.Fatal("empty output was classified as an environment failure")
+	}
+}
+
+func TestApplyLogRedactsSecrets(t *testing.T) {
+	var log bytes.Buffer
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Logger = &bufferLogger{buffer: &log}
+	options.Secrets = []string{"log-secret-value"}
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	if strings.Contains(log.String(), "log-secret-value") {
+		t.Fatalf("apply log leaked a secret: %s", log.String())
+	}
+}
+
+type bufferLogger struct {
+	buffer *bytes.Buffer
+}
+
+func (l *bufferLogger) Printf(format string, args ...any) {
+	fmt.Fprintf(l.buffer, format, args...)
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}

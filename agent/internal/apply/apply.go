@@ -1,0 +1,775 @@
+package apply
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/redact"
+	"bittern.invalid/agent/internal/render"
+)
+
+const (
+	phaseApply    = "apply"
+	phaseRollback = "rollback"
+
+	stepGeneration  = "generation"
+	stepCheck       = "check"
+	stepWrite       = "write"
+	stepRemove      = "remove"
+	stepStart       = "start"
+	stepRestart     = "restart"
+	stepHealth      = "health"
+	stepCommit      = "commit"
+	stepRollbackEnd = "rollback-commit"
+)
+
+// DefaultHealthProbes are the health checks that apply can run while the UI,
+// agent API and Frigate bundle are still unbuilt. HTTP probes for those
+// services belong here once their listeners land.
+func DefaultHealthProbes() []Probe {
+	return []Probe{
+		{Name: "lan0-link", Kind: ProbeLink, Target: "lan0"},
+		{Name: "lan0-address", Kind: ProbeAddress, Target: "lan0"},
+		{Name: "cam0-address", Kind: ProbeAddress, Target: "cam0"},
+		{Name: "firewall-table", Kind: ProbeNftTable, Target: "inet bittern"},
+	}
+}
+
+// Apply validates and applies one configuration as a transaction.
+func Apply(cfg *config.Config, options Options) (Result, error) {
+	if cfg == nil {
+		return Result{}, fmt.Errorf("apply: nil configuration")
+	}
+	options = normalizeOptions(options)
+	if options.Render == nil {
+		options.Render = render.Render
+	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	redactor := redact.New(options.Secrets...)
+	result, err := apply(cfg, options, redactor)
+	if err != nil && !errors.Is(err, ErrPowerLoss) {
+		err = fmt.Errorf("%s", redactor.String(err.Error()))
+	}
+	return result, err
+}
+
+func apply(cfg *config.Config, options Options, redactor *redact.Redactor) (Result, error) {
+	if err := os.MkdirAll(options.StateRoot, 0o755); err != nil {
+		return Result{}, fmt.Errorf("apply: create state root: %w", err)
+	}
+
+	journal, err := readJournal(options.StateRoot)
+	if err != nil {
+		return Result{}, err
+	}
+	if journal != nil && journal.Phase == phaseApply && journal.LastStep == "" {
+		// No apply step completed. Rendering is deterministic, so start
+		// cleanly rather than trying to reconstruct file contents from the
+		// journal. A rollback with no completed step is kept: it must still
+		// restore the previous generation.
+		if err := removeJournal(options.StateRoot); err != nil {
+			return Result{}, err
+		}
+		journal = nil
+	}
+	if journal != nil {
+		runner, err := resumeRunner(cfg, options, redactor, journal)
+		if err != nil {
+			return Result{}, err
+		}
+		start, err := resumeIndex(journal)
+		if err != nil {
+			return Result{}, err
+		}
+		if journal.Phase == phaseApply && journal.LastStep == "commit" {
+			if err := runner.finishApply(); err != nil {
+				return runner.result(StatusFailed, err), err
+			}
+			return runner.result(StatusApplied, nil), nil
+		}
+		if journal.Phase == phaseRollback && journal.LastStep == "rollback:commit" {
+			if err := runner.finishRollback(); err != nil {
+				return runner.result(StatusFailed, err), err
+			}
+			failure := journal.Failure
+			if failure == "" {
+				failure = "apply failed"
+			}
+			err := fmt.Errorf("apply: %s failed: %s", journal.FailedStep, failure)
+			return runner.result(StatusRolledBack, err), err
+		}
+		result, runErr := runner.executeFrom(start)
+		return result, runErr
+	}
+
+	rendered, err := options.Render(cfg)
+	if err != nil {
+		return Result{}, err
+	}
+	generation, err := nextGeneration(options.StateRoot)
+	if err != nil {
+		return Result{}, err
+	}
+	previous, err := readCurrentGeneration(options.StateRoot)
+	if err != nil {
+		return Result{}, err
+	}
+	previousManifest, err := readManifest(options.StateRoot, previous)
+	if err != nil {
+		return Result{}, err
+	}
+	manifest, steps, err := buildApplyPlan(cfg, options, redactor, generation, previousManifest, rendered)
+	if err != nil {
+		return Result{}, err
+	}
+
+	manifest.Status = "staging"
+	if err := writeManifest(options.StateRoot, manifest); err != nil {
+		return Result{}, err
+	}
+	journal = &Journal{
+		SchemaVersion:      SchemaVersion,
+		Phase:              phaseApply,
+		Generation:         generation,
+		PreviousGeneration: previous,
+		ApplianceSchema:    cfg.SchemaVersion,
+		CreatedAt:          options.Now().UTC().Format(time.RFC3339),
+		Steps:              steps,
+	}
+	if err := writeJournal(options.StateRoot, journal); err != nil {
+		return Result{}, err
+	}
+
+	runner := &runner{
+		cfg:      cfg,
+		options:  options,
+		redactor: redactor,
+		manifest: manifest,
+		journal:  journal,
+		files:    renderedFiles(rendered, options.ExtraFiles),
+		modes:    inputModes(options.ExtraFiles),
+	}
+	return runner.executeFrom(0)
+}
+
+type runner struct {
+	cfg      *config.Config
+	options  Options
+	redactor *redact.Redactor
+	manifest *Manifest
+	journal  *Journal
+	files    map[string][]byte
+	modes    map[string]fs.FileMode
+}
+
+func resumeRunner(cfg *config.Config, options Options, redactor *redact.Redactor, journal *Journal) (*runner, error) {
+	manifest, err := readManifest(options.StateRoot, journal.Generation)
+	if err != nil {
+		return nil, err
+	}
+	runner := &runner{
+		cfg:      cfg,
+		options:  options,
+		redactor: redactor,
+		manifest: manifest,
+		journal:  journal,
+		files:    make(map[string][]byte),
+		modes:    make(map[string]fs.FileMode),
+	}
+	return runner, nil
+}
+
+func resumeIndex(journal *Journal) (int, error) {
+	if journal.LastStep == "" {
+		return 0, nil
+	}
+	for index, step := range journal.Steps {
+		if step.Key == journal.LastStep {
+			return index + 1, nil
+		}
+	}
+	return 0, fmt.Errorf("apply: journal last step %q is not in its plan", journal.LastStep)
+}
+
+func (r *runner) executeFrom(index int) (Result, error) {
+	for {
+		if index < 0 {
+			index = 0
+		}
+		for i := index; i < len(r.journal.Steps); i++ {
+			step := r.journal.Steps[i]
+			if r.options.BeforeStep != nil {
+				if err := r.options.BeforeStep(step); err != nil {
+					if errors.Is(err, ErrPowerLoss) {
+						return r.result(StatusInterrupted, nil), fmt.Errorf("apply: %w before %s", ErrPowerLoss, step.Key)
+					}
+					return r.applyFailure(step, err)
+				}
+			}
+			if err := r.executeStep(step); err != nil {
+				return r.applyFailure(step, err)
+			}
+			r.journal.LastStep = step.Key
+			if isLiveStep(step) {
+				r.journal.LiveTouched = true
+			}
+			if err := writeJournal(r.options.StateRoot, r.journal); err != nil {
+				return r.result(StatusFailed, err), err
+			}
+		}
+
+		if r.journal.Phase == phaseRollback {
+			if err := r.finishRollback(); err != nil {
+				return r.result(StatusFailed, err), err
+			}
+			failure := r.journal.Failure
+			if failure == "" {
+				failure = "apply failed"
+			}
+			err := fmt.Errorf("apply: %s failed: %s", r.journal.FailedStep, failure)
+			return r.result(StatusRolledBack, err), err
+		}
+
+		if err := r.finishApply(); err != nil {
+			return r.result(StatusFailed, err), err
+		}
+		return r.result(StatusApplied, nil), nil
+	}
+}
+
+func (r *runner) executeStep(step Step) error {
+	r.logf("apply: %s %s", r.journal.Phase, step.Key)
+	switch step.Kind {
+	case stepGeneration:
+		if err := r.writeGeneration(); err != nil {
+			return err
+		}
+		r.manifest.Status = "staging"
+		return writeManifest(r.options.StateRoot, r.manifest)
+	case stepCheck:
+		result := r.options.System.RunCheck(step.Check)
+		result = normalizeCheckResult(step.Check, result)
+		r.recordCheck(result)
+		if result.Status == CheckFailed {
+			return fmt.Errorf("validation %s failed: %s", step.Check.Name, result.Reason)
+		}
+		if result.Status == CheckSkipped {
+			r.logf("apply: validation %s skipped: %s", step.Check.Name, result.Reason)
+		}
+		return nil
+	case stepWrite:
+		data, err := r.generationFile(step.Generation, step.Source)
+		if err != nil {
+			return err
+		}
+		mode := fs.FileMode(step.Mode)
+		if mode == 0 {
+			mode = 0o644
+		}
+		target, err := livePath(r.options.LiveRoot, step.Destination)
+		if err != nil {
+			return err
+		}
+		return r.options.System.WriteFile(target, data, mode)
+	case stepRemove:
+		target, err := livePath(r.options.LiveRoot, step.Destination)
+		if err != nil {
+			return err
+		}
+		return r.options.System.RemoveFile(target)
+	case stepStart:
+		return r.options.System.StartUnit(step.Unit)
+	case stepRestart:
+		return r.options.System.RestartUnit(step.Unit)
+	case stepHealth:
+		result := r.options.System.ProbeHealth(step.Probe)
+		result = normalizeProbeResult(step.Probe, result)
+		r.recordHealth(result)
+		if result.Status == ProbeFailed {
+			return fmt.Errorf("health check %s failed: %s", step.Probe.Name, result.Reason)
+		}
+		if result.Status == ProbeSkipped {
+			r.logf("apply: health check %s skipped: %s", step.Probe.Name, result.Reason)
+		}
+		return nil
+	case stepCommit:
+		r.manifest.Status = StatusApplied
+		r.manifest.Checks = r.journal.Checks
+		r.manifest.Health = r.journal.Health
+		if err := writeManifest(r.options.StateRoot, r.manifest); err != nil {
+			return err
+		}
+		return writeCurrentGeneration(r.options.StateRoot, r.journal.Generation)
+	case stepRollbackEnd:
+		r.manifest.Status = StatusRolledBack
+		r.manifest.Checks = r.journal.Checks
+		r.manifest.Health = r.journal.Health
+		return writeManifest(r.options.StateRoot, r.manifest)
+	default:
+		return fmt.Errorf("apply: unknown step kind %q", step.Kind)
+	}
+}
+
+func (r *runner) applyFailure(step Step, cause error) (Result, error) {
+	if r.journal.Phase == phaseRollback {
+		r.journal.RollbackFailedStep = step.Key
+		r.journal.RollbackFailure = cause.Error()
+		_ = writeJournal(r.options.StateRoot, r.journal)
+		err := fmt.Errorf("apply: rollback failed at %s: %w", step.Key, cause)
+		return r.result(StatusFailed, err), err
+	}
+
+	r.journal.FailedStep = step.Key
+	r.journal.Failure = cause.Error()
+	if !r.journal.LiveTouched {
+		r.manifest.Status = StatusFailed
+		r.manifest.Checks = r.journal.Checks
+		_ = writeManifest(r.options.StateRoot, r.manifest)
+		_ = removeJournal(r.options.StateRoot)
+		err := fmt.Errorf("apply: %s failed: %w", step.Key, cause)
+		return r.result(StatusFailed, err), err
+	}
+
+	rollbackSteps, err := r.buildRollbackPlan()
+	if err != nil {
+		r.journal.Failure = cause.Error() + "; rollback plan failed: " + err.Error()
+		_ = writeJournal(r.options.StateRoot, r.journal)
+		return r.result(StatusFailed, err), err
+	}
+	r.journal.Phase = phaseRollback
+	r.journal.Steps = rollbackSteps
+	r.journal.LastStep = ""
+	r.journal.LiveTouched = true
+	if err := writeJournal(r.options.StateRoot, r.journal); err != nil {
+		return r.result(StatusFailed, err), err
+	}
+	r.logf("apply: %s failed, rolling back to generation %d", step.Key, r.journal.PreviousGeneration)
+	return r.executeFrom(0)
+}
+
+func (r *runner) finishApply() error {
+	if err := removeJournal(r.options.StateRoot); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *runner) finishRollback() error {
+	// The current generation never moved during a failed transaction, so there
+	// is no pointer to restore. Mark the abandoned generation for support.
+	r.manifest.Status = StatusRolledBack
+	r.manifest.Checks = r.journal.Checks
+	r.manifest.Health = r.journal.Health
+	if err := writeManifest(r.options.StateRoot, r.manifest); err != nil {
+		return err
+	}
+	return removeJournal(r.options.StateRoot)
+}
+
+func (r *runner) writeGeneration() error {
+	directory := generationFilesDir(r.options.StateRoot, r.journal.Generation)
+	for source, data := range r.files {
+		mode := r.modes[source]
+		if mode == 0 {
+			mode = 0o644
+		}
+		target := filepath.Join(directory, filepath.FromSlash(source))
+		if err := writeFileAtomic(target, data, mode); err != nil {
+			return fmt.Errorf("apply: write generation file %s: %w", source, err)
+		}
+	}
+	return nil
+}
+
+func (r *runner) generationFile(generation int, source string) ([]byte, error) {
+	if generation == 0 || generation == r.journal.Generation {
+		if data, ok := r.files[source]; ok {
+			return data, nil
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(generationFilesDir(r.options.StateRoot, generation), filepath.FromSlash(source)))
+	if err != nil {
+		return nil, fmt.Errorf("apply: read staged file %s: %w", source, err)
+	}
+	return data, nil
+}
+
+func (r *runner) buildRollbackPlan() ([]Step, error) {
+	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.options.Health)
+}
+
+func (r *runner) recordCheck(result CheckResult) {
+	for index := range r.journal.Checks {
+		if r.journal.Checks[index].Name == result.Name {
+			r.journal.Checks[index] = result
+			return
+		}
+	}
+	r.journal.Checks = append(r.journal.Checks, result)
+}
+
+func (r *runner) recordHealth(result ProbeResult) {
+	for index := range r.journal.Health {
+		if r.journal.Health[index].Name == result.Name {
+			r.journal.Health[index] = result
+			return
+		}
+	}
+	r.journal.Health = append(r.journal.Health, result)
+}
+
+func (r *runner) result(status string, cause error) Result {
+	result := Result{
+		Generation:         r.journal.Generation,
+		PreviousGeneration: r.journal.PreviousGeneration,
+		Status:             status,
+		FailingStep:        r.journal.FailedStep,
+		Failure:            r.journal.Failure,
+		RollbackFailedStep: r.journal.RollbackFailedStep,
+		RollbackFailure:    r.journal.RollbackFailure,
+		LastCompletedStep:  r.journal.LastStep,
+		Checks:             append([]CheckResult(nil), r.journal.Checks...),
+		Health:             append([]ProbeResult(nil), r.journal.Health...),
+	}
+	if cause != nil && result.Failure == "" {
+		result.Failure = cause.Error()
+	}
+	return result
+}
+
+func (r *runner) logf(format string, args ...any) {
+	if r.options.Logger == nil {
+		return
+	}
+	message := fmt.Sprintf(format, args...)
+	r.options.Logger.Printf("%s", r.redactor.String(message))
+}
+
+func isLiveStep(step Step) bool {
+	switch step.Kind {
+	case stepWrite, stepRemove, stepStart, stepRestart, stepHealth:
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeCheckResult(check Check, result CheckResult) CheckResult {
+	if result.Name == "" {
+		result.Name = check.Name
+	}
+	if result.Kind == "" {
+		result.Kind = check.Kind
+	}
+	switch result.Status {
+	case CheckPassed, CheckSkipped, CheckFailed:
+		return result
+	default:
+		result.Status = CheckFailed
+		if result.Reason == "" {
+			result.Reason = "checker returned no status"
+		}
+		return result
+	}
+}
+
+func normalizeProbeResult(probe Probe, result ProbeResult) ProbeResult {
+	if result.Name == "" {
+		result.Name = probe.Name
+	}
+	if result.Kind == "" {
+		result.Kind = probe.Kind
+	}
+	switch result.Status {
+	case ProbePassed, ProbeSkipped, ProbeFailed:
+		return result
+	default:
+		result.Status = ProbeFailed
+		if result.Reason == "" {
+			result.Reason = "health probe returned no status"
+		}
+		return result
+	}
+}
+
+func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redactor, generation int, previous *Manifest, rendered []render.File) (*Manifest, []Step, error) {
+	targets, err := buildTargets(rendered, options.ExtraFiles, options.Targets)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := renderedFiles(rendered, options.ExtraFiles)
+	modes := inputModes(options.ExtraFiles)
+	records := make([]FileRecord, 0, len(targets))
+	for _, target := range targets {
+		data, ok := files[target.Source]
+		if !ok {
+			return nil, nil, fmt.Errorf("apply: target %s has no generated data", target.Source)
+		}
+		secret := redactor.String(string(data))
+		if secret != string(data) {
+			return nil, nil, fmt.Errorf("apply: generated file %s contains a secret value", target.Source)
+		}
+		mode := modes[target.Source]
+		if mode == 0 {
+			mode = 0o644
+		}
+		records = append(records, FileRecord{
+			Source:      target.Source,
+			Destination: target.Destination,
+			SHA256:      hashFile(data),
+			Mode:        uint32(mode),
+			Unit:        target.Unit,
+			Check:       target.Check,
+		})
+	}
+
+	manifest := &Manifest{
+		SchemaVersion:      SchemaVersion,
+		Generation:         generation,
+		PreviousGeneration: previous.Generation,
+		ApplianceSchema:    cfg.SchemaVersion,
+		CreatedAt:          options.Now().UTC().Format(time.RFC3339),
+		Files:              records,
+	}
+
+	steps := []Step{{Key: "generation", Kind: stepGeneration}}
+
+	checkSeen := make(map[string]bool)
+	for _, target := range targets {
+		if target.Check == "" {
+			continue
+		}
+		key := "check:" + target.Source
+		if checkSeen[key] {
+			continue
+		}
+		checkSeen[key] = true
+		steps = append(steps, Step{
+			Key:  key,
+			Kind: stepCheck,
+			Check: Check{
+				Name:  target.Source,
+				Kind:  target.Check,
+				Path:  filepath.Join(generationFilesDir(options.StateRoot, generation), filepath.FromSlash(target.Source)),
+				Image: target.Image,
+			},
+		})
+	}
+
+	previousByDestination := make(map[string]FileRecord, len(previous.Files))
+	for _, record := range previous.Files {
+		previousByDestination[record.Destination] = record
+	}
+	currentDestinations := make(map[string]bool, len(records))
+	changedUnits := make(map[string]bool)
+	for _, record := range records {
+		currentDestinations[record.Destination] = true
+		previousRecord, existed := previousByDestination[record.Destination]
+		changed := !existed || previousRecord.SHA256 != record.SHA256 ||
+			previousRecord.Mode != record.Mode || previousRecord.Unit != record.Unit
+		if !changed {
+			continue
+		}
+		steps = append(steps, Step{
+			Key:         "write:" + record.Destination,
+			Kind:        stepWrite,
+			Source:      record.Source,
+			Generation:  generation,
+			Destination: record.Destination,
+			Mode:        record.Mode,
+			Unit:        record.Unit,
+		})
+		if record.Unit != "" {
+			changedUnits[record.Unit] = true
+		}
+	}
+
+	for _, record := range previous.Files {
+		if currentDestinations[record.Destination] {
+			continue
+		}
+		steps = append(steps, Step{
+			Key:         "remove:" + record.Destination,
+			Kind:        stepRemove,
+			Destination: record.Destination,
+			Unit:        record.Unit,
+		})
+		if record.Unit != "" {
+			changedUnits[record.Unit] = true
+		}
+	}
+
+	units := make([]string, 0, len(changedUnits))
+	for unit := range changedUnits {
+		units = append(units, unit)
+	}
+	sortUnits(units)
+	for _, unit := range units {
+		kind := stepStart
+		if previousHasUnit(previous, unit) {
+			kind = stepRestart
+		}
+		steps = append(steps, Step{Key: kind + ":" + unit, Kind: kind, Unit: unit})
+	}
+
+	for _, probe := range options.Health {
+		steps = append(steps, Step{Key: "health:" + probe.Name, Kind: stepHealth, Probe: probe})
+	}
+	steps = append(steps, Step{Key: "commit", Kind: stepCommit})
+	return manifest, steps, nil
+}
+
+func buildRollbackSteps(root string, generation, previousGeneration int, health []Probe) ([]Step, error) {
+	previous, err := readManifest(root, previousGeneration)
+	if err != nil {
+		return nil, err
+	}
+	newManifest, err := readManifest(root, generation)
+	if err != nil {
+		return nil, err
+	}
+
+	var steps []Step
+	previousDestinations := make(map[string]bool, len(previous.Files))
+	for _, record := range previous.Files {
+		previousDestinations[record.Destination] = true
+		steps = append(steps, Step{
+			Key:         "rollback:write:" + record.Destination,
+			Kind:        stepWrite,
+			Source:      record.Source,
+			Generation:  previousGeneration,
+			Destination: record.Destination,
+			Mode:        record.Mode,
+			Unit:        record.Unit,
+		})
+	}
+	newDestinations := make(map[string]bool, len(newManifest.Files))
+	for _, record := range newManifest.Files {
+		newDestinations[record.Destination] = true
+		if previousDestinations[record.Destination] {
+			continue
+		}
+		steps = append(steps, Step{
+			Key:         "rollback:remove:" + record.Destination,
+			Kind:        stepRemove,
+			Destination: record.Destination,
+			Unit:        record.Unit,
+		})
+	}
+
+	unitSet := make(map[string]bool)
+	for _, record := range previous.Files {
+		if record.Unit != "" {
+			unitSet[record.Unit] = true
+		}
+	}
+	for _, record := range newManifest.Files {
+		if record.Unit != "" && !previousDestinations[record.Destination] {
+			unitSet[record.Unit] = true
+		}
+	}
+	units := make([]string, 0, len(unitSet))
+	for unit := range unitSet {
+		units = append(units, unit)
+	}
+	sortUnits(units)
+	for _, unit := range units {
+		steps = append(steps, Step{Key: "rollback:restart:" + unit, Kind: stepRestart, Unit: unit})
+	}
+
+	for _, probe := range health {
+		steps = append(steps, Step{Key: "rollback:health:" + probe.Name, Kind: stepHealth, Probe: probe})
+	}
+	steps = append(steps, Step{Key: "rollback:commit", Kind: stepRollbackEnd})
+	return steps, nil
+}
+
+func previousHasUnit(manifest *Manifest, unit string) bool {
+	for _, record := range manifest.Files {
+		if record.Unit == unit {
+			return true
+		}
+	}
+	return false
+}
+
+func sortUnits(units []string) {
+	rank := func(unit string) int {
+		switch unit {
+		case "nftables.service":
+			return 10
+		case "dnsmasq.service":
+			return 20
+		case "chrony.service":
+			return 30
+		case "systemd-networkd.service":
+			return 40
+		case "bittern-frigate.service":
+			return 50
+		default:
+			return 100
+		}
+	}
+	sort.Slice(units, func(i, j int) bool {
+		left, right := rank(units[i]), rank(units[j])
+		if left != right {
+			return left < right
+		}
+		return units[i] < units[j]
+	})
+}
+
+func renderedFiles(rendered []render.File, extra []InputFile) map[string][]byte {
+	files := make(map[string][]byte, len(rendered)+len(extra))
+	for _, file := range rendered {
+		files[strings.TrimPrefix(file.Path, "./")] = file.Data
+	}
+	for _, file := range extra {
+		files[strings.TrimPrefix(file.Path, "./")] = file.Data
+	}
+	return files
+}
+
+func inputModes(extra []InputFile) map[string]fs.FileMode {
+	modes := make(map[string]fs.FileMode, len(extra))
+	for _, file := range extra {
+		modes[strings.TrimPrefix(file.Path, "./")] = fileMode(file)
+	}
+	return modes
+}
+
+// Inspect returns the current generation and any in-flight journal for a
+// future status API. It reads only state written by apply.
+func Inspect(stateRoot string) (State, error) {
+	if stateRoot == "" {
+		stateRoot = defaultStateRoot
+	}
+	state := State{}
+	current, err := readCurrentGeneration(stateRoot)
+	if err != nil {
+		return state, err
+	}
+	state.CurrentGeneration = current
+	journal, err := readJournal(stateRoot)
+	if err != nil {
+		return state, err
+	}
+	state.Journal = journal
+	if current > 0 {
+		manifest, err := readManifest(stateRoot, current)
+		if err != nil {
+			return state, err
+		}
+		state.LastManifest = manifest
+	}
+	return state, nil
+}

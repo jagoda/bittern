@@ -11,10 +11,15 @@
 package redact
 
 import (
+	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Placeholder is the text that replaces every redacted value.
@@ -53,9 +58,9 @@ var (
 )
 
 // Redactor replaces known secret values and common secret forms. A Redactor is
-// safe for concurrent use after construction or after the final AddSecrets
-// call.
+// safe for concurrent use.
 type Redactor struct {
+	mu       sync.RWMutex
 	literals []string
 }
 
@@ -95,6 +100,8 @@ func (r *Redactor) AddSecrets(secrets ...string) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	seen := make(map[string]bool, len(r.literals)+len(secrets))
 	for _, existing := range r.literals {
 		seen[existing] = true
@@ -115,6 +122,11 @@ func (r *Redactor) AddSecrets(secrets ...string) {
 	})
 }
 
+// Add is the short form of AddSecrets.
+func (r *Redactor) Add(secrets ...string) {
+	r.AddSecrets(secrets...)
+}
+
 // String returns value with every known secret and common secret form masked.
 func (r *Redactor) String(value string) string {
 	if value == "" {
@@ -126,7 +138,10 @@ func (r *Redactor) String(value string) string {
 	if r == nil {
 		return value
 	}
-	for _, secret := range r.literals {
+	r.mu.RLock()
+	literals := append([]string(nil), r.literals...)
+	r.mu.RUnlock()
+	for _, secret := range literals {
 		value = strings.ReplaceAll(value, secret, Placeholder)
 	}
 	return value
@@ -138,6 +153,75 @@ func (r *Redactor) Bytes(value []byte) []byte {
 		return value
 	}
 	return []byte(r.String(string(value)))
+}
+
+// Writer returns a writer that redacts every chunk before passing it on.
+func (r *Redactor) Writer(w io.Writer) io.Writer {
+	return &redactingWriter{redactor: r, target: w}
+}
+
+type redactingWriter struct {
+	redactor *Redactor
+	target   io.Writer
+}
+
+func (w *redactingWriter) Write(data []byte) (int, error) {
+	redacted := w.redactor.String(string(data))
+	if _, err := io.WriteString(w.target, redacted); err != nil {
+		return 0, err
+	}
+	return len(data), nil
+}
+
+// ValuesFromYAML returns every scalar string in a YAML document. It is used to
+// register values from a document before it is validated, so an error that
+// quotes a value cannot print it. Malformed documents yield whatever scalars
+// could be read, which is still useful for redaction.
+func ValuesFromYAML(data []byte) []string {
+	var document any
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		// Fall back to walking the node tree, which can still find scalar
+		// values in a document with a structural error.
+		var node yaml.Node
+		if nodeErr := yaml.Unmarshal(data, &node); nodeErr != nil {
+			return nil
+		}
+		return nodeValues(&node)
+	}
+	var values []string
+	collectValues(document, &values)
+	return values
+}
+
+func collectValues(value any, values *[]string) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for _, child := range typed {
+			collectValues(child, values)
+		}
+	case []any:
+		for _, child := range typed {
+			collectValues(child, values)
+		}
+	case string:
+		*values = append(*values, typed)
+	case int, int64, uint64, float64, bool:
+		*values = append(*values, fmt.Sprint(typed))
+	}
+}
+
+func nodeValues(node *yaml.Node) []string {
+	if node == nil {
+		return nil
+	}
+	if node.Kind == yaml.ScalarNode {
+		return []string{node.Value}
+	}
+	var values []string
+	for _, child := range node.Content {
+		values = append(values, nodeValues(child)...)
+	}
+	return values
 }
 
 func scalarValue(raw string) string {

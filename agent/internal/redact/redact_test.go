@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -70,5 +71,39 @@ func TestLongestSecretWins(t *testing.T) {
 	output := redactor.String("value secret-with-suffix")
 	if strings.Contains(output, "secret-with-suffix") || strings.Contains(output, "-with-suffix") {
 		t.Fatalf("partial secret remained: %q", output)
+	}
+}
+
+func TestStringRedactsLongestValueFirst(t *testing.T) {
+	redactor := New("secret", "secret-value", "")
+	got := redactor.String("value=secret-value and secret")
+	want := "value=[REDACTED] and [REDACTED]"
+	if got != want {
+		t.Fatalf("redacted text = %q, want %q", got, want)
+	}
+}
+
+func TestWriterRedacts(t *testing.T) {
+	var output bytes.Buffer
+	redactor := New("log-secret-value")
+	writer := redactor.Writer(&output)
+	if _, err := writer.Write([]byte("message log-secret-value\n")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "log-secret-value") {
+		t.Fatalf("writer leaked a secret: %s", output.String())
+	}
+	if !strings.Contains(output.String(), Placeholder) {
+		t.Fatalf("writer did not mark a redaction: %s", output.String())
+	}
+}
+
+func TestValuesFromYAML(t *testing.T) {
+	values := ValuesFromYAML([]byte("admin_password: supersecret\nnested:\n  token: another-secret\n"))
+	joined := strings.Join(values, "\n")
+	for _, want := range []string{"supersecret", "another-secret"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("value %q missing from %v", want, values)
+		}
 	}
 }
