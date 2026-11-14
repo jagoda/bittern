@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Markdown style check for Bittern.
 
+The em dash, tab, and trailing whitespace rules apply only outside fenced code blocks;
+fenced code is literal content and is not checked. The UTF-8 and final-newline rules
+apply to the whole file. Heading rules also skip fenced code blocks.
+
 Rules:
-- No em dash (U+2014). Use a comma, colon, parentheses, or plain words instead.
-- No tab characters in Markdown files.
-- No trailing whitespace.
-- Every file ends with exactly one newline.
+- No em dash (U+2014) outside fenced code blocks. Use a comma, colon, parentheses, or
+  plain words instead.
+- No tab characters outside fenced code blocks.
+- No trailing whitespace outside fenced code blocks.
+- Every file ends with exactly one newline (the whole file is checked).
 - ATX headings only (`# Heading`); do not underline headings with `===` or `---`.
 - ATX heading markers must be followed by a space.
 
@@ -89,15 +94,15 @@ def check_file(path: Path, failures: list[str]) -> None:
 
     fenced = fenced_line_numbers(lines)
     for lineno, line in enumerate(lines, 1):
+        if lineno in fenced:
+            continue
+
         if EM_DASH in line:
             failures.append(f"style: {rel}:{lineno}: em dash (U+2014)")
         if "\t" in line:
             failures.append(f"style: {rel}:{lineno}: tab character")
         if line.endswith((" ", "\t")):
             failures.append(f"style: {rel}:{lineno}: trailing whitespace")
-
-        if lineno in fenced:
-            continue
 
         heading = ATX_RE.match(line)
         if heading and heading.group(2) and not heading.group(2).startswith(" "):
