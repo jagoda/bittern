@@ -1,0 +1,138 @@
+# Status contract
+
+`bitternd` serves one authoritative, read-only status document at
+`GET /api/status`. The UI, the CLI, and support read the same contract. Schema
+version 1 is the first version and is versioned independently of
+`appliance.yaml`. The document never includes a password, token, camera
+credential, or secret value.
+
+This build is the daemon foundation. It loads and validates `appliance.yaml`,
+renders in memory, and probes Frigate, storage, and the two interfaces. It does
+not apply configuration, write to `/etc`, update, reset, discover cameras, or
+serve the UI.
+
+## Overall states
+
+The overall `state` is exactly one of the values below. The `reason` string is
+always present and explains a non-ready state, or confirms that every
+configured check passed.
+
+| State | Meaning | Typical cause |
+| --- | --- | --- |
+| `booting` | The daemon has not completed its first authoritative build | Startup, before probes settle |
+| `ready` | Configuration and render are valid and every configured runtime check passed | Healthy appliance |
+| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable, media path missing, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
+| `updating` | An update transaction owns the appliance state | BIT-009 transaction in progress |
+| `failed` | The configuration or render is not trustworthy | Config missing, invalid config, render error, render validation failure |
+
+`booting` and `updating` are transient. `degraded` never hides a failed
+configuration: a config or render failure is always `failed`. An unreachable
+Frigate is deliberately `degraded`, because the appliance still has a valid
+configuration and can recover without operator repair.
+
+## Section states
+
+Every section carries a `state` value. Section states are separate from the
+overall state because a section can be unknown without an appliance fault.
+
+| Section state | Meaning |
+| --- | --- |
+| `ok` | The section has fresh evidence and it is healthy |
+| `degraded` | The section has fresh evidence and it is unavailable or unhealthy |
+| `failed` | The section could not produce a trustworthy result |
+| `unknown` | This build or probe cannot report the section; this is not a fault |
+
+`unknown` is the documented answer for data that does not exist yet. It is not
+an invitation to invent a value. A section state of `unknown` does not by
+itself change a `ready` overall state.
+
+## Document
+
+The top level is stable for schema 1:
+
+```json
+{
+  "schema": 1,
+  "generated_at": "2026-11-14T12:00:00Z",
+  "state": "degraded",
+  "reason": "Frigate API is unreachable: ...",
+  "sections": {}
+}
+```
+
+`generated_at` is the UTC time of the build. `sections` always contains
+`config`, `render`, `frigate`, `storage`, `network`, `updates`, and `reset`.
+`hardware` is present only when a hardware detection probe is wired.
+
+| Section | Fields | Unknown or absent data |
+| --- | --- | --- |
+| `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
+| `render` | `generation`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is null until the apply pipeline defines generation identities; `last_render` is null when no successful render has run |
+| `frigate` | `reachable`, `version`, `camera_count`, `last_error` | `version` and `camera_count` are null when the endpoint did not supply them |
+| `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` counts configured targets known to schema version 1, so a multi-drive pool is not enumerated until the ADR 0018 schema change lands |
+| `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
+| `updates` | `current_slot`, `generation` | Both are null until BIT-009 implements the update transaction and a current-generation record |
+| `reset` | `level`, `completed_at` | Both are null until BIT-010 implements a reset record |
+| `hardware` | `cpu.model`, `cpu.cores`, `memory_bytes`, `accelerators[]` | The whole section is omitted when hardware detection is not available |
+
+`render.validation` reports only checks the daemon can run in memory: file
+count, sorted and unique relative paths, and the generated file header. The
+native `nft -c`, `dnsmasq --test`, `chronyd -p`, and Frigate config checks are
+apply-time gates, not status-time commands, and appear as an `unknown`
+`native-checkers` result.
+
+Storage schema version 1 can name one recording target by `mount_point` or
+`device_role`. When only `device_role` is configured, status reports the
+product media path `/var/lib/bittern/media`. Pool member enumeration waits for
+the schema change required by [ADR 0018](adr/0018-recording-capacity-pool.md).
+
+## API
+
+| Endpoint | Response |
+| --- | --- |
+| `GET /api/status` | The status document, schema 1 |
+| `GET /api/version` | `{"version":"dev","status_schema":1}` |
+
+Both endpoints are read-only and reject other methods with `405`.
+
+`bitternd` defaults to `--listen 127.0.0.1:8080` and
+`--config /etc/bittern/appliance.yaml`. A non-loopback `--listen` address is
+rejected. There is no TLS in this build; TLS and the browser-facing UI are a
+separate decision. Frigate is probed at `http://127.0.0.1:5000` with a
+two-second client timeout, per [ADR 0016](adr/0016-bittern-owns-frigate-config.md).
+
+## Redaction
+
+`agent/internal/redact` is the single redaction helper. The status builder
+runs every string it emits through it, and the structured logger runs every
+attribute value through it. Known secret values are replaced with
+`[REDACTED]`, and the common textual forms are masked even without prior
+registration:
+
+- sensitive key/value assignments such as `password:`, `token=`, or `"api_key":`;
+- bearer tokens;
+- credentials embedded in RTSP or HTTP URLs;
+- PEM private keys.
+
+A `credentials_ref` value is a key name, not a credential, and is not treated
+as a secret. The status document never includes raw `appliance.yaml` content,
+rendered file bodies, secrets, or environment dumps.
+
+Logs are one JSON object per event on one line. The daemon logs
+`daemon.start`, `daemon.stopping`, `daemon.stopped`, `daemon.failed`,
+`http.request`, and shutdown errors. Every attribute is redacted before it is
+written.
+
+## Packaging
+
+[`agent/packaging/bitternd.service`](../agent/packaging/bitternd.service) is a
+sample systemd unit with a hardening baseline. Nothing installs it yet. It
+confines network access to loopback, makes the system read-only, drops
+capabilities, and applies a system-call filter. The apply implementation must
+extend it with only the writable paths and privileges it actually needs.
+
+Related: [architecture](architecture.md), [agent README](../agent/README.md),
+[ADR 0012](adr/0012-testing-and-release-gates.md),
+[ADR 0016](adr/0016-bittern-owns-frigate-config.md),
+[ADR 0017](adr/0017-reset-levels-and-decommissioning.md),
+[ADR 0018](adr/0018-recording-capacity-pool.md).

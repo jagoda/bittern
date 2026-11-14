@@ -1,0 +1,335 @@
+package status
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/logging"
+	"bittern.invalid/agent/internal/redact"
+	"bittern.invalid/agent/internal/render"
+)
+
+var fixedNow = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+
+func loadFixture(t *testing.T) *config.Config {
+	t.Helper()
+	data, err := os.ReadFile("testdata/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, validationErrors := config.Parse(data)
+	if len(validationErrors) != 0 {
+		t.Fatalf("status fixture is invalid: %v", validationErrors)
+	}
+	return cfg
+}
+
+func stringPointer(value string) *string { return &value }
+func intPointer(value int) *int          { return &value }
+func boolPointer(value bool) *bool       { return &value }
+func uint64Pointer(value uint64) *uint64 { return &value }
+func timePointer(value time.Time) *time.Time {
+	return &value
+}
+
+func healthyProbes(t *testing.T) Probes {
+	t.Helper()
+	cfg := loadFixture(t)
+	return Probes{
+		Config: ConfigProbeFunc(func(string) ConfigObservation {
+			return ConfigObservation{Present: true, Config: cfg}
+		}),
+		Render: RenderProbeFunc(render.Render),
+		Frigate: FrigateProbeFunc(func(context.Context) FrigateObservation {
+			return FrigateObservation{
+				Reachable:   true,
+				Version:     stringPointer("0.18.2"),
+				CameraCount: intPointer(1),
+			}
+		}),
+		Storage: StorageProbeFunc(func(context.Context, string) StorageObservation {
+			return StorageObservation{
+				Present:        true,
+				FreeBytes:      uint64Pointer(1 << 40),
+				MemberCount:    intPointer(1),
+				MissingMembers: []string{},
+			}
+		}),
+		Network: NetworkProbeFunc(func(context.Context) NetworkObservation {
+			return NetworkObservation{
+				LAN0: InterfaceObservation{
+					Present: true,
+					Address: stringPointer("192.168.1.50/24"),
+					Carrier: boolPointer(true),
+				},
+				CAM0: InterfaceObservation{
+					Present: true,
+					Address: stringPointer("10.77.0.1/24"),
+					Carrier: boolPointer(true),
+				},
+			}
+		}),
+		Updates: UpdateProbeFunc(func(context.Context) UpdateObservation {
+			return UpdateObservation{
+				Known:      true,
+				Slot:       stringPointer("a"),
+				Generation: func() *int64 { value := int64(7); return &value }(),
+			}
+		}),
+		Reset: ResetProbeFunc(func(context.Context) ResetObservation {
+			return ResetObservation{
+				Known:       true,
+				Level:       stringPointer("configuration"),
+				CompletedAt: timePointer(fixedNow.Add(-time.Hour)),
+			}
+		}),
+		Hardware: HardwareProbeFunc(func(context.Context) (*HardwareObservation, error) {
+			return &HardwareObservation{
+				CPU:          HardwareCPU{Model: "Intel N100", Cores: 4},
+				MemoryBytes:  16 << 30,
+				Accelerators: []string{"openvino"},
+			}, nil
+		}),
+	}
+}
+
+func newTestBuilder(t *testing.T, probes Probes) *Builder {
+	t.Helper()
+	return New("/etc/bittern/appliance.yaml", Options{
+		Probes:   probes,
+		Redactor: redact.New(),
+		Now:      func() time.Time { return fixedNow },
+	})
+}
+
+func TestFaultsMapToDocumentedStates(t *testing.T) {
+	invalidPath := filepath.Join(t.TempDir(), "appliance.yaml")
+	if err := os.WriteFile(invalidPath, []byte("schema_version: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name        string
+		path        string
+		probes      func(*testing.T) Probes
+		wantState   State
+		wantConfig  SectionState
+		wantRender  SectionState
+		wantFrigate SectionState
+		wantStorage SectionState
+	}{
+		{
+			name:        "fully healthy fake",
+			path:        "/etc/bittern/appliance.yaml",
+			probes:      healthyProbes,
+			wantState:   StateReady,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionOK,
+		},
+		{
+			name: "missing config",
+			path: filepath.Join(t.TempDir(), "absent.yaml"),
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Config = FileConfigProbe{}
+				return probes
+			},
+			wantState:   StateFailed,
+			wantConfig:  SectionFailed,
+			wantRender:  SectionUnknown,
+			wantFrigate: SectionOK,
+			wantStorage: SectionOK,
+		},
+		{
+			name: "invalid config",
+			path: invalidPath,
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Config = FileConfigProbe{}
+				return probes
+			},
+			wantState:   StateFailed,
+			wantConfig:  SectionFailed,
+			wantRender:  SectionUnknown,
+			wantFrigate: SectionOK,
+			wantStorage: SectionOK,
+		},
+		{
+			name: "render error",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Render = RenderProbeFunc(func(*config.Config) ([]render.File, error) {
+					return nil, errors.New("template execution failed")
+				})
+				return probes
+			},
+			wantState:   StateFailed,
+			wantConfig:  SectionOK,
+			wantRender:  SectionFailed,
+			wantFrigate: SectionOK,
+			wantStorage: SectionOK,
+		},
+		{
+			name: "frigate unreachable",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {
+					return FrigateObservation{LastError: "connection refused"}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionDegraded,
+			wantStorage: SectionOK,
+		},
+		{
+			name: "media path missing",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+					return StorageObservation{LastError: "no such file or directory"}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionDegraded,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			builder := newTestBuilder(t, testCase.probes(t))
+			document := builder.Build(context.Background())
+			if document.State != testCase.wantState {
+				t.Fatalf("state: want %s, got %s (%s)", testCase.wantState, document.State, document.Reason)
+			}
+			if document.Sections.Config.State != testCase.wantConfig {
+				t.Errorf("config state: want %s, got %s", testCase.wantConfig, document.Sections.Config.State)
+			}
+			if document.Sections.Render.State != testCase.wantRender {
+				t.Errorf("render state: want %s, got %s", testCase.wantRender, document.Sections.Render.State)
+			}
+			if document.Sections.Frigate.State != testCase.wantFrigate {
+				t.Errorf("frigate state: want %s, got %s", testCase.wantFrigate, document.Sections.Frigate.State)
+			}
+			if document.Sections.Storage.State != testCase.wantStorage {
+				t.Errorf("storage state: want %s, got %s", testCase.wantStorage, document.Sections.Storage.State)
+			}
+			if document.Reason == "" {
+				t.Error("status reason is empty")
+			}
+		})
+	}
+}
+
+func TestBootingAndUpdatingPhases(t *testing.T) {
+	builder := newTestBuilder(t, healthyProbes(t))
+
+	builder.SetPhase(StateBooting, "daemon is starting")
+	if got := builder.Build(context.Background()).State; got != StateBooting {
+		t.Fatalf("booting phase: got %s", got)
+	}
+
+	builder.SetPhase(StateUpdating, "applying generation")
+	if got := builder.Build(context.Background()).State; got != StateUpdating {
+		t.Fatalf("updating phase: got %s", got)
+	}
+
+	builder.ClearPhase()
+	if got := builder.Build(context.Background()).State; got != StateReady {
+		t.Fatalf("cleared phase: got %s", got)
+	}
+}
+
+func TestStatusSchemaIsStable(t *testing.T) {
+	document := newTestBuilder(t, healthyProbes(t)).Build(context.Background())
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["schema"] != float64(1) {
+		t.Fatalf("schema is not 1: %v", payload["schema"])
+	}
+	for _, key := range []string{"schema", "generated_at", "state", "reason", "sections"} {
+		if _, ok := payload[key]; !ok {
+			t.Errorf("top-level key %q is missing", key)
+		}
+	}
+	sections, ok := payload["sections"].(map[string]any)
+	if !ok {
+		t.Fatalf("sections is not an object: %T", payload["sections"])
+	}
+	for _, key := range []string{"config", "render", "frigate", "storage", "network", "updates", "reset", "hardware"} {
+		if _, ok := sections[key]; !ok {
+			t.Errorf("section %q is missing", key)
+		}
+	}
+}
+
+func TestSecretInConfigDoesNotAppearInStatusOrLog(t *testing.T) {
+	valid, err := os.ReadFile("testdata/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	documentWithSecret := append(append([]byte{}, valid...), []byte("\nadmin_password: swordfish\n")...)
+	path := filepath.Join(t.TempDir(), "appliance.yaml")
+	if err := os.WriteFile(path, documentWithSecret, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	redactor := redact.FromDocument(documentWithSecret)
+	probes := healthyProbes(t)
+	probes.Config = FileConfigProbe{}
+	probes.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {
+		return FrigateObservation{LastError: "login failed for password=swordfish"}
+	})
+	probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+		return StorageObservation{LastError: "token=abc123 rejected"}
+	})
+
+	builder := New(path, Options{
+		Probes:   probes,
+		Redactor: redactor,
+		Now:      func() time.Time { return fixedNow },
+	})
+	statusJSON, err := json.Marshal(builder.Build(context.Background()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(statusJSON, []byte("swordfish")) || bytes.Contains(statusJSON, []byte("abc123")) {
+		t.Fatalf("secret appeared in status JSON:\n%s", statusJSON)
+	}
+
+	var logOutput bytes.Buffer
+	logger := logging.New(&logOutput, redactor)
+	logger.Info("test.config", "document", string(documentWithSecret))
+	if strings.Contains(logOutput.String(), "swordfish") {
+		t.Fatalf("secret appeared in captured log output:\n%s", logOutput.String())
+	}
+	if !strings.Contains(logOutput.String(), redact.Placeholder) {
+		t.Fatalf("log output did not record a redaction:\n%s", logOutput.String())
+	}
+}

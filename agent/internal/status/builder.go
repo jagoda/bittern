@@ -1,0 +1,514 @@
+package status
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/redact"
+	"bittern.invalid/agent/internal/render"
+)
+
+// Options configures a Builder. Zero values use the production defaults.
+type Options struct {
+	Probes   Probes
+	Redactor *redact.Redactor
+	Now      func() time.Time
+}
+
+// Builder assembles the status document from read-only probes.
+type Builder struct {
+	configPath string
+	probes     Probes
+	redactor   *redact.Redactor
+	now        func() time.Time
+
+	mu          sync.RWMutex
+	phase       State
+	phaseReason string
+}
+
+// New returns a Builder for one configuration path. Nil probes are replaced by
+// the production probes, except for an intentionally nil Hardware probe.
+func New(configPath string, options Options) *Builder {
+	defaults := DefaultProbes()
+	probes := options.Probes
+	if probes.Config == nil {
+		probes.Config = defaults.Config
+	}
+	if probes.Render == nil {
+		probes.Render = defaults.Render
+	}
+	if probes.Frigate == nil {
+		probes.Frigate = defaults.Frigate
+	}
+	if probes.Storage == nil {
+		probes.Storage = defaults.Storage
+	}
+	if probes.Network == nil {
+		probes.Network = defaults.Network
+	}
+	if probes.Updates == nil {
+		probes.Updates = defaults.Updates
+	}
+	if probes.Reset == nil {
+		probes.Reset = defaults.Reset
+	}
+
+	redactor := options.Redactor
+	if redactor == nil {
+		redactor = redact.New()
+	}
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Builder{
+		configPath: configPath,
+		probes:     probes,
+		redactor:   redactor,
+		now:        now,
+	}
+}
+
+// SetPhase marks a transient lifecycle state owned by the daemon or the update
+// transaction. Only booting and updating are accepted; any other value clears
+// the override.
+func (b *Builder) SetPhase(state State, reason string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch state {
+	case StateBooting, StateUpdating:
+		b.phase = state
+		b.phaseReason = reason
+	default:
+		b.phase = ""
+		b.phaseReason = ""
+	}
+}
+
+// ClearPhase returns the overall state to the normal section aggregation.
+func (b *Builder) ClearPhase() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.phase = ""
+	b.phaseReason = ""
+}
+
+// Build loads the configuration, renders it in memory, runs every probe, and
+// returns one redacted status document. Faults map to the documented states
+// rather than aborting the build.
+func (b *Builder) Build(ctx context.Context) Document {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	generatedAt := b.now().UTC()
+	document := Document{
+		Schema:      SchemaVersion,
+		GeneratedAt: generatedAt,
+	}
+
+	configObservation := b.probes.Config.Load(b.configPath)
+	configValid := configObservation.Config != nil && len(configObservation.Errors) == 0
+	var reasons []string
+
+	var schemaVersion *int
+	if configObservation.Config != nil {
+		value := configObservation.Config.SchemaVersion
+		schemaVersion = &value
+	}
+	configState := SectionFailed
+	if configValid {
+		configState = SectionOK
+	}
+	configErrors := make([]ValidationError, 0, len(configObservation.Errors))
+	for _, validationError := range configObservation.Errors {
+		configErrors = append(configErrors, ValidationError{
+			Path:    validationError.Path,
+			Rule:    validationError.Rule,
+			Message: validationError.Message,
+		})
+	}
+	document.Sections.Config = ConfigSection{
+		State:         configState,
+		Path:          b.configPath,
+		Present:       configObservation.Present,
+		SchemaVersion: schemaVersion,
+		Valid:         configValid,
+		Errors:        configErrors,
+	}
+	switch {
+	case !configObservation.Present:
+		reasons = append(reasons, "configuration file is missing")
+	case !configValid:
+		reasons = append(reasons, fmt.Sprintf("configuration is invalid (%d errors)", len(configErrors)))
+	}
+
+	document.Sections.Render = b.buildRender(configValid, configObservation.Config, &reasons)
+	document.Sections.Frigate, _ = buildFrigate(b.probes.Frigate.Probe(ctx), &reasons)
+	document.Sections.Storage = b.buildStorage(configObservation.Config, ctx, &reasons)
+	document.Sections.Network = b.buildNetwork(ctx, &reasons)
+	document.Sections.Updates = buildUpdates(b.probes.Updates.Probe(ctx))
+	document.Sections.Reset = buildReset(b.probes.Reset.Probe(ctx))
+	document.Sections.Hardware = b.buildHardware(ctx)
+
+	document.State, document.Reason = b.aggregate(document.Sections, reasons)
+	b.redactDocument(&document)
+	return document
+}
+
+func (b *Builder) buildRender(configValid bool, cfg *config.Config, reasons *[]string) RenderSection {
+	if !configValid {
+		return RenderSection{
+			State: SectionUnknown,
+			Validation: []RenderCheck{{
+				Name:    "render",
+				State:   SectionUnknown,
+				Message: "not run because the configuration is not valid",
+			}},
+		}
+	}
+
+	files, renderErr := b.probes.Render.Render(cfg)
+	finishedAt := b.now().UTC()
+	if renderErr != nil {
+		*reasons = append(*reasons, "render failed: "+renderErr.Error())
+		return RenderSection{
+			State: SectionFailed,
+			Validation: []RenderCheck{{
+				Name:    "render",
+				State:   SectionFailed,
+				Message: renderErr.Error(),
+			}},
+		}
+	}
+
+	checks := validateRender(files)
+	state := SectionOK
+	for _, check := range checks {
+		if check.State == SectionFailed {
+			state = SectionFailed
+			*reasons = append(*reasons, "render validation failed: "+check.Name)
+			break
+		}
+	}
+	lastRender := finishedAt
+	return RenderSection{
+		State:      state,
+		FileCount:  len(files),
+		LastRender: &lastRender,
+		Validation: checks,
+	}
+}
+
+func validateRender(files []render.File) []RenderCheck {
+	checks := make([]RenderCheck, 0, 4)
+	if len(files) == 0 {
+		checks = append(checks, RenderCheck{
+			Name:    "files",
+			State:   SectionFailed,
+			Message: "renderer returned no files",
+		})
+		return checks
+	}
+
+	paths := make([]string, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	unsafePath := ""
+	missingHeader := ""
+	for _, file := range files {
+		paths = append(paths, file.Path)
+		if seen[file.Path] {
+			unsafePath = "duplicate output path " + file.Path
+		}
+		seen[file.Path] = true
+		cleaned := path.Clean(file.Path)
+		if file.Path == "" || strings.HasPrefix(file.Path, "/") ||
+			cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+			unsafePath = "unsafe output path " + file.Path
+		}
+		header := fmt.Sprintf("# Generated by Bittern from appliance.yaml; do not edit.\n# appliance.yaml schema version: %d\n", config.SchemaVersion)
+		if !bytes.HasPrefix(file.Data, []byte(header)) && missingHeader == "" {
+			missingHeader = file.Path
+		}
+	}
+	if sort.StringsAreSorted(paths) {
+		checks = append(checks, RenderCheck{Name: "order", State: SectionOK, Message: "paths are sorted"})
+	} else {
+		checks = append(checks, RenderCheck{Name: "order", State: SectionFailed, Message: "output paths are not sorted"})
+	}
+	if unsafePath == "" {
+		checks = append(checks, RenderCheck{Name: "paths", State: SectionOK, Message: "relative, unique output paths"})
+	} else {
+		checks = append(checks, RenderCheck{Name: "paths", State: SectionFailed, Message: unsafePath})
+	}
+	if missingHeader == "" {
+		checks = append(checks, RenderCheck{Name: "headers", State: SectionOK, Message: "every file carries the generated header"})
+	} else {
+		checks = append(checks, RenderCheck{Name: "headers", State: SectionFailed, Message: "missing generated header in " + missingHeader})
+	}
+	checks = append(checks, RenderCheck{
+		Name:    "native-checkers",
+		State:   SectionUnknown,
+		Message: "nft, dnsmasq, chrony, and Frigate checks are not run by the status builder",
+	})
+	return checks
+}
+
+func buildFrigate(observation FrigateObservation, reasons *[]string) (FrigateSection, SectionState) {
+	section := FrigateSection{
+		State:       SectionOK,
+		Reachable:   observation.Reachable,
+		Version:     observation.Version,
+		CameraCount: observation.CameraCount,
+		LastError:   observation.LastError,
+	}
+	switch {
+	case !observation.Reachable:
+		section.State = SectionDegraded
+		reason := "Frigate API is unreachable"
+		if observation.LastError != "" {
+			reason += ": " + observation.LastError
+		}
+		*reasons = append(*reasons, reason)
+	case observation.LastError != "":
+		section.State = SectionDegraded
+		*reasons = append(*reasons, "Frigate API is partially available: "+observation.LastError)
+	}
+	return section, section.State
+}
+
+func (b *Builder) buildStorage(cfg *config.Config, ctx context.Context, reasons *[]string) StorageSection {
+	mediaPath := DefaultMediaPath
+	var reserve *uint64
+	if cfg != nil {
+		if configured := cfg.Storage.Recording.MountPointValue(); configured != "" {
+			mediaPath = configured
+		}
+		reserveBytes := uint64(cfg.Storage.Recording.FreeSpaceReserveGB) * (1 << 30)
+		reserve = &reserveBytes
+	}
+
+	observation := b.probes.Storage.Probe(ctx, mediaPath)
+	missingMembers := observation.MissingMembers
+	if missingMembers == nil {
+		missingMembers = []string{}
+	}
+	memberCount := observation.MemberCount
+	if memberCount == nil && observation.Present {
+		members := 1
+		memberCount = &members
+	}
+	section := StorageSection{
+		State:          SectionOK,
+		Path:           mediaPath,
+		Present:        observation.Present,
+		FreeBytes:      observation.FreeBytes,
+		ReserveBytes:   reserve,
+		MemberCount:    memberCount,
+		MissingMembers: missingMembers,
+	}
+
+	switch {
+	case !observation.Present:
+		section.State = SectionDegraded
+		reason := "recording media path " + mediaPath + " is missing"
+		if observation.LastError != "" {
+			reason += ": " + observation.LastError
+		}
+		*reasons = append(*reasons, reason)
+	case len(missingMembers) > 0:
+		section.State = SectionDegraded
+		*reasons = append(*reasons, "recording pool has missing members: "+strings.Join(missingMembers, ", "))
+	case observation.LastError != "":
+		section.State = SectionDegraded
+		*reasons = append(*reasons, "storage probe failed: "+observation.LastError)
+	case reserve != nil && observation.FreeBytes != nil && *observation.FreeBytes < *reserve:
+		section.State = SectionDegraded
+		*reasons = append(*reasons, fmt.Sprintf(
+			"recording media has %d free bytes, below the %d byte reserve",
+			*observation.FreeBytes, *reserve,
+		))
+	}
+	return section
+}
+
+func (b *Builder) buildNetwork(ctx context.Context, reasons *[]string) NetworkSection {
+	observation := b.probes.Network.Probe(ctx)
+	section := NetworkSection{
+		State: SectionOK,
+		LAN0:  interfaceSection("lan0", observation.LAN0, reasons),
+		CAM0:  interfaceSection("cam0", observation.CAM0, reasons),
+	}
+	if section.LAN0.Carrier == nil || !*section.LAN0.Carrier ||
+		section.CAM0.Carrier == nil || !*section.CAM0.Carrier ||
+		section.LAN0.Address == nil || section.CAM0.Address == nil {
+		section.State = SectionDegraded
+	}
+	return section
+}
+
+func interfaceSection(role string, observation InterfaceObservation, reasons *[]string) InterfaceSection {
+	section := InterfaceSection{
+		Address:   observation.Address,
+		Carrier:   observation.Carrier,
+		LastError: observation.LastError,
+	}
+	switch {
+	case !observation.Present:
+		reason := role + " interface is missing"
+		if observation.LastError != "" {
+			reason += ": " + observation.LastError
+		}
+		*reasons = append(*reasons, reason)
+	case observation.Address == nil:
+		*reasons = append(*reasons, role+" has no IPv4 address")
+	case observation.Carrier == nil:
+		*reasons = append(*reasons, role+" carrier state is unknown")
+	case !*observation.Carrier:
+		*reasons = append(*reasons, role+" carrier is down")
+	}
+	return section
+}
+
+func buildUpdates(observation UpdateObservation) UpdatesSection {
+	section := UpdatesSection{
+		State:       SectionUnknown,
+		CurrentSlot: observation.Slot,
+		Generation:  observation.Generation,
+	}
+	if observation.Known && observation.Slot != nil && observation.Generation != nil {
+		section.State = SectionOK
+	}
+	return section
+}
+
+func buildReset(observation ResetObservation) ResetSection {
+	section := ResetSection{
+		State:       SectionUnknown,
+		Level:       observation.Level,
+		CompletedAt: observation.CompletedAt,
+	}
+	if observation.Known && observation.Level != nil && observation.CompletedAt != nil {
+		section.State = SectionOK
+	}
+	return section
+}
+
+func (b *Builder) buildHardware(ctx context.Context) *HardwareSection {
+	if b.probes.Hardware == nil {
+		return nil
+	}
+	observation, err := b.probes.Hardware.Probe(ctx)
+	if err != nil || observation == nil {
+		return nil
+	}
+	accelerators := observation.Accelerators
+	if accelerators == nil {
+		accelerators = []string{}
+	}
+	return &HardwareSection{
+		State:        SectionOK,
+		CPU:          observation.CPU,
+		MemoryBytes:  observation.MemoryBytes,
+		Accelerators: accelerators,
+	}
+}
+
+func (b *Builder) aggregate(sections Sections, reasons []string) (State, string) {
+	b.mu.RLock()
+	phase, phaseReason := b.phase, b.phaseReason
+	b.mu.RUnlock()
+	if phase == StateBooting || phase == StateUpdating {
+		if phaseReason == "" {
+			if phase == StateBooting {
+				phaseReason = "daemon is starting"
+			} else {
+				phaseReason = "update transaction is running"
+			}
+		}
+		return phase, phaseReason
+	}
+
+	failed := false
+	degraded := false
+	for _, state := range []SectionState{
+		sections.Config.State,
+		sections.Render.State,
+		sections.Frigate.State,
+		sections.Storage.State,
+		sections.Network.State,
+	} {
+		switch state {
+		case SectionFailed:
+			failed = true
+		case SectionDegraded:
+			degraded = true
+		}
+	}
+
+	switch {
+	case failed:
+		return StateFailed, strings.Join(reasons, "; ")
+	case degraded:
+		return StateDegraded, strings.Join(reasons, "; ")
+	default:
+		return StateReady, "all configured checks passed"
+	}
+}
+
+func (b *Builder) redactDocument(document *Document) {
+	redactor := b.redactor
+	document.Reason = redactor.String(document.Reason)
+	document.Sections.Config.Path = redactor.String(document.Sections.Config.Path)
+	for index := range document.Sections.Config.Errors {
+		entry := &document.Sections.Config.Errors[index]
+		entry.Path = redactor.String(entry.Path)
+		entry.Rule = redactor.String(entry.Rule)
+		entry.Message = redactor.String(entry.Message)
+	}
+	for index := range document.Sections.Render.Validation {
+		entry := &document.Sections.Render.Validation[index]
+		entry.Name = redactor.String(entry.Name)
+		entry.Message = redactor.String(entry.Message)
+	}
+	document.Sections.Frigate.LastError = redactor.String(document.Sections.Frigate.LastError)
+	if document.Sections.Frigate.Version != nil {
+		value := redactor.String(*document.Sections.Frigate.Version)
+		document.Sections.Frigate.Version = &value
+	}
+	document.Sections.Storage.Path = redactor.String(document.Sections.Storage.Path)
+	for index := range document.Sections.Storage.MissingMembers {
+		document.Sections.Storage.MissingMembers[index] = redactor.String(document.Sections.Storage.MissingMembers[index])
+	}
+	redactInterface := func(section *InterfaceSection) {
+		if section.Address != nil {
+			value := redactor.String(*section.Address)
+			section.Address = &value
+		}
+		section.LastError = redactor.String(section.LastError)
+	}
+	redactInterface(&document.Sections.Network.LAN0)
+	redactInterface(&document.Sections.Network.CAM0)
+	if document.Sections.Updates.CurrentSlot != nil {
+		value := redactor.String(*document.Sections.Updates.CurrentSlot)
+		document.Sections.Updates.CurrentSlot = &value
+	}
+	if document.Sections.Reset.Level != nil {
+		value := redactor.String(*document.Sections.Reset.Level)
+		document.Sections.Reset.Level = &value
+	}
+	if document.Sections.Hardware != nil {
+		hardware := document.Sections.Hardware
+		hardware.CPU.Model = redactor.String(hardware.CPU.Model)
+		for index := range hardware.Accelerators {
+			hardware.Accelerators[index] = redactor.String(hardware.Accelerators[index])
+		}
+	}
+}

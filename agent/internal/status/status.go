@@ -1,0 +1,170 @@
+// Package status builds the read-only status document served by bitternd.
+//
+// The document is the one authoritative state view for the UI, the CLI, and
+// support. It is assembled from injected probes so tests can reproduce every
+// documented state without a real appliance. The contract is versioned by the
+// schema field and documented in docs/status.md.
+package status
+
+import "time"
+
+// SchemaVersion is the status document schema version.
+const SchemaVersion = 1
+
+// DefaultMediaPath is the recording mount point fixed by ADR 0014 and ADR 0018.
+// Schema version 1 can name a recording target by mount point or device role,
+// so this is the documented path when only a device role is configured.
+const DefaultMediaPath = "/var/lib/bittern/media"
+
+// DefaultFrigateURL is Frigate's unauthenticated loopback API from ADR 0016.
+const DefaultFrigateURL = "http://127.0.0.1:5000"
+
+// State is the overall appliance state.
+type State string
+
+// The documented overall states. No other value is part of schema 1.
+const (
+	StateBooting  State = "booting"
+	StateReady    State = "ready"
+	StateDegraded State = "degraded"
+	StateUpdating State = "updating"
+	StateFailed   State = "failed"
+)
+
+// SectionState is the state of one status section. Unknown means the evidence
+// is unavailable in this build or from the current probe; it is not a fault.
+type SectionState string
+
+// The documented section states.
+const (
+	SectionOK       SectionState = "ok"
+	SectionDegraded SectionState = "degraded"
+	SectionFailed   SectionState = "failed"
+	SectionUnknown  SectionState = "unknown"
+)
+
+// Document is the versioned status payload served at GET /api/status.
+type Document struct {
+	Schema      int       `json:"schema"`
+	GeneratedAt time.Time `json:"generated_at"`
+	State       State     `json:"state"`
+	Reason      string    `json:"reason"`
+	Sections    Sections  `json:"sections"`
+}
+
+// Sections holds one entry per status area. Hardware is omitted when detection
+// is not available, as permitted by the BIT-006 contract.
+type Sections struct {
+	Config   ConfigSection    `json:"config"`
+	Render   RenderSection    `json:"render"`
+	Frigate  FrigateSection   `json:"frigate"`
+	Storage  StorageSection   `json:"storage"`
+	Network  NetworkSection   `json:"network"`
+	Updates  UpdatesSection   `json:"updates"`
+	Reset    ResetSection     `json:"reset"`
+	Hardware *HardwareSection `json:"hardware,omitempty"`
+}
+
+// ConfigSection reports the loaded appliance.yaml. SchemaVersion is null when
+// the document could not be parsed far enough to read it.
+type ConfigSection struct {
+	State         SectionState      `json:"state"`
+	Path          string            `json:"path"`
+	Present       bool              `json:"present"`
+	SchemaVersion *int              `json:"schema_version"`
+	Valid         bool              `json:"valid"`
+	Errors        []ValidationError `json:"errors"`
+}
+
+// ValidationError mirrors the validator contract's path, rule, and message.
+type ValidationError struct {
+	Path    string `json:"path"`
+	Rule    string `json:"rule"`
+	Message string `json:"message"`
+}
+
+// RenderSection reports the in-memory render. Generation is null until the
+// apply pipeline defines generation identities. LastRender is the last
+// successful in-memory render.
+type RenderSection struct {
+	State      SectionState  `json:"state"`
+	Generation *string       `json:"generation"`
+	FileCount  int           `json:"file_count"`
+	LastRender *time.Time    `json:"last_render"`
+	Validation []RenderCheck `json:"validation"`
+}
+
+// RenderCheck is one in-memory render validation result. Native checker
+// commands are not run by the status builder.
+type RenderCheck struct {
+	Name    string       `json:"name"`
+	State   SectionState `json:"state"`
+	Message string       `json:"message"`
+}
+
+// FrigateSection reports the unauthenticated loopback API. An unreachable
+// Frigate degrades the appliance; it does not make it failed.
+type FrigateSection struct {
+	State       SectionState `json:"state"`
+	Reachable   bool         `json:"reachable"`
+	Version     *string      `json:"version"`
+	CameraCount *int         `json:"camera_count"`
+	LastError   string       `json:"last_error"`
+}
+
+// StorageSection reports the recording media path. MemberCount counts the
+// recording targets known to schema version 1; pool member enumeration arrives
+// with the ADR 0018 schema change.
+type StorageSection struct {
+	State          SectionState `json:"state"`
+	Path           string       `json:"path"`
+	Present        bool         `json:"present"`
+	FreeBytes      *uint64      `json:"free_bytes"`
+	ReserveBytes   *uint64      `json:"reserve_bytes"`
+	MemberCount    *int         `json:"member_count"`
+	MissingMembers []string     `json:"missing_members"`
+}
+
+// NetworkSection reports the two fixed interface roles.
+type NetworkSection struct {
+	State SectionState     `json:"state"`
+	LAN0  InterfaceSection `json:"lan0"`
+	CAM0  InterfaceSection `json:"cam0"`
+}
+
+// InterfaceSection reports one interface's live IPv4 address and carrier.
+type InterfaceSection struct {
+	Address   *string `json:"address"`
+	Carrier   *bool   `json:"carrier"`
+	LastError string  `json:"last_error"`
+}
+
+// UpdatesSection reports the current OS slot and bundle generation. Both are
+// null until the update transaction in BIT-009 implements them.
+type UpdatesSection struct {
+	State       SectionState `json:"state"`
+	CurrentSlot *string      `json:"current_slot"`
+	Generation  *int64       `json:"generation"`
+}
+
+// ResetSection reports the last completed reset. Both fields are null until
+// the reset transaction in BIT-010 implements a reset record.
+type ResetSection struct {
+	State       SectionState `json:"state"`
+	Level       *string      `json:"level"`
+	CompletedAt *time.Time   `json:"completed_at"`
+}
+
+// HardwareSection is present only when a hardware detection probe is wired.
+type HardwareSection struct {
+	State        SectionState `json:"state"`
+	CPU          HardwareCPU  `json:"cpu"`
+	MemoryBytes  uint64       `json:"memory_bytes"`
+	Accelerators []string     `json:"accelerators"`
+}
+
+// HardwareCPU is the detected processor model and core count.
+type HardwareCPU struct {
+	Model string `json:"model"`
+	Cores int    `json:"cores"`
+}

@@ -96,6 +96,14 @@ Trust: low is unprivileged and network-facing, medium is reduced, high is root-e
 Frigate details are upstream behavior verified 2026-11-14: the container runs as root, ports 5000 and
 1984 are unauthenticated, and the admin password is printed to logs. Contain, do not patch.
 
+## Status and state
+
+`bitternd` serves one read-only status document on loopback. The overall state is `booting`, `ready`,
+`degraded`, `updating`, or `failed`, and each section reports its own state. Config and render faults
+fail the appliance; an unreachable Frigate or missing media path degrades it. Update and reset data
+are explicitly unknown until BIT-009 and BIT-010 implement their records. The schema, fields,
+redaction rules, and API are in [status.md](status.md).
+
 ## Configuration flow
 
 The UI and CLI never write system files; they write `appliance.yaml` and ask the agent to apply it.

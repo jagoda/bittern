@@ -25,19 +25,28 @@ Out of scope:
 
 ## Status
 
-The config loader, the four-file-family renderer from BIT-003, read-only hardware detection, and
-the minimal `bittern` CLI are implemented. The CLI has only `detect` and `render` in this POC. There
-is no `bitternd` daemon, HTTP API, discovery, apply pipeline, compose bundle, or UI yet. The package
-boundaries above still describe the intended daemon.
+The config loader, the four-file-family renderer from BIT-003, read-only hardware detection, the
+minimal `bittern` CLI with `detect` and `render`, and the read-only status daemon from BIT-006 are
+implemented. `bitternd` serves `GET /api/status` and `GET /api/version` on loopback. There is no full
+CLI, discovery, apply pipeline, compose bundle, update, reset, or UI yet. The package boundaries
+above still describe the intended daemon.
 
 | Path | Role |
 | --- | --- |
 | `internal/config/` | YAML loading, JSON Schema validation, semantic rules, typed model |
 | `internal/render/` | Deterministic renderers and the validation-before-write entry point |
 | `internal/hardware/` | Read-only NIC, disk, accelerator, CPU and memory detection |
+| `internal/status/` | Status document, injected probes, state aggregation, in-memory render checks |
+| `internal/redact/` | Secret redaction shared by the status builder and the logger |
+| `internal/logging/` | Structured JSON logging with redaction on every attribute |
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
 | `cmd/bittern/` | Minimal operator CLI: `detect` and `render` |
+| `cmd/bitternd/` | Status-only daemon and its HTTP handlers |
+| [packaging/](packaging/README.md) | Sample `bitternd.service` unit; nothing installs it yet |
 | `scripts/sync-assets.sh` | Copies root `templates/` and the schema into the module |
+
+The status contract, states, fields, unknown values, and redaction rules are in
+[docs/status.md](../docs/status.md).
 
 ## Toolchain
 
@@ -80,16 +89,19 @@ build.
 - Every module is vendored in `agent/vendor/` with `go mod vendor`. Builds and tests use
   `GOPROXY=off` and `GOFLAGS=-mod=vendor`; no network access is needed once the clone and toolchain
   are present.
-- `cmd/bittern` is the only `main` package. `go build ./...` compiles it together with the packages.
-  The flags above apply when `bitternd` is added.
+- `cmd/bittern` and `cmd/bitternd` are the two main packages. `go build ./...` compiles both.
+  `make bitternd` builds the daemon into `agent/bin/`; the release flags above apply to both
+  binaries.
 
 ## Building and testing
 
 ```sh
 make test       # generate the embed assets, then go test ./... offline
 make render     # generate the embed assets, then run the golden render suite
+make status     # run the status contract and golden tests
 make detect     # print the read-only hardware inventory and proposal
 make render-poc CONFIG=schema/examples/poc-gk41.yaml OUT=build/poc-gk41
+make bitternd   # build the status daemon into agent/bin/bitternd
 ```
 
 `make detect` and `make render-poc` run `go run ./cmd/bittern` from `agent/`, so they need no
@@ -109,10 +121,12 @@ Regenerate the committed golden files with:
 
 ```sh
 cd agent && go test ./internal/render -update
+cd agent && go test ./internal/status -update
 ```
 
-Review the resulting diff before committing it. The `-update` flag is documented in
-[tests/render/README.md](../tests/render/README.md).
+Review the resulting diff before committing it. The renderer `-update` flag is documented in
+[tests/render/README.md](../tests/render/README.md). The status golden files are
+`internal/status/testdata/golden/healthy.json` and `degraded.json`.
 
 ## The embed asset copy
 

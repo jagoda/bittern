@@ -1,0 +1,52 @@
+# Sample unit for the status-only bitternd build. Nothing installs it yet.
+# The apply implementation must add only the writable paths and capabilities it
+# actually needs instead of weakening this baseline.
+[Unit]
+Description=Bittern management daemon
+Documentation=file:/usr/share/doc/bittern/README.md
+After=local-fs.target network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/bittern
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bitternd --listen 127.0.0.1:8080 --config /etc/bittern/appliance.yaml
+Restart=on-failure
+RestartSec=2s
+TimeoutStartSec=15s
+TimeoutStopSec=15s
+User=root
+Group=root
+UMask=0077
+
+# Keep the daemon on loopback even if it is started with a different flag.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# Read-only status path. Apply will need explicit ReadWritePaths and privileges.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
