@@ -63,10 +63,8 @@ type Result struct {
 	SecretsPath            string `json:"secrets_path"`
 	CertificatePath        string `json:"certificate_path,omitempty"`
 	CertificateFingerprint string `json:"certificate_fingerprint,omitempty"`
-	// SetupToken is filled only when this run generated the token. It is
-	// deliberately excluded from JSON so it cannot reach status or support
-	// output; the CLI prints it once to the console and journal.
-	SetupToken          string       `json:"-"`
+	// SetupTokenPath is the operator convenience file, never the token value.
+	SetupTokenPath      string       `json:"setup_token_path,omitempty"`
 	RecordingDisk       string       `json:"recording_disk,omitempty"`
 	RecordingByID       string       `json:"recording_by_id,omitempty"`
 	RecordingConfigured bool         `json:"recording_configured"`
@@ -116,6 +114,7 @@ func Run(options Options) (result Result, err error) {
 			ConfigPath:          configPath,
 			SecretsPath:         secretsPath,
 			CertificatePath:     certificatePath,
+			SetupTokenPath:      secretstore.SetupTokenPath(options.StateRoot),
 			RecordingConfigured: marker.RecordingConfigured,
 			NICRolesConfirmed:   marker.NICRolesConfirmed,
 			Notes:               append([]string(nil), marker.Notes...),
@@ -182,7 +181,10 @@ func Run(options Options) (result Result, err error) {
 	if err != nil {
 		return Result{}, err
 	}
-	setupToken := secrets.SetupToken
+	setupTokenPath := secretstore.SetupTokenPath(options.StateRoot)
+	if err := writeSetupTokenFile(setupTokenPath, secrets.SetupToken); err != nil {
+		return Result{}, err
+	}
 	if rotated {
 		logger.Printf("firstboot: generated the admin password, TLS private key and one-time setup token")
 	}
@@ -230,7 +232,7 @@ func Run(options Options) (result Result, err error) {
 			SecretsPath:            secretsPath,
 			CertificatePath:        certificate.Path,
 			CertificateFingerprint: certificate.Fingerprint,
-			SetupToken:             setupToken,
+			SetupTokenPath:         setupTokenPath,
 			RecordingDisk:          inventory.Proposal.RecordingDisk,
 			RecordingByID:          inventory.Proposal.RecordingByID,
 			RecordingConfigured:    recordingConfigured,
@@ -284,7 +286,7 @@ func Run(options Options) (result Result, err error) {
 		SecretsPath:            secretsPath,
 		CertificatePath:        certificate.Path,
 		CertificateFingerprint: certificate.Fingerprint,
-		SetupToken:             setupToken,
+		SetupTokenPath:         setupTokenPath,
 		RecordingDisk:          inventory.Proposal.RecordingDisk,
 		RecordingByID:          inventory.Proposal.RecordingByID,
 		RecordingConfigured:    recordingConfigured,
@@ -504,6 +506,13 @@ func newSecrets(identity identityRecord, random io.Reader) (secretsDocument, err
 
 func writeSecrets(path string, secrets secretsDocument) error {
 	return secretstore.Save(path, secrets)
+}
+
+func writeSetupTokenFile(path, token string) error {
+	if token == "" {
+		return secretstore.RemoveSetupTokenFile(path)
+	}
+	return writeFileAtomic(path, []byte(token+"\n"), 0o600)
 }
 
 func readMarker(path string) (Marker, bool, error) {

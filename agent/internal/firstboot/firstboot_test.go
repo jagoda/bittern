@@ -233,8 +233,23 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 	if secrets.AdminPassword == "" || secrets.SetupToken == "" || secrets.TLS.PrivateKeyPEM == "" {
 		t.Fatal("secrets file is missing generated values")
 	}
-	if result.SetupToken != secrets.SetupToken {
-		t.Fatal("the generated setup token was not returned once to the console path")
+	tokenPath := filepath.Join(roots.state, "setup-token")
+	tokenInfo, err := os.Stat(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokenInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("setup token mode = %o, want 600", tokenInfo.Mode().Perm())
+	}
+	tokenData, err := os.ReadFile(tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(tokenData)) != secrets.SetupToken {
+		t.Fatal("the setup token file does not match the authoritative secrets value")
+	}
+	if result.SetupTokenPath != tokenPath {
+		t.Fatalf("setup token path = %q, want %q", result.SetupTokenPath, tokenPath)
 	}
 	encodedResult, err := json.Marshal(result)
 	if err != nil {
@@ -279,9 +294,6 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 	}
 	if second.Status != statusAlreadyComplete || second.Generation != 1 {
 		t.Fatalf("second run was not a no-op: %+v", second)
-	}
-	if second.SetupToken != "" {
-		t.Fatal("a completed rerun printed the setup token again")
 	}
 	if second.CertificateFingerprint != result.CertificateFingerprint {
 		t.Fatalf("fingerprint changed across rerun: %q != %q",
@@ -495,7 +507,7 @@ func TestFirstBootLogsNoSecret(t *testing.T) {
 	}
 }
 
-func TestFirstBootWritesSecretsOnlyToSecretsFile(t *testing.T) {
+func TestFirstBootWritesSecretsOnlyToAllowedFiles(t *testing.T) {
 	system := newFakeSystem()
 	options, roots, _ := testOptions(t, system, confidentInventory())
 	if _, err := Run(options); err != nil {
@@ -504,9 +516,10 @@ func TestFirstBootWritesSecretsOnlyToSecretsFile(t *testing.T) {
 	secrets := readSecrets(t, filepath.Join(roots.config, "secrets.yaml"))
 	secretValues := []string{secrets.AdminPassword, secrets.SetupToken, secrets.TLS.PrivateKeyPEM}
 	secretsPath := filepath.Join(roots.config, "secrets.yaml")
+	setupTokenPath := filepath.Join(roots.state, "setup-token")
 
 	checkFile := func(path string, data []byte) error {
-		if path == secretsPath {
+		if path == secretsPath || path == setupTokenPath {
 			return nil
 		}
 		for _, secret := range secretValues {
