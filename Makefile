@@ -6,7 +6,7 @@ AGENT_DIR = agent
 # shell line also contains a recursive make invocation.
 SUBMAKE = $(MAKE)
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc
+.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc status bitternd
 
 help:
 	@printf '%s\n' \
@@ -20,8 +20,10 @@ help:
 		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
 		'  make test        Run the Go tests offline (go test ./...)' \
 		'  make render      Run the golden render suite' \
+		'  make status      Run the status contract and golden tests' \
 		'  make detect      Print the read-only hardware inventory and proposal' \
 		'  make render-poc  Render CONFIG=... into OUT=...' \
+		'  make bitternd    Build the status-only daemon into agent/bin' \
 		'  make assets      Regenerate the embedded templates and schema' \
 		'  make help        Show this help' \
 		'' \
@@ -66,6 +68,9 @@ test: assets
 render: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/render -run 'TestGolden|TestDiffDetectsOneCharacterDrift'
 
+status: assets
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/status
+
 detect: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) run ./cmd/bittern detect
 
@@ -73,3 +78,7 @@ render-poc: assets
 	@test -n "$(CONFIG)" || { printf '%s\n' 'render-poc needs CONFIG=... OUT=...' >&2; exit 2; }
 	@test -n "$(OUT)" || { printf '%s\n' 'render-poc needs CONFIG=... OUT=...' >&2; exit 2; }
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) run ./cmd/bittern render --config "$(abspath $(CONFIG))" --out "$(abspath $(OUT))"
+
+bitternd: assets
+	@mkdir -p $(AGENT_DIR)/bin
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) build -trimpath -ldflags='-s -w' -o bin/bitternd ./cmd/bitternd
