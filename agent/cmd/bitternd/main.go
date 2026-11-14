@@ -71,13 +71,15 @@ func run() error {
 	var uiHandler http.Handler
 	if *uiEnabled {
 		statusProvider := bitternui.StatusProvider(bitternui.BuilderStatusProvider{Builder: builder})
+		applier := bitternui.Applier(bitternui.AgentApplier{})
 		if *uiMock {
 			statusProvider = bitternui.MockStatusProvider{Now: time.Now}
+			applier = bitternui.StubApplier{}
 		}
 		handler, err := bitternui.NewHandler(bitternui.Options{
 			Status:      statusProvider,
 			Checks:      bitternui.MockChecks{},
-			Applier:     bitternui.StubApplier{},
+			Applier:     applier,
 			Now:         time.Now,
 			MockPreview: *uiMock,
 		})

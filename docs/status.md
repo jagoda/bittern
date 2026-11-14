@@ -7,9 +7,11 @@ version 1 is the first version and is versioned independently of
 credential, or secret value.
 
 This build is the daemon foundation. It loads and validates `appliance.yaml`,
-renders in memory, and probes Frigate, storage, and the two interfaces. It does
-not apply configuration, write to `/etc`, update, reset, discover cameras, or
-serve the UI.
+renders in memory, probes Frigate, storage, the two interfaces and hardware, and
+reads the apply state from the state root. It serves the status API and, with
+`--ui`, the first-run wizard and status pages. The daemon does not run an apply
+transaction on its own; the wizard applier calls the BIT-011 transaction. It
+does not update, reset, discover cameras, or serve TLS.
 
 ## Overall states
 
@@ -68,7 +70,7 @@ the probe fails.
 | Section | Fields | Unknown or absent data |
 | --- | --- | --- |
 | `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
-| `render` | `generation`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is null until the apply pipeline defines generation identities; `last_render` is null when no successful render has run |
+| `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
 | `frigate` | `reachable`, `version`, `camera_count`, `last_error` | `version` and `camera_count` are null when the endpoint did not supply them |
 | `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` counts configured targets known to schema version 1, so a multi-drive pool is not enumerated until the ADR 0018 schema change lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
@@ -81,6 +83,15 @@ writes those trees, and needs no elevated privileges. The `accelerators` list
 contains the supported classes that are present: `openvino` for a DRM render
 node, `coral_usb` for a USB Coral, and `hailo8` for a Hailo-8. CPU model, core
 count, and total memory come from `/proc/cpuinfo` and `/proc/meminfo`.
+
+`render.apply_state` reports the last apply transaction, read by
+`internal/apply.Inspect` from `<state-root>/current`, `journal.json`, and the
+latest generation manifest. It is one of `not-applied`, `applied`, `applying`,
+`rolling-back`, `failed`, or `rolled-back`, and is always present. It is
+independent of the overall state: a failed or rolled-back attempt leaves the
+previous applied generation running, so the overall state still reflects the
+current configuration and runtime. `render.generation` names the applied
+generation only; it does not advance until the transaction commits.
 
 `render.validation` reports only checks the daemon can run in memory: file
 count, sorted and unique relative paths, and the generated file header. The
@@ -112,11 +123,10 @@ with a two-second client timeout, per
 
 ## Redaction
 
-`agent/internal/redact` is the single redaction helper. The status builder
-runs every string it emits through it, and the structured logger runs every
-attribute value through it. Known secret values are replaced with
-`[REDACTED]`, and the common textual forms are masked even without prior
-registration:
+`agent/internal/redact` is the single redaction helper. The status builder,
+the structured logger, the apply transaction, and first boot run text through
+it. Known secret values are replaced with `[REDACTED]`, and the common textual
+forms are masked even without prior registration:
 
 - sensitive key/value assignments such as `password:`, `token=`, or `"api_key":`;
 - bearer tokens;
@@ -139,6 +149,13 @@ sample systemd unit with a hardening baseline. Nothing installs it yet. It
 confines network access to loopback, makes the system read-only, drops
 capabilities, and applies a system-call filter. The apply implementation must
 extend it with only the writable paths and privileges it actually needs.
+
+[`agent/packaging/bittern-first-boot.service`](../agent/packaging/bittern-first-boot.service)
+is the oneshot that runs `bittern first-boot` after local filesystems and before
+`bitternd`. It skips itself when `/var/lib/bittern/first-boot.json` exists, and
+it grants only the config, state, network, firewall, DHCP, and chrony paths the
+transaction writes, plus `CAP_NET_ADMIN` for `nft -c` and the firewall health
+probe.
 
 Related: [architecture](architecture.md), [agent README](../agent/README.md),
 [ADR 0012](adr/0012-testing-and-release-gates.md),

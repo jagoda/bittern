@@ -7,10 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
@@ -103,11 +105,128 @@ func healthyProbes(t *testing.T) Probes {
 
 func newTestBuilder(t *testing.T, probes Probes) *Builder {
 	t.Helper()
+	return newTestBuilderAt(t, probes, t.TempDir())
+}
+
+func newTestBuilderAt(t *testing.T, probes Probes, stateRoot string) *Builder {
+	t.Helper()
 	return New("/etc/bittern/appliance.yaml", Options{
-		Probes:   probes,
-		Redactor: redact.New(),
-		Now:      func() time.Time { return fixedNow },
+		Probes:    probes,
+		Redactor:  redact.New(),
+		Now:       func() time.Time { return fixedNow },
+		StateRoot: stateRoot,
 	})
+}
+
+func writeApplyGeneration(t *testing.T, root string, generation int, status string) {
+	t.Helper()
+	directory := filepath.Join(root, "generations", strconv.Itoa(generation))
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := apply.Manifest{
+		SchemaVersion: apply.SchemaVersion,
+		Generation:    generation,
+		Status:        status,
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(filepath.Join(directory, "manifest.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeCurrentGeneration(t *testing.T, root string, generation int) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, "current"), []byte(strconv.Itoa(generation)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeApplyJournal(t *testing.T, root, phase string) {
+	t.Helper()
+	journal := apply.Journal{
+		SchemaVersion: apply.SchemaVersion,
+		Phase:         phase,
+		Generation:    2,
+	}
+	data, err := json.MarshalIndent(journal, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(filepath.Join(root, "journal.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenderReportsAppliedGeneration(t *testing.T) {
+	stateRoot := t.TempDir()
+	writeApplyGeneration(t, stateRoot, 3, apply.StatusApplied)
+	writeCurrentGeneration(t, stateRoot, 3)
+
+	document := newTestBuilderAt(t, healthyProbes(t), stateRoot).Build(context.Background())
+	render := document.Sections.Render
+	if render.Generation == nil || *render.Generation != "3" {
+		t.Fatalf("generation = %v, want 3", render.Generation)
+	}
+	if render.ApplyState != ApplyApplied {
+		t.Fatalf("apply state = %s, want %s", render.ApplyState, ApplyApplied)
+	}
+}
+
+func TestRenderReportsFailedAndRolledBackApply(t *testing.T) {
+	tests := []struct {
+		name           string
+		current        int
+		latest         int
+		status         string
+		wantGeneration string
+		wantApplyState ApplyState
+	}{
+		{
+			name:           "failed before live writes",
+			current:        0,
+			latest:         1,
+			status:         apply.StatusFailed,
+			wantGeneration: "",
+			wantApplyState: ApplyFailed,
+		},
+		{
+			name:           "rolled back to the previous generation",
+			current:        1,
+			latest:         2,
+			status:         apply.StatusRolledBack,
+			wantGeneration: "1",
+			wantApplyState: ApplyRolledBack,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			if testCase.current > 0 {
+				writeApplyGeneration(t, stateRoot, testCase.current, apply.StatusApplied)
+				writeCurrentGeneration(t, stateRoot, testCase.current)
+			}
+			writeApplyGeneration(t, stateRoot, testCase.latest, testCase.status)
+
+			document := newTestBuilderAt(t, healthyProbes(t), stateRoot).Build(context.Background())
+			render := document.Sections.Render
+			switch {
+			case testCase.wantGeneration == "" && render.Generation != nil:
+				t.Fatalf("generation = %q, want null", *render.Generation)
+			case testCase.wantGeneration != "" && (render.Generation == nil || *render.Generation != testCase.wantGeneration):
+				t.Fatalf("generation = %v, want %s", render.Generation, testCase.wantGeneration)
+			}
+			if render.ApplyState != testCase.wantApplyState {
+				t.Fatalf("apply state = %s, want %s", render.ApplyState, testCase.wantApplyState)
+			}
+		})
+	}
 }
 
 func TestFaultsMapToDocumentedStates(t *testing.T) {
@@ -374,5 +493,32 @@ func TestSecretInConfigDoesNotAppearInStatusOrLog(t *testing.T) {
 	}
 	if !strings.Contains(logOutput.String(), redact.Placeholder) {
 		t.Fatalf("log output did not record a redaction:\n%s", logOutput.String())
+	}
+}
+func TestRenderReportsApplyInProgress(t *testing.T) {
+	tests := []struct {
+		name  string
+		phase string
+		want  ApplyState
+	}{
+		{name: "applying", phase: "apply", want: ApplyApplying},
+		{name: "rolling back", phase: "rollback", want: ApplyRollingBack},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			stateRoot := t.TempDir()
+			writeApplyGeneration(t, stateRoot, 1, apply.StatusApplied)
+			writeCurrentGeneration(t, stateRoot, 1)
+			writeApplyJournal(t, stateRoot, testCase.phase)
+
+			document := newTestBuilderAt(t, healthyProbes(t), stateRoot).Build(context.Background())
+			render := document.Sections.Render
+			if render.Generation == nil || *render.Generation != "1" {
+				t.Fatalf("generation = %v, want 1", render.Generation)
+			}
+			if render.ApplyState != testCase.want {
+				t.Fatalf("apply state = %s, want %s", render.ApplyState, testCase.want)
+			}
+		})
 	}
 }

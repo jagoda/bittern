@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"bittern.invalid/agent/internal/apply"
 )
 
 var update = flag.Bool("update", false, "regenerate status golden files")
@@ -34,7 +36,10 @@ func TestGoldenStatusDocuments(t *testing.T) {
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			document := newTestBuilder(t, testCase.probes).Build(context.Background())
+			stateRoot := t.TempDir()
+			writeApplyGeneration(t, stateRoot, 2, apply.StatusApplied)
+			writeCurrentGeneration(t, stateRoot, 2)
+			document := newTestBuilderAt(t, testCase.probes, stateRoot).Build(context.Background())
 			data, err := json.MarshalIndent(document, "", "  ")
 			if err != nil {
 				t.Fatal(err)

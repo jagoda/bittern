@@ -748,8 +748,11 @@ func inputModes(extra []InputFile) map[string]fs.FileMode {
 	return modes
 }
 
-// Inspect returns the current generation and any in-flight journal for a
-// future status API. It reads only state written by apply.
+// Inspect returns the applied generation, the latest generation manifest and
+// any in-flight journal. It reads only state written by apply. The latest
+// manifest is reported even when it is not the current generation, so a failed
+// or rolled-back attempt remains visible after the current pointer stays on the
+// previous generation.
 func Inspect(stateRoot string) (State, error) {
 	if stateRoot == "" {
 		stateRoot = defaultStateRoot
@@ -765,8 +768,12 @@ func Inspect(stateRoot string) (State, error) {
 		return state, err
 	}
 	state.Journal = journal
-	if current > 0 {
-		manifest, err := readManifest(stateRoot, current)
+	latest, err := latestGeneration(stateRoot)
+	if err != nil {
+		return state, err
+	}
+	if latest > 0 {
+		manifest, err := readManifest(stateRoot, latest)
 		if err != nil {
 			return state, err
 		}

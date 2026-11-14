@@ -4,8 +4,9 @@
 Go `html/template` with HTMX for partial updates, and every page works without JavaScript
 ([ADR 0019](../docs/adr/0019-ui-stack.md)). It covers the first-run wizard, camera onboarding,
 status and health, update controls, logs, support bundle download, and reset. It talks to `bitternd`
-over a local API and never writes system files itself. Live video delivery is still open
-([OQ-23](../docs/open-questions.md)); the Frigate UI is not a product surface.
+over a local API and never writes rendered system files itself; mutations go through the agent apply
+transaction. Live video delivery is still open ([OQ-23](../docs/open-questions.md)); the Frigate UI
+is not a product surface.
 
 The product serves the UI over TLS on 443 with a self-signed certificate generated at first boot.
 The wizard and console show its SHA-256 fingerprint; the browser warning is documented rather than
@@ -13,8 +14,9 @@ suppressed. A POC may run over HTTP with a written warning, but HTTP is not the 
 
 ## Implemented skeleton
 
-The BIT-007 skeleton is implemented behind `bitternd --ui` on the loopback listener. It writes no
-system files, does not apply configuration, and does not discover cameras.
+The BIT-007 skeleton is implemented behind `bitternd --ui` on the loopback listener. Without
+`--ui-mock` its applier persists the wizard's `appliance.yaml` changes and calls the BIT-011 apply
+transaction. `--ui-mock` keeps the stub and writes nothing. The skeleton does not discover cameras.
 
 | Path | Purpose |
 | --- | --- |
@@ -30,9 +32,10 @@ system files, does not apply configuration, and does not discover cameras.
 
 `--ui-mock` selects the mock status provider, which makes every documented overall state
 (`booting`, `ready`, `degraded`, `updating`, and `failed`) selectable from the status page. Without
-that flag the status page uses the real BIT-006 builder. Setup checks remain sample data in this
-skeleton. The apply boundary is an `Applier` interface; the production stub returns
-`apply is not implemented`, and tests use a fake.
+that flag the status page uses the real BIT-006 builder. Setup network and storage checks remain
+sample data in this skeleton. The apply boundary is an `Applier` interface: `AgentApplier` writes the
+validated config and calls the apply transaction, `StubApplier` returns `apply is not implemented`,
+and tests use a fake.
 
 The pages provide labels for every input, fieldsets and legends for grouped fields, a skip link,
 keyboard order from the document order, visible `:focus-visible` styles, and a palette checked
@@ -51,10 +54,10 @@ network. Record the version and checksum in the app bundle manifest when that ma
 
 ## Not in this skeleton
 
-BIT-011 still owns first-boot provisioning, TLS on 443, certificate fingerprint display, real
-network and storage probes, identity and secrets generation, and the wiring from the `Applier`
-interface to the apply transaction. Authentication, CSRF protection, and rate limiting at the
-browser boundary are also not wired yet. Camera discovery is BIT-008.
+TLS on 443, certificate fingerprint display, and real network and storage probes are still missing.
+First boot outside the UI owns identity, secrets and certificate generation. Authentication, CSRF
+protection, and rate limiting at the browser boundary are also not wired yet. Camera discovery is
+BIT-008.
 
 Related: [UI skeleton note](../docs/notes/2026-11-14-ui-skeleton.md),
 [status contract](../docs/status.md), [implementation plan](../docs/plan/implementation-plan.md),

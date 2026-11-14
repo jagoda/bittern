@@ -30,9 +30,10 @@ resumable apply transaction from BIT-011, first-boot provisioning, the read-only
 BIT-006, and the BIT-007 first-run wizard and status page skeleton are implemented. The `bittern` CLI
 has `detect`, `render` and `first-boot`; it is still a local command, not a client of a daemon API.
 `bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the UI under
-`/ui/` when started with `--ui`. The UI skeleton uses mock setup data and an apply stub; it does not
-write files. There is no full CLI, discovery, compose bundle, update, reset, or TLS listener yet.
-The package boundaries above still describe the intended daemon.
+`/ui/` when started with `--ui`. The UI skeleton still uses mock setup data, but without `--ui-mock`
+its applier persists `appliance.yaml` and calls the BIT-011 apply transaction; `--ui-mock` keeps the
+stub. There is no full CLI, discovery, compose bundle, update, reset, or TLS listener yet. The
+package boundaries above still describe the intended daemon.
 
 | Path | Role |
 | --- | --- |
@@ -198,7 +199,17 @@ The journal at `<state-root>/journal.json` records the last completed step. A re
 that step. On a live failure the previous generation is written back and its units restarted; the
 result names the failing step. `nft -c` netlink permission failures are recorded as skipped with
 the environment reason. A syntax error in the ruleset is still a failure. `internal/apply.Inspect`
-is the read-only state hook for the future status API; this work does not import a status package.
+is the read-only state hook used by the status builder. The render section reports the applied
+generation from `<state-root>/current` and the last transaction state from the latest manifest and
+journal, including a failed or rolled-back attempt.
+
+## UI apply path
+
+The first-run handler's `ui.AgentApplier` loads the existing `appliance.yaml`, applies the fields the
+wizard owns, validates the result, writes the document, and calls `apply.Apply`. It is selected when
+the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI tests keep
+`ui.StubApplier`, which writes nothing. Setup network and storage checks are still sample data, and
+the TLS listener is not wired yet.
 
 ## First boot
 
@@ -211,14 +222,17 @@ address when one exists; a rerun keeps the fingerprint, and an identity reset re
 
 A confident NIC proposal also writes `10-lan0.link` and `10-cam0.link` through the same apply
 transaction. An unconfident proposal writes no link file and records the owner confirmation in the
-marker. First boot never formats a disk. A confident recording candidate sets the media mount point;
-otherwise the config keeps `device_role: recording` without a mount point and reports recording as
-unconfigured. Schema version 1 has no separate unconfigured media value, which is recorded as
+marker. First boot writes those link files directly from hardware detection, outside the renderer;
+that is provisional and moves into the renderer with schema version 2. First boot never formats a
+disk. A confident recording candidate sets the media mount point; otherwise the config keeps
+`device_role: recording` without a mount point and reports recording as unconfigured. Schema version
+1 has no separate unconfigured media value, which is recorded as
 [OQ-24](../docs/open-questions.md).
 
 `internal/apply` emits no Frigate or compose artifact yet because the BIT-003 renderer does not.
 The Frigate config checker is implemented but is not exercised until that output exists. The
-status API, UI, systemd, Docker and a real network remain unverified in this container.
+first-boot unit is a packaging sample; systemd, the real boot ordering, Docker and a real network
+remain unverified in this container.
 
 ## Deliberate omissions in BIT-003
 

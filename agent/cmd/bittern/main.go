@@ -7,13 +7,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/firstboot"
 	"bittern.invalid/agent/internal/hardware"
+	"bittern.invalid/agent/internal/logging"
+	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
 )
 
@@ -129,7 +130,7 @@ func runFirstBoot(args []string) error {
 		ConfigRoot: *configRoot,
 		LiveRoot:   *liveRoot,
 		System:     system,
-		Logger:     log.New(os.Stderr, "", 0),
+		Logger:     logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New())},
 	}
 	if *offline {
 		options.Health = []apply.Probe{{

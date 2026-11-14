@@ -67,9 +67,17 @@ func readCurrentGeneration(root string) (int, error) {
 }
 
 func nextGeneration(root string) (int, error) {
+	latest, err := latestGeneration(root)
+	if err != nil {
+		return 0, err
+	}
+	return latest + 1, nil
+}
+
+func latestGeneration(root string) (int, error) {
 	entries, err := os.ReadDir(filepath.Join(root, "generations"))
 	if errors.Is(err, os.ErrNotExist) {
-		return 1, nil
+		return 0, nil
 	}
 	if err != nil {
 		return 0, err
@@ -84,7 +92,7 @@ func nextGeneration(root string) (int, error) {
 			max = value
 		}
 	}
-	return max + 1, nil
+	return max, nil
 }
 
 func readManifest(root string, generation int) (*Manifest, error) {

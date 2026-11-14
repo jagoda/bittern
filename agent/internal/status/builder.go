@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
@@ -17,14 +19,16 @@ import (
 
 // Options configures a Builder. Zero values use the production defaults.
 type Options struct {
-	Probes   Probes
-	Redactor *redact.Redactor
-	Now      func() time.Time
+	Probes    Probes
+	Redactor  *redact.Redactor
+	Now       func() time.Time
+	StateRoot string
 }
 
 // Builder assembles the status document from read-only probes.
 type Builder struct {
 	configPath string
+	stateRoot  string
 	probes     Probes
 	redactor   *redact.Redactor
 	now        func() time.Time
@@ -69,8 +73,13 @@ func New(configPath string, options Options) *Builder {
 	if now == nil {
 		now = time.Now
 	}
+	stateRoot := options.StateRoot
+	if stateRoot == "" {
+		stateRoot = "/var/lib/bittern"
+	}
 	return &Builder{
 		configPath: configPath,
+		stateRoot:  stateRoot,
 		probes:     probes,
 		redactor:   redactor,
 		now:        now,
@@ -164,29 +173,48 @@ func (b *Builder) Build(ctx context.Context) Document {
 }
 
 func (b *Builder) buildRender(configValid bool, cfg *config.Config, reasons *[]string) RenderSection {
-	if !configValid {
-		return RenderSection{
-			State: SectionUnknown,
-			Validation: []RenderCheck{{
-				Name:    "render",
-				State:   SectionUnknown,
-				Message: "not run because the configuration is not valid",
-			}},
+	section := RenderSection{
+		Generation: nil,
+		ApplyState: ApplyNotApplied,
+	}
+	applyState, inspectErr := apply.Inspect(b.stateRoot)
+	if inspectErr != nil {
+		*reasons = append(*reasons, "apply state could not be read: "+inspectErr.Error())
+		section.ApplyState = ApplyFailed
+		section.Validation = append(section.Validation, RenderCheck{
+			Name:    "apply-state",
+			State:   SectionFailed,
+			Message: inspectErr.Error(),
+		})
+	} else {
+		if applyState.CurrentGeneration > 0 {
+			generation := strconv.Itoa(applyState.CurrentGeneration)
+			section.Generation = &generation
 		}
+		section.ApplyState = applyStateName(applyState)
+	}
+
+	if !configValid {
+		section.State = SectionUnknown
+		section.Validation = append(section.Validation, RenderCheck{
+			Name:    "render",
+			State:   SectionUnknown,
+			Message: "not run because the configuration is not valid",
+		})
+		return section
 	}
 
 	files, renderErr := b.probes.Render.Render(cfg)
 	finishedAt := b.now().UTC()
 	if renderErr != nil {
 		*reasons = append(*reasons, "render failed: "+renderErr.Error())
-		return RenderSection{
-			State: SectionFailed,
-			Validation: []RenderCheck{{
-				Name:    "render",
-				State:   SectionFailed,
-				Message: renderErr.Error(),
-			}},
-		}
+		section.State = SectionFailed
+		section.Validation = append(section.Validation, RenderCheck{
+			Name:    "render",
+			State:   SectionFailed,
+			Message: renderErr.Error(),
+		})
+		return section
 	}
 
 	checks := validateRender(files)
@@ -199,12 +227,31 @@ func (b *Builder) buildRender(configValid bool, cfg *config.Config, reasons *[]s
 		}
 	}
 	lastRender := finishedAt
-	return RenderSection{
-		State:      state,
-		FileCount:  len(files),
-		LastRender: &lastRender,
-		Validation: checks,
+	section.State = state
+	section.FileCount = len(files)
+	section.LastRender = &lastRender
+	section.Validation = append(section.Validation, checks...)
+	return section
+}
+
+func applyStateName(state apply.State) ApplyState {
+	if state.Journal != nil {
+		if state.Journal.Phase == "rollback" {
+			return ApplyRollingBack
+		}
+		return ApplyApplying
 	}
+	if state.LastManifest != nil {
+		switch state.LastManifest.Status {
+		case apply.StatusApplied:
+			return ApplyApplied
+		case apply.StatusRolledBack:
+			return ApplyRolledBack
+		case apply.StatusFailed:
+			return ApplyFailed
+		}
+	}
+	return ApplyNotApplied
 }
 
 func validateRender(files []render.File) []RenderCheck {

@@ -83,6 +83,7 @@ Trust: low is unprivileged and network-facing, medium is reduced, high is root-e
 | --- | --- | --- | --- |
 | `bittern-ui` | Unprivileged systemd service | First run, onboarding, status, updates, logs, support bundle, reset; calls the agent API | Low |
 | `bitternd` | Root systemd service | Schema, rendering, apply and rollback, discovery, health, update client, reset | High |
+| `bittern first-boot` | Root oneshot before `bitternd` | Identity, secrets, TLS certificate, minimal config, first apply, completion marker | High |
 | `bittern` CLI | Caller privileges | Operator and debug front end over the same agent API | High when root |
 | Frigate container | Root in container, host network | NVR engine, recordings, Frigate UI and API, go2rtc | High |
 | go2rtc | Inside Frigate | RTSP restreaming and WebRTC; unauthenticated port 1984 is upstream behavior, blocked by the firewall | High |
@@ -100,14 +101,16 @@ Frigate details are upstream behavior verified 2026-11-14: the container runs as
 
 `bitternd` serves one read-only status document on loopback. The overall state is `booting`, `ready`,
 `degraded`, `updating`, or `failed`, and each section reports its own state. Config and render faults
-fail the appliance; an unreachable Frigate or missing media path degrades it. Update and reset data
-are explicitly unknown until BIT-009 and BIT-010 implement their records. Hardware detection adds
-CPU, memory, and accelerator evidence when the probe succeeds. The schema, fields, redaction rules,
-and API are in [status.md](status.md).
+fail the appliance; an unreachable Frigate or missing media path degrades it. The render section also
+reports the applied generation and the last apply state from `apply.Inspect`, so a failed or
+rolled-back transaction stays visible without inventing a new current generation. Update and reset
+data are explicitly unknown until BIT-009 and BIT-010 implement their records. Hardware detection
+adds CPU, memory, and accelerator evidence when the probe succeeds. The schema, fields, redaction
+rules, and API are in [status.md](status.md).
 
 ## Configuration flow
 
-The UI and CLI never write system files; they write `appliance.yaml` and ask the agent to apply it.
+The UI and CLI never write rendered system files; they write `appliance.yaml` and ask the agent to apply it.
 
 1. The UI, CLI, or a fleet bundle submits a new `appliance.yaml`.
 2. `bitternd` validates it against the schema version, runs pending migrations on a copy, and rejects
@@ -119,6 +122,13 @@ The UI and CLI never write system files; they write `appliance.yaml` and ask the
 5. Apply atomically, reload services in dependency order, and health-check links, DHCP, firewall
    policy, the agent API, the UI, and the Frigate API. Commit on success; otherwise restore the
    previous generation and surface the reason in the UI.
+
+On a fresh install, `bittern first-boot` runs as a root oneshot after local filesystems and before
+`bitternd`. It detects hardware, reuses or generates identity and secrets, creates the TLS
+certificate, writes a minimal `appliance.yaml`, renders and applies the first generation, and writes
+`<state-root>/first-boot.json` only after commit. A missing marker after power loss runs the same
+idempotent path again. First boot currently writes `10-lan0.link` and `10-cam0.link` from detection
+outside the renderer; that is provisional and moves into the renderer with schema version 2.
 
 Rendered outputs are networkd interface files, nftables rules, dnsmasq and chrony configuration, the
 compose file, and managed Frigate fragments. Generated files are never hand-edited on a device.

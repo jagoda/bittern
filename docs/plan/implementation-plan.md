@@ -23,11 +23,11 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   provisioning; the status contract and daemon; the wizard and status page skeleton with vendored
   HTMX and mock setup data; the `bittern` CLI; render, status and first-boot goldens.
 - Missing: camera discovery, updates, reset, signing, compose and Frigate config rendering, the image,
-  and a TLS listener. The UI skeleton's unfinished BIT-011 wiring is recorded in
-  [the UI skeleton note](../notes/2026-11-14-ui-skeleton.md). The QEMU harness and the Frigate
-  fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the measured numbers and
-  what is still unverified are in [the QEMU harness note](../notes/2026-11-14-qemu-harness.md).
-  Nothing has run against live hardware, and no camera is onboarded.
+  the TLS listener, and live network and storage checks in the UI wizard. The QEMU harness and the
+  Frigate fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the measured
+  numbers and what is still unverified are in
+  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
+  hardware, and no camera is onboarded.
 
 ## Ground rules
 

@@ -83,12 +83,27 @@ type ValidationError struct {
 	Message string `json:"message"`
 }
 
-// RenderSection reports the in-memory render. Generation is null until the
-// apply pipeline defines generation identities. LastRender is the last
-// successful in-memory render.
+// ApplyState is the last apply transaction outcome reported in the render
+// section. It is independent of the in-memory render checks.
+type ApplyState string
+
+// The documented apply states. No other value is part of schema 1.
+const (
+	ApplyNotApplied  ApplyState = "not-applied"
+	ApplyApplied     ApplyState = "applied"
+	ApplyApplying    ApplyState = "applying"
+	ApplyRollingBack ApplyState = "rolling-back"
+	ApplyFailed      ApplyState = "failed"
+	ApplyRolledBack  ApplyState = "rolled-back"
+)
+
+// RenderSection reports the in-memory render and the last apply transaction.
+// Generation is the applied generation and is null before the first successful
+// apply. LastRender is the last successful in-memory render.
 type RenderSection struct {
 	State      SectionState  `json:"state"`
 	Generation *string       `json:"generation"`
+	ApplyState ApplyState    `json:"apply_state"`
 	FileCount  int           `json:"file_count"`
 	LastRender *time.Time    `json:"last_render"`
 	Validation []RenderCheck `json:"validation"`

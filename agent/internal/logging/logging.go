@@ -34,6 +34,21 @@ func New(w io.Writer, redactor *redact.Redactor) *slog.Logger {
 	return slog.New(handler)
 }
 
+// PrintfLogger adapts the structured logger to the Printf surface used by the
+// apply transaction and first boot. Each call is one JSON event, and the
+// message still passes through the handler's redaction.
+type PrintfLogger struct {
+	Logger *slog.Logger
+}
+
+// Printf records one event. A zero value writes nothing.
+func (l PrintfLogger) Printf(format string, args ...any) {
+	if l.Logger == nil {
+		return
+	}
+	l.Logger.Info("agent", "message", fmt.Sprintf(format, args...))
+}
+
 func anyValue(value any) string {
 	switch typed := value.(type) {
 	case nil:

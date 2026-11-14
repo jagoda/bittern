@@ -107,3 +107,14 @@ func TestValuesFromYAML(t *testing.T) {
 		}
 	}
 }
+
+func TestShortValuesAreIgnored(t *testing.T) {
+	redactor := New("abc", "1", "secret")
+	output := redactor.String("abc 1 secret")
+	if strings.Contains(output, "secret") {
+		t.Fatalf("long secret survived redaction: %q", output)
+	}
+	if !strings.Contains(output, "abc 1") {
+		t.Fatalf("short values were redacted: %q", output)
+	}
+}

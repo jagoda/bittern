@@ -341,7 +341,7 @@ func applyFailureMessage(err error) string {
 	if len(message) > 300 {
 		message = message[:300]
 	}
-	return "The appliance reported: " + message + ". Nothing on the appliance has changed. Check the status page, then try again."
+	return "The appliance reported: " + message + ". The apply transaction did not commit; a previous generation was restored when one existed. Check the status page, then try again."
 }
 
 func formFromCamera(camera *config.Camera) cameraForm {

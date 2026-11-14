@@ -37,7 +37,7 @@ type Network struct {
 type LAN0 struct {
 	Mode    string  `yaml:"mode"`
 	Subnet  string  `yaml:"subnet"`
-	Gateway *string `yaml:"gateway"`
+	Gateway *string `yaml:"gateway,omitempty"`
 }
 
 // CAM0 is the isolated camera interface.
@@ -63,10 +63,10 @@ type Camera struct {
 	ID             string  `yaml:"id"`
 	Name           string  `yaml:"name"`
 	Address        string  `yaml:"address"`
-	Enabled        *bool   `yaml:"enabled"`
-	RTSPPort       *int    `yaml:"rtsp_port"`
-	RTSPPath       *string `yaml:"rtsp_path"`
-	CredentialsRef *string `yaml:"credentials_ref"`
+	Enabled        *bool   `yaml:"enabled,omitempty"`
+	RTSPPort       *int    `yaml:"rtsp_port,omitempty"`
+	RTSPPath       *string `yaml:"rtsp_path,omitempty"`
+	CredentialsRef *string `yaml:"credentials_ref,omitempty"`
 }
 
 // IsEnabled applies the schema default for camera.enabled.
@@ -98,8 +98,8 @@ type Storage struct {
 
 // Recording is the dedicated recording drive from ADR 0014.
 type Recording struct {
-	MountPoint         *string `yaml:"mount_point"`
-	DeviceRole         *string `yaml:"device_role"`
+	MountPoint         *string `yaml:"mount_point,omitempty"`
+	DeviceRole         *string `yaml:"device_role,omitempty"`
 	RetentionDays      int     `yaml:"retention_days"`
 	FreeSpaceReserveGB int     `yaml:"free_space_reserve_gb"`
 }
@@ -135,7 +135,7 @@ type Privacy struct {
 // Tailscale is the optional outbound-only remote access from ADR 0009.
 type Tailscale struct {
 	Enabled           bool  `yaml:"enabled"`
-	CameraSubnetRoute *bool `yaml:"camera_subnet_route"`
+	CameraSubnetRoute *bool `yaml:"camera_subnet_route,omitempty"`
 }
 
 // CameraSubnetRouteValue applies the schema default for

@@ -93,8 +93,9 @@ func FromDocument(data []byte) *Redactor {
 	return New(values...)
 }
 
-// AddSecrets registers literal values for replacement. Empty values are
-// ignored. Longer values are replaced first so that a secret containing a
+// AddSecrets registers literal values for replacement. Empty and very short
+// values are ignored so ordinary words and numbers from a document are not
+// mangled. Longer values are replaced first so that a secret containing a
 // shorter registered secret is removed as one unit.
 func (r *Redactor) AddSecrets(secrets ...string) {
 	if r == nil {
@@ -108,7 +109,7 @@ func (r *Redactor) AddSecrets(secrets ...string) {
 	}
 	for _, secret := range secrets {
 		secret = strings.TrimSpace(secret)
-		if secret == "" || seen[secret] {
+		if len(secret) < 4 || seen[secret] {
 			continue
 		}
 		seen[secret] = true

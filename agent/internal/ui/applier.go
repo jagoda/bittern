@@ -1,0 +1,153 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/logging"
+	"bittern.invalid/agent/internal/redact"
+)
+
+// AgentApplier persists the wizard configuration and runs the apply
+// transaction in the daemon process. The zero value uses apply.Apply; tests
+// replace applyFn to inspect the generated configuration without touching the
+// live system.
+type AgentApplier struct {
+	applyFn func(*config.Config, apply.Options) (apply.Result, error)
+}
+
+// Apply loads the existing appliance.yaml, applies the fields the wizard owns,
+// validates the result, writes the document back, and asks the apply
+// transaction to render and activate it. It never writes rendered files
+// directly.
+func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(request.ConfigPath) == "" {
+		return errors.New("ui: appliance.yaml path is empty")
+	}
+
+	cfg, validationErrors := config.Load(request.ConfigPath)
+	if len(validationErrors) > 0 || cfg == nil {
+		return fmt.Errorf("ui: cannot load %s: %s", request.ConfigPath, summarizeConfigErrors(validationErrors))
+	}
+
+	if hostname := strings.TrimSpace(request.Hostname); hostname != "" {
+		cfg.Identity.Hostname = hostname
+	}
+	if mode := strings.ToLower(strings.TrimSpace(request.LANMode)); mode != "" {
+		cfg.Network.LAN0.Mode = mode
+	}
+	if address := strings.TrimSpace(request.LANAddress); address != "" {
+		if prefix, err := netip.ParsePrefix(address); err == nil && prefix.Addr().Is4() {
+			cfg.Network.LAN0.Subnet = prefix.Masked().String()
+			if cfg.Network.LAN0.Gateway != nil {
+				gateway, gatewayErr := netip.ParseAddr(*cfg.Network.LAN0.Gateway)
+				if gatewayErr != nil || !prefix.Masked().Contains(gateway) {
+					cfg.Network.LAN0.Gateway = nil
+				}
+			}
+		}
+	}
+	if address := strings.TrimSpace(request.CAM0Address); address != "" {
+		cfg.Network.CAM0.Address = address
+	}
+	if storagePath := strings.TrimSpace(request.StoragePath); storagePath != "" {
+		mountPoint := path.Clean(storagePath)
+		cfg.Storage.Recording.MountPoint = &mountPoint
+		cfg.Storage.Recording.DeviceRole = nil
+	}
+	cfg.Cameras = append([]config.Camera(nil), request.Cameras...)
+
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("ui: encode appliance.yaml: %w", err)
+	}
+	data = append([]byte("# Bittern appliance configuration written by the setup wizard.\n"+
+		"# Rendered files are generated from this document; do not edit them directly.\n\n"), data...)
+
+	validated, validationErrors := config.Parse(data)
+	if len(validationErrors) > 0 || validated == nil {
+		return fmt.Errorf("ui: the setup changes are not valid: %s", summarizeConfigErrors(validationErrors))
+	}
+	if err := writeConfigFile(request.ConfigPath, data); err != nil {
+		return fmt.Errorf("ui: write appliance.yaml: %w", err)
+	}
+
+	applyFn := a.applyFn
+	if applyFn == nil {
+		applyFn = apply.Apply
+	}
+	options := apply.Options{
+		Logger: logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New())},
+	}
+	if _, err := applyFn(validated, options); err != nil {
+		return err
+	}
+	return nil
+}
+
+func summarizeConfigErrors(validationErrors []config.Error) string {
+	if len(validationErrors) == 0 {
+		return "unknown validation error"
+	}
+	parts := make([]string, 0, len(validationErrors))
+	for _, validationError := range validationErrors {
+		parts = append(parts, validationError.Error())
+	}
+	return strings.Join(parts, "; ")
+}
+
+func writeConfigFile(path string, data []byte) error {
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	temp, err := os.CreateTemp(directory, ".tmp-appliance-*")
+	if err != nil {
+		return err
+	}
+	tempName := temp.Name()
+	cleanup := func() {
+		_ = temp.Close()
+		_ = os.Remove(tempName)
+	}
+	if err := temp.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := temp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(tempName)
+		return err
+	}
+	if err := os.Rename(tempName, path); err != nil {
+		_ = os.Remove(tempName)
+		return err
+	}
+	return nil
+}

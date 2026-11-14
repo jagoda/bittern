@@ -260,6 +260,14 @@ func TestApplyValidationFailureWritesNoLiveFiles(t *testing.T) {
 	if manifest.Status != StatusFailed {
 		t.Fatalf("manifest status = %q, want failed", manifest.Status)
 	}
+	state, inspectErr := Inspect(options.StateRoot)
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
+	}
+	if state.CurrentGeneration != 0 || state.LastManifest == nil ||
+		state.LastManifest.Generation != result.Generation || state.LastManifest.Status != StatusFailed {
+		t.Fatalf("failed generation missing from inspect state: %+v", state)
+	}
 }
 
 func TestApplyRecordsEnvironmentSkip(t *testing.T) {
@@ -319,6 +327,14 @@ func TestApplyHealthFailureRollsBack(t *testing.T) {
 	}
 	if manifest.Status != StatusRolledBack {
 		t.Fatalf("failed generation manifest status = %q, want rolled-back", manifest.Status)
+	}
+	state, inspectErr := Inspect(options.StateRoot)
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
+	}
+	if state.CurrentGeneration != 1 || state.LastManifest == nil ||
+		state.LastManifest.Generation != result.Generation || state.LastManifest.Status != StatusRolledBack {
+		t.Fatalf("rolled-back generation missing from inspect state: %+v", state)
 	}
 }
 
