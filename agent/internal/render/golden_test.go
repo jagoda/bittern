@@ -35,6 +35,21 @@ var goldenCases = []goldenCase{
 		expectedDir: "tests/render/ipv6-off/expected",
 	},
 	{
+		name:        "poc-gk41",
+		configPath:  "schema/examples/poc-gk41.yaml",
+		expectedDir: "tests/render/poc-gk41/expected",
+	},
+	{
+		name:        "hailo-qsv",
+		configPath:  "tests/render/hailo-qsv/appliance.yaml",
+		expectedDir: "tests/render/hailo-qsv/expected",
+	},
+	{
+		name:        "no-cameras",
+		configPath:  "tests/render/no-cameras/appliance.yaml",
+		expectedDir: "tests/render/no-cameras/expected",
+	},
+	{
 		name:        "overlap",
 		configPath:  "tests/render/overlap/appliance.yaml",
 		expectedDir: "tests/render/overlap/expected",

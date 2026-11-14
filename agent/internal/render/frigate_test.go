@@ -1,0 +1,192 @@
+package render
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"bittern.invalid/agent/internal/config"
+)
+
+func loadRenderFixture(t *testing.T, relative string) []File {
+	t.Helper()
+	cfg, validationErrors := config.Load(filepath.Join(repoRoot(t), relative))
+	if len(validationErrors) != 0 {
+		t.Fatalf("%s did not validate: %v", relative, validationErrors)
+	}
+	files, err := Render(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func fileNamed(t *testing.T, files []File, name string) string {
+	t.Helper()
+	for _, file := range files {
+		if file.Path == name {
+			return string(file.Data)
+		}
+	}
+	t.Fatalf("rendered output has no %s", name)
+	return ""
+}
+
+func TestFrigateImageMatchesFixtureManifest(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "tests", "fixtures", "frigate", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Image struct {
+			Reference string `json:"reference"`
+		} `json:"image"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	reference, err := FrigateImageReference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reference != manifest.Image.Reference {
+		t.Fatalf("rendered image %q does not match fixture manifest %q", reference, manifest.Image.Reference)
+	}
+}
+
+func TestFrigateRTSPSecretsNeverEnterRenderedConfig(t *testing.T) {
+	files := loadRenderFixture(t, "schema/examples/poc-gk41.yaml")
+	configFile := fileNamed(t, files, "frigate/config.yml")
+	composeFile := fileNamed(t, files, "compose/compose.yaml")
+
+	for _, want := range []string{
+		"{FRIGATE_CAMERA_POC_CAM0_RTSP_URL}",
+		"{FRIGATE_CAMERA_POC_CAM1_RTSP_URL}",
+	} {
+		if !strings.Contains(configFile, want) {
+			t.Errorf("config.yml does not reference %s:\n%s", want, configFile)
+		}
+	}
+	for _, forbidden := range []string{"rtsp://", "10.77.0.20", "10.77.0.21"} {
+		if strings.Contains(configFile, forbidden) {
+			t.Errorf("config.yml contains %q; camera URLs must come from the env file", forbidden)
+		}
+	}
+	if !strings.Contains(composeFile, FrigateCameraEnvPath) {
+		t.Errorf("compose file does not reference the generated env file:\n%s", composeFile)
+	}
+
+	cfg, validationErrors := config.Load(filepath.Join(repoRoot(t), "schema/examples/poc-gk41.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("fixture did not validate: %v", validationErrors)
+	}
+	secrets := FrigateCameraSecrets(cfg)
+	if len(secrets) != 2 {
+		t.Fatalf("camera secrets = %+v, want two", secrets)
+	}
+	if secrets[0].SecretKey != "cameras.poc_cam0" ||
+		secrets[0].EnvName != "FRIGATE_CAMERA_POC_CAM0_RTSP_URL" {
+		t.Fatalf("unexpected secret interface: %+v", secrets[0])
+	}
+}
+
+func TestFrigateDirectRTSPURLWithoutSecret(t *testing.T) {
+	files := loadRenderFixture(t, "tests/render/hailo-qsv/appliance.yaml")
+	configFile := fileNamed(t, files, "frigate/config.yml")
+	composeFile := fileNamed(t, files, "compose/compose.yaml")
+
+	for _, want := range []string{
+		"rtsp://10.99.0.30:8554/stream1",
+		"rtsp://10.99.0.31:554/h264",
+	} {
+		if !strings.Contains(configFile, want) {
+			t.Errorf("config.yml does not render %q:\n%s", want, configFile)
+		}
+	}
+	if strings.Contains(composeFile, "env_file:") {
+		t.Errorf("compose file references an env file although no camera has credentials_ref:\n%s", composeFile)
+	}
+}
+
+func TestFrigateNoCamerasProducesNoOutput(t *testing.T) {
+	files := loadRenderFixture(t, "tests/render/no-cameras/appliance.yaml")
+	for _, file := range files {
+		switch {
+		case strings.HasPrefix(file.Path, "frigate/"),
+			strings.HasPrefix(file.Path, "compose/"),
+			file.Path == "systemd/bittern-frigate.service":
+			t.Errorf("no-camera configuration produced %s", file.Path)
+		}
+	}
+}
+
+func TestFrigateDevicesFollowDetectorAndDecode(t *testing.T) {
+	cases := []struct {
+		name       string
+		configPath string
+		want       []string
+		forbidden  []string
+	}{
+		{
+			name:       "cpu-no-decode",
+			configPath: "schema/examples/four-cameras.yaml",
+			forbidden:  []string{"devices:", "group_add:", "/dev/dri", "/dev/bus/usb", "/dev/hailo0"},
+		},
+		{
+			name:       "coral-vaapi",
+			configPath: "schema/examples/poc-gk41.yaml",
+			want:       []string{"/dev/bus/usb:/dev/bus/usb", "/dev/dri:/dev/dri", "video", "render"},
+			forbidden:  []string{"/dev/hailo0"},
+		},
+		{
+			name:       "hailo-qsv",
+			configPath: "tests/render/hailo-qsv/appliance.yaml",
+			want:       []string{"/dev/hailo0", "/dev/dri:/dev/dri", "video", "render"},
+			forbidden:  []string{"/dev/bus/usb"},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			compose := fileNamed(t, loadRenderFixture(t, testCase.configPath), "compose/compose.yaml")
+			for _, want := range testCase.want {
+				if !strings.Contains(compose, want) {
+					t.Errorf("compose file lacks %q:\n%s", want, compose)
+				}
+			}
+			for _, forbidden := range testCase.forbidden {
+				if strings.Contains(compose, forbidden) {
+					t.Errorf("compose file contains %q:\n%s", forbidden, compose)
+				}
+			}
+		})
+	}
+}
+
+func TestFrigateUnitStartsAndStopsCompose(t *testing.T) {
+	unit := fileNamed(t, loadRenderFixture(t, "schema/examples/poc-gk41.yaml"), "systemd/bittern-frigate.service")
+	for _, want := range []string{
+		"Type=oneshot",
+		"RemainAfterExit=yes",
+		"ExecStart=/usr/bin/docker compose --file " + frigateLiveCompose + " up --detach",
+		"ExecStop=/usr/bin/docker compose --file " + frigateLiveCompose + " down",
+		"ConditionPathExists=" + frigateLiveConfig,
+		"ConditionPathExists=" + frigateLiveCompose,
+		"ConditionPathExists=/var/lib/bittern/media",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit file lacks %q:\n%s", want, unit)
+		}
+	}
+}
+
+func TestFrigateRetentionComesFromApplianceConfig(t *testing.T) {
+	configFile := fileNamed(t, loadRenderFixture(t, "tests/render/hailo-qsv/appliance.yaml"), "frigate/config.yml")
+	if !strings.Contains(configFile, "retain:\n        default: 30") {
+		t.Errorf("snapshot retention did not use retention_days:\n%s", configFile)
+	}
+	if strings.Count(configFile, "days: 30") != 2 {
+		t.Errorf("alert and detection retention did not use retention_days:\n%s", configFile)
+	}
+}

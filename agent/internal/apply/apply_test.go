@@ -164,6 +164,42 @@ func liveFile(t *testing.T, system *fakeSystem, root, relative string) string {
 	return string(data)
 }
 
+func TestDefaultTargetsCoverFrigateBundle(t *testing.T) {
+	configTarget, err := defaultTarget("frigate/config.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configTarget.Destination != "var/lib/bittern/frigate/config.yml" ||
+		configTarget.Unit != "bittern-frigate.service" ||
+		configTarget.Check != CheckFrigate || configTarget.Image == "" {
+		t.Fatalf("unexpected Frigate config target: %+v", configTarget)
+	}
+	composeTarget, err := defaultTarget("compose/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if composeTarget.Destination != "var/lib/bittern/compose/compose.yaml" ||
+		composeTarget.Unit != "bittern-frigate.service" {
+		t.Fatalf("unexpected Frigate compose target: %+v", composeTarget)
+	}
+	unitTarget, err := defaultTarget("systemd/bittern-frigate.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unitTarget.Destination != "etc/systemd/system/bittern-frigate.service" ||
+		unitTarget.Unit != "bittern-frigate.service" {
+		t.Fatalf("unexpected Frigate unit target: %+v", unitTarget)
+	}
+	envTarget, err := defaultTarget("frigate/cameras.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if envTarget.Destination != "var/lib/bittern/frigate/cameras.env" ||
+		envTarget.Unit != "bittern-frigate.service" {
+		t.Fatalf("unexpected Frigate env target: %+v", envTarget)
+	}
+}
+
 func TestApplySuccess(t *testing.T) {
 	system := newFakeSystem()
 	options := testOptions(t, system)

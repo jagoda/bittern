@@ -250,9 +250,17 @@ func defaultTarget(source string) (Target, error) {
 	case clean == "chrony/chrony.conf":
 		return Target{Source: clean, Destination: "etc/chrony/chrony.conf", Unit: "chrony.service", Check: CheckChrony}, nil
 	case clean == "frigate/config.yml":
-		return Target{Source: clean, Destination: "var/lib/bittern/frigate/config.yml", Unit: "bittern-frigate.service", Check: CheckFrigate}, nil
+		image, err := render.FrigateImageReference()
+		if err != nil {
+			return Target{}, err
+		}
+		return Target{Source: clean, Destination: "var/lib/bittern/frigate/config.yml", Unit: "bittern-frigate.service", Check: CheckFrigate, Image: image}, nil
+	case clean == "frigate/cameras.env":
+		return Target{Source: clean, Destination: "var/lib/bittern/frigate/cameras.env", Unit: "bittern-frigate.service"}, nil
 	case clean == "compose/compose.yaml":
 		return Target{Source: clean, Destination: "var/lib/bittern/compose/compose.yaml", Unit: "bittern-frigate.service"}, nil
+	case clean == "systemd/bittern-frigate.service":
+		return Target{Source: clean, Destination: "etc/systemd/system/bittern-frigate.service", Unit: "bittern-frigate.service"}, nil
 	default:
 		return Target{}, fmt.Errorf("apply: no live destination for rendered file %q", source)
 	}
