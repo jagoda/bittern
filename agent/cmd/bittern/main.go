@@ -141,6 +141,10 @@ func runFirstBoot(args []string) error {
 
 	result, err := firstboot.Run(options)
 	if err != nil {
+		if result.SetupToken != "" {
+			fmt.Printf("first boot did not complete. One-time setup token: %s\n", result.SetupToken)
+			fmt.Println("The token is shown once for this install. First boot will retry on the next start.")
+		}
 		return err
 	}
 	printFirstBootResult(result, *offline)
@@ -161,6 +165,13 @@ func printFirstBootResult(result firstboot.Result, offline bool) {
 	if result.CertificatePath != "" {
 		fmt.Printf("  certificate: %s\n", result.CertificatePath)
 		fmt.Printf("  SHA-256 fingerprint: %s\n", result.CertificateFingerprint)
+	}
+	if result.SetupToken != "" {
+		// This is the one deliberate console print of the setup token. It is
+		// not routed through the redacting logger, and the result field is
+		// excluded from JSON so it cannot reach status or support output.
+		fmt.Printf("  setup token: %s\n", result.SetupToken)
+		fmt.Println("  The setup token is shown once. Enter it in the first-run wizard, then set the administrator password.")
 	}
 	if result.RecordingConfigured {
 		fmt.Printf("  recording: %s (%s)\n", result.RecordingDisk, result.RecordingByID)

@@ -182,9 +182,8 @@ func Run(options Options) (result Result, err error) {
 	if err != nil {
 		return Result{}, err
 	}
-	setupToken := ""
+	setupToken := secrets.SetupToken
 	if rotated {
-		setupToken = secrets.SetupToken
 		logger.Printf("firstboot: generated the admin password, TLS private key and one-time setup token")
 	}
 

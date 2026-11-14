@@ -273,6 +273,9 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 	if second.Status != statusAlreadyComplete || second.Generation != 1 {
 		t.Fatalf("second run was not a no-op: %+v", second)
 	}
+	if second.SetupToken != "" {
+		t.Fatal("a completed rerun printed the setup token again")
+	}
 	if second.CertificateFingerprint != result.CertificateFingerprint {
 		t.Fatalf("fingerprint changed across rerun: %q != %q",
 			second.CertificateFingerprint, result.CertificateFingerprint)
