@@ -1,0 +1,106 @@
+# Agent instructions
+
+Bittern is an open-source appliance layer around Frigate NVR: a reproducible Debian OS image, a
+management agent, and a local web UI for a two-NIC x86 camera appliance. Frigate is used unmodified,
+in Docker, and is not forked. Status: pre-implementation. The repository contains design
+documentation and component README stubs only, so most tasks will be planning, documentation, or the
+first skeleton code rather than feature work.
+
+## Read before you change anything
+
+Read these in order, and read the ADRs relevant to your task in full:
+
+1. [docs/vision.md](docs/vision.md): the problem, the users, and the v1 boundary.
+2. [docs/architecture.md](docs/architecture.md): layers, network design, components, and flows.
+3. [docs/adr/README.md](docs/adr/README.md) and the ADRs it lists.
+4. [docs/open-questions.md](docs/open-questions.md): questions that are deliberately undecided.
+5. [docs/plan/implementation-plan.md](docs/plan/implementation-plan.md): what is being built now.
+6. [docs/research/frigate-assessment.md](docs/research/frigate-assessment.md) when your task relies
+   on Frigate behavior.
+
+Do not start implementation that contradicts an Accepted ADR. If the task requires contradicting
+one, stop, explain the conflict, and propose a new ADR that supersedes it. Do not quietly work
+around a decision.
+
+## Repository map
+
+| Path | Role |
+| --- | --- |
+| `image/` | `bittern-os`: mkosi-built Debian image, partitions, A/B slots, first boot, signing |
+| `agent/` | `bitternd` daemon and `bittern` CLI: config, renderer, apply, onboarding, updates, reset |
+| `ui/` | `bittern-ui`: first-run wizard, onboarding, status, updates, logs, support bundle, reset |
+| `schema/` | JSON Schema for `appliance.yaml`, schema versions, migrations, examples |
+| `templates/` | Renderer inputs for networkd, nftables, dnsmasq, chrony, compose, Frigate fragments |
+| `defaults/` | Product defaults: addresses, pools, ports, timeouts, channel URLs, pinned versions |
+| `tests/` | Golden renders, QEMU two-NIC harness, virtual cameras, update and power-cut tests, HIL |
+| `fleet/` | Optional GitOps bundles for maintainer-operated devices; not part of v1 |
+| `docs/` | Vision, architecture, ADRs, research, open questions, plan, dated notes |
+
+## Hard rules
+
+- No secrets in git. On a device, secrets live in `/etc/bittern/secrets.yaml` with mode 0600. Fleet
+  secrets use SOPS with age. Never commit a rendered file that contains a secret, and never print a
+  secret in logs or test output.
+- Do not rename the product to include "Frigate". Do not use the Frigate logo or imply affiliation
+  with Frigate, Inc. See ADR 0013.
+- Do not vendor, patch, or fork Frigate. Bittern consumes the upstream container image and its
+  documented API and config formats.
+- Pin the Frigate container image by digest, not by a floating tag.
+- Never hand-edit generated files. Render them from `appliance.yaml`, the templates, and the
+  defaults, then validate and apply through the agent pipeline.
+- Keep `appliance.yaml` schema-versioned. Every schema change needs a migration and a migration
+  test; the UI and CLI must be able to read older versions.
+- Do not add a `LICENSE` file or a license declaration without an accepted ADR. Licensing is an open
+  question, and choosing silently is not allowed.
+- Documentation is part of the deliverable. Update the affected docs, ADRs, and open questions in the
+  same change as the behavior change.
+- Do not add CI, dependencies, or release machinery that the implementation plan does not call for.
+  A new significant choice needs an ADR, not a drive-by commit.
+
+## Decision records
+
+The process is defined in [docs/adr/README.md](docs/adr/README.md). In short: copy
+`docs/adr/0000-template.md`, take the next free number, keep the status `Proposed` until reviewed,
+and set it to `Accepted` with a date when the decision is made. Never edit the decision text of an
+Accepted ADR. To change a decision, write a new ADR that supersedes it, and mark the old one
+`Superseded` with a link to the replacement.
+
+An ADR records one decision, its context, the alternatives, and the consequences. It is not a design
+document and not a task list.
+
+## Frigate facts and verification
+
+Frigate facts in `docs/research/frigate-assessment.md` are dated 2026-11-14. Before relying on a
+version number, flag, port, config key, or UI behavior, re-check the upstream release notes,
+documentation, and security advisories. Re-date anything you assert, and update the research doc or
+open questions rather than leaving a stale claim in a new document. Version numbers and defaults
+move quickly, and this project pins them deliberately.
+
+## Testing expectations once code exists
+
+- Config changes need golden render tests: input `appliance.yaml`, expected generated files.
+- Rendered output needs validation, including `nft -c`, `dnsmasq --test`, and the Frigate config
+  check, before it is applied.
+- Updates need tests for success, health failure, rollback, and power loss during the transaction.
+- No change is merged without a way to verify it. If a behavior cannot be tested yet, say so in the
+  change and add the missing test to the implementation plan.
+
+## Documentation style
+
+Markdown with ATX headings. Sentence-case headings. Relative links only. Date-stamp factual claims
+and link to the research doc for Frigate claims. Soft wrap near 100 columns. No emoji and no em
+dashes. Prefer tables and short lists over long prose. Keep component READMEs aligned with
+`docs/architecture.md` rather than restating the whole design.
+
+## Handoff notes
+
+When a session changes direction, leaves work half done, or discovers something the next agent must
+know, leave a short dated note in `docs/notes/` using `YYYY-MM-DD-topic.md`. State what changed, what
+is unfinished, and the next concrete step. Do not paste transcripts.
+
+## Undecided work
+
+Anything undecided lives in [docs/open-questions.md](docs/open-questions.md), never silently chosen.
+If you need an answer to proceed, record the question and the options, then ask or pick the smallest
+reversible default and mark it provisional. The open questions file is the single place where the
+project admits uncertainty.

@@ -1,0 +1,98 @@
+# Open questions
+
+This is the register of decisions Bittern has not made. An open question is not a decision: nothing in
+this file authorises an implementation choice. Agents must not silently pick an answer, infer one from a
+ticket, or write code that hard-codes one option while the question is open. If work needs an answer,
+stop and ask, or write the ADR that settles it.
+
+How to use it:
+
+- Every question has a stable ID, OQ-01 to OQ-18. Reference the ID in commits, tickets and ADRs.
+- Answer by writing an ADR. Then delete the row from the table and record it under "Resolved
+  questions" with a link to the ADR.
+- Update the "Next step / owner" cell as work happens, so the next agent knows where the thread is.
+- Keep questions small enough to answer. If an entry has become two decisions, split it and assign a
+  new ID; do not recycle old IDs.
+- Review the register at every phase gate in the implementation plan. A question nobody has touched for
+  two phases is either deferred on purpose or forgotten; say which.
+
+Reading the columns:
+
+- **Question** is the decision, phrased as a question with a single answer.
+- **Why it matters** says what breaks or stalls while it stays open. **Blocking** marks work that
+  cannot start, not work that is merely inconvenienced.
+- **Options** is the shortlist already discussed, not an exhaustive survey. Adding an option is fine;
+  deleting one needs a reason in the ADR.
+- **Next step / owner** is the next concrete action and the role accountable for it, not the person
+  who happens to be reading.
+
+Blocking status, stated honestly:
+
+- Public release is blocked by OQ-01 (licence) and OQ-02 (agent language). Everything can be designed
+  without them, but not shipped.
+- Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
+- Nothing blocks the P0 and P1 documentation, schema and skeleton work in
+  [the implementation plan](plan/implementation-plan.md).
+
+## Register
+
+| ID | Question | Why it matters | Options | Next step / owner |
+| --- | --- | --- | --- | --- |
+| OQ-01 | Which licence does Bittern use? | Sets contribution terms, redistribution and patent posture. **Blocking** for public release; no LICENSE file until decided. | Apache-2.0 (patent grant, appliance-friendly); MIT (matches Frigate, simplest). | Review obligations once ffmpeg and Frigate assets ship; write ADR; owner: maintainer. |
+| OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Determines repo layout, test harness, image size and contributor pool. **Blocking** for code beyond schema. | Python (fast iteration, Frigate ecosystem, larger image); Go (static binary, small image, slower iteration). | Spike the status API and update transaction in both; write ADR; owner: maintainer. |
+| OQ-03 | Which UI stack for `bittern-ui`? | The first-run wizard decides whether a non-technical owner succeeds; locks build tooling and accessibility work. | React plus Vite SPA served by the agent; server-rendered Go templates or HTMX; Flutter; reuse the Frigate UI only. | Prototype first run in two options, then ADR; owner: frontend. |
+| OQ-04 | Which OS A/B update mechanism? | Update safety and rollback are core promises; the choice shapes the image and signing chain. | systemd-sysupdate (in-tree, signed, simple); RAUC (bundle format, bootloader integration); Mender (hosted control plane). | Prototype sysupdate on a QEMU image, compare with RAUC; ADR; owner: image. |
+| OQ-05 | Is A/B present from day one, or added later? | Effort versus bricking risk; P3 exit criteria depend on it. | A/B from the first image; single slot with USB recovery first. | Decide together with OQ-04; owner: maintainer. |
+| OQ-06 | Disk encryption, secure boot and TPM? | Footage and secrets at rest; TPM ties an image to hardware and complicates recovery and resale. | LUKS with TPM2 unlock; LUKS with passphrase; no encryption in v1; secure boot via shim. | Threat-model addendum to ADR 0010; owner: security. |
+| OQ-07 | Do we support Frigate+ models and buy a commercial licence? | Better models and funding for upstream, but the terms restrict customer-site deployment and hardware bundling. | No Frigate+; owner-supplied key only; commercial licence for a paid SKU. | Ask Frigate, Inc. directly; decide before any paid SKU; owner: maintainer. |
+| OQ-08 | Do we ship a Home Assistant add-on? | Reaches HA users, but needs Full Access and a different config path, and splits the test matrix. | No add-on in v1; document the community add-on; first-party add-on later. | Revisit after P4; owner: maintainer. |
+| OQ-09 | Which hardware SKU and BOM? | **Blocking** for HIL testing, driver and thermal validation, PoE budget and price. | N100 mini-PC, dual 2.5GbE, 8-port PoE switch, 4 TB HDD, UPS; N305 for more cameras. | Buy one reference unit, publish the BOM; owner: maintainer. |
+| OQ-10 | Which cameras are supported? | Field success depends on quirks (gateway requirement, NTP option 42, ONVIF auth); support load scales with the list. | A tested list with quirks; community reports only; no list. | Start the matrix from BIT-008 probe data; owner: QA. |
+| OQ-11 | Is there a multi-site or fleet control plane? | Decides whether Bittern is one appliance or a product line with hosted operations. | Per-device only; signed bundle pull from CI; hosted control plane. | Defer to P4; revisit with tailnet-based support; owner: maintainer. |
+| OQ-12 | What are the telemetry and update-check defaults? | The privacy promise versus update awareness; upstream version check is on by default. | All off with manual checks; update-check only against our server; opt-in diagnostics. | Decide with the privacy ADR; owner: security. |
+| OQ-13 | What support and warranty model? | Determines docs, remote access, reset design and price; also who answers the phone. | Best-effort community; paid support; reseller warranty; none. | Define before the first handoff; owner: maintainer. |
+| OQ-14 | Is the name and domain clear? | Needed for repository, docs, registry, signing identity and any trademark filing. | `bittern.dev`, `bittern.io`, `bittern.org`; alternate bird names if taken. | Search trademarks and registries; owner: maintainer. |
+| OQ-15 | Are 8554 (RTSP restream) and Home Assistant access exposed by default? | Convenience versus attack surface; HA integration expects reachable streams. | Closed by default; open on LAN; open on tailnet only. | Decide with the firewall renderer; owner: network. |
+| OQ-16 | Local or cloud backup for recordings? | Recordings are the product; disk failure loses everything, but cloud breaks local-first. | Local USB or NAS only; optional S3-compatible target; both. | Decide after P2; owner: maintainer. |
+| OQ-17 | Localization and accessibility scope? | Non-technical owners may not read English; accessibility is a quality bar, not a feature. | English only in v1; i18n framework from the start; a11y audit before P4. | Pick one and record it in the UI ADR; owner: frontend. |
+| OQ-18 | What is the target price? | Drives BOM, licence, support model and whether Frigate+ is viable. | At cost; 300-500 USD; 800 USD and up with support. | Estimate from the BOM after OQ-09; owner: maintainer. |
+
+## Dependencies between questions
+
+Some questions cannot be answered well in isolation. Answer the left side first, or answer both in one
+ADR:
+
+| Pairing | Why they travel together |
+| --- | --- |
+| OQ-04 then OQ-05 | The A/B mechanism determines whether day-one A/B is cheap or expensive. |
+| OQ-02 then OQ-03 | Agent language constrains how the UI is served and built. |
+| OQ-09 then OQ-06 | TPM and disk encryption depend on the chosen board and firmware. |
+| OQ-09 then OQ-18 | Price follows the BOM, not the other way round. |
+| OQ-01 then OQ-07 | A commercial Frigate+ licence interacts with Bittern's own licence and any paid SKU. |
+| OQ-12 then OQ-13 | Support access and telemetry share the same remote path and privacy story. |
+
+Owner roles are placeholders until the project has named people: maintainer (product and release),
+security, frontend, image, runtime, network, QA, release. If a role has no owner, the maintainer owns
+it by default and should say so in the next review.
+
+## Resolved questions
+
+None yet. Resolved questions graduate to an ADR and are listed here for history: the question, the
+decision, a link such as [ADR 0001](../adr/0001-adopt-architecture-decision-records.md), and the date.
+
+Do not leave a resolved question in the register above. Keeping both copies guarantees they diverge.
+
+## How to answer a question
+
+1. Timebox the investigation. If the answer needs more than a day of evidence gathering, split the
+   question or choose a reversible interim option and record it as such.
+2. Gather evidence, not preference: an upstream document, a spike result, a costed BOM, a legal term,
+   or a test on real hardware. Link it in the ADR.
+3. Write the ADR in `docs/adr/`, using the next free number. State the decision, the alternatives, the
+   consequences and what would make us revisit it.
+4. Move the row: delete it from the register above and add a line with the ADR link and the date.
+5. Update anything that referenced the ID: tickets in this repository, the implementation plan, and
+   README or architecture text that hedged on the answer.
+
+If the answer contradicts an accepted ADR, do not edit that ADR silently. Write a new ADR that
+supersedes it and link both directions.

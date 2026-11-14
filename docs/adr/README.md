@@ -1,0 +1,70 @@
+# Architecture decision records
+
+Bittern keeps a durable log of architecturally significant decisions in this directory. An ADR
+captures the forces at play, the decision, its consequences, and the alternatives that were
+rejected. The log exists so that a future maintainer or agent can understand why the system looks
+the way it does without replaying old conversations.
+
+Start with [the template](./0000-template.md), then read [the vision](../vision.md), [the
+architecture](../architecture.md), [the implementation plan](../plan/implementation-plan.md), and
+[the open questions](../open-questions.md).
+
+## When an ADR is needed
+
+Write an ADR when a decision:
+
+- affects more than one component, or the contract between components;
+- is expensive or slow to reverse, such as a network layout, update mechanism, or data format;
+- changes security, privacy, compatibility, or support expectations;
+- chooses between credible alternatives that a future reader would otherwise revisit;
+- establishes a naming, licensing, or release policy.
+
+Routine bug fixes, small refactors, dependency bumps within policy, and formatting changes do not
+need an ADR. When in doubt, write a short one.
+
+## Statuses
+
+- `Proposed`: under discussion, not yet binding on implementation.
+- `Accepted`: binding. Implementation and later ADRs must follow it, or supersede it.
+- `Superseded by ADR-NNNN`: kept for history, no longer binding.
+- `Deprecated`: no longer relevant, with no replacement decision.
+
+## Rules
+
+- Files live in `docs/adr/` and are named `NNNN-short-title.md`, with a four-digit number.
+- Numbers are monotonic and are never reused, even when an ADR is rejected or deleted from use.
+- Accepted ADRs are immutable. Do not rewrite the decision in place. A changed decision gets a new
+  ADR that supersedes the old one.
+- To supersede: write the new ADR with status `Accepted`, change the old ADR's status to
+  `Superseded by ADR-NNNN`, add the reciprocal link, and update the index below.
+- The index is maintained by hand. Keep it in number order and keep summaries to 12 words or fewer.
+- Every ADR links the documents it depends on, using relative paths.
+- Dates use `YYYY-MM-DD`.
+
+## Index
+
+| Number | Title | Status | Date | Summary |
+| --- | --- | --- | --- | --- |
+| 0001 | [Adopt architecture decision records](./0001-adopt-architecture-decision-records.md) | Accepted | 2026-11-14 | Record significant decisions in a durable, indexed log. |
+| 0002 | [Product scope and vision](./0002-product-scope-and-vision.md) | Accepted | 2026-11-14 | Single-site appliance for Frigate, built for non-technical handoff. |
+| 0003 | [Frigate as NVR engine](./0003-frigate-as-nvr-engine.md) | Accepted | 2026-11-14 | Use upstream Frigate as the NVR engine, never fork it. |
+| 0004 | [Docker on bare-metal Debian](./0004-docker-on-bare-metal-debian.md) | Accepted | 2026-11-14 | Run Frigate in Docker on bare-metal Debian with host networking. |
+| 0005 | [Dual-NIC isolated camera network](./0005-dual-nic-isolated-camera-network.md) | Accepted | 2026-11-14 | Isolate cameras on a second NIC with DHCP and NTP only. |
+| 0006 | [Declarative config and renderer](./0006-declarative-config-and-renderer.md) | Accepted | 2026-11-14 | appliance.yaml is the source; render, validate, apply atomically. |
+| 0007 | [mkosi OS image and releases](./0007-mkosi-os-image-and-releases.md) | Accepted | 2026-11-14 | Build a signed Debian 13 image from git with mkosi. |
+| 0008 | [Updates, rollback, and reset](./0008-updates-rollback-and-reset.md) | Accepted | 2026-11-14 | Two update loops with health-gated rollback and tiered reset. |
+| 0009 | [Remote access via Tailscale](./0009-remote-access-via-tailscale.md) | Accepted | 2026-11-14 | Tailscale outbound-only remote access; no inbound ports. |
+| 0010 | [Security and privacy posture](./0010-security-and-privacy-posture.md) | Accepted | 2026-11-14 | Local-first defaults, narrow exposure, explicit accepted risks. |
+| 0011 | [Monorepo layout and naming](./0011-monorepo-layout-and-naming.md) | Accepted | 2026-11-14 | One monorepo, directory per component, bittern naming. |
+| 0012 | [Testing and release gates](./0012-testing-and-release-gates.md) | Accepted | 2026-11-14 | Layered tests and objective release gates before shipping. |
+| 0013 | [Branding and licensing constraints](./0013-branding-and-licensing-constraints.md) | Accepted (license open) | 2026-11-14 | Respect Frigate marks; no bundled Frigate+; license undecided. |
+
+## Related documents
+
+- [Vision](../vision.md): what Bittern is for and who it serves.
+- [Architecture](../architecture.md): how the components fit together.
+- [Implementation plan](../plan/implementation-plan.md): the intended build order.
+- [Open questions](../open-questions.md): decisions not yet taken, including the license.
+- [Initial design session](../notes/2026-11-14-initial-design-session.md): the raw context behind
+  the bootstrap ADRs.
+- [Frigate assessment](../research/frigate-assessment.md): verified upstream findings.

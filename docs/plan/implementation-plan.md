@@ -1,0 +1,192 @@
+# Implementation plan
+
+This plan turns accepted decisions into an ordered, testable sequence: a phase is done when behaviour
+exists and is verified, not when directories exist. Language and UI stack are open
+([open questions](../open-questions.md)), and the links at the end are the required reading.
+
+## Current state
+
+- Documentation only: no application code, build system, CI, image build or container bundle. Base commit
+  at the time of writing: `10827e0` (`chore: initialize repository`).
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0013; the design session note;
+  research docs; this plan; open questions; component README stubs.
+- Missing: schema, templates, renderer, agent, UI, compose bundle, tests, QEMU harness, signing. Nothing
+  has run on hardware; no camera is onboarded; no Frigate version is pinned in a file, only prose.
+
+## Ground rules
+
+- Vertical slice first. Every phase ends with something that runs end to end, and every change ships with
+  config validation and a test; a layer that only compiles, or a render without a golden test, is not done.
+- No feature without a UI path. If the owner cannot reach it from the UI or wizard, it is a diagnostic.
+- No cloud dependency in the default path. Update checks, model downloads, STUN, push and remote access
+  are explicit opt-ins with a written data-flow note.
+- Stop and write an ADR when contradicting one, because silent deviations are how docs become fiction.
+  Contracts come before stacks: OQ-02 and OQ-03 pick language and framework later.
+- Generated files are never hand-edited: if the renderer cannot express a setting, fix the schema. Every
+  risky change is reversible, and risky features ship off by default.
+
+## Phases
+
+| Phase | Goal | Exit criteria | Main risks |
+| --- | --- | --- | --- |
+| P0 docs and repo skeleton | Legible, mechanically checkable repository so parallel work can start. | Docs reviewed and linked; README stubs; `make check` offline; schema v1 example validates; open questions reviewed once. | Over-specifying before evidence; link rot as other workers land files. |
+| P1 single-camera vertical slice | One camera from `appliance.yaml` to a live view on a developer box. | Renderer emits networkd, nftables and compose; pinned Frigate starts one camera and survives restart; 8971 live while 5000 and 1984 are unreachable; config check before apply; broken config rolls back. | Driver variance; dev box drifts from the appliance; time lost in config the wizard will generate. |
+| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU finds a camera at a fallback and at a DHCP address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
+| P3 update, rollback, reset, support | Lifecycle operations an owner can invoke and a supporter can rely on. | Signed bundle applies after health checks; injected failure rolls back; power cut leaves a bootable system; reset regenerates identity; support bundle reproducible and free of secrets. | Bricking; irreversible database migrations; reset scope; a bundle that leaks the admin password. |
+| P4 hardening, image, handoff | Signed, flashable image handed to a non-technical person. | Boots on reference hardware with both NICs; LAN scan shows only intended ports; four cameras in under 30 minutes; no unsolicited egress; update, rollback, reset and recovery pass; ADR 0012 gates green. | N100 versus N305, Coral USB, NIC firmware; support load; scope creep into a platform. |
+
+## Workstreams
+
+| Workstream | First deliverable |
+| --- | --- |
+| image | mkosi config that boots to a login prompt in QEMU with two NICs. |
+| agent/runtime | Status API contract plus a read-only stub that serves it. |
+| ui | Static first-run wizard covering status and the onboarding entry. |
+| schema/templates | `appliance.yaml` schema v1, a four-camera example and a validator. |
+| network/firewall | nftables template, overlap detection and golden tests. |
+| update/reset | Bundle manifest format and the transaction state machine. |
+| test harness | QEMU two-NIC boot and a virtual RTSP camera fixture. |
+| docs | ADR set and runbook skeletons kept current with each phase. |
+
+## First tickets
+
+### BIT-001 Repository skeleton and local checks
+**Goal.** A clean clone runs all checks offline with one command. **Scope.**
+- Component README stubs and ignore rules for build artifacts.
+- `make check`, `schema`, `render`, `test`; link and style checks; no CI workflows.
+**Acceptance.**
+- `make check` passes offline on a clean clone.
+- Failures name the failing check and file.
+- A new component README is covered by the link check.
+**Depends on.** None. **Size.** S.
+
+### BIT-002 Appliance schema v1, example and validator
+**Goal.** A versioned, validated config contract every component reads. **Scope.**
+- Schema v1 for identity, NICs, cameras, storage, updates and privacy.
+- Four-camera example with an SMB target; validator contract; v2 migration stub.
+**Acceptance.**
+- The example validates; unknown keys are rejected with a path.
+- A missing `schema_version` fails; overlapping subnets are rejected.
+- Every field is documented. **Depends on.** BIT-001. **Size.** M.
+
+### BIT-003 Renderer for networkd, nftables, dnsmasq and chrony
+**Goal.** Deterministic, validated output with golden files as the contract. **Scope.**
+- Render networkd, nftables, `dnsmasq.conf` and `chrony.conf` from the model.
+- Validation hooks (`nft -c`, `dnsmasq --test`); fixtures for dual NIC, overlap, IPv6-off.
+**Acceptance.**
+- Output is byte-identical across runs; fixtures fail on drift.
+- Bad pools or gateways are rejected before writing.
+- No forwarding or WAN rules exist for `cam0`; files carry a do-not-edit header.
+**Depends on.** BIT-002. **Size.** L.
+
+### BIT-004 QEMU two-NIC dev harness and virtual camera
+**Goal.** A reproducible test bed that needs no hardware or camera. **Scope.**
+- Boot an image or generic Debian with two virtio NICs, the second on an isolated bridge.
+- Virtual RTSP camera fixture; snapshot and reset; headless console access.
+**Acceptance.**
+- Boot completes in under two minutes; both NICs get expected addresses.
+- The host reaches the camera but not the guest on `cam0`.
+- Snapshot restores a known state; the harness passes without KVM.
+**Depends on.** BIT-001. **Size.** M.
+
+### BIT-005 Frigate compose bundle with digest pinning and config check
+**Goal.** A pinned, validated engine bundle that starts healthy or fails closed. **Scope.**
+- Compose with host networking, devices, groups, `shm_size`, restart and log rotation.
+- Manifest pins tag plus digest; config check before start; smoke test on 8971.
+**Acceptance.**
+- A missing digest fails the build; invalid config fails before start.
+- The container reaches healthy with a fixture config; 5000 and 1984 are unpublished.
+- Image digest and SBOM are recorded in the bundle manifest.
+**Depends on.** BIT-002, BIT-003. **Size.** M.
+
+### BIT-006 bitternd health and state model
+**Goal.** One authoritative, read-only state view for UI and support. **Scope.**
+- Status contract for config, render state, Frigate health, storage, update slot, network.
+- Documented states (booting, ready, degraded, updating, failed); log redaction.
+**Acceptance.**
+- Injected faults map to the documented states.
+- An unhealthy Frigate yields `degraded`.
+- The admin password never appears in logs or the status payload.
+**Depends on.** BIT-002, BIT-005. **Size.** M.
+
+### BIT-007 bittern-ui first-run wizard skeleton
+**Goal.** Prove the owner path before wiring discovery. **Scope.**
+- Static steps: welcome, network check, add camera, review, done.
+- Status page on the BIT-006 contract with mock data; accessibility baseline.
+**Acceptance.**
+- The flow completes against mock data and is keyboard navigable.
+- Errors say what to do next; no request leaves the appliance.
+- Every documented state is visible on the status page.
+**Depends on.** BIT-006. **Size.** M.
+
+### BIT-008 Camera discovery and RTSP probe on cam0
+**Goal.** Find cameras without knowing their addresses or vendors. **Scope.**
+- Unicast ONVIF probing of the `cam0` subnet and a vendor fallback list.
+- RTSP `OPTIONS`/`DESCRIBE` probe; result model; rate limits; never probe off `cam0`.
+**Acceptance.**
+- A camera at a vendor fallback address is found.
+- A packet capture shows no probe to LAN or WAN.
+- Results carry evidence; timeouts are bounded; auth-enabled cameras are reported.
+**Depends on.** BIT-003, BIT-004. **Size.** L.
+
+### BIT-009 App bundle update transaction with rollback
+**Goal.** Updates that cannot leave the appliance half-configured. **Scope.**
+- Signed manifest with digest, generation and channel.
+- Transaction: preflight, backup, stop, switch, migrate, start, health, commit or roll back.
+**Acceptance.**
+- An injected start failure restores the previous bundle and config.
+- The database backup restores; unsigned or wrong-generation manifests are rejected.
+- The failing step is reported; a committed update is idempotent.
+**Depends on.** BIT-005, BIT-006. **Size.** L.
+
+### BIT-010 Factory reset and support bundle skeleton
+**Goal.** A recoverable device and diagnostics that do not leak secrets. **Scope.**
+- Reset levels: network, cameras, factory crypto-erase.
+- Support bundle contents and redaction rules; recovery runbook; no upload path.
+**Acceptance.**
+- Reset regenerates identity and secrets; recordings follow the documented policy.
+- The bundle contains no passwords, keys or camera credentials.
+- The bundle is reproducible and size-bounded; a second person recovers from the runbook.
+**Depends on.** BIT-006, BIT-009. **Size.** M.
+
+## MVP definition of done
+
+1. A signed image is flashed to the reference mini-PC and boots with two NICs, no keyboard or monitor.
+2. Four cameras are onboarded through the UI in under 30 minutes, with no file edit and no terminal.
+3. Live view and event alerts work from a phone on the LAN, and recordings survive a reboot.
+4. A default install produces no unsolicited egress; the privacy page matches observed traffic.
+5. A signed update applies, and a forced failure rolls back automatically without operator action.
+6. Factory reset returns the device to first-run state and regenerates identity and secrets.
+7. Recovery is documented and has been executed by someone other than the author.
+8. `make check`, the QEMU suite and the ADR 0012 release gates are green for the released bundle.
+
+## Top risks
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| Frigate security or breaking changes | Advisories force urgent upgrades; config churn | Advisory gate, digest pin, migration tests, upgrade budget |
+| Hardware and driver variance | N100 versus N305, Coral USB, NIC firmware | One reference SKU, HIL soak, quirks documented, CPU fallback |
+| Camera quirks | Gateway, ONVIF auth, NTP option 42, odd RTSP URLs | Probe evidence, compatibility matrix, per-model templates, manual entry |
+| Scope creep into a platform | Fleet, plugins, HA and analytics crowd out the appliance | MVP list as gate, ADR for new surfaces, no P5 before P4 exits |
+| Update bricking | Power loss or a bad manifest leaves a dead device | A/B or recovery media, health before commit, power-cut tests |
+| Documentation drift | Plans and ADRs diverge from behaviour | Docs with behaviour, link check, phase-gate review |
+| Single-maintainer bus factor | Illness or burnout stalls the project | ADRs and runbooks as memory, second reviewer, small surface |
+
+## Suggested next-session prompts
+
+```text
+Implement BIT-002. Decide no OQ. Deliver schema v1, example, validator contract and tests.
+
+Prepare an ADR for OQ-02, agent language. Timebox one session: compare Python and Go on the status API,
+update transaction, image size and harness. Do not implement the agent.
+
+Implement BIT-003 against the BIT-002 schema. Add golden fixtures for dual NIC, overlap and IPv6-off,
+plus validation hooks. Output must be byte-identical.
+```
+
+## Links
+
+- [Vision](../vision.md), [architecture](../architecture.md), [ADR index](../adr/README.md)
+- [Open questions](../open-questions.md), [Frigate assessment](../research/frigate-assessment.md)
+- [Options considered](../research/options-considered.md),
+  [design session](../notes/2026-11-14-initial-design-session.md)

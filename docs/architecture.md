@@ -1,0 +1,190 @@
+# Architecture
+
+Bittern is one Debian appliance with two network interfaces, a declarative configuration pipeline,
+and two update loops. This describes the intended design; missing components say so in their README.
+Decisions are in the [ADR index](adr/README.md), and Frigate facts are dated 2026-11-14 and sourced
+in [the Frigate assessment](research/frigate-assessment.md).
+
+## System context
+
+A Bittern appliance sits between a house LAN, a private camera segment, and optional remote access.
+
+- **House LAN and internet.** Admin browsers reach the Bittern and Frigate UIs. This is the default
+  route and the outbound path for signed updates, container pulls, and NTP; no inbound ports exist.
+- **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
+  with no forwarding, no general DNS, and no route to the LAN or internet.
+- **Tailscale and cloud features.** Tailscale is an optional outbound-only support path. Frigate+ and
+  GenAI are off by default and add external uploads and licensing obligations when enabled.
+
+## Three layers and two loops
+
+The system is split into layers that change at different speeds. Updates are the only way the first
+two layers change on a running device.
+
+| Layer | Contents | Changed by | Rollback unit |
+| --- | --- | --- | --- |
+| OS image (`bittern-os`) | Debian 13 minimal, kernel, Docker, Tailscale, systemd units | OS update loop, reboot | A/B slot |
+| App bundle | `bitternd`, CLI, `bittern-ui`, schema, templates, defaults, compose, pinned Frigate digest | Application update loop | Bundle generation |
+| Device config | `appliance.yaml`, schema version, site settings, camera inventory, managed fragments | UI, CLI, optional fleet bundle | Config generation |
+| State | Recordings, Frigate database, DHCP leases, secrets, logs, backups | Runtime | Restore or erase |
+
+**Loop 1, OS image.** Infrequent and disruptive. The image is written to the inactive slot,
+verified, selected at boot, and health-checked. If boot does not reach a healthy agent, the watchdog
+returns to the previous slot. This is the only loop that requires a reboot.
+
+**Loop 2, application bundle.** Frequent and mostly non-disruptive. A signed bundle is verified,
+staged, and activated as a generation. Migrations run before the new services start, and a health
+gate commits the generation or restores the previous one. Frigate is part of this layer, pinned by
+digest.
+
+## Dual-NIC network
+
+```mermaid
+flowchart LR
+    ADMIN["Admin browser"] --- LAN["House LAN"]
+    LAN --- LAN0["lan0"]
+    LAN --- NET["Internet: updates, NTP"]
+    subgraph A["Bittern appliance"]
+        LAN0 --> NFT["nftables"]
+        NFT --> UI["bittern-ui + bitternd"]
+        UI --> RENDER["renderer"]
+        RENDER --> FR["Frigate container"]
+        FR --> CAM0["cam0 10.77.0.1/24"]
+        DHCP["dnsmasq DHCP"] --> CAM0
+        NTP["chrony NTP"] --> CAM0
+    end
+    CAM0 --> SW["PoE switch"]
+    SW --> CAMS["Cameras 10.77.0.0/24"]
+    TAIL["Tailscale (optional)"] -.-> UI
+```
+
+`lan0` has the only default route. `cam0` is static, gatewayless, and IPv6-disabled. `nftables`
+defaults to deny input and forward, allows admin access to the Bittern UI and authenticated Frigate
+listener on `8971`, and blocks unauthenticated upstream ports `5000` and `1984` from the LAN. Cameras
+cannot reach the LAN, internet, or each other except for their streams. Docker host networking keeps
+container traffic under the same firewall instead of bypassing it through NAT.
+
+`dnsmasq` listens only on `cam0`: DHCP pool `.50` to `.199`, reservations `.10` to `.49`, option 42
+for NTP, and a gateway option pointing at the appliance for camera compatibility, with no forwarding
+and no general DNS. `chrony` is a client on `lan0` and an NTP server on `cam0`.
+
+## Runtime components
+
+Trust: low is unprivileged and network-facing, medium is reduced, high is root-equivalent.
+
+| Component | Runs as | Responsibility | Trust |
+| --- | --- | --- | --- |
+| `bittern-ui` | Unprivileged systemd service | First run, onboarding, status, updates, logs, support bundle, reset; calls the agent API | Low |
+| `bitternd` | Root systemd service | Schema, rendering, apply and rollback, discovery, health, update client, reset | High |
+| `bittern` CLI | Caller privileges | Operator and debug front end over the same agent API | High when root |
+| Frigate container | Root in container, host network | NVR engine, recordings, Frigate UI and API, go2rtc | High |
+| go2rtc | Inside Frigate | RTSP restreaming and WebRTC; unauthenticated port 1984 is upstream behavior, blocked by the firewall | High |
+| Docker | Root daemon | Container lifecycle, digest pulls, log rotation | High |
+| systemd-networkd | Root | Interface addressing and routes | High |
+| nftables | Root, kernel | Input and forward policy, LAN and camera isolation | High |
+| dnsmasq | Reduced user after bind | DHCP only on `cam0`; no DNS service | Medium |
+| chrony | Reduced user after bind | Time client on `lan0`, NTP server on `cam0` | Medium |
+| Tailscale | Root daemon | Optional outbound remote access and support | High |
+
+Frigate details are upstream behavior verified 2026-11-14: the container runs as root, ports 5000 and
+1984 are unauthenticated, and the admin password is printed to logs. Contain, do not patch.
+
+## Configuration flow
+
+The UI and CLI never write system files; they write `appliance.yaml` and ask the agent to apply it.
+
+1. The UI, CLI, or a fleet bundle submits a new `appliance.yaml`.
+2. `bitternd` validates it against the schema version, runs pending migrations on a copy, and rejects
+   unknown or unsafe values.
+3. The renderer combines config, defaults, and templates into an immutable generation directory.
+   Live files are never edited in place.
+4. Output is validated: `nft -c` and `dnsmasq --test` for network services, `docker compose config`
+   for the container definition, and the Frigate config check for managed Frigate fragments.
+5. Apply atomically, reload services in dependency order, and health-check links, DHCP, firewall
+   policy, the agent API, the UI, and the Frigate API. Commit on success; otherwise restore the
+   previous generation and surface the reason in the UI.
+
+Rendered outputs are networkd interface files, nftables rules, dnsmasq and chrony configuration, the
+compose file, and managed Frigate fragments. Generated files are never hand-edited on a device.
+
+Frigate's `config.yml` is UI-owned by default. The agent backs it up, mirrors camera inventory into
+`appliance.yaml`, and never blindly overwrites it; Git-managed mode locks the UI editor instead.
+
+## Data and state
+
+| Path | Contents | Backup posture | Erase posture |
+| --- | --- | --- | --- |
+| `/etc/bittern/appliance.yaml` | Device config, schema version, camera inventory | Included in config backups | Factory reset |
+| `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset, then regenerate |
+| `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
+| `/var/lib/bittern/frigate/config.yml` | Frigate config, UI-owned by default | Included in config backups | Factory reset |
+| `/var/lib/bittern/media/` | Recordings and snapshots | Optional external backup, never automatic | Factory reset |
+| `/var/lib/bittern/backups/`, `app/` | Update backups and bundle generations | Previous generation kept for rollback | Factory reset |
+| `/var/lib/docker/volumes/` | Frigate database and cache | Database included in update backups | Factory reset |
+
+## Update flow
+
+### Application bundle, loop 2
+
+1. Check channel, signed manifest, clock, free disk, and current generation.
+2. Download the bundle and verify its signature and digest against a pinned key.
+3. Back up `appliance.yaml`, the Frigate config, and the Frigate database.
+4. Stop Frigate gracefully, activate the staged generation, and run schema and database migrations.
+5. Pull the pinned Frigate digest, start services, and run the health gate.
+6. Commit on success. On failure, restore the previous generation and database backup, then re-run
+   health. Prune old bundles and record the outcome in the update history shown in the UI.
+
+### OS image, loop 1
+
+1. Check the signed manifest, anti-rollback generation, disk space, and active slot.
+2. Write the image to the inactive slot and verify signature and checksum.
+3. Set the boot marker and reboot into the new slot.
+4. Run first-boot checks, then mark the slot good on health or revert the boot marker after a failed
+   check or watchdog deadline.
+
+Both loops use an anti-rollback generation counter, so a device cannot be downgraded below a
+generation that has run migrations. Channels are `stable` and `beta`; security updates can apply
+automatically in a maintenance window, and feature updates are explicit.
+
+## Trust boundaries
+
+| Boundary | Risk | Controls |
+| --- | --- | --- |
+| LAN browsers | Unauthenticated access, session theft, CSRF | Authentication, TLS, CSRF protection, rate limiting, firewall restriction |
+| Cameras | Compromised camera scanning the appliance | Isolated `cam0`, default-deny forward, no DNS, no route to LAN or WAN, PoE power cycling |
+| Internet | Malicious updates, supply chain compromise | Signed manifests, digest pinning, outbound only, advisory tracking, no inbound ports |
+| Frigate container | Root-equivalent workload with an RCE history | Pinned digest, minimal devices, no Docker socket, seccomp, log redaction, blocks on 5000 and 1984 |
+| Tailscale path | Remote compromise or unexpected exposure | Tailnet ACLs, outbound only, explicit enablement, audit log, local disable |
+| Credentials and logs | Secret disclosure through logs or support bundles | Generated secrets with 0600, redaction, rotation on factory reset |
+
+The Frigate container is root-equivalent because it runs as root, uses host networking, and needs
+`/dev/dri` and `/dev/bus/usb`. It gets no Docker socket, extra privileges, or broader camera access.
+
+## Failure modes and recovery
+
+| Failure | Detection | Recovery |
+| --- | --- | --- |
+| Invalid or unhealthy config | Validation or health gate | Reject before apply, or roll back to the last committed generation |
+| Failed application update | Health gate, Frigate API, migration error | Restore previous bundle, config, and database backup |
+| Failed OS update | Boot health check or watchdog deadline | Boot the previous slot |
+| Dead camera | Frigate API and RTSP probe | UI warning, retry, optional per-port PoE power cycle |
+| Full disk | Disk threshold and retention | Prune recordings, alert, refuse updates below the reserve |
+| Lost admin password | Failed login or operator report | Local console recovery that rotates credentials without erasing recordings |
+| Dead appliance | No heartbeat, no UI | Reflash the signed image, restore config backup, cameras keep reservations |
+
+## Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Frigate | The upstream open-source NVR engine, used unmodified in a pinned container |
+| go2rtc | The streaming component inside Frigate for restreaming and WebRTC |
+| ONVIF | Camera discovery and control standard; used for unicast probing, not multicast discovery |
+| RTSP | Video streaming protocol used by most cameras and by Frigate |
+| PoE | Power over Ethernet, used to power cameras from the switch |
+| `appliance.yaml` | The declarative, schema-versioned device configuration file |
+| Bundle | Signed application files, templates, defaults, and a pinned Frigate digest |
+| Generation | Immutable identified version of a bundle or rendered config that can be rolled back |
+| Channel | Release track, either `stable` or `beta` |
+| Slot | One of two OS partitions that can boot independently |
+| Renderer | Agent component that turns config, defaults, and templates into generated files |
+| Support bundle | Redacted archive of logs, health, and config metadata for remote diagnosis |
