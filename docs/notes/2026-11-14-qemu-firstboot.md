@@ -29,11 +29,12 @@ The harness adds two management-only nftables rules on `lan0`, SSH and 443, thro
 | First boot, marker and rendered tree | Pass, generation 1, NIC roles confirmed, 19 files |
 | Reboot and marker skip | Pass, about 14 s |
 | Setup token read | Pass, file and secrets mode 0600, token absent from the service journal |
-| TLS UI | Pass, `/ui/` redirects to `/ui/setup`, plain HTTP receives no HTTP response |
+| TLS UI | Pass, `/ui/` redirects to `/ui/setup`; plain HTTP gets an HTTP 400 instead of the UI |
 | Wizard setup token and admin password | Pass |
 | Network, storage and camera steps | Pass, camera at `10.77.0.20:8554/cam0` |
 | Review and apply | Reached apply; rollback on the Frigate health gate |
-| Applied assertions and snapshot | Not reached |
+| Applied assertions and snapshot on the committed branch | Not reached |
+| Diagnostic with local renderer edits | Pass, generation 2, Frigate healthy, one camera, snapshot `image/jpeg` 11838 bytes |
 
 The apply checks passed for chrony, dnsmasq, the pinned Frigate image config and nftables. The
 Frigate container started and its log reported
@@ -69,13 +70,13 @@ inspection; `run.py reset` restores the baseline.
 ## What remains
 
 - Fix the renderer compose volume to mount the Frigate config directory at `/config`, not the
-  `config.yml` file. This is the blocking product change.
+  `config.yml` file, and make that mount writable. This is the blocking product change.
 - Decide the product packaging that makes Debian load `/etc/dnsmasq.d/bittern.conf`, or move the
   dnsmasq target with a new ADR-level decision.
-- Reconcile the stored Frigate administrator password with the image's user table. The current config
-  pins `reset_admin_password: false`; the snapshot fetch will need the authenticated login path or a
-  later credential wiring change.
-- Run the scenario again after the renderer fix and record the JPEG content type, bytes and the full
-  file assertions.
+- Reconcile the stored Frigate administrator password with the image's user table. The loopback 5000
+  snapshot was unauthenticated in this run, but the stored credential is still not applied to Frigate
+  as ADR 0010 requires.
+- Run the committed scenario again after the renderer fix and record the JPEG content type, bytes and
+  the full file assertions without local edits.
 - Repeat on the GK41 manual Debian install, including real NIC carrier states, the recording drive,
   Coral and VAAPI.
