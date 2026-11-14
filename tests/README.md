@@ -23,14 +23,18 @@ Out of scope:
 - Performance benchmarking of Frigate beyond the modest appliance targets
 - Production monitoring and telemetry collection
 
-Status: local checks and schema version 1 fixtures exist. The QEMU two-NIC harness and the
-hand-written Frigate fixture bundle exist, but neither has been executed in the current container.
-The renderer, virtual cameras, update tests, and hardware tests are not implemented yet.
+Status: local checks, schema version 1 fixtures, the BIT-003 golden render suite, the QEMU two-NIC
+harness, and the hand-written Frigate fixture bundle exist. Neither the QEMU harness nor the fixture
+bundle has been executed in the current container. Virtual cameras, update tests, and hardware tests
+are not implemented yet.
 
 Schema inputs and expected outcomes are in [tests/schema/cases.json](schema/cases.json), and the
 reference validator is [tests/checks/validate_config.py](checks/validate_config.py). Its contract is
 in [schema/validation.md](../schema/validation.md). The QEMU harness is documented in
 [qemu/README.md](qemu/README.md) and the Frigate fixture in
 [fixtures/frigate/README.md](fixtures/frigate/README.md).
+
+The renderer contract is the golden suite in [tests/render](render/README.md). It holds the
+dual-NIC, IPv6-off, and overlap cases, the native validation hooks, and the exact expected files.
 
 Related: [architecture](../docs/architecture.md), [ADR 0012](../docs/adr/README.md).

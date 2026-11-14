@@ -7,7 +7,7 @@ stop and ask, or write the ADR that settles it.
 
 How to use it:
 
-- Every question has a stable ID, OQ-01 to OQ-19, and IDs are never reused. Reference the ID in
+- Every question has a stable ID, OQ-01 to OQ-20, and IDs are never reused. Reference the ID in
   commits, tickets and ADRs.
 - Answer by writing an ADR. Then delete the row from the table and record it under "Resolved
   questions" with a link to the ADR.
@@ -33,8 +33,9 @@ Blocking status, stated honestly:
   no longer blocks public release. OQ-01 (license) was resolved on 2026-11-14.
 - Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
-  [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy) is not
-  blocking; it is revisited after field data.
+  [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy) and
+  OQ-20 (upstream time sources) are not blocking; the renderer uses provisional defaults until they
+  are answered.
 
 ## Register
 
@@ -52,11 +53,12 @@ Blocking status, stated honestly:
 | OQ-12 | What are the telemetry and update-check defaults? | The privacy promise versus update awareness; upstream version check is on by default. | All off with manual checks; update-check only against our server; opt-in diagnostics. | Decide with the privacy ADR; owner: security. |
 | OQ-13 | What support and warranty model? | Determines docs, remote access, reset design and price; also who answers the phone. | Best-effort community; paid support; reseller warranty; none. | Define before the first handoff; owner: maintainer. |
 | OQ-14 | Is the name and domain clear? | Needed for repository, docs, registry, signing identity and any trademark filing. | `bittern.dev`, `bittern.io`, `bittern.org`; alternate bird names if taken. | Search trademarks and registries; owner: maintainer. |
-| OQ-15 | Are 8554 (RTSP restream) and Home Assistant access exposed by default? | Convenience versus attack surface; HA integration expects reachable streams. | Closed by default; open on LAN; open on tailnet only. | Decide with the firewall renderer; owner: network. |
+| OQ-15 | Are 8554 (RTSP restream) and Home Assistant access exposed by default? | Convenience versus attack surface; HA integration expects reachable streams. | Closed by default; open on LAN; open on tailnet only. | The BIT-003 renderer closes 8554 by default; decide before exposing it, owner: network. |
 | OQ-16 | How are recordings backed up off the appliance? | The dedicated recording drive is a single point of failure and v1 has no backup path ([ADR 0014](adr/0014-dedicated-recording-drive.md)); losing it loses all footage, but cloud breaks local-first. The primary recording target is decided; this question covers backup only. | Local USB or NAS copy target; optional S3-compatible target; both. | Decide after P2; owner: maintainer. |
 | OQ-17 | Localization and accessibility scope? | Non-technical owners may not read English; accessibility is a quality bar, not a feature. | English only in v1; i18n framework from the start; a11y audit before P4. | Pick one and record it in the UI ADR; owner: frontend. |
 | OQ-18 | What is the target price? | Drives BOM, license, support model and whether Frigate+ is viable. | At cost; 300-500 USD; 800 USD and up with support. | Estimate from the BOM after OQ-09; owner: maintainer. |
 | OQ-19 | Does the recording drive need redundancy? | **Not blocking.** A single recording drive loses all footage if it fails; mirroring adds cost and complexity and does not replace backup. | Stay with one recording drive; mirror a second recording drive; external backup target. | Revisit after field data; owner: maintainer. |
+| OQ-20 | Which upstream time sources should chrony use on `lan0`? | NTP is an unsolicited outbound flow in the default path, and schema version 1 has no time-source field. A public pool has privacy and availability trade-offs. | Public pool (`pool.ntp.org`, the provisional renderer default); NTP servers supplied by DHCP on `lan0`; a vendor-operated set; owner-supplied addresses. | Decide with the privacy and egress review; owner: runtime. |
 
 ## Dependencies between questions
 
@@ -66,10 +68,11 @@ ADR:
 | Pairing | Why they travel together |
 | --- | --- |
 | OQ-04 then OQ-05 | The A/B mechanism determines whether day-one A/B is cheap or expensive. |
-| OQ-02 then OQ-03 | OQ-02 is resolved by [ADR 0015](adr/0015-agent-language.md); OQ-03 is now unblocked and remains open. |
+| OQ-03 after the resolved language question | [ADR 0015](adr/0015-agent-language.md) resolved the agent language; OQ-03 is now unblocked and remains open. |
 | OQ-09 then OQ-06 | TPM and disk encryption depend on the chosen board and firmware. |
 | OQ-09 then OQ-18 | Price follows the BOM, not the other way round. |
 | OQ-12 then OQ-13 | Support access and telemetry share the same remote path and privacy story. |
+| OQ-12 then OQ-20 | The telemetry and egress promise constrains whether a public NTP pool is acceptable. |
 
 Owner roles are placeholders until the project has named people: maintainer (product and release),
 security, frontend, image, runtime, network, QA, release. If a role has no owner, the maintainer owns

@@ -23,6 +23,167 @@ Out of scope:
 - OS image construction and A/B slot management (image)
 - Owning Frigate `config.yml` when the device is in Git-managed mode
 
-Status: not implemented yet.
+## Status
+
+The config loader and the four-file-family renderer from BIT-003 are implemented. There is no
+`bitternd` daemon, HTTP API, `bittern` CLI, discovery, apply pipeline, compose bundle, or UI yet.
+The package boundaries above still describe the intended daemon.
+
+| Path | Role |
+| --- | --- |
+| `internal/config/` | YAML loading, JSON Schema validation, semantic rules, typed model |
+| `internal/render/` | Deterministic renderers and the validation-before-write entry point |
+| `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
+| `scripts/sync-assets.sh` | Copies root `templates/` and the schema into the module |
+
+## Toolchain
+
+The toolchain is installed from the official linux/amd64 tarball into `/usr/local`. It is
+container-local and is never committed.
+
+| Item | Value |
+| --- | --- |
+| Version | Go 1.27.4 |
+| Platform | linux/amd64 |
+| Tarball | <https://go.dev/dl/go1.27.4.linux-amd64.tar.gz> |
+| SHA-256 | `7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840` |
+| Verified | 2026-11-14, with `sha256sum` after download and before extraction |
+
+Install and verify:
+
+```sh
+curl -sSL -o go1.27.4.linux-amd64.tar.gz https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+printf '%s  %s\n' \
+  7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 \
+  go1.27.4.linux-amd64.tar.gz | sha256sum -c -
+sudo rm -rf /usr/local/go
+sudo tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
+```
+
+Put `/usr/local/go/bin` on `PATH`, or link `go` and `gofmt` into `/usr/local/bin`. Do not use
+Debian 13's Go 1.24 package as the build toolchain, per [ADR 0015](../docs/adr/0015-agent-language.md).
+
+### Module path
+
+The module path is `bittern.invalid/agent`. It is **provisional** because OQ-14 (name and domain) is
+open. The `.invalid` top-level domain is reserved by RFC 2606, so this path cannot claim a domain the
+project does not own. It is not a naming decision and must change with OQ-14 before any published
+build.
+
+### Build settings
+
+- `CGO_ENABLED=0` for a static binary.
+- `-trimpath` and `-ldflags='-s -w'` for release builds.
+- Every module is vendored in `agent/vendor/` with `go mod vendor`. Builds and tests use
+  `GOPROXY=off` and `GOFLAGS=-mod=vendor`; no network access is needed once the clone and toolchain
+  are present.
+- There is no `main` package yet, so `go build ./...` compiles the packages but produces no binary.
+  The flags above apply when `bitternd` and `bittern` add their commands.
+
+## Building and testing
+
+```sh
+make test     # generate the embed assets, then go test ./... offline
+make render   # generate the embed assets, then run the golden render suite
+```
+
+`make check` runs the repository checks and then `make test`; a failing Go test fails
+`make check`. `make test` runs this from the repository root:
+
+```sh
+cd agent && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor go test -count=1 ./...
+```
+
+The tests need `dnsmasq` for `dnsmasq --test`, `nft` for `nft -c`, and `chronyd` for `chronyd -p`.
+A missing checker skips that hook with a message; a checker that rejects the output fails the test.
+
+Regenerate the committed golden files with:
+
+```sh
+cd agent && go test ./internal/render -update
+```
+
+Review the resulting diff before committing it. The `-update` flag is documented in
+[tests/render/README.md](../tests/render/README.md).
+
+## The embed asset copy
+
+`templates/` and `schema/` live at the repository root for the reasons in
+[ADR 0011](../docs/adr/0011-monorepo-layout-and-naming.md). `go:embed` cannot reach outside the
+`agent/` module, so a build step copies both into the gitignored
+`agent/internal/assets/` tree:
+
+```sh
+make assets              # or: agent/scripts/sync-assets.sh
+```
+
+The script deletes and rewrites the copy on every run. It is a build input, not a second source of
+truth: `internal/assets/assets_test.go` compares the embedded copy with root `templates/` and
+`schema/appliance.schema.json` and fails the test run if the copy is stale. `make test` and
+`make render` always depend on `make assets`, so a fresh clone works offline with Go present.
+
+This copy is a known build wrinkle. It exists only because the module cannot embed files above its
+own root; the root directories did not move.
+
+## Renderer outputs
+
+The renderer writes a slash-separated tree, sorted by path:
+
+| Output | Family | Notes |
+| --- | --- | --- |
+| `networkd/10-lan0.network` | systemd-networkd | DHCP client; no static gateway |
+| `networkd/10-cam0.network` | systemd-networkd | Static, gatewayless, IPv6 and link-local disabled |
+| `nftables/bittern.nft` | nftables | One `inet bittern` table; input and forward deny by default |
+| `dnsmasq/dnsmasq.conf` | dnsmasq | DHCP only on `cam0`; DNS disabled with `port=0` |
+| `chrony/chrony.conf` | chrony | Client on `lan0`, NTP server for the camera subnet |
+
+Every file starts with:
+
+```text
+# Generated by Bittern from appliance.yaml; do not edit.
+# appliance.yaml schema version: 1
+```
+
+Output is deterministic: templates have no map iteration, the file list is sorted, and no file
+contains a timestamp, a build-host hostname, or a random value. The golden suite renders every case
+twice and compares the trees byte for byte.
+
+## Deliberate omissions in BIT-003
+
+- **No `.netdev` file.** Both interfaces are physical NICs matched by name. systemd `.netdev` units
+  create virtual devices (bridges, bonds, VLANs, dummies); emitting one would invent a topology that
+  ADR 0005 does not define. A `.netdev` belongs in the change that models a virtual device. This
+  leaves the wording "`.network` and `.netdev`" in BIT-003 only partly exercised.
+- **No recording mount unit.** A systemd `.mount` unit needs `What=`, a device path, UUID, label, or
+  role resolution, and optionally `Type=`. Schema version 1 has none of those. The storage block is
+  validated, including the OS-drive path rule, but it is not rendered. Resolving `device_role` and
+  mounting at boot is follow-up work for the apply pipeline; ADR 0014 still requires the mount.
+- **No camera entries in generated files.** The four families in this ticket need the pool, the
+  interface addresses, and the blocked ports. Frigate's camera configuration is a later ticket, and
+  no credential value is ever rendered.
+- **No `OQ-15` toggle.** Port 8554 is closed on `lan0` and `cam0` by default. Exposing it needs a
+  schema field and a decision on OQ-15, neither of which exists yet.
+
+## Validation hooks
+
+`internal/render` writes a temporary tree and runs each generated artifact through its native
+checker:
+
+| Artifact | Check | Result in this container (2026-11-14) |
+| --- | --- | --- |
+| `dnsmasq.conf` | `dnsmasq --test --conf-file=...` | Passes, dnsmasq 2.90 |
+| `chrony.conf` | `chronyd -p -f ...` | Passes, chrony 4.3 |
+| `bittern.nft` | `nft -c -f ...` | **Not validated.** `nft -c` needs CAP_NET_ADMIN to build its netlink cache; the container returns `cache initialization failed: Operation not permitted` even with sudo and an unprivileged network namespace |
+
+The nftables test reports this as a skip with the environment error, not as a pass. The ruleset was
+parsed but its syntax and semantics were not accepted by `nft -c`. Do not claim the firewall was
+validated until the hook runs where CAP_NET_ADMIN is available.
+
+## YAML behavior
+
+The product parser is `gopkg.in/yaml.v3`. The reference validator uses PyYAML, and the two differ on
+YAML 1.1 booleans and duplicate keys. The product rejects `yes`, `no`, `on`, and `off` as booleans,
+and rejects duplicate mapping keys with a JSON path. The full contract and the 12-case parity result
+are in [schema/validation.md](../schema/validation.md).
 
 Related: [architecture](../docs/architecture.md), [ADR 0006 and ADR 0008](../docs/adr/README.md).

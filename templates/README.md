@@ -22,6 +22,26 @@ Out of scope:
 - Secrets, credentials, and per-device identity (generated at first boot)
 - Hand-maintained copies of generated files on a running appliance
 
-Status: not implemented yet.
+Status: the networkd, nftables, dnsmasq, and chrony templates exist for BIT-003. The compose and
+Frigate fragment templates are not implemented yet.
 
-Related: [architecture](../docs/architecture.md), [ADR 0006](../docs/adr/README.md).
+## Current templates
+
+| Template | Rendered file | Family |
+| --- | --- | --- |
+| `networkd/lan0.network.tmpl` | `networkd/10-lan0.network` | systemd-networkd |
+| `networkd/cam0.network.tmpl` | `networkd/10-cam0.network` | systemd-networkd |
+| `nftables/bittern.nft.tmpl` | `nftables/bittern.nft` | nftables |
+| `dnsmasq/dnsmasq.conf.tmpl` | `dnsmasq/dnsmasq.conf` | dnsmasq |
+| `chrony/chrony.conf.tmpl` | `chrony/chrony.conf` | chrony |
+
+The templates are Go `text/template` inputs. They contain placeholders and comments only; the
+do-not-edit header is added by the renderer so every family has the same first lines.
+
+The Go module is under `agent/`, and `go:embed` cannot reach above its module root. A build step
+copies this directory and `schema/appliance.schema.json` into the gitignored
+`agent/internal/assets/` tree. `make assets` runs the copy, and `make test` and `make render`
+depend on it. Do not edit the generated copy; edit this directory and regenerate.
+
+Related: [architecture](../docs/architecture.md), [ADR 0006](../docs/adr/README.md),
+[agent renderer](../agent/README.md).

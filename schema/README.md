@@ -5,8 +5,9 @@ defines the version field, the shape of every section, allowed values, and the c
 UI, CLI, renderer, and fleet bundles. Schema versions and migrations live here, with examples used by
 tests and documentation.
 
-Status: schema version 1 is implemented, with a four-camera example and a reference validator. The
-renderer, agent, and UI are not implemented yet.
+Status: schema version 1 is implemented, with a four-camera example, a reference validator, and the
+Go product validator in `agent/internal/config`. The daemon, apply pipeline, and UI are not
+implemented yet.
 
 ## Files
 
@@ -180,6 +181,7 @@ These settings are open questions and must not be added as fields until an ADR r
 | OQ-15 | Whether port 8554 and Home Assistant access are exposed |
 | OQ-16 | Off-appliance recording backup |
 | OQ-19 | Recording-drive redundancy, mirror, or RAID |
+| OQ-20 | Upstream NTP sources; the renderer uses a provisional public pool |
 
 No network-storage, SMB, NFS, or share-credential fields exist. Adding any of these needs an ADR or a
 resolution in [open questions](../docs/open-questions.md), then a new schema version.
@@ -193,10 +195,11 @@ python3 tests/checks/validate_config.py schema/examples/four-cameras.yaml
 python3 tests/checks/validate_config.py --suite tests/schema/cases.json
 ```
 
-The validator contract, error format, rule identifiers, and migration contract are in
-[validation.md](validation.md). The fixture inputs and expected outcomes are in
-[tests/schema/cases.json](../tests/schema/cases.json). `make check` runs the schema suite before the
-style check, offline and without reading secrets.
+The validator contract, error format, rule identifiers, YAML parser behavior, and migration contract
+are in [validation.md](validation.md). The fixture inputs and expected outcomes are in
+[tests/schema/cases.json](../tests/schema/cases.json). `make check` runs the schema suite, then
+style, bundle and Go test checks, offline and without reading secrets. The Go parity test
+`TestValidatorParityWithReference` reads the same manifest and asserts the same paths and rules.
 
 Related: [architecture](../docs/architecture.md),
 [ADR 0005](../docs/adr/0005-dual-nic-isolated-camera-network.md),

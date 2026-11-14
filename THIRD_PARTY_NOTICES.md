@@ -16,6 +16,10 @@ still governs its use. This file is informational and does not replace the upstr
 | MediaMTX | MIT | Test-only RTSP server fetched by the QEMU camera fixture at a pinned version and checksum; not shipped in the image or app bundle. |
 | Frigate+ models | Proprietary | Licensed only for cameras the licensee owns or operates; excluded from the default open distribution and never bundled by Bittern. |
 | Debian packages in the OS image | Per package | Each package keeps its own license; the image ships the corresponding copyright files. |
+| Go toolchain and runtime | BSD-3-Clause | Builds the agent; the Go runtime is linked into Bittern's static binaries. |
+| `gopkg.in/yaml.v3` | MIT and Apache-2.0 | Vendored YAML parser for `appliance.yaml`; license files are in `agent/vendor/gopkg.in/yaml.v3/`. |
+| `github.com/santhosh-tekuri/jsonschema/v6` | Apache-2.0 | Vendored JSON Schema validator; license file is in `agent/vendor/github.com/santhosh-tekuri/jsonschema/v6/`. |
+| `golang.org/x/text` | BSD-3-Clause | Transitive dependency of the JSON Schema validator, vendored for localized messages; license files are in `agent/vendor/golang.org/x/text/`. |
 | PyYAML and jsonschema (`python3-yaml`, `python3-jsonschema`) | MIT | Development-only schema validation for local checks; not shipped in the appliance image or runtime. |
 
 ## Maintenance

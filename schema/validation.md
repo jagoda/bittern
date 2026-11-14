@@ -9,6 +9,11 @@ The validator is a development check, not the product CLI. The agent language is
 ([ADR 0015](../docs/adr/0015-agent-language.md)); this Python validator is a development reference,
 not the product. It never reads `/etc/bittern/secrets.yaml`.
 
+The product validator is `agent/internal/config`. `TestValidatorParityWithReference` reads
+`tests/schema/cases.json` and asserts the same JSON path and rule name for all 12 cases, so the two
+implementations cannot drift silently. PyYAML and `yaml.v3` differ on a few YAML edges; the product
+contract for those edges is in [YAML parsing behavior](#yaml-parsing-behavior).
+
 ## Running the validator
 
 ```sh
@@ -26,6 +31,28 @@ python3 tests/checks/validate_config.py --suite tests/schema/cases.json
 Exit codes are `0` for valid, `1` for invalid or a failed fixture suite, and `2` for a missing
 dependency, unreadable file, or bad invocation. The checks are offline. The `$schema` URL is
 informational and is never fetched.
+
+## YAML parsing behavior
+
+The reference validator uses PyYAML and the product validator uses `gopkg.in/yaml.v3` (Go 1.27.4,
+verified 2026-11-14). The 12 manifest fixtures contain none of the edge cases below and both parsers
+agree on all of them. The product behavior is pinned here:
+
+| Document | PyYAML reference | Product `yaml.v3` parser |
+| --- | --- | --- |
+| `enabled: yes`, `no`, `on`, `off` | YAML 1.1 boolean | String, so the boolean schema rule fails with `schema.type` |
+| `enabled: "yes"` | String | String, so `schema.type` fails |
+| `enabled: true` or `false` | Boolean | Boolean |
+| Duplicate key in one mapping | Last value wins silently | Rejected with `yaml.duplicate-key` at the key path |
+| More than one YAML document | Error | Rejected with `yaml.syntax` |
+
+Write `true` and `false` for boolean fields. Do not write unquoted `yes`, `no`, `on`, or `off`. Do
+not repeat a key. The product validator also rejects a duplicate key before structural validation,
+so a document with duplicates never reaches JSON Schema.
+
+The `yaml.duplicate-key` rule is a parser rule, not a JSON Schema keyword. Its path is the key, for
+example `$.identity.hostname`. The message names both the first and the repeated line. A document
+with duplicate keys has no defined value, so neither validator applies defaults to it.
 
 ## Error format and JSON paths
 
@@ -83,8 +110,7 @@ implemented in `tests/checks/validate_config.py` and must be implemented by the 
 | `network.subnet-invalid` | `$.network.lan0.subnet` | The LAN subnet must be a network address with no host bits |
 | `network.address-invalid` | `$.network.cam0.address` | The camera interface address must parse as IPv4 CIDR |
 | `network.subnet-overlap` | `$.network.lan0.subnet` | The `lan0` and `cam0` subnets must not overlap |
-| `network.gateway-outside-subnet` | `$.network.lan0.gateway` or `$.network.cam0.dhcp.gateway` | Every configured gateway must be inside its own interface subnet |
-| `network.ntp-outside-subnet` | `$.network.cam0.dhcp.ntp_server` | The NTP option must be inside the `cam0` subnet |
+| `network.gateway-outside-subnet` | `$.network.lan0.gateway`, `$.network.cam0.dhcp.gateway`, or `$.network.cam0.dhcp.ntp_server` | Every configured gateway or NTP address must be inside its own interface subnet |
 | `network.dhcp-range-outside-subnet` | `$.network.cam0.dhcp.<field>` | Pool and reservation bounds must be inside the `cam0` subnet |
 | `network.dhcp-range-order` | `$.network.cam0.dhcp.pool_start` or `reservation_start` | A range start must not be after its end |
 | `network.dhcp-ranges-overlap` | `$.network.cam0.dhcp` | The dynamic pool and reservation range must not overlap |

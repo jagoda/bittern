@@ -7,13 +7,15 @@ exists and is verified, not when directories exist. The agent language is Go
 
 ## Current state
 
-- Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, and the BIT-005
-  hand-written Frigate fixture bundle exist. There is no application code, build system, CI, image
-  build, or product container bundle yet.
+- Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
+  hand-written Frigate fixture bundle, and the BIT-003 Go renderer library with golden tests exist.
+  There is no daemon or product binary, CI, image build, or product container bundle yet.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0015; the design session note;
-  research docs; this plan; open questions; component READMEs; schema v1 and its validator.
-- Missing: templates, renderer, agent, UI, signing. Neither the QEMU harness nor the Frigate fixture
-  has been executed in the current container. Nothing has run on hardware; no camera is onboarded.
+  research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
+  config loader and renderer; render goldens.
+- Missing: `bitternd`, the `bittern` CLI, the UI, signing, and the apply pipeline. Neither the QEMU
+  harness nor the Frigate fixture has been executed in the current container. Nothing has run
+  against a live network or hardware, and no camera is onboarded.
 
 ## Ground rules
 

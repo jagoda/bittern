@@ -19,11 +19,12 @@ updatable, recoverable, and safe to hand to someone who does not want to adminis
 
 ## Status
 
-Pre-implementation, documentation bootstrap only. This repository currently contains design
-documentation and component README stubs: no application code, no image build, no CI, and no
-release artifacts. The sequence of work to reach a first appliance release is in
-[the implementation plan](docs/plan/implementation-plan.md). Facts about Frigate are dated
-2026-11-14 and sourced in
+Pre-implementation. This repository contains the design documentation, schema version 1, the
+reference validator, and the first product code: the Go configuration loader and deterministic
+renderer for networkd, nftables, dnsmasq, and chrony, with a golden render suite. There is no
+daemon, CLI, UI, image build, CI, or release artifact yet. The sequence of work to reach a first
+appliance release is in [the implementation plan](docs/plan/implementation-plan.md). Facts about
+Frigate are dated 2026-11-14 and sourced in
 [the Frigate assessment](docs/research/frigate-assessment.md).
 
 ## Shape of the appliance
@@ -111,13 +112,16 @@ Frigate, go2rtc, detection models, and ffmpeg, keep their own licenses; see
 ## Local checks
 
 A clean clone runs the offline checks with `make check`. This covers Markdown links,
-`appliance.yaml` schema validation, and Markdown style. Run `make help` to list the individual
-targets. The check scripts are in `tests/checks/`. Link and style checks use only the Python standard
-library; schema validation needs the Debian packages listed in [schema/README.md](schema/README.md).
+`appliance.yaml` schema validation, Markdown style, the pinned Frigate fixture bundle, and the Go
+test suite. `make test` runs the Go tests offline and `make render` runs the golden render suite;
+both need the pinned Go toolchain and vendored modules described in
+[agent/README.md](agent/README.md). Run `make help` to list the individual targets. The check
+scripts are in `tests/checks/`. Link and style checks use only the Python standard library; schema
+validation needs the Debian packages listed in [schema/README.md](schema/README.md).
 
 ## Contributing
 
-The project is not ready for external contributions. The design is still moving, and there is no
-code to contribute to. If you are working in this repository anyway, read [AGENTS.md](AGENTS.md)
-first: it defines the reading order, the documentation conventions, and the rules that keep the
-design coherent.
+The project is not ready for external contributions. The design is still moving, and the only code
+so far is the narrow configuration pipeline. If you are working in this repository anyway, read
+[AGENTS.md](AGENTS.md) first: it defines the reading order, the documentation conventions, and the
+rules that keep the design coherent.
