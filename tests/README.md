@@ -43,8 +43,9 @@ The renderer contract is the golden suite in [tests/render](render/README.md). I
 dual-NIC, IPv6-off, four-camera CPU, POC, Hailo plus QSV, no-camera, and overlap cases, the native
 validation hooks, the `.link` outputs, the Frigate config and compose files, and the exact expected
 files.
-The first-boot golden is in [tests/firstboot/minimal](firstboot/minimal/expected); secret values
-are replaced with placeholders and the certificate body is omitted from the tree because it is
-not deterministic.
+The first-boot goldens are in [tests/firstboot/minimal](firstboot/minimal/expected) and
+[tests/firstboot/camera](firstboot/camera/expected). Secret values are replaced with placeholders and
+the certificate body is omitted from the tree because it is not deterministic. The no-camera tree
+has no Frigate env file or unit; the camera tree includes both, with the camera URL redacted.
 
 Related: [architecture](../docs/architecture.md), [ADR 0012](../docs/adr/README.md).

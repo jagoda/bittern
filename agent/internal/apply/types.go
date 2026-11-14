@@ -74,19 +74,22 @@ type Logger interface {
 
 // Check is one native validation of a generated artifact.
 type Check struct {
-	Name  string `json:"name"`
-	Kind  string `json:"kind"`
-	Path  string `json:"path"`
-	Image string `json:"image,omitempty"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Image   string `json:"image,omitempty"`
+	EnvFile string `json:"env_file,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // CheckResult records a validation outcome. Reason contains the checker's
 // output for a failure or skip and is empty for a pass.
 type CheckResult struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // Probe is one post-apply health check.
@@ -219,17 +222,18 @@ type State struct {
 // Options configures one apply. A zero StateRoot, LiveRoot, System, Render,
 // Clock or Logger uses a production default.
 type Options struct {
-	StateRoot  string
-	LiveRoot   string
-	System     System
-	Render     func(*config.Config) ([]render.File, error)
-	ExtraFiles []InputFile
-	Targets    []Target
-	Health     []Probe
-	Now        func() time.Time
-	Logger     Logger
-	Secrets    []string
-	LogValues  []string
+	StateRoot   string
+	LiveRoot    string
+	System      System
+	Render      func(*config.Config) ([]render.File, error)
+	ExtraFiles  []InputFile
+	Targets     []Target
+	Health      []Probe
+	Now         func() time.Time
+	Logger      Logger
+	Secrets     []string
+	SecretsPath string
+	LogValues   []string
 
 	// BeforeStep is a test seam. Returning ErrPowerLoss stops the process
 	// model without rolling back or marking the current step complete.

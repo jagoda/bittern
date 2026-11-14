@@ -20,6 +20,7 @@ type fakeSystem struct {
 	modes         map[string]fs.FileMode
 	calls         []string
 	checks        map[string]CheckResult
+	checkRequests []Check
 	probes        map[string]ProbeResult
 	failNextProbe int
 }
@@ -56,8 +57,19 @@ func (f *fakeSystem) RestartUnit(unit string) error {
 	return nil
 }
 
+func (f *fakeSystem) StopUnit(unit string) error {
+	f.calls = append(f.calls, "stop:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) DaemonReload() error {
+	f.calls = append(f.calls, "daemon-reload")
+	return nil
+}
+
 func (f *fakeSystem) RunCheck(check Check) CheckResult {
 	f.calls = append(f.calls, "check:"+check.Kind)
+	f.checkRequests = append(f.checkRequests, check)
 	if result, ok := f.checks[check.Kind]; ok {
 		return result
 	}
@@ -140,6 +152,85 @@ func testOptions(t *testing.T, system System) Options {
 		Health:    []Probe{{Name: "injected", Kind: "test"}},
 		Now:       func() time.Time { return time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC) },
 	}
+}
+
+func testCameraConfig(t *testing.T, camAddress, cameras string) *config.Config {
+	t.Helper()
+	document := fmt.Sprintf(`schema_version: 2
+
+identity:
+  hostname: bittern
+  timezone: UTC
+
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.1.0/24
+  cam0:
+    mode: static
+    address: %s
+    dhcp:
+      pool_start: 10.77.0.50
+      pool_end: 10.77.0.199
+      reservation_start: 10.77.0.10
+      reservation_end: 10.77.0.49
+      gateway: 10.77.0.1
+      ntp_server: 10.77.0.1
+
+cameras:
+%s
+
+storage:
+  recording:
+    mount_point: /var/lib/bittern/media
+    drives: []
+    retention_days: 14
+    free_space_reserve_gb: 50
+
+updates:
+  channel: stable
+
+privacy:
+  tailscale:
+    enabled: false
+`, camAddress, cameras)
+	cfg, validationErrors := config.Parse([]byte(document))
+	if len(validationErrors) != 0 {
+		t.Fatalf("camera test config did not validate: %v", validationErrors)
+	}
+	return cfg
+}
+
+func testCameraDocument(cameraID, address string) string {
+	return fmt.Sprintf(`  - id: %s
+    name: %s
+    address: %s
+    rtsp_port: 554
+    rtsp_path: /stream1
+    credentials_ref: cameras.%s.rtsp_url
+`, cameraID, strings.ReplaceAll(cameraID, "_", " "), address, cameraID)
+}
+
+func writeSecrets(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "secrets.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func cameraSecret(cameraID, cameraURL string) string {
+	return fmt.Sprintf(`schema_version: 1
+identity:
+  id: test-identity
+admin_password: test-admin-password
+tls:
+  private_key_pem: test-key
+cameras:
+  %s:
+    rtsp_url: %s
+`, cameraID, cameraURL)
 }
 
 func applySucceeds(t *testing.T, cfg *config.Config, options Options) Result {
@@ -558,6 +649,289 @@ func TestApplyLogRedactsSecrets(t *testing.T) {
 	if strings.Contains(log.String(), "log-secret-value") {
 		t.Fatalf("apply log leaked a secret: %s", log.String())
 	}
+}
+
+func TestFrigateEnvFileAndConfigCheck(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	const cameraURL = "rtsp://viewer:s3cret@10.77.0.20:554/stream1"
+	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))
+	var log bytes.Buffer
+	options.Logger = &bufferLogger{buffer: &log}
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+
+	result := applySucceeds(t, cfg, options)
+
+	envPath := filepath.Join(options.LiveRoot, "var/lib/bittern/frigate/cameras.env")
+	wantEnv := "FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL=" + cameraURL + "\n"
+	if got := string(system.files[envPath]); got != wantEnv {
+		t.Fatalf("env file = %q, want %q", got, wantEnv)
+	}
+	if system.modes[envPath] != 0o600 {
+		t.Fatalf("env file mode = %o, want 600", system.modes[envPath])
+	}
+	if strings.Contains(log.String(), cameraURL) || strings.Contains(log.String(), "s3cret") {
+		t.Fatalf("apply log leaked the camera URL: %s", log.String())
+	}
+
+	var check Check
+	for _, request := range system.checkRequests {
+		if request.Kind == CheckFrigate {
+			check = request
+		}
+	}
+	if check.Kind == "" {
+		t.Fatal("Frigate config check did not run")
+	}
+	if !strings.Contains(check.EnvFile, "cameras.env") {
+		t.Fatalf("config check did not carry the camera env file: %+v", check)
+	}
+	if !strings.Contains(check.Command, "--env-file") || !strings.Contains(check.Command, check.EnvFile) {
+		t.Fatalf("config check command is wrong: %s", check.Command)
+	}
+	staged, err := os.ReadFile(check.EnvFile)
+	if err != nil {
+		t.Fatalf("staged env file is missing: %v", err)
+	}
+	if string(staged) != wantEnv {
+		t.Fatalf("staged env file = %q, want %q", staged, wantEnv)
+	}
+	var recorded string
+	for _, checkResult := range result.Checks {
+		if checkResult.Kind == CheckFrigate {
+			recorded = checkResult.Command
+		}
+	}
+	if recorded != check.Command {
+		t.Fatalf("journal command = %q, want %q", recorded, check.Command)
+	}
+}
+
+func TestFrigateMissingSecretRefusesApply(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{name: "missing key", content: cameraSecret("other_camera", "rtsp://10.77.0.30/stream1")},
+		{name: "empty value", content: cameraSecret("front_door", "")},
+		{name: "wrong scheme", content: cameraSecret("front_door", "http://10.77.0.20/stream1")},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			system := newFakeSystem()
+			options := testOptions(t, system)
+			options.SecretsPath = writeSecrets(t, testCase.content)
+			cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+
+			result, err := Apply(cfg, options)
+			if err == nil {
+				t.Fatal("apply accepted a camera without a usable RTSP URL")
+			}
+			if !strings.Contains(err.Error(), "front_door") {
+				t.Fatalf("error does not name the camera: %v", err)
+			}
+			if result.Status != "" && result.Status != StatusFailed {
+				t.Fatalf("unexpected result status: %+v", result)
+			}
+			if len(system.files) != 0 {
+				t.Fatalf("missing secret wrote live files: %v", system.files)
+			}
+			if len(system.calls) != 0 {
+				t.Fatalf("missing secret reached a check or unit: %v", system.calls)
+			}
+			if strings.Contains(err.Error(), "10.77.0.20") || strings.Contains(err.Error(), "viewer:") {
+				t.Fatalf("error leaked a camera URL: %v", err)
+			}
+		})
+	}
+}
+
+func TestFrigateCheckFailureWritesNoLiveFileAndDoesNotStart(t *testing.T) {
+	system := newFakeSystem()
+	system.checks[CheckFrigate] = CheckResult{Status: CheckFailed, Reason: "invalid config"}
+	options := testOptions(t, system)
+	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
+	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+
+	result, err := Apply(cfg, options)
+	if err == nil {
+		t.Fatal("a failing Frigate config check was reported as success")
+	}
+	if result.Status != StatusFailed || result.FailingStep != "check:frigate/config.yml" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("failed check wrote live files: %v", system.files)
+	}
+	if len(system.unitCalls()) != 0 {
+		t.Fatalf("failed check acted on units: %v", system.unitCalls())
+	}
+	var check Check
+	for _, request := range system.checkRequests {
+		if request.Kind == CheckFrigate {
+			check = request
+		}
+	}
+	if check.EnvFile == "" {
+		t.Fatal("failed check did not carry the camera env file")
+	}
+	if _, err := os.Stat(check.EnvFile); err != nil {
+		t.Fatalf("staged env file was not present for the check: %v", err)
+	}
+}
+
+func TestFrigateUnitStartRestartAndStop(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
+	secretsPath := writeSecrets(t, cameraSecret("front_door", cameraURL))
+	options.SecretsPath = secretsPath
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+
+	applySucceeds(t, cfg, options)
+	start := callIndex(system.calls, "start:bittern-frigate.service")
+	reload := callIndex(system.calls, "daemon-reload")
+	networkd := callIndex(system.calls, "start:systemd-networkd.service")
+	if start == -1 || reload == -1 || networkd == -1 {
+		t.Fatalf("initial apply did not start Frigate in order: %v", system.calls)
+	}
+	if !(reload < start && networkd < start) {
+		t.Fatalf("Frigate did not start after daemon-reload and networkd: %v", system.calls)
+	}
+
+	if err := os.WriteFile(secretsPath, []byte(cameraSecret("side_door", "rtsp://viewer:side@10.77.0.21:554/stream1")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	system.calls = nil
+	second := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("side_door", "10.77.0.21"))
+	applySucceeds(t, second, options)
+	if !contains(system.calls, "restart:bittern-frigate.service") {
+		t.Fatalf("changed Frigate config did not restart the unit: %v", system.calls)
+	}
+	if contains(system.calls, "start:bittern-frigate.service") {
+		t.Fatalf("changed Frigate config started instead of restarted the unit: %v", system.calls)
+	}
+
+	system.calls = nil
+	lastRemoved := testCameraConfig(t, "10.77.0.1/24", "  []")
+	applySucceeds(t, lastRemoved, options)
+	if !contains(system.calls, "stop:bittern-frigate.service") {
+		t.Fatalf("removing the last camera did not stop the unit: %v", system.calls)
+	}
+	if contains(system.calls, "restart:bittern-frigate.service") ||
+		contains(system.calls, "start:bittern-frigate.service") {
+		t.Fatalf("removing the last camera restarted the unit: %v", system.calls)
+	}
+	for _, relative := range []string{
+		"var/lib/bittern/frigate/cameras.env",
+		"var/lib/bittern/frigate/config.yml",
+		"var/lib/bittern/compose/compose.yaml",
+		"etc/systemd/system/bittern-frigate.service",
+	} {
+		path := filepath.Join(options.LiveRoot, filepath.FromSlash(relative))
+		if _, ok := system.files[path]; ok {
+			t.Fatalf("last-camera apply left %s live", relative)
+		}
+	}
+}
+
+func TestFrigateHealthFailureRollsBackFilesAndUnit(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Health = []Probe{FrigateHealthProbe()}
+	const firstURL = "rtsp://viewer:first@10.77.0.20:554/stream1"
+	const secondURL = "rtsp://viewer:second@10.77.0.20:554/stream1"
+	secretsPath := writeSecrets(t, cameraSecret("front_door", firstURL))
+	options.SecretsPath = secretsPath
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+	applySucceeds(t, cfg, options)
+
+	previous := map[string]string{}
+	for _, relative := range []string{
+		"var/lib/bittern/frigate/cameras.env",
+		"var/lib/bittern/frigate/config.yml",
+		"var/lib/bittern/compose/compose.yaml",
+		"etc/systemd/system/bittern-frigate.service",
+	} {
+		previous[relative] = liveFile(t, system, options.LiveRoot, relative)
+	}
+
+	if err := os.WriteFile(secretsPath, []byte(cameraSecret("front_door", secondURL)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	system.calls = nil
+	system.failNextProbe = 1
+	result, err := Apply(cfg, options)
+	if err == nil {
+		t.Fatal("failed Frigate health was reported as success")
+	}
+	if result.Status != StatusRolledBack || result.FailingStep != "health:frigate-api" {
+		t.Fatalf("unexpected health failure result: %+v", result)
+	}
+	for relative, want := range previous {
+		if got := liveFile(t, system, options.LiveRoot, relative); got != want {
+			t.Fatalf("rollback did not restore %s\nwant:\n%s\ngot:\n%s", relative, want, got)
+		}
+	}
+	if !contains(system.calls, "restart:bittern-frigate.service") {
+		t.Fatalf("rollback did not restart the previous Frigate unit: %v", system.calls)
+	}
+	current, readErr := readCurrentGeneration(options.StateRoot)
+	if readErr != nil || current != 1 {
+		t.Fatalf("current generation = %d, err = %v, want 1", current, readErr)
+	}
+}
+
+func TestFrigatePowerLossBetweenEnvWriteAndUnitStartResumes(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
+	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+	options.BeforeStep = func(step Step) error {
+		if step.Kind == stepStart && step.Unit == "bittern-frigate.service" {
+			return ErrPowerLoss
+		}
+		return nil
+	}
+
+	result, err := Apply(cfg, options)
+	if !errors.Is(err, ErrPowerLoss) {
+		t.Fatalf("cut before the Frigate start did not interrupt: %v", err)
+	}
+	if result.Status != StatusInterrupted {
+		t.Fatalf("status = %q, want interrupted", result.Status)
+	}
+	envPath := filepath.Join(options.LiveRoot, "var/lib/bittern/frigate/cameras.env")
+	if _, ok := system.files[envPath]; !ok {
+		t.Fatal("env file was not written before the cut")
+	}
+	if contains(system.calls, "start:bittern-frigate.service") {
+		t.Fatal("Frigate started before the simulated power loss")
+	}
+
+	options.BeforeStep = nil
+	applySucceeds(t, cfg, options)
+	if got := liveFile(t, system, options.LiveRoot, "var/lib/bittern/frigate/cameras.env"); got != "FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL="+cameraURL+"\n" {
+		t.Fatalf("resumed env file = %q", got)
+	}
+	if !contains(system.calls, "start:bittern-frigate.service") {
+		t.Fatalf("resumed apply did not start Frigate: %v", system.calls)
+	}
+	current, readErr := readCurrentGeneration(options.StateRoot)
+	if readErr != nil || current != 1 {
+		t.Fatalf("current generation = %d, err = %v, want 1", current, readErr)
+	}
+}
+
+func callIndex(calls []string, want string) int {
+	for index, call := range calls {
+		if call == want {
+			return index
+		}
+	}
+	return -1
 }
 
 type bufferLogger struct {

@@ -58,6 +58,30 @@ func (s *ExecSystem) RestartUnit(unit string) error {
 	return s.unitCommand("restart", unit)
 }
 
+func (s *ExecSystem) StopUnit(unit string) error {
+	if s.Offline {
+		return nil
+	}
+	return s.unitCommand("stop", unit)
+}
+
+func (s *ExecSystem) DaemonReload() error {
+	if s.Offline {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout())
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "systemctl", "daemon-reload").CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = err.Error()
+		}
+		return fmt.Errorf("systemctl daemon-reload: %s", message)
+	}
+	return nil
+}
+
 func (s *ExecSystem) unitCommand(action, unit string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout())
 	defer cancel()
@@ -162,18 +186,18 @@ func (s *ExecSystem) RunCheck(check Check) CheckResult {
 			result.Reason = "docker is not installed"
 			return result
 		}
-		configPath := check.Path
-		if info, err := os.Stat(configPath); err == nil && !info.IsDir() {
-			configPath = filepath.Dir(configPath)
+		check.EnvFile = strings.TrimSpace(check.EnvFile)
+		if check.EnvFile != "" {
+			if _, err := os.Stat(check.EnvFile); err != nil {
+				result.Status = CheckFailed
+				result.Reason = "camera env file is not available for the config check: " + err.Error()
+				result.Command = frigateCheckCommand(check)
+				return result
+			}
 		}
-		output, err := s.command(
-			docker,
-			"run", "--rm", "--network", "none", "--platform", "linux/amd64",
-			"-v", configPath+":/config:ro",
-			"--entrypoint", "python3",
-			check.Image,
-			"-u", "-m", "frigate", "--validate-config",
-		)
+		args := frigateCheckArgs(check)
+		result.Command = frigateCheckCommand(check)
+		output, err := s.command(docker, args...)
 		if err != nil {
 			result.Status = CheckFailed
 			result.Reason = strings.TrimSpace(output)
@@ -189,6 +213,37 @@ func (s *ExecSystem) RunCheck(check Check) CheckResult {
 		result.Reason = "no native checker for kind " + check.Kind
 		return result
 	}
+}
+
+// frigateCheckArgs is the upstream validate-config invocation with the
+// generated camera env file when one is required for substitution.
+func frigateCheckArgs(check Check) []string {
+	configPath := check.Path
+	if filepath.Ext(configPath) != "" {
+		configPath = filepath.Dir(configPath)
+	}
+	args := []string{"run", "--rm", "--network", "none", "--platform", "linux/amd64"}
+	if check.EnvFile != "" {
+		args = append(args, "--env-file", check.EnvFile)
+	}
+	args = append(args,
+		"-v", configPath+":/config:ro",
+		"--entrypoint", "python3",
+		check.Image,
+		"-u", "-m", "frigate", "--validate-config",
+	)
+	return args
+}
+
+func frigateCheckCommand(check Check) string {
+	parts := []string{"docker"}
+	for _, arg := range frigateCheckArgs(check) {
+		if strings.ContainsAny(arg, " \t\n\"'") {
+			arg = fmt.Sprintf("%q", arg)
+		}
+		parts = append(parts, arg)
+	}
+	return strings.Join(parts, " ")
 }
 
 func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
@@ -278,7 +333,7 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 		client := s.HTTPClient
 		if client == nil {
 			client = &http.Client{
-				Timeout: 5 * time.Second,
+				Timeout: 2 * time.Second,
 				Transport: &http.Transport{
 					// The appliance serves a self-signed certificate. TLS is
 					// still the transport; the fingerprint is verified out of

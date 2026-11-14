@@ -19,20 +19,24 @@ const (
 	phaseApply    = "apply"
 	phaseRollback = "rollback"
 
-	stepGeneration  = "generation"
-	stepCheck       = "check"
-	stepWrite       = "write"
-	stepRemove      = "remove"
-	stepStart       = "start"
-	stepRestart     = "restart"
-	stepHealth      = "health"
-	stepCommit      = "commit"
-	stepRollbackEnd = "rollback-commit"
+	stepGeneration   = "generation"
+	stepCheck        = "check"
+	stepWrite        = "write"
+	stepRemove       = "remove"
+	stepDaemonReload = "daemon-reload"
+	stepStop         = "stop"
+	stepStart        = "start"
+	stepRestart      = "restart"
+	stepHealth       = "health"
+	stepCommit       = "commit"
+	stepRollbackEnd  = "rollback-commit"
 )
 
-// DefaultHealthProbes are the health checks that apply can run while the UI,
-// agent API and Frigate bundle are still unbuilt. HTTP probes for those
-// services belong here once their listeners land.
+// DefaultHealthProbes are the base health checks that apply runs when the
+// caller does not supply its own. Frigate is added dynamically only when the
+// transaction includes its unit, so first boot with no camera does not wait
+// for an absent service. HTTP probes for the UI and agent API belong here once
+// their listeners land.
 func DefaultHealthProbes() []Probe {
 	return []Probe{
 		{Name: "lan0-link", Kind: ProbeLink, Target: "lan0"},
@@ -40,6 +44,16 @@ func DefaultHealthProbes() []Probe {
 		{Name: "cam0-address", Kind: ProbeAddress, Target: "cam0"},
 		{Name: "firewall-table", Kind: ProbeNftTable, Target: "inet bittern"},
 	}
+}
+
+// FrigateVersionURL is the unauthenticated loopback API used by the apply
+// health gate and, independently, by the status probe.
+const FrigateVersionURL = "http://127.0.0.1:5000/api/version"
+
+// FrigateHealthProbe is the health gate added when the Frigate unit is part of
+// the transaction. A failed start or an unreachable API rolls the apply back.
+func FrigateHealthProbe() Probe {
+	return Probe{Name: "frigate-api", Kind: ProbeHTTP, Target: FrigateVersionURL}
 }
 
 // Apply validates and applies one configuration as a transaction.
@@ -115,6 +129,36 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 	rendered, err := options.Render(cfg)
 	if err != nil {
 		return Result{}, err
+	}
+	secretsPath := options.SecretsPath
+	if secretsPath == "" {
+		// The live root is a test seam, so a temporary root can hold the
+		// secrets file at the same path it has on an appliance.
+		candidate := filepath.Join(options.LiveRoot, "etc/bittern/secrets.yaml")
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			secretsPath = candidate
+		}
+	}
+	envData, envValues, err := frigateCameraEnv(cfg, secretsPath)
+	if err != nil {
+		return Result{}, err
+	}
+	if envData != nil {
+		redactor.Add(envValues...)
+		secretRedactor.Add(envValues...)
+		for _, file := range options.ExtraFiles {
+			source := strings.TrimPrefix(file.Path, "./")
+			if source == "frigate/cameras.env" || file.Destination == "var/lib/bittern/frigate/cameras.env" {
+				return Result{}, fmt.Errorf("apply: frigate camera env file is supplied by both apply and an extra file")
+			}
+		}
+		options.ExtraFiles = append(options.ExtraFiles, InputFile{
+			Path:        "frigate/cameras.env",
+			Data:        envData,
+			Destination: "var/lib/bittern/frigate/cameras.env",
+			Unit:        "bittern-frigate.service",
+			Mode:        0o600,
+		})
 	}
 	generation, err := nextGeneration(options.StateRoot)
 	if err != nil {
@@ -259,6 +303,7 @@ func (r *runner) executeStep(step Step) error {
 	case stepCheck:
 		result := r.options.System.RunCheck(step.Check)
 		result = normalizeCheckResult(step.Check, result)
+		result.Reason = r.redactor.String(result.Reason)
 		r.recordCheck(result)
 		if result.Status == CheckFailed {
 			return fmt.Errorf("validation %s failed: %s", step.Check.Name, result.Reason)
@@ -287,6 +332,16 @@ func (r *runner) executeStep(step Step) error {
 			return err
 		}
 		return r.options.System.RemoveFile(target)
+	case stepDaemonReload:
+		if reloader, ok := r.options.System.(interface{ DaemonReload() error }); ok {
+			return reloader.DaemonReload()
+		}
+		return nil
+	case stepStop:
+		if stopper, ok := r.options.System.(interface{ StopUnit(string) error }); ok {
+			return stopper.StopUnit(step.Unit)
+		}
+		return nil
 	case stepStart:
 		return r.options.System.StartUnit(step.Unit)
 	case stepRestart:
@@ -294,6 +349,7 @@ func (r *runner) executeStep(step Step) error {
 	case stepHealth:
 		result := r.options.System.ProbeHealth(step.Probe)
 		result = normalizeProbeResult(step.Probe, result)
+		result.Reason = r.redactor.String(result.Reason)
 		r.recordHealth(result)
 		if result.Status == ProbeFailed {
 			return fmt.Errorf("health check %s failed: %s", step.Probe.Name, result.Reason)
@@ -457,7 +513,7 @@ func (r *runner) logf(format string, args ...any) {
 
 func isLiveStep(step Step) bool {
 	switch step.Kind {
-	case stepWrite, stepRemove, stepStart, stepRestart, stepHealth:
+	case stepWrite, stepRemove, stepStop, stepStart, stepRestart, stepHealth:
 		return true
 	default:
 		return false
@@ -470,6 +526,9 @@ func normalizeCheckResult(check Check, result CheckResult) CheckResult {
 	}
 	if result.Kind == "" {
 		result.Kind = check.Kind
+	}
+	if result.Command == "" {
+		result.Command = check.Command
 	}
 	switch result.Status {
 	case CheckPassed, CheckSkipped, CheckFailed:
@@ -509,15 +568,23 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	}
 	files := renderedFiles(rendered, options.ExtraFiles)
 	modes := inputModes(options.ExtraFiles)
+	envCheckPath := ""
+	for _, target := range targets {
+		if target.Destination == strings.TrimPrefix(render.FrigateCameraEnvPath, "/") {
+			envCheckPath = filepath.Join(generationFilesDir(options.StateRoot, generation), filepath.FromSlash(target.Source))
+		}
+	}
 	records := make([]FileRecord, 0, len(targets))
 	for _, target := range targets {
 		data, ok := files[target.Source]
 		if !ok {
 			return nil, nil, fmt.Errorf("apply: target %s has no generated data", target.Source)
 		}
-		secret := redactor.String(string(data))
-		if secret != string(data) {
-			return nil, nil, fmt.Errorf("apply: generated file %s contains a secret value", target.Source)
+		if target.Destination != strings.TrimPrefix(render.FrigateCameraEnvPath, "/") {
+			secret := redactor.String(string(data))
+			if secret != string(data) {
+				return nil, nil, fmt.Errorf("apply: generated file %s contains a secret value", target.Source)
+			}
 		}
 		mode := modes[target.Source]
 		if mode == 0 {
@@ -554,16 +621,17 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 			continue
 		}
 		checkSeen[key] = true
-		steps = append(steps, Step{
-			Key:  key,
-			Kind: stepCheck,
-			Check: Check{
-				Name:  target.Source,
-				Kind:  target.Check,
-				Path:  filepath.Join(generationFilesDir(options.StateRoot, generation), filepath.FromSlash(target.Source)),
-				Image: target.Image,
-			},
-		})
+		check := Check{
+			Name:  target.Source,
+			Kind:  target.Check,
+			Path:  filepath.Join(generationFilesDir(options.StateRoot, generation), filepath.FromSlash(target.Source)),
+			Image: target.Image,
+		}
+		if check.Kind == CheckFrigate {
+			check.EnvFile = envCheckPath
+			check.Command = frigateCheckCommand(check)
+		}
+		steps = append(steps, Step{Key: key, Kind: stepCheck, Check: check})
 	}
 
 	previousByDestination := make(map[string]FileRecord, len(previous.Files))
@@ -571,9 +639,14 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		previousByDestination[record.Destination] = record
 	}
 	currentDestinations := make(map[string]bool, len(records))
+	currentUnits := make(map[string]bool)
 	changedUnits := make(map[string]bool)
+	removedUnits := make(map[string]bool)
 	for _, record := range records {
 		currentDestinations[record.Destination] = true
+		if record.Unit != "" {
+			currentUnits[record.Unit] = true
+		}
 		previousRecord, existed := previousByDestination[record.Destination]
 		changed := !existed || previousRecord.SHA256 != record.SHA256 ||
 			previousRecord.Mode != record.Mode || previousRecord.Unit != record.Unit
@@ -594,11 +667,12 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		}
 	}
 
+	var removals []Step
 	for _, record := range previous.Files {
 		if currentDestinations[record.Destination] {
 			continue
 		}
-		steps = append(steps, Step{
+		removals = append(removals, Step{
 			Key:         "remove:" + record.Destination,
 			Kind:        stepRemove,
 			Destination: record.Destination,
@@ -606,12 +680,32 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		})
 		if record.Unit != "" {
 			changedUnits[record.Unit] = true
+			removedUnits[record.Unit] = true
 		}
+	}
+	var stops []string
+	for unit := range removedUnits {
+		if !currentUnits[unit] {
+			stops = append(stops, unit)
+		}
+	}
+	sortStopUnits(stops)
+	// Stop a unit before removing its unit file or reloading systemd. A stop
+	// step is the last-camera transition; it is not followed by a restart.
+	for _, unit := range stops {
+		steps = append(steps, Step{Key: "stop:" + unit, Kind: stepStop, Unit: unit})
+	}
+	steps = append(steps, removals...)
+
+	if len(changedUnits) > 0 || len(stops) > 0 {
+		steps = append(steps, Step{Key: "daemon-reload", Kind: stepDaemonReload})
 	}
 
 	units := make([]string, 0, len(changedUnits))
 	for unit := range changedUnits {
-		units = append(units, unit)
+		if currentUnits[unit] {
+			units = append(units, unit)
+		}
 	}
 	sortUnits(units)
 	for _, unit := range units {
@@ -622,7 +716,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		steps = append(steps, Step{Key: kind + ":" + unit, Kind: kind, Unit: unit})
 	}
 
-	for _, probe := range options.Health {
+	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service")) {
 		steps = append(steps, Step{Key: "health:" + probe.Name, Kind: stepHealth, Probe: probe})
 	}
 	steps = append(steps, Step{Key: "commit", Kind: stepCommit})
@@ -639,7 +733,20 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 		return nil, err
 	}
 
+	previousUnits := manifestUnits(previous)
+	newUnits := manifestUnits(newManifest)
+	var stopUnits []string
+	for unit := range newUnits {
+		if !previousUnits[unit] {
+			stopUnits = append(stopUnits, unit)
+		}
+	}
+	sortStopUnits(stopUnits)
+
 	var steps []Step
+	for _, unit := range stopUnits {
+		steps = append(steps, Step{Key: "rollback:stop:" + unit, Kind: stepStop, Unit: unit})
+	}
 	previousDestinations := make(map[string]bool, len(previous.Files))
 	for _, record := range previous.Files {
 		previousDestinations[record.Destination] = true
@@ -666,20 +773,12 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 			Unit:        record.Unit,
 		})
 	}
+	if len(previousUnits) > 0 || len(newUnits) > 0 {
+		steps = append(steps, Step{Key: "rollback:daemon-reload", Kind: stepDaemonReload})
+	}
 
-	unitSet := make(map[string]bool)
-	for _, record := range previous.Files {
-		if record.Unit != "" {
-			unitSet[record.Unit] = true
-		}
-	}
-	for _, record := range newManifest.Files {
-		if record.Unit != "" && !previousDestinations[record.Destination] {
-			unitSet[record.Unit] = true
-		}
-	}
-	units := make([]string, 0, len(unitSet))
-	for unit := range unitSet {
+	units := make([]string, 0, len(previousUnits))
+	for unit := range previousUnits {
 		units = append(units, unit)
 	}
 	sortUnits(units)
@@ -687,7 +786,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 		steps = append(steps, Step{Key: "rollback:restart:" + unit, Kind: stepRestart, Unit: unit})
 	}
 
-	for _, probe := range health {
+	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"]) {
 		steps = append(steps, Step{Key: "rollback:health:" + probe.Name, Kind: stepHealth, Probe: probe})
 	}
 	steps = append(steps, Step{Key: "rollback:commit", Kind: stepRollbackEnd})
@@ -695,12 +794,34 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 }
 
 func previousHasUnit(manifest *Manifest, unit string) bool {
+	return manifestUnits(manifest)[unit]
+}
+
+func manifestUnits(manifest *Manifest) map[string]bool {
+	units := make(map[string]bool)
 	for _, record := range manifest.Files {
-		if record.Unit == unit {
-			return true
+		if record.Unit != "" {
+			units[record.Unit] = true
 		}
 	}
-	return false
+	return units
+}
+
+func manifestHasUnit(manifest *Manifest, unit string) bool {
+	return manifestUnits(manifest)[unit]
+}
+
+func healthProbes(health []Probe, frigate bool) []Probe {
+	probes := append([]Probe(nil), health...)
+	if !frigate {
+		return probes
+	}
+	for _, probe := range probes {
+		if probe.Kind == ProbeHTTP && strings.HasPrefix(probe.Target, FrigateVersionURL) {
+			return probes
+		}
+	}
+	return append(probes, FrigateHealthProbe())
 }
 
 func sortUnits(units []string) {
@@ -727,6 +848,13 @@ func sortUnits(units []string) {
 		}
 		return units[i] < units[j]
 	})
+}
+
+func sortStopUnits(units []string) {
+	sortUnits(units)
+	for left, right := 0, len(units)-1; left < right; left, right = left+1, right-1 {
+		units[left], units[right] = units[right], units[left]
+	}
 }
 
 func renderedFiles(rendered []render.File, extra []InputFile) map[string][]byte {

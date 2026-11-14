@@ -56,6 +56,16 @@ func (f *fakeSystem) RestartUnit(unit string) error {
 	return nil
 }
 
+func (f *fakeSystem) StopUnit(unit string) error {
+	f.calls = append(f.calls, "stop:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) DaemonReload() error {
+	f.calls = append(f.calls, "daemon-reload")
+	return nil
+}
+
 func (f *fakeSystem) RunCheck(check apply.Check) apply.CheckResult {
 	return apply.CheckResult{Name: check.Name, Kind: check.Kind, Status: apply.CheckPassed}
 }
@@ -554,12 +564,78 @@ func TestFirstBootGoldenMinimal(t *testing.T) {
 	if result.Status != statusComplete {
 		t.Fatalf("status = %q", result.Status)
 	}
+	if _, ok := system.files[filepath.Join(roots.live, "var/lib/bittern/frigate/cameras.env")]; ok {
+		t.Fatal("a first-boot config with no cameras wrote a Frigate env file")
+	}
+	for _, call := range system.calls {
+		if call == "start:bittern-frigate.service" || call == "restart:bittern-frigate.service" {
+			t.Fatalf("a first-boot config with no cameras started Frigate: %v", system.calls)
+		}
+	}
 
+	expectedDir := filepath.Join(repoRoot(t), "tests", "firstboot", "minimal", "expected")
+	assertGoldenTree(t, roots, system, expectedDir)
+}
+
+func TestFirstBootCameraEnvGolden(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	if _, err := Run(options); err != nil {
+		t.Fatal(err)
+	}
+
+	configPath := filepath.Join(roots.config, "appliance.yaml")
+	configBefore := mustRead(t, configPath)
+	cameraBlock := []byte(`cameras:
+    - id: front_door
+      name: Front door
+      address: 10.77.0.20
+      credentials_ref: cameras.front_door.rtsp_url
+`)
+	configWithCamera := bytes.Replace(configBefore, []byte("cameras: []\n"), cameraBlock, 1)
+	if bytes.Equal(configWithCamera, configBefore) {
+		t.Fatal("could not add a camera to the first-boot config")
+	}
+	if err := os.WriteFile(configPath, configWithCamera, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
+	secretsPath := filepath.Join(roots.config, "secrets.yaml")
+	secretsBefore := mustRead(t, secretsPath)
+	secretsWithCamera := append(append([]byte{}, secretsBefore...), []byte("\ncameras:\n    front_door:\n        rtsp_url: "+cameraURL+"\n")...)
+	if err := os.WriteFile(secretsPath, secretsWithCamera, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(roots.state, "first-boot.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != statusComplete || result.Generation != 2 {
+		t.Fatalf("camera first boot did not complete generation 2: %+v", result)
+	}
+	env := liveFileForTest(t, system, roots, "var/lib/bittern/frigate/cameras.env")
+	if string(env) != "FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL="+cameraURL+"\n" {
+		t.Fatalf("camera env file = %q", env)
+	}
+	if !containsCall(system.calls, "start:bittern-frigate.service") &&
+		!containsCall(system.calls, "restart:bittern-frigate.service") {
+		t.Fatalf("camera first boot did not start Frigate: %v", system.calls)
+	}
+
+	expectedDir := filepath.Join(repoRoot(t), "tests", "firstboot", "camera", "expected")
+	assertGoldenTree(t, roots, system, expectedDir)
+}
+
+func assertGoldenTree(t *testing.T, roots roots, system *fakeSystem, expectedDir string) {
+	t.Helper()
 	actual, err := snapshot(roots, system)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectedDir := filepath.Join(repoRoot(t), "tests", "firstboot", "minimal", "expected")
 	if *updateGolden {
 		if err := writeTree(expectedDir, actual); err != nil {
 			t.Fatal(err)
@@ -595,9 +671,38 @@ func TestFirstBootGoldenMinimal(t *testing.T) {
 	}
 }
 
+func liveFileForTest(t *testing.T, system *fakeSystem, roots roots, relative string) []byte {
+	t.Helper()
+	data, ok := system.files[filepath.Join(roots.live, filepath.FromSlash(relative))]
+	if !ok {
+		t.Fatalf("live file %s was not written", relative)
+	}
+	return data
+}
+
+func containsCall(calls []string, want string) bool {
+	for _, call := range calls {
+		if call == want {
+			return true
+		}
+	}
+	return false
+}
+
 func snapshot(roots roots, system *fakeSystem) (map[string][]byte, error) {
 	files := make(map[string][]byte)
 	for path, data := range rootsFiles(roots, system) {
+		if strings.HasSuffix(path, "var/lib/bittern/frigate/cameras.env") {
+			var redacted bytes.Buffer
+			for _, line := range strings.Split(string(data), "\n") {
+				if line == "" {
+					continue
+				}
+				key, _, _ := strings.Cut(line, "=")
+				fmt.Fprintf(&redacted, "%s=<redacted>\n", key)
+			}
+			data = redacted.Bytes()
+		}
 		files[path] = data
 	}
 	secrets := readSecretsForSnapshot(filepath.Join(roots.config, "secrets.yaml"))

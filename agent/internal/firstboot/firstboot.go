@@ -214,15 +214,16 @@ func Run(options Options) (result Result, err error) {
 	}
 
 	applyOptions := apply.Options{
-		StateRoot:  options.StateRoot,
-		LiveRoot:   options.LiveRoot,
-		System:     options.System,
-		Health:     options.Health,
-		Now:        options.Now,
-		Logger:     logger,
-		Secrets:    secrets.Values(),
-		LogValues:  logValues,
-		BeforeStep: options.BeforeApplyStep,
+		StateRoot:   options.StateRoot,
+		LiveRoot:    options.LiveRoot,
+		System:      options.System,
+		Health:      options.Health,
+		Now:         options.Now,
+		Logger:      logger,
+		Secrets:     secrets.Values(),
+		SecretsPath: secretsPath,
+		LogValues:   logValues,
+		BeforeStep:  options.BeforeApplyStep,
 	}
 	applyResult, applyErr := apply.Apply(cfg, applyOptions)
 	if applyErr != nil {

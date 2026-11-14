@@ -194,11 +194,11 @@ The apply path is in `internal/apply`. It never edits a live file in place and n
 
 | Step | What happens |
 | --- | --- |
-| Stage | Render into `<state-root>/generations/<n>/files/` and write a manifest |
-| Validate | Run `nft -c`, `dnsmasq --test`, `chronyd -p` and the Frigate config check when present |
-| Write | Atomically replace only live files whose content, mode or owning unit changed |
-| Units | Start new units or restart changed units in firewall, DHCP, time, network order |
-| Health | Probe links, addresses, the firewall table and any caller-supplied API or service probe |
+| Stage | Render into `<state-root>/generations/<n>/files/`, add the mode 0600 camera env file from `secrets.yaml`, and write a manifest |
+| Validate | Run `nft -c`, `dnsmasq --test`, `chronyd -p`, and the pinned Frigate config check with `--env-file` when cameras need URL substitution |
+| Write | Atomically replace only live files whose content, mode or owning unit changed, including the live camera env file |
+| Units | Stop removed units, run `systemctl daemon-reload` when a unit or its config changed, then start or restart in firewall, DHCP, time, network, Frigate order |
+| Health | Probe links, addresses, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
 | Commit | Mark the generation applied and move `<state-root>/current` |
 
 The journal at `<state-root>/journal.json` records the last completed step. A rerun continues from
@@ -237,16 +237,17 @@ reports recording as unconfigured. The empty list is the version 2 form of
 `hardware.detector` and `hardware.video_decode.acceleration` from the detected accelerator and
 render node.
 
-The renderer now emits the Frigate `config.yml`, `compose/compose.yaml`, and
+The renderer emits the Frigate `config.yml`, `compose/compose.yaml`, and
 `systemd/bittern-frigate.service` when at least one camera is enabled. Apply maps them to
 `/var/lib/bittern/frigate/config.yml`, `/var/lib/bittern/compose/compose.yaml`, and
-`/etc/systemd/system/bittern-frigate.service`, and passes the pinned image to the existing Frigate
-config check. The apply task still has to write the camera env file from `secrets.yaml` before that
-check, run `systemctl daemon-reload` after installing the unit, and stop the unit when the last camera
-is removed. The renderer never reads a secret; a camera with `credentials_ref` renders a
-`{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholder, and the compose file points at the generated env file.
-The first-boot unit is a packaging sample; systemd, the real boot ordering, Docker and a real network
-remain unverified in this container.
+`/etc/systemd/system/bittern-frigate.service`. It reads the camera RTSP URLs from
+`/etc/bittern/secrets.yaml`, stages `/var/lib/bittern/frigate/cameras.env` with mode 0600, passes the
+pinned image and staged env file to the config check, writes the live env file only after validation,
+reloads systemd, and starts, restarts, or stops the unit to match the generation. A missing secret
+names the camera and fails the apply. The renderer never reads a secret; a camera with
+`credentials_ref` renders a `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholder, and the compose file points
+at the generated env file. The first-boot unit is a packaging sample; systemd, the real boot ordering,
+Docker and a real network remain unverified in this container.
 
 ## Deliberate omissions in BIT-003
 
