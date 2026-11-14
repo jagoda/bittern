@@ -1,0 +1,11 @@
+# Camera interface: static, gatewayless and IPv6-disabled (ADR 0005).
+[Match]
+Name=cam0
+
+[Network]
+Address={{ .Address }}
+DHCP=no
+IPv6AcceptRA=no
+LinkLocalAddressing=no
+
+# Configured camera subnet: {{ .Subnet }}

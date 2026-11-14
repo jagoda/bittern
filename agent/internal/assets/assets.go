@@ -1,0 +1,19 @@
+// Package assets holds the generated copy of the repository's renderer
+// templates and JSON Schema.
+//
+// go:embed cannot reach outside the agent module, so agent/scripts/sync-assets.sh
+// copies templates/ and schema/appliance.schema.json into this package before a
+// build or test. The copy is gitignored and is rewritten on every run.
+package assets
+
+import "embed"
+
+// Templates is the embedded renderer template tree.
+//
+//go:embed templates
+var Templates embed.FS
+
+// Schema is the embedded JSON Schema for appliance.yaml.
+//
+//go:embed schema/appliance.schema.json
+var Schema []byte
