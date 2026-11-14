@@ -7,6 +7,11 @@
       "expected": []
     },
     {
+      "name": "GK41 POC example",
+      "file": "../../schema/examples/poc-gk41.yaml",
+      "expected": []
+    },
+    {
       "name": "minimal valid document",
       "file": "fixtures/valid-minimal.yaml",
       "expected": []
