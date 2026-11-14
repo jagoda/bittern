@@ -72,7 +72,7 @@ scrutiny than streaming code, and an auth proxy in front of 5000 would hide that
 | --- | --- | --- | --- |
 | Anonymous analytics | Off, opt-in | Daily JSON; no names, labels, IPs or credentials; kept 60 days | Off |
 | Version check | On, calls `api.github.com` | Version and source IP to GitHub | Explicit choice (OQ-12), default off |
-| Model downloads | One-time at start | Model requests to upstream hosts | Prefetch where licences allow |
+| Model downloads | One-time at start | Model requests to upstream hosts | Prefetch where licenses allow |
 | STUN for WebRTC | On, `stun.l.google.com` | Public IP and timing to Google | Only for remote WebRTC; LAN and tailnet first |
 | Push notifications | Off until configured | Subscription metadata to browser push services | Off; document the trade-off |
 | Frigate+ | Off | Snapshots and video, kept indefinitely unless erased, stored in the US | Not supported by default |
@@ -87,19 +87,19 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
 ## Licensing and trademark
 
 - Frigate source is MIT: embedding, modifying and redistributing the container is allowed with
-  attribution and the licence text. go2rtc is MIT as well.
+  attribution and the license text. go2rtc is MIT as well.
 - Frigate, Frigate NVR and Frigate+ are trademarks of Frigate, Inc. The policy requires forks and
   derived products to rename and remove the logo. Bittern complies: independent name, no logo,
   independent-project disclaimer.
 - Frigate+ models are licensed only for cameras the licensee owns or operates, and the terms prohibit
-  customer-site deployment and hardware bundling without a commercial licence. Handing an appliance
+  customer-site deployment and hardware bundling without a commercial license. Handing an appliance
   to a relative or client is not clearly "own or operate", so Frigate+ stays out of the default
   image; see OQ-07.
 - Default bundled detection models are Apache-2.0. Verify each model before redistributing it in our
   image and keep [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) current per release.
 - ffmpeg builds shipped with Frigate are GPL, so distribution means honouring source-offer
   obligations for those binaries. That does not make Bittern's code GPL, but the combination needs a
-  licence review before the first release.
+  license review before the first release.
 - Bittern's own license is MIT as of 2026-11-14
   ([ADR 0013](../adr/0013-branding-and-licensing-constraints.md)). The MIT grant covers Bittern's code
   and documentation, not the Bittern name or logo.
@@ -139,7 +139,7 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
 8. Maintain a camera compatibility matrix covering gateway requirements, NTP option 42 and ONVIF auth.
 9. Implement unicast ONVIF and RTSP discovery on `cam0` (BIT-008), because upstream does not.
 10. Test config and database migration for every Frigate minor in QEMU before shipping a bundle.
-11. Keep Frigate+ out of the default image and out of hardware bundles without a commercial licence.
+11. Keep Frigate+ out of the default image and out of hardware bundles without a commercial license.
 12. Redact the admin password from logs and support bundles, and rotate it at first boot.
 
 ## Alternatives considered
@@ -166,7 +166,7 @@ Upstream pages relied on, with the caveat that specific URLs were not re-checked
 - HA add-on repository: <https://github.com/blakeblackshear/frigate-hass-addons>
 - Frigate docs, camera setup, configuration reference, hardware acceleration and storage pages
   (specific URLs not confirmed here).
-- Frigate+ terms of service and model licence (URL not confirmed), and the Frigate trademark policy,
+- Frigate+ terms of service and model license (URL not confirmed), and the Frigate trademark policy,
   linked from the project site and repository.
 
 All figures, dates and defaults are as recorded on 2026-11-14 and were not re-verified here; where a
