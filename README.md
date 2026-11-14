@@ -78,6 +78,7 @@ component directory has a README describing its boundaries and status.
 | [docs/adr/README.md](docs/adr/README.md) | Decision records and their current status |
 | [docs/research/frigate-assessment.md](docs/research/frigate-assessment.md) | Dated findings on Frigate, licensing, security, and privacy |
 | [docs/research/options-considered.md](docs/research/options-considered.md) | Alternatives evaluated before choosing Frigate |
+| [docs/research/agent-language-spike.md](docs/research/agent-language-spike.md) | Dated Python versus Go evidence for the agent language |
 | [docs/open-questions.md](docs/open-questions.md) | Undecided questions that must not be silently answered |
 | [docs/plan/implementation-plan.md](docs/plan/implementation-plan.md) | Phased plan from documentation to a release |
 | [docs/notes/2026-11-14-initial-design-session.md](docs/notes/2026-11-14-initial-design-session.md) | Narrative record of the founding design session |
