@@ -27,7 +27,7 @@ help:
 		'  make apply-test  Run the apply and first-boot tests' \
 		'  make first-boot-poc FIRST_BOOT_ROOT=...  Run first boot offline in a temp root' \
 		'  make bitternd    Build the daemon into agent/bin' \
-		'  make assets      Regenerate the embedded templates, schema, and UI assets' \
+		'  make assets      Regenerate the embedded templates, defaults, schema, and UI assets' \
 		'  make help        Show this help' \
 		'' \
 		'Checks run offline. make check needs Python 3, PyYAML, jsonschema, make and Go;' \
@@ -59,8 +59,8 @@ bundle-check:
 qemu-test:
 	@$(PYTHON) tests/qemu/run.py test
 
-# The Go module is under agent/, while templates/, schema/ and ui/ live at
-# the repository root. go:embed cannot reach outside the module, so copy the
+# The Go module is under agent/, while templates/, defaults/, schema/ and ui/ live
+# at the repository root. go:embed cannot reach outside the module, so copy the
 # repository-owned inputs into agent/internal/assets/ before every Go command.
 assets:
 	@agent/scripts/sync-assets.sh

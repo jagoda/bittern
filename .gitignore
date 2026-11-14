@@ -16,8 +16,8 @@ __pycache__/
 /agent/bin/
 
 # Generated go:embed inputs. Keep the embed declarations and drift test tracked
-# while the copied templates and schema stay out of git. Regenerate with
-# agent/scripts/sync-assets.sh or make assets.
+# while the copied templates, defaults, schema and UI assets stay out of git.
+# Regenerate with agent/scripts/sync-assets.sh or make assets.
 /agent/internal/assets/*
 !/agent/internal/assets/assets.go
 !/agent/internal/assets/assets_test.go
