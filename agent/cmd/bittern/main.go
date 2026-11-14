@@ -133,11 +133,13 @@ func printNICSummary(inventory hardware.Inventory) {
 func printDiskSummary(inventory hardware.Inventory) {
 	if inventory.Proposal.RecordingDisk == "" {
 		fmt.Println("  Recording disk: none")
+		printRecordingReason(inventory)
 		return
 	}
 	disk, ok := findDisk(inventory, inventory.Proposal.RecordingDisk)
 	if !ok {
 		fmt.Printf("  Recording disk: %s\n", inventory.Proposal.RecordingDisk)
+		printRecordingReason(inventory)
 		return
 	}
 	byID := disk.ByID
@@ -149,6 +151,18 @@ func printDiskSummary(inventory hardware.Inventory) {
 	if inventory.Proposal.RecordingIsPOC {
 		fmt.Println("  Recording note: USB candidate is a POC path, not the reference internal-drive path")
 	}
+	printRecordingReason(inventory)
+}
+
+func printRecordingReason(inventory hardware.Inventory) {
+	if inventory.Proposal.RecordingDiskConfident {
+		return
+	}
+	reason := inventory.Proposal.RecordingDiskReason
+	if reason == "" {
+		reason = "unverified candidate, do not format without checking"
+	}
+	fmt.Printf("  Recording note: %s\n", reason)
 }
 
 func printLinkMatches(inventory hardware.Inventory) bool {

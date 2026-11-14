@@ -140,6 +140,12 @@ func (f *fixture) addRootMount(dev string) {
 	f.write("proc/mounts", "/dev/root / ext4 rw,relatime 0 0\n")
 }
 
+func (f *fixture) addOverlayRoot() {
+	f.t.Helper()
+	f.write("proc/self/mountinfo", "36 1 0:42 / / rw,relatime - overlay overlay rw\n")
+	f.write("proc/mounts", "overlay / overlay rw,relatime 0 0\n")
+}
+
 func (f *fixture) addUSBDevice(address, vendor, product string) {
 	f.t.Helper()
 	f.write("sys/bus/usb/devices/"+address+"/idVendor", vendor+"\n")
@@ -274,8 +280,33 @@ func TestUSBRecordingDiskAndNVMeRoot(t *testing.T) {
 	}
 	if inventory.Proposal.RecordingDisk != "sda" ||
 		inventory.Proposal.RecordingByID != usb.ByID ||
+		!inventory.Proposal.RecordingDiskConfident ||
+		inventory.Proposal.RecordingDiskReason != "" ||
 		!inventory.Proposal.RecordingIsPOC {
 		t.Fatalf("unexpected recording proposal: %+v", inventory.Proposal)
+	}
+}
+
+func TestOverlayRootLeavesRecordingDiskUnconfirmed(t *testing.T) {
+	f := newFixture(t)
+	f.addOverlayRoot()
+	f.addDisk("nvme0n1", "nvme", 1000204886, "Container NVMe", "NVME-SERIAL", false, "259:0")
+	f.addByID("nvme0n1", "nvme-Container_NVMe_NVME-SERIAL")
+
+	inventory := Detect(f.roots)
+	disk := findDisk(t, inventory, "nvme0n1")
+	if disk.ContainsRoot {
+		t.Fatalf("overlay root must not mark a disk as the root filesystem: %+v", disk)
+	}
+	if inventory.Proposal.RecordingDisk != "nvme0n1" {
+		t.Fatalf("want the only disk kept as a candidate, got %+v", inventory.Proposal)
+	}
+	if inventory.Proposal.RecordingDiskConfident {
+		t.Fatalf("overlay root must not confirm a recording disk: %+v", inventory.Proposal)
+	}
+	want := "unverified candidate, do not format without checking"
+	if inventory.Proposal.RecordingDiskReason != want {
+		t.Fatalf("want reason %q, got %q", want, inventory.Proposal.RecordingDiskReason)
 	}
 }
 
@@ -362,7 +393,10 @@ func TestGK41WithCoral(t *testing.T) {
 		inventory.Proposal.CAM0 != "enp2s0" {
 		t.Fatalf("unexpected NIC proposal: %+v", inventory.Proposal)
 	}
-	if inventory.Proposal.RecordingDisk != "sda" || !inventory.Proposal.RecordingIsPOC {
+	if inventory.Proposal.RecordingDisk != "sda" ||
+		!inventory.Proposal.RecordingDiskConfident ||
+		inventory.Proposal.RecordingDiskReason != "" ||
+		!inventory.Proposal.RecordingIsPOC {
 		t.Fatalf("unexpected recording proposal: %+v", inventory.Proposal)
 	}
 	if inventory.Proposal.Detector != "coral_usb" {
@@ -388,6 +422,10 @@ func TestGK41WithoutAccelerator(t *testing.T) {
 		inventory.Proposal.CAM0 != "enp2s0" {
 		t.Fatalf("unexpected NIC proposal: %+v", inventory.Proposal)
 	}
+	if !inventory.Proposal.RecordingDiskConfident ||
+		inventory.Proposal.RecordingDiskReason != "" {
+		t.Fatalf("unexpected recording confidence: %+v", inventory.Proposal)
+	}
 	if len(inventory.Notes) == 0 || !strings.Contains(inventory.Notes[0], "reference class") {
 		t.Fatalf("want a below-reference note, got %v", inventory.Notes)
 	}
@@ -405,7 +443,9 @@ func TestMissingRootsDegradesWithoutPanic(t *testing.T) {
 	}
 	if inventory.Proposal.Detector != "cpu" ||
 		inventory.Proposal.NICRolesConfident ||
-		inventory.Proposal.RecordingDisk != "" {
+		inventory.Proposal.RecordingDisk != "" ||
+		inventory.Proposal.RecordingDiskConfident ||
+		inventory.Proposal.RecordingDiskReason == "" {
 		t.Fatalf("unexpected proposal from missing roots: %+v", inventory.Proposal)
 	}
 }

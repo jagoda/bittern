@@ -25,6 +25,8 @@ const (
 
 	referenceMemoryBytes uint64 = 32 << 30
 	referenceCPUCores           = 14
+
+	unverifiedRecordingDisk = "unverified candidate, do not format without checking"
 )
 
 // Roots are the filesystem roots detection reads. An empty field uses the
@@ -57,6 +59,8 @@ type Inventory struct {
 	Memory       Memory       `json:"memory"`
 	Proposal     Proposal     `json:"proposal"`
 	Notes        []string     `json:"notes,omitempty"`
+
+	rootSourceIsBlock bool
 }
 
 // NIC is one physical network interface. Virtual interfaces with no device
@@ -123,25 +127,29 @@ type Memory struct {
 // Proposal is the evidence-based suggestion for the operator. An unconfirmed
 // NIC proposal leaves LAN0 and CAM0 empty rather than guessing.
 type Proposal struct {
-	LAN0              string `json:"lan0,omitempty"`
-	CAM0              string `json:"cam0,omitempty"`
-	NICRolesConfident bool   `json:"nic_roles_confident"`
-	RecordingDisk     string `json:"recording_disk,omitempty"`
-	RecordingByID     string `json:"recording_by_id,omitempty"`
-	RecordingIsPOC    bool   `json:"recording_is_poc"`
-	Detector          string `json:"detector,omitempty"`
+	LAN0                   string `json:"lan0,omitempty"`
+	CAM0                   string `json:"cam0,omitempty"`
+	NICRolesConfident      bool   `json:"nic_roles_confident"`
+	RecordingDisk          string `json:"recording_disk,omitempty"`
+	RecordingByID          string `json:"recording_by_id,omitempty"`
+	RecordingDiskConfident bool   `json:"recording_disk_confident"`
+	RecordingDiskReason    string `json:"recording_disk_reason"`
+	RecordingIsPOC         bool   `json:"recording_is_poc"`
+	Detector               string `json:"detector,omitempty"`
 }
 
 // Detect scans the system and returns an inventory. It never returns an error:
 // absent hardware and unreadable files become empty fields and notes.
 func Detect(roots Roots) Inventory {
 	roots = roots.withDefaults()
+	disks, rootSourceIsBlock := detectDisks(roots)
 	inventory := Inventory{
-		NICs:         detectNICs(roots),
-		Disks:        detectDisks(roots),
-		Accelerators: detectAccelerators(roots),
-		CPU:          detectCPU(roots),
-		Memory:       detectMemory(roots),
+		NICs:              detectNICs(roots),
+		Disks:             disks,
+		Accelerators:      detectAccelerators(roots),
+		CPU:               detectCPU(roots),
+		Memory:            detectMemory(roots),
+		rootSourceIsBlock: rootSourceIsBlock,
 	}
 	inventory.Proposal = propose(inventory)
 	inventory.Notes = notes(inventory)
@@ -223,10 +231,10 @@ func looksLikePCIAddress(value string) bool {
 	return true
 }
 
-func detectDisks(roots Roots) []Disk {
+func detectDisks(roots Roots) ([]Disk, bool) {
 	entries, err := os.ReadDir(filepath.Join(roots.Sys, "block"))
 	if err != nil {
-		return []Disk{}
+		return []Disk{}, false
 	}
 	root := readRootFilesystems(roots.Proc)
 	byID := readByID(roots.Dev)
@@ -251,7 +259,7 @@ func detectDisks(roots Roots) []Disk {
 		disks = append(disks, disk)
 	}
 	sort.Slice(disks, func(i, j int) bool { return disks[i].Name < disks[j].Name })
-	return disks
+	return disks, root.sourceIsBlock
 }
 
 func skipBlockDevice(name string) bool {
@@ -284,8 +292,9 @@ func transportFor(base string) string {
 }
 
 type rootFilesystems struct {
-	devices map[string]bool
-	names   map[string]bool
+	devices       map[string]bool
+	names         map[string]bool
+	sourceIsBlock bool
 }
 
 func readRootFilesystems(proc string) rootFilesystems {
@@ -300,6 +309,13 @@ func readRootFilesystems(proc string) rootFilesystems {
 			fields := strings.Fields(scanner.Text())
 			if len(fields) >= 5 && fields[4] == "/" {
 				result.devices[fields[2]] = true
+				major := fields[2]
+				if index := strings.IndexByte(major, ':'); index > 0 {
+					major = major[:index]
+				}
+				if major != "" && major != "0" {
+					result.sourceIsBlock = true
+				}
 			}
 		}
 	}
@@ -310,6 +326,9 @@ func readRootFilesystems(proc string) rootFilesystems {
 			fields := strings.Fields(scanner.Text())
 			if len(fields) < 2 || fields[1] != "/" {
 				continue
+			}
+			if strings.HasPrefix(fields[0], "/dev/") {
+				result.sourceIsBlock = true
 			}
 			source := filepath.Base(fields[0])
 			if source != "" && source != "/" {
@@ -536,9 +555,11 @@ func propose(inventory Inventory) Proposal {
 	}
 
 	var recording *Disk
+	rootDiskFound := false
 	for index := range inventory.Disks {
 		disk := &inventory.Disks[index]
 		if disk.ContainsRoot {
+			rootDiskFound = true
 			continue
 		}
 		if recording == nil || disk.SizeBytes > recording.SizeBytes {
@@ -549,6 +570,11 @@ func propose(inventory Inventory) Proposal {
 		proposal.RecordingDisk = recording.Name
 		proposal.RecordingByID = recording.ByID
 		proposal.RecordingIsPOC = recording.Transport == "usb"
+	}
+	if recording != nil && rootDiskFound && inventory.rootSourceIsBlock {
+		proposal.RecordingDiskConfident = true
+	} else {
+		proposal.RecordingDiskReason = unverifiedRecordingDisk
 	}
 	return proposal
 }
