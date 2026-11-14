@@ -1,6 +1,6 @@
 # Validator contract
 
-This document defines what "valid `appliance.yaml`" means for schema version 1. The JSON Schema is
+This document defines what "valid `appliance.yaml`" means for schema version 2. The JSON Schema is
 the structural contract. The reference validator in `tests/checks/validate_config.py` implements the
 structural rules and the semantic rules that JSON Schema cannot express, and is the executable
 example for the agent and renderer that come later.
@@ -10,7 +10,7 @@ The validator is a development check, not the product CLI. The agent language is
 not the product. It never reads `/etc/bittern/secrets.yaml`.
 
 The product validator is `agent/internal/config`. `TestValidatorParityWithReference` reads
-`tests/schema/cases.json` and asserts the same JSON path and rule name for all 12 cases, so the two
+`tests/schema/cases.json` and asserts the same JSON path and rule name for every case, so the two
 implementations cannot drift silently. PyYAML and `yaml.v3` differ on a few YAML edges; the product
 contract for those edges is in [YAML parsing behavior](#yaml-parsing-behavior).
 
@@ -35,7 +35,7 @@ informational and is never fetched.
 ## YAML parsing behavior
 
 The reference validator uses PyYAML and the product validator uses `gopkg.in/yaml.v3` (Go 1.27.4,
-verified 2026-11-14). The 12 manifest fixtures contain none of the edge cases below and both parsers
+verified 2026-11-14). The manifest fixtures contain none of the edge cases below and both parsers
 agree on all of them. The product behavior is pinned here:
 
 | Document | PyYAML reference | Product `yaml.v3` parser |
@@ -52,7 +52,7 @@ so a document with duplicates never reaches JSON Schema.
 
 The `yaml.duplicate-key` rule is a parser rule, not a JSON Schema keyword. Its path is the key, for
 example `$.identity.hostname`. The message names both the first and the repeated line. A document
-with duplicate keys has no defined value, so neither validator applies defaults to it.
+with duplicate keys has no defined value, so neither validator applies defaults or migrations to it.
 
 ## Error format and JSON paths
 
@@ -80,6 +80,9 @@ Structural validation runs first. If any structural error exists, semantic check
 invalid type does not produce a pile of follow-on errors. Semantic checks run only on a structurally
 valid document.
 
+A version 1 document is migrated before either validator runs structural checks. A version 2
+document is validated as written. A missing or unsupported version is not migrated.
+
 ## Structural rules
 
 These rules come from `schema/appliance.schema.json`, draft 2020-12. The schema uses
@@ -90,15 +93,16 @@ These rules come from `schema/appliance.schema.json`, draft 2020-12. The schema 
 | `schema.required` | `required` | missing property | A required property is absent |
 | `schema.unknown-key` | `additionalProperties` | unknown property | An unknown key is present; this also rejects camera password and username fields |
 | `schema.type` | `type` | value | A value has the wrong JSON type |
-| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 2` |
-| `schema.enum` | `enum` | value | A value is outside an allowed set, such as an update channel |
-| `schema.pattern` | `pattern` | value | A string does not match the required form |
+| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 3` |
+| `schema.enum` | `enum` | value | A value is outside an allowed set, such as an update channel or detector type |
+| `schema.pattern` | `pattern` | value | A string does not match the required form, including a malformed MAC or PCI address |
 | `schema.format` | `format` | value | An IPv4 address is malformed |
 | `schema.minimum`, `schema.maximum` | numeric bounds | value | A number is outside its permitted range |
-| `schema.oneOf` | `oneOf` | containing object | A storage block names both or neither of `mount_point` and `device_role` |
+| `schema.oneOf` | `oneOf` | containing object | A match sets both or neither of `mac` and `pci`, or a drive selector sets more than one or no selector |
 
 The schema also fixes the top-level sections: `schema_version`, `identity`, `network`, `cameras`,
-`storage`, `updates`, and `privacy`. Missing sections are `schema.required` errors.
+`storage`, `updates`, and `privacy`. `hardware` is optional. Missing required sections are
+`schema.required` errors.
 
 ## Semantic rules
 
@@ -145,8 +149,9 @@ or test output.
 
 ## Migration contract
 
-Schema version 1 is current. No migration exists yet, and none should be written until a version 2
-document exists to migrate to.
+Schema version 2 is current. The supported path is version 1 to version 2. A version 1 document is
+migrated before validation. A version 2 document is left unchanged. A missing or unsupported version
+is rejected with the version path and is never guessed.
 
 A migration is a pure function from one schema version to the next:
 
@@ -168,6 +173,19 @@ The function has these properties:
 - An older or newer version that has no migration path is rejected with the version path, not
   guessed or passed through.
 
+### Version 1 to version 2
+
+| Change | Rule |
+| --- | --- |
+| Version | Set `schema_version` to `2` |
+| Recording member | Move `storage.recording.device_role` into one `storage.recording.drives` entry as `device_role` |
+| Mount-point-only recording | Keep `storage.recording.mount_point` and set `storage.recording.drives` to `[]` |
+| Everything else | Preserve unchanged, including cameras, updates, privacy, and any unknown keys so validation can reject them |
+| Already version 2 | Return the document unchanged |
+
+The migration does not invent a NIC match or hardware detector. Those fields are optional, and an
+absent match keeps the logical interface name as the development and POC fallback.
+
 Every migration ships with a test that proves all of the following:
 
 | Test | Assertion |
@@ -179,21 +197,18 @@ Every migration ships with a test that proves all of the following:
 | Chain | Running every migration from the oldest supported version reaches the current version |
 | Rejection | An unsupported version fails with a JSON path and a clear message |
 
-### Stub layout for version 2
-
-When a version 2 is proposed, use this layout. Nothing below exists until then; this is a layout
-stub, not migration logic.
+### Current layout
 
 | Path | Purpose |
 | --- | --- |
-| `schema/appliance.schema.json` | Current schema; version 1 today and version 2 after acceptance |
-| `schema/versions/v1/appliance.schema.json` | Frozen version 1 schema kept for old documents |
-| `schema/versions/v2/appliance.schema.json` | Proposed version 2 schema, copied to `schema/appliance.schema.json` when accepted |
-| `schema/migrations/v1_to_v2/README.md` | What changed and why, linked to the ADR |
+| `schema/appliance.schema.json` | Current schema, version 2 |
+| `schema/versions/v1/appliance.schema.json` | Frozen version 1 schema kept for old documents and migration inputs |
+| `schema/migrations/README.md` | What changed and why |
 | `schema/migrations/v1_to_v2/input/*.yaml` | Valid version 1 fixtures |
 | `schema/migrations/v1_to_v2/expected/*.yaml` | Exact expected version 2 documents |
-| `schema/migrations/v1_to_v2/test_*` | Pure-function and fixture tests in Go, the agent language ([ADR 0015](../docs/adr/0015-agent-language.md)) |
+| `agent/internal/config/migration_test.go` | Pure-function, golden, no-mutation, and old-schema tests in Go |
+| `tests/checks/validate_config.py` | Python reference implementation of the same migration |
 
 The migration test belongs in the same change as the new schema version and its fixtures. Adding a
-field to version 1 does not need a migration, but it still needs a schema change, documentation, and
-a failing-case fixture.
+field to the current version does not need a migration, but it still needs a schema change,
+documentation, and a failing-case fixture.

@@ -30,7 +30,9 @@ Reading the columns:
 Blocking status, stated honestly:
 
 - OQ-02 (agent language) was resolved on 2026-11-14 by [ADR 0015](adr/0015-agent-language.md), so it
-  no longer blocks public release. OQ-01 (license) was resolved on 2026-11-14.
+  no longer blocks public release. OQ-01 (license) was resolved on 2026-11-14. OQ-24 (unconfigured
+  recording media) was resolved on 2026-11-14 by schema version 2, which makes an empty
+  `storage.recording.drives` list the explicit unconfigured state.
 - Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
   [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy),
@@ -58,11 +60,10 @@ Blocking status, stated honestly:
 | OQ-17 | Localization and accessibility scope? | Non-technical owners may not read English; accessibility is a quality bar, not a feature. | English only in v1; i18n framework from the start; a11y audit before P4. | Decide localization and the wider accessibility scope, then record it in a follow-up ADR; baseline accessibility is fixed by [ADR 0019](adr/0019-ui-stack.md); owner: frontend. |
 | OQ-18 | What is the target price? | Drives BOM, license, support model and whether Frigate+ is viable. | At cost; 300-500 USD; 800 USD and up with support. | Estimate from the BOM after OQ-09; owner: maintainer. |
 | OQ-19 | Does the recording pool need redundancy? | **Not blocking.** Capacity scaling is decided by [ADR 0018](adr/0018-recording-capacity-pool.md); redundancy is not. The pool has no redundancy, so a failed member loses its share of footage, and mirroring adds cost and complexity and does not replace backup. | Keep the non-redundant pool; mirror a second recording drive; external backup target. | Revisit after field data; owner: maintainer. |
-| OQ-20 | Which upstream time sources should chrony use on `lan0`? | NTP is an unsolicited outbound flow in the default path, and schema version 1 has no time-source field. A public pool has privacy and availability trade-offs. | Public pool (`pool.ntp.org`, the provisional renderer default); NTP servers supplied by DHCP on `lan0`; a vendor-operated set; owner-supplied addresses. | Decide with the privacy and egress review; owner: runtime. |
+| OQ-20 | Which upstream time sources should chrony use on `lan0`? | NTP is an unsolicited outbound flow in the default path, and schema version 2 has no time-source field. A public pool has privacy and availability trade-offs. | Public pool (`pool.ntp.org`, the provisional renderer default); NTP servers supplied by DHCP on `lan0`; a vendor-operated set; owner-supplied addresses. | Decide with the privacy and egress review; owner: runtime. |
 | OQ-21 | Should the appliance capture camera audio, and under what privacy posture? | **Not blocking.** Audio can capture private conversations and changes retention, data flow, and the privacy page. | No audio in v1; off by default with explicit enablement and a data-flow note; on by default. | Write the privacy and data-flow note from [ADR 0010](adr/0010-security-and-privacy-posture.md) before any audio field ships; owner: security. |
 | OQ-22 | Does `bitternd` own relays, alarm inputs, and audio, and how do Frigate events reach them? | **Not blocking.** Device I/O needs one privileged boundary; wiring Frigate directly to GPIO or relays would bypass the renderer and the trust model. Hardware choice depends on OQ-09. | `bitternd` owns device I/O; a separate privileged helper; direct Frigate integrations or MQTT. | Decide with OQ-09 and write an ADR; see [extension points](notes/2026-11-14-extension-points.md); owner: runtime. |
 | OQ-23 | How does live video reach the browser? | **Not blocking for the first-boot milestone**, which uses a snapshot. Live view decides whether 8555 is exposed on `lan0`, whether go2rtc needs authentication, and how much video is proxied through `bitternd`. 8555 stays closed on `lan0` until this is answered, matching the current renderer. | Direct WebRTC on 8555 with go2rtc authentication; WebRTC or HLS proxied through `bitternd`; snapshots only in v1. | Spike all three paths, then write the ADR; owner: frontend. |
-| OQ-24 | How does schema v1 represent an appliance with no recording drive? | First boot must not guess or format a disk, but schema v1 requires `storage.recording` and one of `mount_point` or `device_role`. BIT-011 uses `device_role: recording` without a mount point as a provisional schema-valid value and reports recording as unconfigured; that is not a decided media model. | Add an explicit unconfigured media state with a schema migration; make the recording block optional with a migration; refuse first boot until a drive is selected. | Define the field and migration before the wizard offers storage setup; owner: runtime. |
 
 ## Dependencies between questions
 
@@ -93,6 +94,7 @@ recorded in [ADR 0001](adr/0001-adopt-architecture-decision-records.md).
 | OQ-01 | Which license does Bittern use? | MIT for all original Bittern code and documentation. No Apache-2.0, no CLA; contributions are inbound under MIT; a DCO is optional and not adopted; the Bittern name and logo are not licensed under MIT. | [ADR 0013](adr/0013-branding-and-licensing-constraints.md), [LICENSE](../LICENSE) | 2026-11-14 |
 | OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Go for `bitternd` and the `bittern` CLI, statically linked binaries built from vendored modules. | [ADR 0015](adr/0015-agent-language.md) | 2026-11-14 |
 | OQ-03 | Which UI stack for `bittern-ui`, and how does live video reach the browser? | Server-rendered Go `html/template` with HTMX, embedded in `bitternd`, TLS by default. The live-video half was split out as OQ-23. | [ADR 0019](adr/0019-ui-stack.md) | 2026-11-14 |
+| OQ-24 | How does the schema represent an appliance with no recording drive? | Schema version 2 requires `storage.recording.drives` and defines an empty list as the explicit unconfigured media state. Version 1 documents migrate before validation. | [ADR 0018](adr/0018-recording-capacity-pool.md), [schema v1 to v2](../schema/migrations/README.md) | 2026-11-14 |
 
 Frigate+ support remains open as OQ-07; the MIT decision does not settle it.
 

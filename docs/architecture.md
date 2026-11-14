@@ -127,11 +127,13 @@ On a fresh install, `bittern first-boot` runs as a root oneshot after local file
 `bitternd`. It detects hardware, reuses or generates identity and secrets, creates the TLS
 certificate, writes a minimal `appliance.yaml`, renders and applies the first generation, and writes
 `<state-root>/first-boot.json` only after commit. A missing marker after power loss runs the same
-idempotent path again. First boot currently writes `10-lan0.link` and `10-cam0.link` from detection
-outside the renderer; that is provisional and moves into the renderer with schema version 2.
+idempotent path again. With schema version 2, first boot writes the detected NIC match, detector, and
+video decode fields into `appliance.yaml`; the renderer owns `10-lan0.link` and `10-cam0.link` when a
+match is configured.
 
-Rendered outputs are networkd interface files, nftables rules, dnsmasq and chrony configuration, the
-compose file, and managed Frigate fragments. Generated files are never hand-edited on a device.
+Rendered outputs are networkd interface and `.link` files, nftables rules, dnsmasq and chrony
+configuration, the compose file, and managed Frigate fragments. Generated files are never hand-edited
+on a device.
 
 Frigate's `config.yml` is generated from `appliance.yaml` by `bitternd`, which is the only writer.
 There is no mirroring and Frigate's UI is not a source of camera changes.

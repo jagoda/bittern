@@ -22,8 +22,9 @@ Out of scope:
 - Secrets, credentials, and per-device identity (generated at first boot)
 - Hand-maintained copies of generated files on a running appliance
 
-Status: the networkd, nftables, dnsmasq, and chrony templates exist for BIT-003. The compose and
-Frigate fragment templates are not implemented yet.
+Status: the networkd, nftables, dnsmasq, and chrony templates exist for BIT-003. Schema version 2
+adds the NIC match template used for `.link` output. The compose and Frigate fragment templates are
+not implemented yet.
 
 ## Current templates
 
@@ -31,6 +32,7 @@ Frigate fragment templates are not implemented yet.
 | --- | --- | --- |
 | `networkd/lan0.network.tmpl` | `networkd/10-lan0.network` | systemd-networkd |
 | `networkd/cam0.network.tmpl` | `networkd/10-cam0.network` | systemd-networkd |
+| `networkd/link.tmpl` | `networkd/10-lan0.link` or `networkd/10-cam0.link` when a match is configured | systemd-networkd |
 | `nftables/bittern.nft.tmpl` | `nftables/bittern.nft` | nftables |
 | `dnsmasq/dnsmasq.conf.tmpl` | `dnsmasq/dnsmasq.conf` | dnsmasq |
 | `chrony/chrony.conf.tmpl` | `chrony/chrony.conf` | chrony |

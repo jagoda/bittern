@@ -5,25 +5,29 @@ defines the version field, the shape of every section, allowed values, and the c
 UI, CLI, renderer, and fleet bundles. Schema versions and migrations live here, with examples used by
 tests and documentation.
 
-Status: schema version 1 is implemented, with a four-camera example, a reference validator, and the
-Go product validator in `agent/internal/config`. The daemon, apply pipeline, and UI are not
-implemented yet.
+Status: schema version 2 is current, with a four-camera example, a POC example, a reference validator,
+the Go product validator in `agent/internal/config`, and a pure v1 to v2 migration. Version 1
+documents are migrated to version 2 before validation. The daemon, apply pipeline, and UI are
+implemented at the skeleton level described in the component READMEs.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
-| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 1 |
-| `examples/four-cameras.yaml` | Valid example with four cameras and a local recording drive |
+| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 2 |
+| `versions/v1/appliance.schema.json` | Frozen version 1 schema kept for migration fixtures and old documents |
+| `examples/four-cameras.yaml` | Valid version 2 example with four cameras and a local recording mount point |
+| `examples/poc-gk41.yaml` | Valid version 2 POC profile with NIC matches, a recording member, and detector fields |
 | `validation.md` | Validator contract, structural and semantic rules, migration contract |
-| [migrations/README.md](migrations/README.md) | Stub location for future version migrations |
+| [migrations/README.md](migrations/README.md) | Version 1 to version 2 migration rules, fixtures, and tests |
 
 ## Contract
 
 - `appliance.yaml` is the single source of truth for device configuration, as decided in
   [ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md).
-- `schema_version` is a required integer and version 1 is the only accepted value. An unknown
-  version is rejected; it is never guessed or migrated implicitly.
+- `schema_version` is a required integer and version 2 is current. A version 1 document is migrated
+  to version 2 before validation and is never accepted as a version 2 document without that migration.
+  A missing, older, or newer version is rejected; it is never guessed or migrated implicitly.
 - Unknown keys are rejected at every level. Adding a setting requires a schema change, documentation,
   a migration if the version changes, and a test.
 - Defaults are annotations in the schema and defaults for the UI and agent when they create a new
@@ -34,10 +38,9 @@ implemented yet.
   file that contains one. The example uses placeholder key names, never a password or username.
 - The camera schema has no credential fields. `additionalProperties: false` rejects `password`,
   `username`, `secret`, and every other unknown key with a JSON path.
-- Version 1 has no network-storage target, no mirror or RAID setting, and no backup target. The
-  recording drive is local and follows
-  [ADR 0014](../docs/adr/0014-dedicated-recording-drive.md).
-- The schema does not encode open questions. See "Not in version 1" below.
+- Version 2 has no network-storage target, no mirror or RAID setting, and no backup target. The
+  recording pool is local and follows [ADR 0018](../docs/adr/0018-recording-capacity-pool.md).
+- The schema does not encode open questions. See "Not in version 2" below.
 
 ## Development prerequisites
 
@@ -48,7 +51,7 @@ Debian, install the system packages once:
 sudo apt-get install python3-yaml python3-jsonschema
 ```
 
-These versions were used for the schema v1 reference checks:
+These versions were used for the schema reference checks:
 
 | Package | Version | License | Use |
 | --- | --- | --- | --- |
@@ -58,20 +61,21 @@ These versions were used for the schema v1 reference checks:
 They are development prerequisites for `tests/checks/validate_config.py`, not runtime dependencies of
 the appliance. The agent language is Go ([ADR 0015](../docs/adr/0015-agent-language.md)); this Python
 validator is a development reference, not the product. The checks run offline and do not fetch the
-`$schema` or any other URL. If either module is missing, `make schema` exits with a clear
-install message instead of silently passing.
+`$schema` or any other URL. If either module is missing, `make schema` exits with a clear install
+message instead of silently passing.
 
 ## Top-level fields
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `schema_version` | integer, constant `1` | yes | none | Document schema version |
+| `schema_version` | integer, constant `2` | yes | none | Document schema version |
 | `identity` | object | yes | none | Device name and time zone |
-| `network` | object | yes | none | The two fixed interface roles |
+| `network` | object | yes | none | The two fixed interface roles and optional NIC matches |
 | `cameras` | array | yes | `[]` | Camera inventory; may be empty on first boot |
-| `storage` | object | yes | none | Recording-drive role and retention |
+| `storage` | object | yes | none | Recording pool members and retention |
 | `updates` | object | yes | none | Release channel |
 | `privacy` | object | yes | none | Privacy-relevant settings that are decided |
+| `hardware` | object | no | none | Detector and video decode choices |
 
 ## identity
 
@@ -93,6 +97,21 @@ are required, and their subnets must not overlap. See
 | `mode` | string, constant `dhcp` | yes | `dhcp` | `lan0` uses DHCP with a static reservation |
 | `subnet` | string, IPv4 network CIDR | yes | none | House LAN subnet, for example `192.168.1.0/24` |
 | `gateway` | string, IPv4 | no | none, learned by DHCP | Expected LAN gateway, checked against `subnet` |
+| `match` | object | no | none | Physical NIC selector; absent means `lan0` is the kernel interface name |
+
+### network.lan0.match and network.cam0.match
+
+A match object selects the physical NIC for the logical role. Exactly one of `mac` or `pci` is
+required. The renderer emits a systemd `.link` file only when a match is present.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `mac` | string, MAC address | one of `mac` or `pci` | none | MAC address, for example `aa:bb:cc:dd:ee:01`; renders `MACAddress=` |
+| `pci` | string, PCI address | one of `mac` or `pci` | none | PCI address, for example `0000:01:00.0`; renders `Path=pci-...` |
+
+An absent match is the development and POC fallback: the logical role name must already be the kernel
+interface name. First boot writes `mac` from a confident NIC proposal, falling back to `pci` when the
+NIC has no usable MAC.
 
 ### network.cam0
 
@@ -101,6 +120,7 @@ are required, and their subnets must not overlap. See
 | `mode` | string, constant `static` | yes | `static` | `cam0` uses a static address, has no default gateway, and has IPv6 disabled |
 | `address` | string, IPv4 CIDR | yes | none | Appliance address on the camera segment, for example `10.77.0.1/24` |
 | `dhcp` | object | yes | none | DHCP and NTP options served only on `cam0` |
+| `match` | object | no | none | Physical NIC selector; absent means `cam0` is the kernel interface name |
 
 ### network.cam0.dhcp
 
@@ -130,22 +150,55 @@ the display label. Addresses must be unique, must be on `cam0`, and must not be 
 
 ## storage
 
-`storage.recording` describes the dedicated recording drive. The drive is separate from the OS and
-app drive; a missing drive is a hard failure and there is no fallback to the OS drive. Name the drive
-by exactly one of `mount_point` or `device_role`. See
-[ADR 0014](../docs/adr/0014-dedicated-recording-drive.md).
+`storage.recording` describes the local recording pool from
+[ADR 0018](../docs/adr/0018-recording-capacity-pool.md). The pool presents one media path and has zero
+or more member selectors. A missing drive or member is a hard failure and there is no fallback to the
+OS drive.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `mount_point` | string, absolute path | one of `mount_point` or `device_role` | none | Mount point of the dedicated recording drive, normally `/var/lib/bittern/media` |
-| `device_role` | string, constant `recording` | one of `mount_point` or `device_role` | none | Device role resolved to the recording drive when no mount point is configured |
+| `mount_point` | string, absolute path | no | none | Single media path for the pool, normally `/var/lib/bittern/media` |
+| `drives` | array of selectors | yes | `[]` | Pool members; an empty list means no recording drive is configured |
 | `retention_days` | integer, 1 to 3650 | yes | `14` | Days of recordings kept before pruning |
-| `free_space_reserve_gb` | integer, 1 to 100000 | yes | `50` | Free space kept on the recording drive in GiB |
+| `free_space_reserve_gb` | integer, 1 to 100000 | yes | `50` | Free space kept on the recording pool in GiB |
+
+Each `drives` entry names exactly one member selector:
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `by_id` | string, `/dev/disk/by-id/...` | one of `by_id`, `serial`, or `device_role` | none | Stable by-id path of the member drive |
+| `serial` | string, 1 to 128 characters | one of `by_id`, `serial`, or `device_role` | none | Serial number of the member drive |
+| `device_role` | string, constant `recording` | one of `by_id`, `serial`, or `device_role` | none | Device role resolved to a recording member |
+
+An empty `drives` list is valid and is the explicit unconfigured media state. It resolves OQ-24 in the
+schema and is what first boot writes when it has no confident recording candidate. The v1 to v2
+migration maps a v1 `device_role` to one drive entry and a v1 mount-point-only recording to an empty
+drive list.
 
 A `mount_point` is accepted only at `/var/lib/bittern/media` or under `/mnt`, `/media`, or
 `/run/media`. Every other path is rejected as an OS-drive path, including `/`, `/boot`, `/etc`,
 `/usr`, `/var`, `/var/lib/bittern`, and `/var/lib/bittern/backups`. The validator also normalizes
 `..` before checking, so a path cannot escape an accepted root.
+
+## hardware
+
+`hardware` is optional. First boot fills it from read-only detection when evidence exists.
+
+### hardware.detector
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `type` | string, `cpu`, `openvino`, `coral_usb`, or `hailo8` | yes | none | Object detector implementation |
+| `device` | string, at least 1 character | no | none | Detector device, such as `usb`, a PCI address, or a render node |
+
+### hardware.video_decode
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `acceleration` | string, `auto`, `none`, `vaapi`, or `qsv` | yes | `auto` | Video decode acceleration mode |
+
+First boot writes `vaapi` when detection finds a DRM render node and `none` otherwise. It does not
+claim QSV because detection only sees the render node, not the vendor-specific media stack.
 
 ## updates
 
@@ -168,7 +221,7 @@ The privacy section currently carries only the remote-access settings decided in
 [ADR 0009](../docs/adr/0009-remote-access-via-tailscale.md). It is deliberately not a general
 telemetry or egress panel.
 
-## Not in version 1
+## Not in version 2
 
 These settings are open questions and must not be added as fields until an ADR resolves them:
 
@@ -180,11 +233,13 @@ These settings are open questions and must not be added as fields until an ADR r
 | OQ-12 | Telemetry and update-check defaults; a toggle now would silently answer it |
 | OQ-15 | Whether port 8554 and Home Assistant access are exposed |
 | OQ-16 | Off-appliance recording backup |
-| OQ-19 | Recording-drive redundancy, mirror, or RAID |
+| OQ-19 | Recording-pool redundancy, mirror, or RAID |
 | OQ-20 | Upstream NTP sources; the renderer uses a provisional public pool |
 
-No network-storage, SMB, NFS, or share-credential fields exist. Adding any of these needs an ADR or a
-resolution in [open questions](../docs/open-questions.md), then a new schema version.
+No network-storage, SMB, NFS, or share-credential fields exist. No pool mount units or mergerfs
+service are rendered from `drives` in this version; that is a BIT-011 follow-up. Adding any of these
+needs an ADR or another resolution in [open questions](../docs/open-questions.md), then a new schema
+version.
 
 ## Validation and migrations
 
@@ -201,7 +256,13 @@ are in [validation.md](validation.md). The fixture inputs and expected outcomes 
 style, bundle and Go test checks, offline and without reading secrets. The Go parity test
 `TestValidatorParityWithReference` reads the same manifest and asserts the same paths and rules.
 
+The v1 to v2 migration is in `agent/internal/config/migrate.go` and is mirrored by
+`tests/checks/validate_config.py`. Its golden fixtures are under
+[migrations/v1_to_v2](migrations/v1_to_v2/), and the frozen v1 schema is under
+[versions/v1](versions/v1/). Run the migration tests with `make test`.
+
 Related: [architecture](../docs/architecture.md),
 [ADR 0005](../docs/adr/0005-dual-nic-isolated-camera-network.md),
 [ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md),
-[ADR 0014](../docs/adr/0014-dedicated-recording-drive.md).
+[ADR 0014](../docs/adr/0014-dedicated-recording-drive.md),
+[ADR 0018](../docs/adr/0018-recording-capacity-pool.md).

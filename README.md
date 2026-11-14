@@ -19,7 +19,7 @@ updatable, recoverable, and safe to hand to someone who does not want to adminis
 
 ## Status
 
-Pre-implementation. This repository contains the design documentation, schema version 1, the
+Pre-implementation. This repository contains the design documentation, schema version 2, the
 reference validator, and the first product code: the Go configuration loader and deterministic
 renderer for networkd, nftables, dnsmasq, and chrony, read-only hardware detection, the status
 daemon, and the first-run wizard and status page skeleton with vendored HTMX. There is no apply

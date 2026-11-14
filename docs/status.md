@@ -72,7 +72,7 @@ the probe fails.
 | `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
 | `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
 | `frigate` | `reachable`, `version`, `camera_count`, `last_error` | `version` and `camera_count` are null when the endpoint did not supply them |
-| `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` counts configured targets known to schema version 1, so a multi-drive pool is not enumerated until the ADR 0018 schema change lands |
+| `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `current_slot`, `generation` | Both are null until BIT-009 implements the update transaction and a current-generation record |
 | `reset` | `level`, `completed_at` | Both are null until BIT-010 implements a reset record |
@@ -99,10 +99,13 @@ native `nft -c`, `dnsmasq --test`, `chronyd -p`, and Frigate config checks are
 apply-time gates, not status-time commands, and appear as an `unknown`
 `native-checkers` result.
 
-Storage schema version 1 can name one recording target by `mount_point` or
-`device_role`. When only `device_role` is configured, status reports the
-product media path `/var/lib/bittern/media`. Pool member enumeration waits for
-the schema change required by [ADR 0018](adr/0018-recording-capacity-pool.md).
+Schema version 2 names recording members in `storage.recording.drives` and
+keeps an optional `mount_point` for the single media path. This status document
+keeps the same field paths and values: `path` is the configured mount point, or
+the product media path `/var/lib/bittern/media` when none is set. Pool member
+enumeration and per-member health wait for the mount and mergerfs work required
+by [ADR 0018](adr/0018-recording-capacity-pool.md). No status field path changed
+for schema version 2.
 
 ## API
 

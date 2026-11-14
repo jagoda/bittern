@@ -6,12 +6,14 @@ temporary directory and compares the tree byte for byte.
 
 | Case | Input | Expected output | Checks |
 | --- | --- | --- | --- |
-| `four-cameras` | `schema/examples/four-cameras.yaml` | `four-cameras/expected/` | The dual-NIC example with four cameras and a recording mount point |
-| `ipv6-off` | `ipv6-off/appliance.yaml` | `ipv6-off/expected/` | `cam0` is IPv4-only; Tailscale is enabled but adds no inbound tailnet service rule |
+| `four-cameras` | `schema/examples/four-cameras.yaml` | `four-cameras/expected/` | The dual-NIC example with four cameras, a recording mount point, and no NIC match, so no `.link` file is emitted |
+| `ipv6-off` | `ipv6-off/appliance.yaml` | `ipv6-off/expected/` | `cam0` is IPv4-only; Tailscale adds no inbound tailnet service rule; `lan0` matches by MAC and `cam0` by PCI path in the `.link` files |
 | `overlap` | `overlap/appliance.yaml` | none | `lan0` and `cam0` overlap; validation fails at `$.network.lan0.subnet` with `network.subnet-overlap` and no file is written |
 
 The `overlap` case deliberately has no `expected/` directory. The test asserts that validation fails
-and that the output directory stays empty.
+and that the output directory stays empty. `networkd/10-lan0.link` and `networkd/10-cam0.link` are
+renderer output when the document has `network.*.match`; the files carry the same do-not-edit header
+as every other generated file.
 
 ## Running
 
