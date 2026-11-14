@@ -73,9 +73,11 @@ event-only recording needs an open question and a new product decision before th
 
 Frigate authentication is on because 8971 is reachable from the console and tailnet, even though the
 default listener is loopback. The admin credential is not a value in `defaults/frigate.yaml` or the
-rendered config. First boot generates `admin_password` in `/etc/bittern/secrets.yaml` (mode 0600).
-A factory reset removes identity and secrets, and the next first boot rotates the value; deleting
-the identity file is the rotation trigger on a running device. The apply wiring that injects or
+rendered config. First boot generates `admin_password` and the one-time UI `setup_token` in
+`/etc/bittern/secrets.yaml` (mode 0600). The UI token is removed after the owner sets the browser
+administrator password; it is not the Frigate credential. A factory reset removes identity and
+secrets, and the next first boot rotates both values; deleting the identity file is the rotation
+trigger on a running device. The apply wiring that injects or
 reconciles the stored value with Frigate's SQLite user table is still a follow-up.
 
 The rendered config pins `auth.reset_admin_password: false`. It therefore does not ask Frigate to

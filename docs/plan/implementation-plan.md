@@ -11,21 +11,22 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 - Repository skeleton, local checks, schema version 2 with the v1 to v2 migration, the BIT-004 QEMU
   harness, the BIT-005 Frigate fixture bundle, the BIT-003 Go renderer library with golden tests,
   read-only hardware detection, a resumable apply transaction, first-boot provisioning, a minimal
-  `bittern` CLI with `detect`, `render` and `first-boot`, the BIT-006 read-only status daemon, and the
-  BIT-007 first-run wizard and status page skeleton exist. The renderer now emits Frigate
-  `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden coverage for CPU, POC,
-  Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose files are still
-  hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the guest
+  `bittern` CLI with `detect`, `render`, `first-boot` and `setup-token`, the BIT-006 read-only
+  status daemon, and the BIT-007 first-run wizard and status page skeleton exist. The renderer
+  now emits Frigate `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden coverage
+  for CPU, POC, Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose files are
+  still hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the guest
   loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is loopback-only.
   There is still no image build, CI, update or reset path, or product container bundle.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v2, its validator and
   migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
   and first-boot provisioning; the status contract and daemon; the wizard and status page skeleton
-  with vendored HTMX and mock setup data; the `bittern` CLI; render, status and first-boot goldens.
-- Missing: camera discovery, updates, reset, signing, the image, the TLS listener, live verification
-  of the wired Frigate env file and unit lifecycle in QEMU, and live network and storage checks in the
-  UI wizard. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
+  with vendored HTMX and mock setup data; the TLS UI listener, first-run setup token, sessions, CSRF
+  and login rate limiting; the `bittern` CLI; render, status and first-boot goldens.
+- Missing: camera discovery, updates, reset, signing, the image, live verification of the wired
+  Frigate env file and unit lifecycle in QEMU, and live network and storage checks in the UI wizard.
+  The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
   a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
   hardware, and no camera is onboarded.

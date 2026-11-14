@@ -8,18 +8,34 @@ over a local API and never writes rendered system files itself; mutations go thr
 transaction. Live video delivery is still open ([OQ-23](../docs/open-questions.md)); the Frigate UI
 is not a product surface.
 
-The product serves the UI over TLS on 443 with a self-signed certificate generated at first boot.
-The wizard and console show its SHA-256 fingerprint; the browser warning is documented rather than
-suppressed. A POC may run over HTTP with a written warning, but HTTP is not the product path.
+The product serves the UI over TLS on `0.0.0.0:443` with a self-signed certificate generated at
+first boot. The wizard and every page show its SHA-256 fingerprint; the browser warning is explained
+rather than suppressed. `--ui-insecure-http` is a loopback-only development mode and is not part of
+the product service. The status API stays on its separate loopback listener.
 
-## Implemented skeleton
+## Implemented flow
 
-The BIT-007 skeleton is implemented behind `bitternd --ui` on the loopback listener. Without
-`--ui-mock` its applier persists the wizard's `appliance.yaml` changes and calls the BIT-011 apply
-transaction. `--ui-mock` keeps the stub and writes nothing. The skeleton does not discover cameras.
+The UI is served behind `bitternd --ui`. Without `--ui-mock` its applier persists the wizard's
+`appliance.yaml` changes and calls the BIT-011 apply transaction. `--ui-mock` keeps the stub and
+writes nothing. The skeleton does not discover cameras.
+
+First boot writes a one-time setup token to `/etc/bittern/secrets.yaml` and prints it once on the
+console. The first visit to `/ui/` redirects to `/ui/setup`, which requires that token and asks the
+owner to set the administrator password. The password is stored as a salted PBKDF2-HMAC-SHA256 hash
+with 600,000 iterations in `/var/lib/bittern/auth.json`; the token is removed from the secrets file
+and cannot be reused. Later visits use `/ui/login`.
+
+Sessions are server-side, expire after 12 hours, and use a `Secure`, `HttpOnly`,
+`SameSite=Strict` cookie scoped to `/ui`. Every mutating form carries a per-session CSRF token. Login
+and setup attempts are limited per remote address and globally, with a short lockout. The login
+page returns the same message for an unknown user and a wrong password. Every flow works without
+JavaScript.
 
 | Path | Purpose |
 | --- | --- |
+| `/ui/setup` | One-time token and administrator password, first visit only |
+| `/ui/login` | Administrator sign-in after setup |
+| `/ui/logout` | Ends the server-side session |
 | `/ui/wizard` | Welcome and the first-run path |
 | `/ui/wizard/network` | Network check against sample setup data |
 | `/ui/wizard/storage` | Storage check against sample setup data |
@@ -37,6 +53,13 @@ sample data in this skeleton. The apply boundary is an `Applier` interface: `Age
 validated config and calls the apply transaction, `StubApplier` returns `apply is not implemented`,
 and tests use a fake.
 
+The TLS certificate is loaded from `/etc/bittern/tls/server.crt` and the private key from
+`tls.private_key_pem` in `/etc/bittern/secrets.yaml`. A missing certificate or key stops the daemon
+instead of falling back to HTTP. The `--ui-certificate`, `--ui-secrets`, and `--ui-auth-state` flags
+override the paths for tests. Security headers are a self-only CSP, `nosniff`,
+`X-Frame-Options: DENY`, `frame-ancestors 'none'`, and `Referrer-Policy: no-referrer`. HSTS is not
+set because the certificate is self-signed.
+
 The pages provide labels for every input, fieldsets and legends for grouped fields, a skip link,
 keyboard order from the document order, visible `:focus-visible` styles, and a palette checked
 against WCAG 2.2 AA contrast. The rendered HTML is parsed in tests, which fail on an input without a
@@ -52,12 +75,11 @@ network. Record the version and checksum in the app bundle manifest when that ma
 `agent/scripts/sync-assets.sh` copies `templates/` and `static/` into the Go module before a build.
 `make assets` runs the same step, and `make ui-test` runs the UI tests.
 
-## Not in this skeleton
+## Still missing
 
-TLS on 443, certificate fingerprint display, and real network and storage probes are still missing.
-First boot outside the UI owns identity, secrets and certificate generation. Authentication, CSRF
-protection, and rate limiting at the browser boundary are also not wired yet. Camera discovery is
-BIT-008.
+Real network and storage probes are still sample data. Camera discovery is BIT-008. Certificate
+rotation outside an identity reset, password recovery beyond a console reset, and a support bundle
+are not part of this change.
 
 Related: [UI skeleton note](../docs/notes/2026-11-14-ui-skeleton.md),
 [status contract](../docs/status.md), [implementation plan](../docs/plan/implementation-plan.md),

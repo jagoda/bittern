@@ -30,11 +30,13 @@ hardware detection, the resumable apply transaction from BIT-011, first-boot pro
 read-only status daemon from BIT-006, and the BIT-007 first-run wizard and status page skeleton are
 implemented. The `bittern` CLI
 has `detect`, `render` and `first-boot`; it is still a local command, not a client of a daemon API.
-`bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the UI under
-`/ui/` when started with `--ui`. The UI skeleton still uses mock setup data, but without `--ui-mock`
-its applier persists `appliance.yaml` and calls the BIT-011 apply transaction; `--ui-mock` keeps the
-stub. There is no full CLI, discovery, update, reset, or TLS listener yet. The package boundaries
-above still describe the intended daemon.
+`bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the authenticated
+UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The UI still uses mock setup data,
+but without `--ui-mock` its applier persists `appliance.yaml` and calls the BIT-011 apply
+transaction; `--ui-mock` keeps the stub. First boot generates a one-time setup token, the owner sets
+the administrator password on the first visit, and later visits use the login page. There is no full
+CLI, discovery, update, or reset yet. The package boundaries above still describe the intended
+daemon.
 
 | Path | Role |
 | --- | --- |
@@ -42,9 +44,12 @@ above still describe the intended daemon.
 | `internal/render/` | Deterministic renderers and the validation-before-write entry point |
 | `internal/hardware/` | Read-only NIC, disk, accelerator, CPU and memory detection |
 | `internal/apply/` | Generation staging, native checks, atomic live writes, journal, rollback and `Inspect` |
-| `internal/firstboot/` | Identity, secrets, TLS certificate, minimal config, first apply and marker |
+| `internal/firstboot/` | Identity, secrets, setup token, TLS certificate, minimal config, first apply and marker |
+| `internal/secrets/` | Mode 0600 `secrets.yaml` document, redaction values, token invalidation |
+| `internal/tlsutil/` | UI certificate and private-key loading, SHA-256 fingerprint, TLS configuration |
+| `internal/auth/` | Setup token, PBKDF2 password hash, sessions, CSRF, rate limits |
 | `internal/status/` | Status document, injected probes, state aggregation, in-memory render checks |
-| `internal/ui/` | First-run wizard, status pages, embedded templates and static assets, apply stub |
+| `internal/ui/` | First-run wizard, login and setup pages, status pages, embedded templates and assets |
 | `internal/redact/` | Secret redaction shared by status, logging, apply and first boot |
 | `internal/logging/` | Structured JSON logging with redaction on every attribute |
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
@@ -214,8 +219,10 @@ journal, including a failed or rolled-back attempt.
 The first-run handler's `ui.AgentApplier` loads the existing `appliance.yaml`, applies the fields the
 wizard owns, validates the result, writes the document, and calls `apply.Apply`. It is selected when
 the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI tests keep
-`ui.StubApplier`, which writes nothing. Setup network and storage checks are still sample data, and
-the TLS listener is not wired yet.
+`ui.StubApplier`, which writes nothing. Setup network and storage checks are still sample data. The
+UI listener is TLS by default; `--ui-listen` overrides the address for tests, and
+`--ui-insecure-http` is a loopback-only development mode. The status API remains on its separate
+loopback listener and is not mounted on the UI listener.
 
 ## First boot
 
@@ -223,8 +230,10 @@ the TLS listener is not wired yet.
 `/etc/bittern/secrets.yaml`, writes a minimal `appliance.yaml`, generates
 `/etc/bittern/tls/server.crt`, renders and applies, then writes
 `<state-root>/first-boot.json` only after the apply commits. The TLS private key lives only in the
-`0600` secrets file. The certificate SANs contain the configured hostname and the current `lan0`
-address when one exists; a rerun keeps the fingerprint, and an identity reset regenerates it.
+`0600` secrets file, together with the generated Frigate admin password and the one-time setup
+token. `bittern first-boot` prints the setup token once to the console. The certificate SANs contain
+the configured hostname and the current `lan0` address when one exists; a rerun keeps the
+fingerprint, and an identity reset regenerates it and the setup token.
 
 A confident NIC proposal writes `network.lan0.match` and `network.cam0.match` into the generated
 `appliance.yaml`, using `mac` and falling back to `pci`. The renderer then emits `10-lan0.link` and

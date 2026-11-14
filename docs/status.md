@@ -8,10 +8,10 @@ credential, or secret value.
 
 This build is the daemon foundation. It loads and validates `appliance.yaml`,
 renders in memory, probes Frigate, storage, the two interfaces and hardware, and
-reads the apply state from the state root. It serves the status API and, with
-`--ui`, the first-run wizard and status pages. The daemon does not run an apply
-transaction on its own; the wizard applier calls the BIT-011 transaction. It
-does not update, reset, discover cameras, or serve TLS.
+reads the apply state from the state root. It serves the status API on loopback
+and, with `--ui`, the first-run wizard and status pages over TLS. The daemon
+does not run an apply transaction on its own; the wizard applier calls the
+BIT-011 transaction. It does not update, reset, or discover cameras.
 
 ## Overall states
 
@@ -132,10 +132,58 @@ Both endpoints are read-only and reject other methods with `405`.
 `bitternd` defaults to `--listen 127.0.0.1:8080` and
 `--config /etc/bittern/appliance.yaml`. A non-loopback `--listen` address is
 rejected. The status API has no TLS and stays on loopback. The browser-facing UI
-is separate: server-rendered Go templates with HTMX over TLS on 443, per
-[ADR 0019](adr/0019-ui-stack.md). Frigate is probed at `http://127.0.0.1:5000`
-with a two-second client timeout, per
-[ADR 0016](adr/0016-bittern-owns-frigate-config.md).
+is a separate listener: server-rendered Go templates with HTMX over TLS on
+`0.0.0.0:443` by default, per [ADR 0019](adr/0019-ui-stack.md). `--ui-listen`
+overrides the address for tests, and `--ui-insecure-http` selects plain HTTP
+only for loopback development. The product service does not use the insecure
+mode.
+
+The UI certificate is read from `/etc/bittern/tls/server.crt` and its private
+key from `tls.private_key_pem` in `/etc/bittern/secrets.yaml`. `--ui-certificate`
+and `--ui-secrets` override those paths for tests. A missing certificate, a
+missing key, or a mismatched pair stops startup; there is no HTTP fallback. The
+daemon logs the certificate SHA-256 fingerprint at startup and every UI page
+shows it so the owner can compare the browser warning. The setup page explains
+why the self-signed certificate is not publicly trusted.
+
+Frigate is probed at `http://127.0.0.1:5000` with a two-second client timeout,
+per [ADR 0016](adr/0016-bittern-owns-frigate-config.md).
+
+## Browser authentication
+
+First boot generates a one-time setup token and stores it as `setup_token` in
+`/etc/bittern/secrets.yaml`. `bittern first-boot` prints the token once to the
+console and therefore to the journal. The token is excluded from JSON results,
+the status document, and support output. It is not routed through the redacting
+logger because the console print is deliberate; every other log path masks it.
+
+The first UI visit requires the setup token. On success the owner sets the
+administrator password, the token is removed from the secrets file, and an
+authenticated session is created. Later visits use the login page. The only
+interactive account name is `admin`.
+
+The password is stored in `/var/lib/bittern/auth.json` (mode 0600) as a salted
+PBKDF2-HMAC-SHA256 hash with 600,000 iterations, using only `crypto/hmac` and
+`crypto/sha256`. No plaintext password or reversible encoding is stored. The
+iteration count is recorded with each hash so it can be raised later.
+
+Sessions are server-side and expire after 12 hours. The cookie is `Secure`,
+`HttpOnly`, and `SameSite=Strict`, scoped to `/ui`. Every session carries a
+separate CSRF token, and every mutating UI request must submit it. Guest
+sessions carry the CSRF token for the login and setup forms. The setup and login
+flows work without JavaScript.
+
+Failed login and setup attempts are limited per remote address and globally
+with a short lockout: five failures per address or 20 globally in a 10 minute
+window trigger a five minute lockout. Unknown user and wrong password return the
+same message. The limiter state is in memory and resets when the daemon
+restarts.
+
+Security headers on every UI response are a self-only CSP, `nosniff`,
+`X-Frame-Options: DENY` with `frame-ancestors 'none'`, and `Referrer-Policy:
+no-referrer`. HSTS is deliberately absent because the certificate is
+self-signed; pinning it would make a renamed or re-addressed appliance
+unreachable.
 
 ## Redaction
 
@@ -151,7 +199,13 @@ forms are masked even without prior registration:
 
 A `credentials_ref` value is a key name, not a credential, and is not treated
 as a secret. The status document never includes raw `appliance.yaml` content,
-rendered file bodies, secrets, or environment dumps.
+rendered file bodies, secrets, or environment dumps. It never includes the setup
+token, the administrator password hash, a session identifier, or a CSRF token.
+
+The deliberate first-boot setup-token print is the one exception to log
+redaction: it is written directly to the console, not through the logger, and
+the token is removed from the secrets file as soon as setup succeeds. A token
+value registered with the redactor is still masked everywhere else.
 
 Logs are one JSON object per event on one line. The daemon logs
 `daemon.start`, `daemon.stopping`, `daemon.stopped`, `daemon.failed`,
@@ -161,10 +215,12 @@ written.
 ## Packaging
 
 [`agent/packaging/bitternd.service`](../agent/packaging/bitternd.service) is a
-sample systemd unit with a hardening baseline. Nothing installs it yet. It
-confines network access to loopback, makes the system read-only, drops
-capabilities, and applies a system-call filter. The apply implementation must
-extend it with only the writable paths and privileges it actually needs.
+sample systemd unit with a hardening baseline. Nothing installs it yet. It runs
+the UI on 443 with only `CAP_NET_BIND_SERVICE`, keeps the status API on
+loopback, makes the system read-only except the auth state, appliance config,
+and secrets file, and applies a system-call filter. The nftables ruleset is the
+network boundary for the UI listener. The apply implementation must extend it
+with only the writable paths and privileges it actually needs.
 
 [`agent/packaging/bittern-first-boot.service`](../agent/packaging/bittern-first-boot.service)
 is the oneshot that runs `bittern first-boot` after local filesystems and before

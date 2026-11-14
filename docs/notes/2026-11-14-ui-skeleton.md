@@ -34,3 +34,10 @@ nothing. Tests complete the whole flow with a fake applier.
 In BIT-011, replace the stub applier with the apply transaction, replace `MockChecks` with first-boot
 and status evidence, generate and serve the certificate, and mount the UI on the TLS listener. Keep
 the no-JavaScript path, the status contract, and the accessibility tests intact.
+
+## Update
+
+The TLS listener, certificate fingerprint display, authentication, CSRF protection, and rate
+limiting described as unfinished above are implemented in
+[the TLS UI auth note](2026-11-14-ui-tls-auth.md). The no-JavaScript wizard and status paths are
+unchanged.
