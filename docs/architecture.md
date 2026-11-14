@@ -9,11 +9,12 @@ in [the Frigate assessment](research/frigate-assessment.md).
 
 A Bittern appliance sits between a house LAN, a private camera segment, and optional remote access.
 
-- **House LAN and internet.** Admin browsers reach only the Bittern UI; the Bittern UI stack and
-  port are fixed by [OQ-03](open-questions.md). Frigate's UI is not exposed on `lan0`; 8971 binds
-  to loopback, and deliberate support access is via a documented support path that is not yet
-  defined. This is the default route and the outbound path for signed updates, container pulls, and
-  NTP; no inbound ports exist.
+- **House LAN and internet.** Admin browsers reach only the Bittern UI, which is server-rendered Go
+  templates with HTMX over TLS on 443 ([ADR 0019](adr/0019-ui-stack.md)); how live video reaches the
+  browser is [OQ-23](open-questions.md). Frigate's UI is not exposed on `lan0`; 8971 binds to
+  loopback, and deliberate support access is via a documented support path that is not yet defined.
+  This is the default route and the outbound path for signed updates, container pulls, and NTP; no
+  inbound ports exist.
 - **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
   with no forwarding, no general DNS, and no route to the LAN or internet.
 - **Tailscale and cloud features.** Tailscale is an optional outbound-only support path. Frigate+ and
@@ -63,9 +64,9 @@ flowchart LR
 
 `lan0` has the only default route. `cam0` is static, gatewayless, and IPv6-disabled. `nftables`
 defaults to deny input and forward and allows admin access only to the Bittern UI, whose stack and
-port are OQ-03.
+port are fixed by [ADR 0019](adr/0019-ui-stack.md).
 Frigate's UI and API are not LAN services: `8971` and `5000` bind loopback, and go2rtc's `1984`
-and `8554` stay blocked from `lan0`. WebRTC on `8555` also stays closed until OQ-03 decides the
+and `8554` stay blocked from `lan0`. WebRTC on `8555` also stays closed until OQ-23 decides the
 live-video path. Cameras cannot reach the LAN, internet, or each other except for their streams.
 Docker host networking keeps container traffic under the same firewall instead of bypassing it
 through NAT.
@@ -121,7 +122,7 @@ There is no mirroring and Frigate's UI is not a source of camera changes.
 | Path | Contents | Backup posture | Erase posture |
 | --- | --- | --- | --- |
 | `/etc/bittern/appliance.yaml` | Device config, schema version, camera inventory | Included in config backups | Factory reset |
-| `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset or wipe and reset, then regenerate |
+| `/etc/bittern/secrets.yaml` | Generated secrets, including the TLS private key, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset or wipe and reset, then regenerate |
 | `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
 | `/var/lib/bittern/frigate/config.yml` | Frigate config, generated from `appliance.yaml` | Included in config backups | Factory reset |
 | `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on a pool of one or more dedicated recording drives; a failed member loses only its share | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Factory reset keeps the pool, recordings, snapshots, and database; reflash, OS update, and bundle rollback also keep them; wipe and reset logically deletes all three across every member ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md), [ADR 0018](adr/0018-recording-capacity-pool.md)) |

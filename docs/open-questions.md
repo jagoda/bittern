@@ -7,7 +7,7 @@ stop and ask, or write the ADR that settles it.
 
 How to use it:
 
-- Every question has a stable ID, OQ-01 to OQ-22, and IDs are never reused. Reference the ID in
+- Every question has a stable ID, OQ-01 to OQ-23, and IDs are never reused. Reference the ID in
   commits, tickets and ADRs.
 - Answer by writing an ADR. Then delete the row from the table and record it under "Resolved
   questions" with a link to the ADR.
@@ -34,14 +34,14 @@ Blocking status, stated honestly:
 - Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
   [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy),
-  OQ-20 (upstream time sources), OQ-21 (audio capture) and OQ-22 (device I/O boundary) are not
-  blocking. The renderer uses provisional defaults where it needs an answer.
+  OQ-20 (upstream time sources), OQ-21 (audio capture), OQ-22 (device I/O boundary) and OQ-23
+  (live video path) are not blocking. OQ-23 blocks live view, not the first-boot milestone, which
+  uses a snapshot. The renderer uses provisional defaults where it needs an answer.
 
 ## Register
 
 | ID | Question | Why it matters | Options | Next step / owner |
 | --- | --- | --- | --- | --- |
-| OQ-03 | Which UI stack for `bittern-ui`, and how does live video reach the browser? | The first-run wizard decides whether a non-technical owner succeeds; locks build tooling and accessibility work. The live-video path decides whether 8555 is exposed on `lan0` or proxied through Bittern, because Frigate's UI stays on loopback. | React plus Vite SPA served by the agent; server-rendered Go templates or HTMX; Flutter; direct WebRTC on 8555; WebRTC proxied or served through the Bittern UI. | Prototype first run and both video paths, then ADR; owner: frontend. |
 | OQ-04 | Which OS A/B update mechanism? | Update safety and rollback are core promises; the choice shapes the image and signing chain. | systemd-sysupdate (in-tree, signed, simple); RAUC (bundle format, bootloader integration); Mender (hosted control plane). | Prototype sysupdate on a QEMU image, compare with RAUC; ADR; owner: image. |
 | OQ-05 | Is A/B present from day one, or added later? | Effort versus bricking risk; P3 exit criteria depend on it. | A/B from the first image; single slot with USB recovery first. | Decide together with OQ-04; owner: maintainer. |
 | OQ-06 | Disk encryption, secure boot and TPM? | Footage and secrets at rest; TPM ties an image to hardware and complicates recovery and resale. | LUKS with TPM2 unlock; LUKS with passphrase; no encryption in v1; secure boot via shim. | Threat-model addendum to ADR 0010; owner: security. |
@@ -55,12 +55,13 @@ Blocking status, stated honestly:
 | OQ-14 | Is the name and domain clear? | Needed for repository, docs, registry, signing identity and any trademark filing. | `bittern.dev`, `bittern.io`, `bittern.org`; alternate bird names if taken. | Search trademarks and registries; owner: maintainer. |
 | OQ-15 | Are 8554 (RTSP restream) and Home Assistant access exposed by default? | Convenience versus attack surface; HA integration expects reachable streams. | Closed by default; open on LAN; open on tailnet only. | The BIT-003 renderer closes 8554 by default; decide before exposing it, owner: network. |
 | OQ-16 | How are recordings backed up off the appliance? | The recording pool has no redundancy and v1 has no backup path ([ADR 0014](adr/0014-dedicated-recording-drive.md), [ADR 0018](adr/0018-recording-capacity-pool.md)); a failed member loses its share, and losing the pool loses all footage, but cloud breaks local-first. The primary recording target is decided; this question covers backup only. | Local USB or NAS copy target; optional S3-compatible target; both. | Decide after P2; owner: maintainer. |
-| OQ-17 | Localization and accessibility scope? | Non-technical owners may not read English; accessibility is a quality bar, not a feature. | English only in v1; i18n framework from the start; a11y audit before P4. | Pick one and record it in the UI ADR; owner: frontend. |
+| OQ-17 | Localization and accessibility scope? | Non-technical owners may not read English; accessibility is a quality bar, not a feature. | English only in v1; i18n framework from the start; a11y audit before P4. | Decide localization and the wider accessibility scope, then record it in a follow-up ADR; baseline accessibility is fixed by [ADR 0019](adr/0019-ui-stack.md); owner: frontend. |
 | OQ-18 | What is the target price? | Drives BOM, license, support model and whether Frigate+ is viable. | At cost; 300-500 USD; 800 USD and up with support. | Estimate from the BOM after OQ-09; owner: maintainer. |
 | OQ-19 | Does the recording pool need redundancy? | **Not blocking.** Capacity scaling is decided by [ADR 0018](adr/0018-recording-capacity-pool.md); redundancy is not. The pool has no redundancy, so a failed member loses its share of footage, and mirroring adds cost and complexity and does not replace backup. | Keep the non-redundant pool; mirror a second recording drive; external backup target. | Revisit after field data; owner: maintainer. |
 | OQ-20 | Which upstream time sources should chrony use on `lan0`? | NTP is an unsolicited outbound flow in the default path, and schema version 1 has no time-source field. A public pool has privacy and availability trade-offs. | Public pool (`pool.ntp.org`, the provisional renderer default); NTP servers supplied by DHCP on `lan0`; a vendor-operated set; owner-supplied addresses. | Decide with the privacy and egress review; owner: runtime. |
 | OQ-21 | Should the appliance capture camera audio, and under what privacy posture? | **Not blocking.** Audio can capture private conversations and changes retention, data flow, and the privacy page. | No audio in v1; off by default with explicit enablement and a data-flow note; on by default. | Write the privacy and data-flow note from [ADR 0010](adr/0010-security-and-privacy-posture.md) before any audio field ships; owner: security. |
 | OQ-22 | Does `bitternd` own relays, alarm inputs, and audio, and how do Frigate events reach them? | **Not blocking.** Device I/O needs one privileged boundary; wiring Frigate directly to GPIO or relays would bypass the renderer and the trust model. Hardware choice depends on OQ-09. | `bitternd` owns device I/O; a separate privileged helper; direct Frigate integrations or MQTT. | Decide with OQ-09 and write an ADR; see [extension points](notes/2026-11-14-extension-points.md); owner: runtime. |
+| OQ-23 | How does live video reach the browser? | **Not blocking for the first-boot milestone**, which uses a snapshot. Live view decides whether 8555 is exposed on `lan0`, whether go2rtc needs authentication, and how much video is proxied through `bitternd`. 8555 stays closed on `lan0` until this is answered, matching the current renderer. | Direct WebRTC on 8555 with go2rtc authentication; WebRTC or HLS proxied through `bitternd`; snapshots only in v1. | Spike all three paths, then write the ADR; owner: frontend. |
 
 ## Dependencies between questions
 
@@ -70,7 +71,7 @@ ADR:
 | Pairing | Why they travel together |
 | --- | --- |
 | OQ-04 then OQ-05 | The A/B mechanism determines whether day-one A/B is cheap or expensive. |
-| OQ-03 after the resolved language question | [ADR 0015](adr/0015-agent-language.md) resolved the agent language; OQ-03 is now unblocked and remains open. |
+| OQ-23 after ADR 0019 | The UI stack fixes whether a proxy or HLS endpoint terminates in `bitternd`, and the TLS listener is the only browser-facing port. |
 | OQ-09 then OQ-06 | TPM and disk encryption depend on the chosen board and firmware. |
 | OQ-09 then OQ-18 | Price follows the BOM, not the other way round. |
 | OQ-12 then OQ-13 | Support access and telemetry share the same remote path and privacy story. |
@@ -90,6 +91,7 @@ recorded in [ADR 0001](adr/0001-adopt-architecture-decision-records.md).
 | --- | --- | --- | --- | --- |
 | OQ-01 | Which license does Bittern use? | MIT for all original Bittern code and documentation. No Apache-2.0, no CLA; contributions are inbound under MIT; a DCO is optional and not adopted; the Bittern name and logo are not licensed under MIT. | [ADR 0013](adr/0013-branding-and-licensing-constraints.md), [LICENSE](../LICENSE) | 2026-11-14 |
 | OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Go for `bitternd` and the `bittern` CLI, statically linked binaries built from vendored modules. | [ADR 0015](adr/0015-agent-language.md) | 2026-11-14 |
+| OQ-03 | Which UI stack for `bittern-ui`, and how does live video reach the browser? | Server-rendered Go `html/template` with HTMX, embedded in `bitternd`, TLS by default. The live-video half was split out as OQ-23. | [ADR 0019](adr/0019-ui-stack.md) | 2026-11-14 |
 
 Frigate+ support remains open as OQ-07; the MIT decision does not settle it.
 

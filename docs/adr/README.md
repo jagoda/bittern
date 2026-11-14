@@ -65,6 +65,7 @@ need an ADR. When in doubt, write a short one.
 | 0016 | [Bittern owns the control surface and the Frigate config](./0016-bittern-owns-frigate-config.md) | Accepted | 2026-11-14 | Bittern owns Frigate config and the only browser control surface. |
 | 0017 | [Reset levels and decommissioning](./0017-reset-levels-and-decommissioning.md) | Accepted | 2026-11-14 | Three reset levels; wipe logically deletes media before handoff. |
 | 0018 | [Recording capacity as an incremental multi-drive pool](./0018-recording-capacity-pool.md) | Accepted | 2026-11-14 | Recordings on an incremental mergerfs pool of dedicated ext4 drives. |
+| 0019 | [UI stack and TLS](./0019-ui-stack.md) | Accepted | 2026-11-14 | Server-rendered Go templates with HTMX; TLS by default. |
 
 ## Related documents
 

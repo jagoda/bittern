@@ -21,9 +21,9 @@ can be tested without hardware.
   [ADR 0012](../../adr/0012-testing-and-release-gates.md) for the test layers, and
   [ADR 0014](../../adr/0014-dedicated-recording-drive.md) for the recording-drive separation and
   storage block.
-- [Open questions](../../open-questions.md), entry OQ-03, which stays open and does not block this
-  brief. OQ-02 is resolved by [ADR 0015](../../adr/0015-agent-language.md); this brief does not reopen
-  it.
+- [Open questions](../../open-questions.md), entry OQ-03, which was open when this brief was written
+  and is now resolved by [ADR 0019](../../adr/0019-ui-stack.md); it did not block this brief. OQ-02
+  is resolved by [ADR 0015](../../adr/0015-agent-language.md); this brief does not reopen it.
 - Component boundaries: [schema](../../../schema/README.md),
   [templates](../../../templates/README.md), [defaults](../../../defaults/README.md),
   [tests](../../../tests/README.md).

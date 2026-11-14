@@ -2,25 +2,27 @@
 
 This plan turns accepted decisions into an ordered, testable sequence: a phase is done when behaviour
 exists and is verified, not when directories exist. The agent language is Go
-([ADR 0015](../adr/0015-agent-language.md)); the UI stack is still open
-([OQ-03](../open-questions.md)). The links at the end are the required reading.
+([ADR 0015](../adr/0015-agent-language.md)); the UI stack is server-rendered Go templates with HTMX
+over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
+([OQ-23](../open-questions.md)). The links at the end are the required reading.
 
 ## Current state
 
 - Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
-  Frigate fixture bundle, and the BIT-003 Go renderer library with golden tests exist. The fixture
-  config and compose files are still hand-written; its firewall is the renderer golden plus the
-  harness-only SSH rule, so the guest loads the renderer's nftables golden rather than a hand-written
-  fixture, and 8971 is loopback-only. There is no daemon or product binary, CI, image build, or
-  product container bundle yet.
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0017; the design session note;
+  Frigate fixture bundle, the BIT-003 Go renderer library with golden tests, read-only hardware
+  detection, and a minimal `bittern` CLI with `detect` and `render` exist. The fixture config and
+  compose files are still hand-written; its firewall is the renderer golden plus the harness-only
+  SSH rule, so the guest loads the renderer's nftables golden rather than a hand-written fixture, and
+  8971 is loopback-only. There is still no `bitternd` daemon, no UI, no image build, and no apply
+  pipeline; CI and the product container bundle are also still missing.
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
-  config loader and renderer; render goldens.
-- Missing: `bitternd`, the `bittern` CLI, the UI, signing, and the apply pipeline. The QEMU harness
-  and the Frigate fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the
-  measured numbers and what is still unverified are in
-  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live hardware,
-  and no camera is onboarded.
+  config loader and renderer; read-only hardware detection; the `bittern` CLI; render goldens.
+- Missing: `bitternd`, the wizard and status commands, the UI, signing, and the apply pipeline. The
+  QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on a KVM-enabled
+  container; the measured numbers and what is still unverified are in
+  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
+  hardware, and no camera is onboarded.
 
 ## Ground rules
 
@@ -31,7 +33,8 @@ exists and is verified, not when directories exist. The agent language is Go
   are explicit opt-ins with a written data-flow note.
 - Stop and write an ADR when contradicting one, because silent deviations are how docs become fiction.
   Contracts come before stacks: [ADR 0015](../adr/0015-agent-language.md) fixes the agent language,
-  and OQ-03 picks the UI framework later.
+  and [ADR 0019](../adr/0019-ui-stack.md) fixes the UI stack. Live video is still
+  [OQ-23](../open-questions.md).
 - Generated files are never hand-edited: if the renderer cannot express a setting, fix the schema. Every
   risky change is reversible, and risky features ship off by default.
 
@@ -44,6 +47,26 @@ exists and is verified, not when directories exist. The agent language is Go
 | P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU finds a camera at a fallback and at a DHCP address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
 | P3 update, rollback, reset, support | Lifecycle operations an owner can invoke and a supporter can rely on. | Signed bundle applies after health checks; injected failure rolls back; power cut leaves a bootable system; reset regenerates identity; support bundle reproducible and free of secrets. | Bricking; irreversible database migrations; reset scope; a bundle that leaks the admin password. |
 | P4 hardening, image, handoff | Signed, flashable image handed to a non-technical person. | Boots on reference hardware with both NICs; LAN scan shows only intended ports; four cameras in under 30 minutes; no unsolicited egress; update, rollback, reset and recovery pass; ADR 0012 gates green. | N100 versus N305, Coral USB, NIC firmware; support load; scope creep into a platform. |
+
+## Near-term milestones
+
+**M2: first boot to a reachable wizard.** M1 is the current renderer, harness, and fixture slice
+recorded in [the M1 handoff](../notes/2026-11-14-m1-handoff.md). M2 follows it, and each exit
+criterion is a test.
+
+- Boot test: the image, or a manual Debian install running the same first-boot unit, boots on the
+  GK41 with no console input.
+- Network and TLS test: `lan0` receives a DHCP address, and the wizard answers over TLS on that
+  address.
+- Provisioning test: first boot generates identity and secrets, detects hardware, writes a minimal
+  `appliance.yaml`, renders and applies it, and the status page reports config valid, render
+  applied, Frigate healthy or degraded with a reason, storage present, and the network addresses.
+- Owner test: the owner sets an admin password and adds one camera by URL; a snapshot appears.
+  Discovery, updates, and reset are out of scope for this milestone.
+
+The image is the last step. A manual Debian install running the same first-boot unit validates the
+same first-boot code first; only then does the image wrap it. The GK41 is the current test unit, not
+a BOM decision; OQ-09 still owns the shipping SKU.
 
 ## Workstreams
 
@@ -127,12 +150,39 @@ exists and is verified, not when directories exist. The agent language is Go
 - The admin password never appears in logs or the status payload.
 **Depends on.** BIT-002, BIT-005. **Size.** M.
 
+### BIT-011 Apply pipeline and first-boot provisioning
+**Goal.** Move a validated render from staging to live state transactionally, and make a fresh
+install reach the wizard without console input. **Scope.**
+- Apply transaction: render into a staging generation, validate every artifact with native checkers,
+  write live files atomically, start or restart units in dependency order, health-check the result,
+  restore the previous generation on failure, and report the failing step.
+- First-boot oneshot: generate identity and secrets (including the TLS key and certificate), detect
+  hardware, write a minimal default `appliance.yaml`, render and apply it, and write the first-boot
+  marker only after success. It is resumable and idempotent after power loss.
+- Status integration for config validity, render state, Frigate health or degraded reason, storage,
+  and network addresses.
+**Acceptance.**
+- An invalid render never reaches live files; a failed apply restores the previous generation and
+  healthy services, and reports the failing step.
+- A successful apply writes atomically and restarts only the units whose files changed; the health
+  gate covers links, DHCP, firewall, the agent API, the UI, and the Frigate API.
+- First boot runs to completion with no console input on a manual Debian install running the same
+  unit; the second boot does not regenerate identity or secrets; a power cut mid-first-boot leaves a
+  valid state and retries.
+- After first boot, `lan0` has a DHCP address and the wizard answers over TLS on 443; the status
+  page reports config valid, render applied, Frigate healthy or degraded with a reason, storage
+  present, and network addresses.
+- The owner sets an admin password and adds one camera by URL; a snapshot appears. No discovery,
+  update, or reset is part of this ticket.
+**Depends on.** BIT-003, BIT-006. **Size.** L.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
+- Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).
 - Static steps: welcome, network check, add camera, review, done.
 - Status page on the BIT-006 contract with mock data; accessibility baseline.
 **Acceptance.**
-- The flow completes against mock data and is keyboard navigable.
+- The flow completes against mock data without JavaScript and is keyboard navigable.
 - Errors say what to do next; no request leaves the appliance.
 - Every documented state is visible on the status page.
 **Depends on.** BIT-006. **Size.** M.
