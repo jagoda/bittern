@@ -12,7 +12,8 @@ Read these in order, and read the ADRs relevant to your task in full:
 
 1. [docs/vision.md](docs/vision.md): the problem, the users, and the v1 boundary.
 2. [docs/architecture.md](docs/architecture.md): layers, network design, components, and flows.
-3. [docs/adr/README.md](docs/adr/README.md) and the ADRs it lists.
+3. [docs/adr/README.md](docs/adr/README.md) and the ADRs it lists. Licensing and branding
+   constraints are in ADR 0013 and [TRADEMARK.md](TRADEMARK.md).
 4. [docs/open-questions.md](docs/open-questions.md): questions that are deliberately undecided.
 5. [docs/plan/implementation-plan.md](docs/plan/implementation-plan.md): what is being built now.
 6. [docs/research/frigate-assessment.md](docs/research/frigate-assessment.md) when your task relies
@@ -35,6 +36,9 @@ around a decision.
 | `tests/` | Golden renders, QEMU two-NIC harness, virtual cameras, update and power-cut tests, HIL |
 | `fleet/` | Optional GitOps bundles for maintainer-operated devices; not part of v1 |
 | `docs/` | Vision, architecture, ADRs, research, open questions, plan, dated notes |
+| `LICENSE` | MIT license for Bittern's own code and documentation |
+| `TRADEMARK.md` | Bittern name and logo policy, plus Frigate trademark attribution |
+| `THIRD_PARTY_NOTICES.md` | Licenses for bundled and separately distributed components |
 
 ## Hard rules
 
@@ -50,8 +54,11 @@ around a decision.
   defaults, then validate and apply through the agent pipeline.
 - Keep `appliance.yaml` schema-versioned. Every schema change needs a migration and a migration
   test; the UI and CLI must be able to read older versions.
-- Do not add a `LICENSE` file or a license declaration without an accepted ADR. Licensing is an open
-  question, and choosing silently is not allowed.
+- Bittern's own code and documentation are MIT (see `LICENSE`). Do not relicense them, and do not
+  add or replace a `LICENSE` file, or add or change license headers or declarations, without an
+  accepted ADR. Third-party components and their licenses are listed in `THIRD_PARTY_NOTICES.md`;
+  update that file when a dependency is added or its license changes. Branding and trademark
+  constraints are in ADR 0013 and `TRADEMARK.md`.
 - Documentation is part of the deliverable. Update the affected docs, ADRs, and open questions in the
   same change as the behavior change.
 - Do not add CI, dependencies, or release machinery that the implementation plan does not call for.

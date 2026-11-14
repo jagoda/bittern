@@ -65,6 +65,7 @@ is in [docs/architecture.md](docs/architecture.md).
 | [docs/open-questions.md](docs/open-questions.md) | Undecided questions that must not be silently answered |
 | [docs/plan/implementation-plan.md](docs/plan/implementation-plan.md) | Phased plan from documentation to a release |
 | [docs/notes/2026-11-14-initial-design-session.md](docs/notes/2026-11-14-initial-design-session.md) | Narrative record of the founding design session |
+| [LICENSE](LICENSE), [TRADEMARK.md](TRADEMARK.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | License, trademark policy, and third-party notices |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents in this repository |
 
 ## Prior art and relationship to Frigate
@@ -77,15 +78,18 @@ trademarks of Frigate, Inc.; Frigate's trademark policy requires forks and produ
 remove the logo (verified 2026-11-14, see
 [the assessment](docs/research/frigate-assessment.md)).
 
-Bittern's own branding and naming constraints are recorded in ADR 0013, listed in the
+Bittern's own branding, naming, and licensing constraints are recorded in ADR 0013, listed in the
 [ADR index](docs/adr/README.md).
 
 ## License
 
-Not yet decided. No `LICENSE` file exists in this repository, and nothing here should be treated as
-licensed for reuse until an accepted decision record says otherwise. The options under consideration
-and the questions that block a choice are tracked in
-[docs/open-questions.md](docs/open-questions.md) and ADR 0013.
+Bittern's own code and documentation are licensed under the [MIT License](LICENSE). MIT permits
+use, modification, and redistribution with attribution, and it comes with no warranty.
+
+The MIT License covers code and documentation only. The Bittern name and logo are not licensed
+under MIT; see [TRADEMARK.md](TRADEMARK.md). Bundled and separately distributed components, such as
+Frigate, go2rtc, detection models, and ffmpeg, keep their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Contributing
 

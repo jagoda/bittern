@@ -78,8 +78,8 @@ can add a camera, find a recording, install an update, and ask for help without 
 - A general NVR platform with plugins. Rejected: unfocused and expensive to support.
 - A software-only distribution. Rejected: shifts integration to the user and breaks handoff.
 - A managed vendor cloud. Rejected: conflicts with local-first and privacy.
-- Selling preinstalled hardware. Deferred: licensing, warranty, and support are unresolved (see
-  [ADR-0013](./0013-branding-and-licensing-constraints.md)).
+- Selling preinstalled hardware. Deferred: Frigate+ licensing, warranty, and support are unresolved
+  (see [ADR-0013](./0013-branding-and-licensing-constraints.md)).
 - A mobile-first application. Rejected: Frigate's responsive UI covers the operator for less.
 
 ## References

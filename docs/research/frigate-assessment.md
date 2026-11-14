@@ -96,11 +96,13 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
   to a relative or client is not clearly "own or operate", so Frigate+ stays out of the default
   image; see OQ-07.
 - Default bundled detection models are Apache-2.0. Verify each model before redistributing it in our
-  image and keep the notices file current per release.
+  image and keep [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) current per release.
 - ffmpeg builds shipped with Frigate are GPL, so distribution means honouring source-offer
   obligations for those binaries. That does not make Bittern's code GPL, but the combination needs a
   licence review before the first release.
-- Bittern's own licence is undecided (OQ-01). Do not add a LICENSE file until that is resolved.
+- Bittern's own license is MIT as of 2026-11-14
+  ([ADR 0013](../adr/0013-branding-and-licensing-constraints.md)). The MIT grant covers Bittern's code
+  and documentation, not the Bittern name or logo.
 
 ## Operational fit
 

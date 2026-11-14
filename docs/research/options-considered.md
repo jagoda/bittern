@@ -30,7 +30,7 @@ upstream security fixes into manual backports.
 
 ## 2. Runtime packaging
 
-Owning ADR: [ADR 0004](../adr/0004-frigate-in-docker-on-debian.md).
+Owning ADR: [ADR 0004](../adr/0004-docker-on-bare-metal-debian.md).
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ services that need it, and write nftables rules that account for Docker's chains
 
 ## 3. Network topology
 
-Owning ADR: [ADR 0005](../adr/0005-dual-nic-isolated-camera-segment.md).
+Owning ADR: [ADR 0005](../adr/0005-dual-nic-isolated-camera-network.md).
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -78,8 +78,8 @@ learns what a VLAN is.
 
 ## 4. OS image and update mechanism
 
-Owning ADRs: [ADR 0007](../adr/0007-mkosi-signed-os-image.md) for the image,
-[ADR 0008](../adr/0008-two-update-loops-with-rollback.md) for updates.
+Owning ADRs: [ADR 0007](../adr/0007-mkosi-os-image-and-releases.md) for the image,
+[ADR 0008](../adr/0008-updates-rollback-and-reset.md) for updates.
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ update: two loops (OS image and app bundle), signed manifests, health checks, an
 
 ## 5. Config management
 
-Owning ADR: [ADR 0006](../adr/0006-declarative-config-render-apply.md).
+Owning ADR: [ADR 0006](../adr/0006-declarative-config-and-renderer.md).
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ applied. Neither mode ever blindly overwrites the other side's work.
 
 ## 6. Remote access
 
-Owning ADR: [ADR 0009](../adr/0009-tailscale-remote-access.md).
+Owning ADR: [ADR 0009](../adr/0009-remote-access-via-tailscale.md).
 
 | Option | Verdict | Reason |
 | --- | --- | --- |

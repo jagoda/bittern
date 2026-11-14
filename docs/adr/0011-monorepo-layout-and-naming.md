@@ -82,8 +82,8 @@ Naming rules:
 - Define allowed component dependencies in the architecture document.
 - Decide the release tagging scheme for the bundle and the OS image.
 - Revisit splitting `fleet/` if it becomes a separately deployed service.
-- Add the license decision before public release (see
-  [ADR-0013](./0013-branding-and-licensing-constraints.md)).
+- Complete trademark and domain clearance before public release (see
+  [ADR-0013](./0013-branding-and-licensing-constraints.md) and [TRADEMARK.md](../../TRADEMARK.md)).
 - Keep ADRs and component READMEs consistent with the directory layout.
 
 ## Alternatives considered
@@ -101,4 +101,4 @@ Naming rules:
 
 - [Architecture](../architecture.md)
 - [Implementation plan](../plan/implementation-plan.md)
-- [Branding and licensing constraints](./0013-branding-and-licensing-constraints.md)
+- [Branding constraints and MIT license](./0013-branding-and-licensing-constraints.md)

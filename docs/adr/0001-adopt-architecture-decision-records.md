@@ -60,8 +60,8 @@ Adopt architecture decision records (ADRs) as the project's decision log.
 
 - Add "ADR written or superseded" to the definition of done for architectural changes.
 - Review the index and links at each release.
-- Write ADRs for the open decisions that block implementation, starting with the license, the A/B
-  update mechanism, the agent language, and the UI stack.
+- Write ADRs for the open decisions that block implementation, starting with the A/B update
+  mechanism, the agent language, and the UI stack.
 - Link relevant ADRs from component READMEs and from code comments where a non-obvious constraint
   originates in a decision.
 

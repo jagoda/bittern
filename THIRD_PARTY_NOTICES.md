@@ -1,0 +1,25 @@
+# Third-party notices
+
+Bittern's own code and documentation are licensed under the MIT License (see [LICENSE](LICENSE)).
+This file lists the separate works that Bittern distributes with, fetches, or runs alongside, and
+points to their licenses. Bittern does not relicense these components, and it never bundles Frigate+
+models. When a component is fetched at runtime instead of shipping in the image, the upstream license
+still governs its use. This file is informational and does not replace the upstream license texts.
+
+| Component | License | How it is used |
+| --- | --- | --- |
+| Frigate | MIT | Used unmodified as a container image; its license text and notices ship with the upstream image. |
+| go2rtc | MIT | Streaming component bundled inside the Frigate image. |
+| Default detection models | Apache-2.0 | Models Frigate ships by default; verify each model before redistributing it in a Bittern image. |
+| Google Coral and OpenVINO tooling and models | Apache-2.0, as applicable | Hardware runtimes and model formats; the specifics are documented upstream. |
+| ffmpeg | GPL | Bundled in the upstream Frigate image; Bittern does not relicense or rebuild it, and distribution must honor the applicable source-offer obligations. |
+| Frigate+ models | Proprietary | Licensed only for cameras the licensee owns or operates; excluded from the default open distribution and never bundled by Bittern. |
+| Debian packages in the OS image | Per package | Each package keeps its own license; the image ships the corresponding copyright files. |
+
+## Maintenance
+
+Update this file whenever a runtime component is added, removed, or changes license. Generate an
+SBOM for every release and attach it to the release artifacts, as required by
+[ADR 0012](docs/adr/0012-testing-and-release-gates.md).
+
+Third-party license texts and copyright notices remain the property of their respective owners.

@@ -7,7 +7,8 @@ stop and ask, or write the ADR that settles it.
 
 How to use it:
 
-- Every question has a stable ID, OQ-01 to OQ-18. Reference the ID in commits, tickets and ADRs.
+- Every question has a stable ID, OQ-01 to OQ-18, and IDs are never reused. Reference the ID in
+  commits, tickets and ADRs.
 - Answer by writing an ADR. Then delete the row from the table and record it under "Resolved
   questions" with a link to the ADR.
 - Update the "Next step / owner" cell as work happens, so the next agent knows where the thread is.
@@ -28,8 +29,8 @@ Reading the columns:
 
 Blocking status, stated honestly:
 
-- Public release is blocked by OQ-01 (licence) and OQ-02 (agent language). Everything can be designed
-  without them, but not shipped.
+- Public release is blocked by OQ-02 (agent language). OQ-01 (license) was resolved on 2026-11-14.
+  Everything can be designed without OQ-02, but not shipped.
 - Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
   [the implementation plan](plan/implementation-plan.md).
@@ -38,7 +39,6 @@ Blocking status, stated honestly:
 
 | ID | Question | Why it matters | Options | Next step / owner |
 | --- | --- | --- | --- | --- |
-| OQ-01 | Which licence does Bittern use? | Sets contribution terms, redistribution and patent posture. **Blocking** for public release; no LICENSE file until decided. | Apache-2.0 (patent grant, appliance-friendly); MIT (matches Frigate, simplest). | Review obligations once ffmpeg and Frigate assets ship; write ADR; owner: maintainer. |
 | OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Determines repo layout, test harness, image size and contributor pool. **Blocking** for code beyond schema. | Python (fast iteration, Frigate ecosystem, larger image); Go (static binary, small image, slower iteration). | Spike the status API and update transaction in both; write ADR; owner: maintainer. |
 | OQ-03 | Which UI stack for `bittern-ui`? | The first-run wizard decides whether a non-technical owner succeeds; locks build tooling and accessibility work. | React plus Vite SPA served by the agent; server-rendered Go templates or HTMX; Flutter; reuse the Frigate UI only. | Prototype first run in two options, then ADR; owner: frontend. |
 | OQ-04 | Which OS A/B update mechanism? | Update safety and rollback are core promises; the choice shapes the image and signing chain. | systemd-sysupdate (in-tree, signed, simple); RAUC (bundle format, bootloader integration); Mender (hosted control plane). | Prototype sysupdate on a QEMU image, compare with RAUC; ADR; owner: image. |
@@ -68,7 +68,6 @@ ADR:
 | OQ-02 then OQ-03 | Agent language constrains how the UI is served and built. |
 | OQ-09 then OQ-06 | TPM and disk encryption depend on the chosen board and firmware. |
 | OQ-09 then OQ-18 | Price follows the BOM, not the other way round. |
-| OQ-01 then OQ-07 | A commercial Frigate+ licence interacts with Bittern's own licence and any paid SKU. |
 | OQ-12 then OQ-13 | Support access and telemetry share the same remote path and privacy story. |
 
 Owner roles are placeholders until the project has named people: maintainer (product and release),
@@ -77,8 +76,15 @@ it by default and should say so in the next review.
 
 ## Resolved questions
 
-None yet. Resolved questions graduate to an ADR and are listed here for history: the question, the
-decision, a link such as [ADR 0001](../adr/0001-adopt-architecture-decision-records.md), and the date.
+Resolved questions graduate to an ADR and are listed here for history: the question, the decision, a
+link to the ADR, and the date. They keep their ID and are not renumbered. The process itself is
+recorded in [ADR 0001](adr/0001-adopt-architecture-decision-records.md).
+
+| ID | Question | Resolution | Decision | Date |
+| --- | --- | --- | --- | --- |
+| OQ-01 | Which license does Bittern use? | MIT for all original Bittern code and documentation. No Apache-2.0, no CLA; contributions are inbound under MIT; a DCO is optional and not adopted; the Bittern name and logo are not licensed under MIT. | [ADR 0013](adr/0013-branding-and-licensing-constraints.md), [LICENSE](../LICENSE) | 2026-11-14 |
+
+Frigate+ support remains open as OQ-07; the MIT decision does not settle it.
 
 Do not leave a resolved question in the register above. Keeping both copies guarantees they diverge.
 

@@ -1,11 +1,13 @@
-# 0013. Branding and licensing constraints
+# 0013. Branding constraints and MIT license
 
-- Status: Accepted (license open)
+- Status: Accepted
 - Date: 2026-11-14
+- Decided: 2026-11-14 (license)
 - Deciders: project owner
 - Related: [ADR-0003](./0003-frigate-as-nvr-engine.md),
   [ADR-0011](./0011-monorepo-layout-and-naming.md),
-  [Frigate assessment](../research/frigate-assessment.md), [open questions](../open-questions.md)
+  [Frigate assessment](../research/frigate-assessment.md), [question register](../open-questions.md),
+  [TRADEMARK.md](../../TRADEMARK.md), [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)
 
 ## Context
 
@@ -13,6 +15,8 @@ Frigate's source code is MIT-licensed, which permits reuse with attribution. The
 Frigate NVR, and Frigate+ are trademarks of Frigate, Inc. and are not covered by the code license.
 The trademark policy requires forks and products to rename and remove the logo. Bittern is an
 independent project and must not imply endorsement or official status.
+
+The license decision was deferred during the initial bootstrap and made later the same day.
 
 Licensing varies by artifact:
 
@@ -23,10 +27,20 @@ Licensing varies by artifact:
 - The ffmpeg builds used by Frigate are GPL.
 - go2rtc is MIT.
 
-Bittern's own license has not been chosen. The project must not add a LICENSE file or declare a
-license in package metadata until an ADR accepts one.
-
 ## Decision
+
+**Bittern's own license**
+
+- Bittern's original code and documentation are licensed under the MIT License. The
+  [LICENSE](../../LICENSE) file is the canonical text.
+- Apache-2.0 is not used for Bittern's own work. MIT is short, well understood, permissive, and
+  matches Frigate's own license.
+- There is no contributor license agreement. Contributions are accepted inbound under MIT.
+- A Developer Certificate of Origin is optional and is not adopted now.
+- The MIT License covers code and documentation only. The Bittern name and logo are not licensed
+  under MIT; see [TRADEMARK.md](../../TRADEMARK.md).
+- Third-party components keep their own licenses and are listed in
+  [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
 
 **Branding**
 
@@ -49,63 +63,66 @@ license in package metadata until an ADR accepts one.
 **Third-party licenses**
 
 - Keep upstream copyright and license notices intact.
-- Generate an SBOM and a third-party notices file for every release.
+- Maintain [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) and generate an SBOM for every
+  release, as required by [ADR-0012](./0012-testing-and-release-gates.md).
 - Review GPL obligations for bundled ffmpeg binaries before distributing an image, and comply with
   applicable source-offer requirements.
 - Assume Apache-2.0 obligations for default models and MIT obligations for go2rtc.
-
-**Bittern's own license**
-
-- License: undecided. No LICENSE file is added and no license is declared in package metadata until
-  an ADR accepts one.
-- The choice is tracked in [open questions](../open-questions.md) and blocks any public release.
-- The candidate set is at least Apache-2.0 and MIT. No decision is made here.
 
 ## Consequences
 
 ### Positive
 
+- MIT is simple and permissive, and it is compatible with Frigate's MIT license.
+- Contributors face low friction: no CLA, and inbound contributions are under the same license.
+- A future commercial user can build on Bittern without copyleft obligations.
 - Clear separation from Frigate, Inc. reduces trademark and endorsement risk.
 - The project avoids redistributing artifacts it has no right to redistribute.
 - Release artifacts carry traceable third-party notices and an SBOM.
-- Leaving the license undecided avoids granting rights before the owner decides.
 
 ### Negative / costs
 
+- MIT has no explicit patent grant. This is an accepted trade-off.
+- MIT offers no copyleft protection against proprietary forks.
+- The Bittern name and logo still need their own policy, registration, and clearance.
 - Every name, logo, domain, and package must pass branding review before release.
 - The project cannot sell hardware with Frigate+ models preloaded.
 - GPL compliance for ffmpeg requires source-offer work and legal review.
-- Without a license the repository is not open source in practice, even if public. This blocks
-  release and contribution clarity.
 - The disclaimer and notices add friction to the UI and documentation.
 
 ### Follow-ups
 
-- Write an ADR for the project license (at least Apache-2.0 versus MIT) and add the LICENSE file
-  only after it is accepted.
-- Perform trademark and domain clearance for Bittern before launch.
-- Create a third-party notices file and wire SBOM generation into release.
+- Perform trademark and domain clearance for Bittern before launch (OQ-14).
+- Keep `LICENSE`, `TRADEMARK.md`, and `THIRD_PARTY_NOTICES.md` current with the project.
+- Wire SBOM generation into the release process.
 - Obtain legal review of GPL ffmpeg distribution and of Frigate+ terms for any integration.
 - Add branding review to the release checklist.
-- Decide whether Bittern accepts contributions, and under what terms, before publishing.
+- Document contribution terms if the project opens to external contributors.
 
 ## Alternatives considered
 
-- Keep the Frigate name and logo for continuity. Rejected: violates the trademark policy and
+- **Apache-2.0.** Rejected: its explicit patent grant is not a priority for this project, and its
+  notice and patent-termination terms add complexity. MIT matches Frigate and is simpler.
+- **GPL or another copyleft license.** Rejected: it would impose source obligations on downstream
+  appliance builders and work against a permissive appliance layer.
+- **A source-available or custom license.** Rejected: it is not open source, and it blocks reuse
+  and contributions.
+- **Dual licensing or a commercial license.** Rejected for now: there is no commercial product or
+  support model that justifies it. A superseding ADR can revisit this.
+- **A CLA or DCO.** A CLA is rejected as contributor friction with no legal entity that needs it.
+  A DCO is optional and not adopted now.
+- **Keep the Frigate name and logo for continuity.** Rejected: violates the trademark policy and
   implies official status.
-- Bundle Frigate+ models for a better out-of-box experience. Rejected: requires a commercial
+- **Bundle Frigate+ models for a better out-of-box experience.** Rejected: requires a commercial
   license and conflicts with the give-away model.
-- Choose a license now without review. Rejected: it affects contributions, commercial use, and
-  patent terms; it deserves its own ADR.
-- Publish without a license and without a decision. Rejected as a long-term state; acceptable only
-  as a temporary pre-release condition.
-- Use a source-available or copyleft license. Not rejected on merit, but out of scope here; the
-  open question records the candidate set.
 
 ## References
 
+- [LICENSE](../../LICENSE)
+- [TRADEMARK.md](../../TRADEMARK.md)
+- [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)
 - Frigate trademark policy: <https://github.com/blakeblackshear/frigate/blob/dev/TRADEMARK.md>
 - Frigate license: <https://github.com/blakeblackshear/frigate/blob/dev/LICENSE>
 - Frigate+ terms: <https://plus.frigate.video/terms-and-conditions>
 - [Frigate assessment](../research/frigate-assessment.md)
-- [Open questions](../open-questions.md)
+- [Question register](../open-questions.md)
