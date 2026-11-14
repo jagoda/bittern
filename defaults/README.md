@@ -43,7 +43,7 @@ mount point, and `storage.recording.retention_days` stay in `appliance.yaml`.
 | --- | --- |
 | `image` | Frigate `0.18.2` pinned by tag and GHCR index digest, re-verified on 2026-11-14 |
 | `runtime` | Host networking companion policy: 1 GiB `shm_size`, `unless-stopped`, `no-new-privileges`, bounded json-file logs, and a 1 GiB cache tmpfs |
-| `config` | MQTT off, analytics and version check off, authentication on, loopback listeners, the media database path, 5 fps detection, event recording, snapshots, and `person` tracking |
+| `config` | MQTT off, analytics and version check off, authentication on without forced password reset, loopback listeners, the media database path, 5 fps detection, continuous plus event recording, snapshots, and provisional `person` tracking |
 | `detectors` | Detector config name, Frigate detector type, and the compose device and group list for `cpu`, `openvino`, `coral_usb`, and `hailo8` |
 | `video_decode` | Frigate `hwaccel_args` and the compose device and group list for `auto`, `none`, `vaapi`, and `qsv` |
 
@@ -55,6 +55,40 @@ when `/dev/dri` is passed.
 `shm_size` is a conservative 1 GiB fixed policy for the four-camera target. The fixture README notes
 that the product renderer will raise it when configured streams need more; that calculation needs
 camera resolution in the schema and is deliberately not invented here.
+
+### Recording policy
+
+Continuous and motion recording are on. The renderer sets `record.continuous.days`,
+`record.motion.days`, `record.alerts.retain.days`, and `record.detections.retain.days` from
+`storage.recording.retention_days`. The POC profile is explicit evidence: two 4 MP cameras at 4 Mbps
+for three days is about 260 GB, which fits the 1 TB drive. The BOM, the milestone, and the owner test
+all assume 24/7 recording, so event-only recording is not the product default.
+
+Snapshots are a separate Frigate section. Their enabled, overlay, and quality settings are product
+policy, and their retention currently follows the same `storage.recording.retention_days` value.
+Changing snapshot retention independently needs a schema field. Revisiting continuous versus
+event-only recording needs an open question and a new product decision before the code changes.
+
+### Admin authentication
+
+Frigate authentication is on because 8971 is reachable from the console and tailnet, even though the
+default listener is loopback. The admin credential is not a value in `defaults/frigate.yaml` or the
+rendered config. First boot generates `admin_password` in `/etc/bittern/secrets.yaml` (mode 0600).
+A factory reset removes identity and secrets, and the next first boot rotates the value; deleting
+the identity file is the rotation trigger on a running device. The apply wiring that injects or
+reconciles the stored value with Frigate's SQLite user table is still a follow-up.
+
+The rendered config pins `auth.reset_admin_password: false`. It therefore does not ask Frigate to
+generate and print a fresh password on every start. Upstream Frigate still creates a default admin
+and logs the password once when the user table is empty. That first-start value must be captured by
+the agent and scrubbed from logs and support bundles; it is an apply follow-up, not a product default.
+The fixture's `reset_admin_password: true` exists only for its smoke test and never reaches a device
+config.
+
+### Object tracking
+
+`objects.track: [person]` is provisional until the schema exposes object selection. It is a minimal
+usable default, not a product decision about which objects an owner may track.
 
 Frigate with zero enabled cameras is not a valid service. The renderer emits no Frigate config,
 compose file, or unit for that state, and first boot with an empty inventory therefore does not

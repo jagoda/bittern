@@ -31,6 +31,10 @@ runtime:
 
 config:
   auth_enabled: true
+  # The product config pins reset_admin_password false. The fixture sets it to
+  # true to print a fresh password for its smoke test; that must not reach a
+  # device.
+  auth_reset_admin_password: false
   mqtt_enabled: false
   telemetry_version_check: false
   ipv6_enabled: false
@@ -43,15 +47,20 @@ config:
   database_path: /media/frigate/frigate.db
   detect_fps: 5
   snapshots:
+    # Snapshots are a separate Frigate section. Their settings are product
+    # policy; retention currently follows storage.recording.retention_days.
     enabled: true
     timestamp: false
     bounding_box: false
     quality: 80
   record:
-    # Event recordings are retained for storage.recording.retention_days.
-    # Continuous and motion recording are deliberately off for v1.
-    continuous_days: 0
-    motion_days: 0
+    # Continuous and motion recording are on. Continuous, motion, alert and
+    # detection retention all use storage.recording.retention_days. Event-only
+    # recording is not the product default.
+    continuous: true
+    motion: true
+  # Provisional until the schema exposes object selection. Tracking person is
+  # not yet a product decision.
   objects:
     - person
 

@@ -88,16 +88,17 @@ type frigateLogDefaults struct {
 }
 
 type frigateConfigDefaults struct {
-	AuthEnabled           bool                    `yaml:"auth_enabled"`
-	MQTTEnabled           bool                    `yaml:"mqtt_enabled"`
-	TelemetryVersionCheck bool                    `yaml:"telemetry_version_check"`
-	IPv6Enabled           bool                    `yaml:"ipv6_enabled"`
-	Listen                frigateListenDefaults   `yaml:"listen"`
-	DatabasePath          string                  `yaml:"database_path"`
-	DetectFPS             int                     `yaml:"detect_fps"`
-	Snapshots             frigateSnapshotDefaults `yaml:"snapshots"`
-	Record                frigateRecordDefaults   `yaml:"record"`
-	Objects               []string                `yaml:"objects"`
+	AuthEnabled            bool                    `yaml:"auth_enabled"`
+	AuthResetAdminPassword bool                    `yaml:"auth_reset_admin_password"`
+	MQTTEnabled            bool                    `yaml:"mqtt_enabled"`
+	TelemetryVersionCheck  bool                    `yaml:"telemetry_version_check"`
+	IPv6Enabled            bool                    `yaml:"ipv6_enabled"`
+	Listen                 frigateListenDefaults   `yaml:"listen"`
+	DatabasePath           string                  `yaml:"database_path"`
+	DetectFPS              int                     `yaml:"detect_fps"`
+	Snapshots              frigateSnapshotDefaults `yaml:"snapshots"`
+	Record                 frigateRecordDefaults   `yaml:"record"`
+	Objects                []string                `yaml:"objects"`
 }
 
 type frigateListenDefaults struct {
@@ -113,8 +114,8 @@ type frigateSnapshotDefaults struct {
 }
 
 type frigateRecordDefaults struct {
-	ContinuousDays int `yaml:"continuous_days"`
-	MotionDays     int `yaml:"motion_days"`
+	Continuous bool `yaml:"continuous"`
+	Motion     bool `yaml:"motion"`
 }
 
 type frigateDetectorDefaults struct {
@@ -361,7 +362,8 @@ type frigateMQTTConfig struct {
 }
 
 type frigateAuthConfig struct {
-	Enabled bool `yaml:"enabled"`
+	Enabled            bool `yaml:"enabled"`
+	ResetAdminPassword bool `yaml:"reset_admin_password"`
 }
 
 type frigateTelemetryConfig struct {
@@ -448,9 +450,21 @@ type frigateCameraDetect struct {
 }
 
 func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detector frigateDetectorDefaults, hardwareDevice string, decode frigateDecodeDefaults) (frigateConfigFile, error) {
+	retentionDays := cfg.Storage.Recording.RetentionDays
+	continuousDays := 0
+	if defaults.Config.Record.Continuous {
+		continuousDays = retentionDays
+	}
+	motionDays := 0
+	if defaults.Config.Record.Motion {
+		motionDays = retentionDays
+	}
 	document := frigateConfigFile{
-		MQTT:      frigateMQTTConfig{Enabled: defaults.Config.MQTTEnabled},
-		Auth:      frigateAuthConfig{Enabled: defaults.Config.AuthEnabled},
+		MQTT: frigateMQTTConfig{Enabled: defaults.Config.MQTTEnabled},
+		Auth: frigateAuthConfig{
+			Enabled:            defaults.Config.AuthEnabled,
+			ResetAdminPassword: defaults.Config.AuthResetAdminPassword,
+		},
 		Telemetry: frigateTelemetryConfig{VersionCheck: defaults.Config.TelemetryVersionCheck},
 		Networking: frigateNetworkingConfig{
 			IPv6: frigateIPv6Config{Enabled: defaults.Config.IPv6Enabled},
@@ -471,14 +485,14 @@ func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detect
 			Timestamp:   defaults.Config.Snapshots.Timestamp,
 			BoundingBox: defaults.Config.Snapshots.BoundingBox,
 			Quality:     defaults.Config.Snapshots.Quality,
-			Retain:      frigateRetainDefault{Default: cfg.Storage.Recording.RetentionDays},
+			Retain:      frigateRetainDefault{Default: retentionDays},
 		},
 		Record: frigateRecordConfig{
 			Enabled:    true,
-			Continuous: frigateRecordRetainConfig{Days: defaults.Config.Record.ContinuousDays},
-			Motion:     frigateRecordRetainConfig{Days: defaults.Config.Record.MotionDays},
-			Alerts:     frigateReviewRetainConfig{Retain: frigateRecordRetainConfig{Days: cfg.Storage.Recording.RetentionDays}},
-			Detections: frigateReviewRetainConfig{Retain: frigateRecordRetainConfig{Days: cfg.Storage.Recording.RetentionDays}},
+			Continuous: frigateRecordRetainConfig{Days: continuousDays},
+			Motion:     frigateRecordRetainConfig{Days: motionDays},
+			Alerts:     frigateReviewRetainConfig{Retain: frigateRecordRetainConfig{Days: retentionDays}},
+			Detections: frigateReviewRetainConfig{Retain: frigateRecordRetainConfig{Days: retentionDays}},
 		},
 		Objects: frigateObjectsConfig{Track: append([]string(nil), defaults.Config.Objects...)},
 		Cameras: make(map[string]frigateCameraConfig, len(cfg.Cameras)),

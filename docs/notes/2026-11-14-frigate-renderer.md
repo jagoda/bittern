@@ -24,7 +24,10 @@ asset copy step with the templates and schema.
 - The unit is a oneshot. `ExecStart` runs `docker compose --file ... up --detach`, `ExecStop` runs
   `down`, and `ConditionPathExists` covers the config, compose file, and media path.
 - `config.yml` carries the do-not-edit header, loopback listeners from ADR 0016, the database at
-  `/media/frigate/frigate.db`, and owner retention from `storage.recording.retention_days`.
+  `/media/frigate/frigate.db`, continuous and motion recording plus alert and detection events, all
+  retained from `storage.recording.retention_days`. Snapshots are a separate Frigate section.
+- Authentication is on, `auth.reset_admin_password` is pinned false, and `objects.track: [person]`
+  remains marked provisional until the schema exposes object selection.
 - A configuration with no enabled cameras emits none of the three files. Frigate with zero cameras
   is not a valid service, and first boot with an empty inventory stays independent of Frigate.
 

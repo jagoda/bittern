@@ -114,9 +114,10 @@ image already pulled, and 4 min 5 s including the pull. The warm run after the M
 11519 bytes in 3.3 s with the loopback-only config.
 
 The fixture config sets `auth.reset_admin_password: true` so each start prints a fresh password for
-the smoke test. That is a fixture convenience, not a product default. The product will generate and
-store the admin password as a secret, scrub it from logs, and rotate it at first boot as required by
-ADR 0010.
+the smoke test. That is a fixture convenience, not a product default. The product config pins
+`reset_admin_password: false`, stores the admin password as a secret, scrubs it from logs, and
+rotates it at first boot as required by ADR 0010. Reconciling the stored secret with Frigate's user
+table remains apply wiring.
 
 ## Ports and firewall
 

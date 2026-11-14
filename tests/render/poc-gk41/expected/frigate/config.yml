@@ -5,6 +5,7 @@ mqtt:
     enabled: false
 auth:
     enabled: true
+    reset_admin_password: false
 telemetry:
     version_check: false
 networking:
@@ -31,9 +32,9 @@ snapshots:
 record:
     enabled: true
     continuous:
-        days: 0
+        days: 3
     motion:
-        days: 0
+        days: 3
     alerts:
         retain:
             days: 3

@@ -186,7 +186,21 @@ func TestFrigateRetentionComesFromApplianceConfig(t *testing.T) {
 	if !strings.Contains(configFile, "retain:\n        default: 30") {
 		t.Errorf("snapshot retention did not use retention_days:\n%s", configFile)
 	}
-	if strings.Count(configFile, "days: 30") != 2 {
-		t.Errorf("alert and detection retention did not use retention_days:\n%s", configFile)
+	if strings.Count(configFile, "days: 30") != 4 {
+		t.Errorf("continuous, motion, alert and detection retention did not use retention_days:\n%s", configFile)
+	}
+	if !strings.Contains(configFile, "continuous:\n        days: 30") ||
+		!strings.Contains(configFile, "motion:\n        days: 30") {
+		t.Errorf("continuous or motion recording is not retained for retention_days:\n%s", configFile)
+	}
+}
+
+func TestFrigateAuthDoesNotResetAdminPassword(t *testing.T) {
+	configFile := fileNamed(t, loadRenderFixture(t, "schema/examples/poc-gk41.yaml"), "frigate/config.yml")
+	if !strings.Contains(configFile, "auth:\n    enabled: true\n    reset_admin_password: false") {
+		t.Errorf("product config does not pin auth without reset_admin_password:\n%s", configFile)
+	}
+	if strings.Contains(configFile, "reset_admin_password: true") {
+		t.Errorf("fixture-only reset_admin_password reached the product config:\n%s", configFile)
 	}
 }
