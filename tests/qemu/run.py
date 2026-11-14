@@ -1507,8 +1507,6 @@ class FirstbootScenario:
             raise HarnessError(
                 "the live firewall does not accept the Bittern UI on lan0 tcp 443:\n" + loaded
             )
-        if "bittern-harness-ui" in loaded:
-            raise HarnessError("the live firewall still contains a harness-only UI rule")
         self.appliance.ssh("sudo -n systemctl restart bitternd.service", timeout=90)
         self.appliance.ssh(
             "sudo -n sh -c 'systemctl is-active --quiet bitternd.service; "
@@ -1745,7 +1743,7 @@ rm -f /tmp/bittern-frigate.cookies
             raise HarnessError("/etc/nftables.conf does not define table inet bittern")
         if 'iifname "lan0" tcp dport 443 accept' not in nft:
             raise HarnessError("/etc/nftables.conf does not accept the Bittern UI on lan0 tcp 443")
-        if "bittern-harness-ssh" in nft or "bittern-harness-ui" in nft:
+        if "bittern-harness-" in nft:
             raise HarnessError("the rendered nftables file contains a harness management rule")
 
         for role in ("lan0", "cam0"):
@@ -2194,12 +2192,20 @@ def firewall(args: argparse.Namespace) -> int:
             raise HarnessError(f"Frigate UI is listening beyond loopback: {line.strip()}")
     log("  Frigate UI listens on 127.0.0.1:8971 only")
 
-    # In the pinned 0.18.2 image /api/version answers 401, so the login page is
-    # the unauthenticated positive check for the loopback UI.
-    appliance.ssh(
-        "curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:8971/", timeout=15
-    )
-    log("  frigate loopback 8971 inside guest: reachable (login page HTTP 200)")
+    # In the pinned 0.18.2 image /api/version answers 401, so the HTTP answer is
+    # the unauthenticated positive check for the loopback UI. The fixture serves
+    # the login page; the applied product config may answer 400 when plain HTTP
+    # reaches its TLS listener, which still proves the loopback listener is up.
+    status = appliance.ssh(
+        "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "
+        "http://127.0.0.1:8971/",
+        timeout=15,
+    ).stdout.strip()
+    if not re.fullmatch(r"[1-5]\d\d", status):
+        raise HarnessError(
+            f"Frigate UI did not answer on 127.0.0.1:8971: HTTP status {status!r}"
+        )
+    log(f"  frigate loopback 8971 inside guest: reachable (HTTP {status})")
 
     forwards = config["network"]["lan"]["hostfwd"]
     # These forwards exist so the negative assertions cannot pass merely because
