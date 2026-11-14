@@ -25,15 +25,16 @@ Out of scope:
 
 ## Status
 
-The config loader, the four-file-family renderer from BIT-003, read-only hardware detection, the
-resumable apply transaction from BIT-011, first-boot provisioning, the read-only status daemon from
-BIT-006, and the BIT-007 first-run wizard and status page skeleton are implemented. The `bittern` CLI
+The config loader, the BIT-003 renderer including Frigate config, compose and unit output, read-only
+hardware detection, the resumable apply transaction from BIT-011, first-boot provisioning, the
+read-only status daemon from BIT-006, and the BIT-007 first-run wizard and status page skeleton are
+implemented. The `bittern` CLI
 has `detect`, `render` and `first-boot`; it is still a local command, not a client of a daemon API.
 `bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the UI under
 `/ui/` when started with `--ui`. The UI skeleton still uses mock setup data, but without `--ui-mock`
 its applier persists `appliance.yaml` and calls the BIT-011 apply transaction; `--ui-mock` keeps the
-stub. There is no full CLI, discovery, compose bundle, update, reset, or TLS listener yet. The
-package boundaries above still describe the intended daemon.
+stub. There is no full CLI, discovery, update, reset, or TLS listener yet. The package boundaries
+above still describe the intended daemon.
 
 | Path | Role |
 | --- | --- |
@@ -50,7 +51,7 @@ package boundaries above still describe the intended daemon.
 | `cmd/bittern/` | Operator CLI: `detect`, `render` and `first-boot` |
 | `cmd/bitternd/` | Status API and optional UI server, with its HTTP handlers |
 | [packaging/](packaging/README.md) | Sample `bitternd.service` and first-boot units; nothing installs them yet |
-| `scripts/sync-assets.sh` | Copies root `templates/`, the schema, and `ui/` assets into the module |
+| `scripts/sync-assets.sh` | Copies root `templates/`, `defaults/`, the schema, and `ui/` assets into the module |
 
 The status contract, states, fields, unknown values, and redaction rules are in
 [docs/status.md](../docs/status.md).
@@ -142,7 +143,7 @@ Review the resulting diff before committing it. The renderer `-update` flag is d
 
 ## The embed asset copy
 
-`templates/`, `schema/`, and `ui/` live at the repository root for the reasons in
+`templates/`, `defaults/`, `schema/`, and `ui/` live at the repository root for the reasons in
 [ADR 0011](../docs/adr/0011-monorepo-layout-and-naming.md). `go:embed` cannot reach outside the
 `agent/` module, so a build step copies them into the gitignored `agent/internal/assets/` tree:
 
@@ -152,7 +153,7 @@ make assets              # or: agent/scripts/sync-assets.sh
 
 The script deletes and rewrites the copy on every run. It is a build input, not a second source of
 truth: `internal/assets/assets_test.go` compares the embedded copy with root `templates/`,
-`schema/appliance.schema.json`, and `ui/` and fails the test run if the copy is stale. `make test`
+`defaults/`, `schema/appliance.schema.json`, and `ui/` and fails the test run if the copy is stale. `make test`
 and `make render` always depend on `make assets`, so a fresh clone works offline with Go present.
 
 This copy is a known build wrinkle. It exists only because the module cannot embed files above its
@@ -171,6 +172,9 @@ The renderer writes a slash-separated tree, sorted by path:
 | `nftables/bittern.nft` | nftables | One `inet bittern` table; input and forward deny by default |
 | `dnsmasq/dnsmasq.conf` | dnsmasq | DHCP only on `cam0`; DNS disabled with `port=0` |
 | `chrony/chrony.conf` | chrony | Client on `lan0`, NTP server for the camera subnet |
+| `frigate/config.yml` | Frigate | Cameras, RTSP URLs or env placeholders, detector, decode, retention and loopback listeners; only when at least one camera is enabled |
+| `compose/compose.yaml` | Docker Compose | Pinned image, host networking, selected devices and groups, read-only config, media and cache mounts; only with the Frigate config |
+| `systemd/bittern-frigate.service` | systemd | Oneshot `docker compose up -d` and `down` wrapper with media and config conditions; only with the Frigate config |
 
 Every file starts with:
 
@@ -179,8 +183,8 @@ Every file starts with:
 # appliance.yaml schema version: 2
 ```
 
-Output is deterministic: templates have no map iteration, the file list is sorted, and no file
-contains a timestamp, a build-host hostname, or a random value. The golden suite renders every case
+Output is deterministic: templates and YAML encoders produce stable field and key order, the file
+list is sorted, and no file contains a timestamp, a build-host hostname, or a random value. The golden suite renders every case
 twice and compares the trees byte for byte.
 
 ## Apply transaction
@@ -233,9 +237,15 @@ reports recording as unconfigured. The empty list is the version 2 form of
 `hardware.detector` and `hardware.video_decode.acceleration` from the detected accelerator and
 render node.
 
-`internal/apply` emits no Frigate or compose artifact yet because the BIT-003 renderer does not.
-The Frigate config checker is implemented but is not exercised until that output exists. The
-first-boot unit is a packaging sample; systemd, the real boot ordering, Docker and a real network
+The renderer now emits the Frigate `config.yml`, `compose/compose.yaml`, and
+`systemd/bittern-frigate.service` when at least one camera is enabled. Apply maps them to
+`/var/lib/bittern/frigate/config.yml`, `/var/lib/bittern/compose/compose.yaml`, and
+`/etc/systemd/system/bittern-frigate.service`, and passes the pinned image to the existing Frigate
+config check. The apply task still has to write the camera env file from `secrets.yaml` before that
+check, run `systemctl daemon-reload` after installing the unit, and stop the unit when the last camera
+is removed. The renderer never reads a secret; a camera with `credentials_ref` renders a
+`{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholder, and the compose file points at the generated env file.
+The first-boot unit is a packaging sample; systemd, the real boot ordering, Docker and a real network
 remain unverified in this container.
 
 ## Deliberate omissions in BIT-003
@@ -250,9 +260,9 @@ remain unverified in this container.
   but the renderer does not emit member mount units or assemble the pool. Mount ordering, member
   health, the free-space reserve across members, and mergerfs remain follow-up work for the apply
   pipeline; ADR 0018 still requires the pool.
-- **No camera entries in generated files.** The four families in this ticket need the pool, the
-  interface addresses, and the blocked ports. Frigate's camera configuration is a later ticket, and
-  no credential value is ever rendered.
+- **No secret value in generated files.** Camera entries are rendered into Frigate's `config.yml`,
+  but a camera with `credentials_ref` gets only an env placeholder. The env file is generated by
+  apply from `/etc/bittern/secrets.yaml`; no credential value is ever rendered.
 - **No `OQ-15` toggle.** Port 8554 is closed on `lan0` and `cam0` by default. Exposing it needs a
   schema field and a decision on OQ-15, neither of which exists yet.
 

@@ -147,6 +147,30 @@ and permissions at apply time. The hard rule is in [AGENTS.md](../AGENTS.md): se
 `/etc/bittern/secrets.yaml` with mode 0600, never in git, never in a rendered file, and never in logs
 or test output.
 
+### Camera RTSP URL contract
+
+Frigate 0.18.2 substitutes `{FRIGATE_*}` references in `cameras[].ffmpeg.inputs[].path` from the
+container environment. Bittern uses one complete RTSP URL per camera, never a username or password
+fragment. The `credentials_ref` key names that URL in the secrets file:
+
+| Item | Contract |
+| --- | --- |
+| Secret key | The exact `credentials_ref` value, for example `cameras.front_door.rtsp_url`; the existing shorter `cameras.front_door` form is also valid |
+| Secret value | A complete `rtsp://` URL, including any user info, host, port, path, and query string |
+| Rendered config | `path: '{FRIGATE_CAMERA_<ID>_RTSP_URL}'`, where `<ID>` is the camera id uppercased |
+| Generated env file | `/var/lib/bittern/frigate/cameras.env`, mode 0600, one `FRIGATE_CAMERA_<ID>_RTSP_URL=<URL>` line per camera with a reference |
+| Compose | `env_file` points at the generated env file when at least one camera has `credentials_ref` |
+| Camera without a reference | The renderer emits `rtsp://<address>:<rtsp_port><rtsp_path>` directly and no env file entry |
+
+The renderer never reads the secrets file and never writes the env file. It only emits the env var
+name and the path. The apply task must resolve every reference, validate its type and `rtsp://`
+scheme, write the env file atomically with mode 0600 before the Frigate config check and unit start,
+remove stale camera entries, and redact the URLs from logs and support bundles. A missing key is a
+hard apply failure, not a fallback to an unauthenticated URL.
+
+`render.FrigateCameraSecrets` is the interface between the renderer and apply: it returns the camera
+id, secret key, and env var name. `render.FrigateCameraEnvPath` names the generated file.
+
 ## Migration contract
 
 Schema version 2 is current. The supported path is version 1 to version 2. A version 1 document is

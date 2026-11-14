@@ -8,7 +8,9 @@ the renderer's four-camera golden plus one QEMU-only SSH rule. It is not the pro
 Status: executed inside the QEMU appliance guest on 2026-11-14. The config check, compose start, health
 wait, authenticated snapshot, unauthenticated rejection, and the host firewall probe all pass. The
 Frigate UI and internal API bind loopback only (ADR 0016). The image was pulled in the guest from the
-pinned digest. It is still a fixture, not a product bundle.
+pinned digest. It is still a fixture, not a product bundle. The product renderer now emits its own
+Frigate config, compose file, and unit; this hand-written bundle is deliberately kept as the
+independent QEMU check until a separate change switches the harness to renderer output.
 
 ## Files
 
@@ -181,8 +183,9 @@ even when the guest drops the packet; a bare `connect()` cannot tell them apart.
 ## What is unverified
 
 - The hardware compose file has not run on hardware; it needs `/dev/dri` and `/dev/bus/usb`.
-- The product bundle does not exist yet. The compose files and config are hand-written; only the
-  firewall is the renderer output.
+- The QEMU harness still consumes this hand-written bundle rather than the product renderer output.
+  The product renderer's Frigate config has not been run through the upstream config check or started
+  here, because this container has no Docker daemon.
 - No SBOM has been generated. The manifest records the intended source rather than a fabricated list.
 - The recording-drive layout from ADR 0014 is only approximated by `./state/media`. A real
   recording drive, mount options, and the crypto-erase path are still untested.

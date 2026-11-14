@@ -21,11 +21,12 @@ updatable, recoverable, and safe to hand to someone who does not want to adminis
 
 Pre-implementation. This repository contains the design documentation, schema version 2, the
 reference validator, and the first product code: the Go configuration loader and deterministic
-renderer for networkd, nftables, dnsmasq, and chrony, read-only hardware detection, the status
-daemon, and the first-run wizard and status page skeleton with vendored HTMX. There is no apply
-pipeline, image build, CI, or release artifact yet. The sequence of work to reach a first appliance
-release is in [the implementation plan](docs/plan/implementation-plan.md). Facts about Frigate are
-dated 2026-11-14 and sourced in [the Frigate assessment](docs/research/frigate-assessment.md).
+renderer for networkd, nftables, dnsmasq, chrony, Frigate config, compose, and the Frigate unit,
+read-only hardware detection, the resumable apply and first-boot path, the status daemon, and the
+first-run wizard and status page skeleton with vendored HTMX. There is no image build, CI, or release
+artifact yet. The sequence of work to reach a first appliance release is in
+[the implementation plan](docs/plan/implementation-plan.md). Facts about Frigate are dated
+2026-11-14 and sourced in [the Frigate assessment](docs/research/frigate-assessment.md).
 
 ## Shape of the appliance
 

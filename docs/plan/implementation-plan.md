@@ -12,20 +12,21 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   harness, the BIT-005 Frigate fixture bundle, the BIT-003 Go renderer library with golden tests,
   read-only hardware detection, a resumable apply transaction, first-boot provisioning, a minimal
   `bittern` CLI with `detect`, `render` and `first-boot`, the BIT-006 read-only status daemon, and the
-  BIT-007 first-run wizard and status page skeleton exist. The fixture config and compose files are
-  still hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the
-  guest loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is
-  loopback-only. There is still no image build, CI, compose and Frigate config rendering, update or
-  reset path, or product container bundle.
+  BIT-007 first-run wizard and status page skeleton exist. The renderer now emits Frigate
+  `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden coverage for CPU, POC,
+  Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose files are still
+  hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the guest
+  loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is loopback-only.
+  There is still no image build, CI, update or reset path, or product container bundle.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v2, its validator and
   migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
   and first-boot provisioning; the status contract and daemon; the wizard and status page skeleton
   with vendored HTMX and mock setup data; the `bittern` CLI; render, status and first-boot goldens.
-- Missing: camera discovery, updates, reset, signing, compose and Frigate config rendering, the image,
-  the TLS listener, and live network and storage checks in the UI wizard. The QEMU harness and the
-  Frigate fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the measured
-  numbers and what is still unverified are in
+- Missing: camera discovery, updates, reset, signing, the image, the TLS listener, the apply wiring
+  for the generated camera env file and Frigate unit lifecycle, and live network and storage checks
+  in the UI wizard. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
+  a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
   hardware, and no camera is onboarded.
 
@@ -110,10 +111,12 @@ a BOM decision; OQ-09 still owns the shipping SKU.
   and free-space reserve; an OS-drive path is rejected.
 - Every field is documented. **Depends on.** BIT-001. **Size.** M.
 
-### BIT-003 Renderer for networkd, nftables, dnsmasq and chrony
+### BIT-003 Renderer for network, Frigate and compose output
 **Goal.** Deterministic, validated output with golden files as the contract. **Scope.**
-- Render networkd, nftables, `dnsmasq.conf` and `chrony.conf` from the model.
-- Validation hooks (`nft -c`, `dnsmasq --test`); fixtures for dual NIC, overlap, IPv6-off.
+- Render networkd, nftables, `dnsmasq.conf`, `chrony.conf`, Frigate `config.yml`,
+  `compose.yaml` and `bittern-frigate.service` from the model and product defaults.
+- Validation hooks (`nft -c`, `dnsmasq --test`); fixtures for dual NIC, overlap, IPv6-off,
+  four-camera CPU, POC Coral plus VAAPI, Hailo plus QSV, and no cameras.
 **Acceptance.**
 - Output is byte-identical across runs; fixtures fail on drift.
 - Bad pools or gateways are rejected before writing.
@@ -194,8 +197,11 @@ install reach the wizard without console input. **Scope.**
   with boot ordering, member health, and degraded-pool reporting from
   [ADR 0018](../adr/0018-recording-capacity-pool.md). The `drives` list is already valid and must not
   need another schema change for that work.
-- First boot writes detector and video decode fields from detection. Frigate config and compose
-  rendering remain out of scope until BIT-003 grows those templates.
+- First boot writes detector and video decode fields from detection. The renderer consumes them for
+  Frigate's detector, decode and compose device policy. The remaining apply work is the generated
+  camera env file, `systemctl daemon-reload` for the new unit, and stopping the unit when the last
+  camera is removed, as described in
+  [the Frigate renderer note](../notes/2026-11-14-frigate-renderer.md).
 
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**

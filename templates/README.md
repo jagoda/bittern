@@ -23,8 +23,10 @@ Out of scope:
 - Hand-maintained copies of generated files on a running appliance
 
 Status: the networkd, nftables, dnsmasq, and chrony templates exist for BIT-003. Schema version 2
-adds the NIC match template used for `.link` output. The compose and Frigate fragment templates are
-not implemented yet.
+adds the NIC match template used for `.link` output. Frigate's `config.yml`, compose file, and unit
+are assembled by the renderer from structured values and `defaults/frigate.yaml` rather than from
+text templates, so no Frigate fragment template is present. The renderer still adds the shared
+do-not-edit header to those outputs.
 
 ## Current templates
 
@@ -41,7 +43,7 @@ The templates are Go `text/template` inputs. They contain placeholders and comme
 do-not-edit header is added by the renderer so every family has the same first lines.
 
 The Go module is under `agent/`, and `go:embed` cannot reach above its module root. A build step
-copies this directory and `schema/appliance.schema.json` into the gitignored
+copies this directory, `defaults/`, and `schema/appliance.schema.json` into the gitignored
 `agent/internal/assets/` tree. `make assets` runs the copy, and `make test` and `make render`
 depend on it. Do not edit the generated copy; edit this directory and regenerate.
 

@@ -1,10 +1,10 @@
 # defaults
 
 `defaults/` is the single home for product defaults: interface addresses, DHCP pools and
-reservations, ports, timeouts, health-check intervals, channel URLs, and pinned component versions.
-Defaults are chosen so a first boot is safe and predictable, and every one can be overridden in
-`appliance.yaml` unless it is a security invariant. The file records why a value exists, not only
-what it is.
+reservations, ports, timeouts, health-check intervals, channel URLs, pinned component versions, and
+Frigate runtime policy. Defaults are chosen so a first boot is safe and predictable, and every one
+can be overridden in `appliance.yaml` unless it is a security invariant. Each file records why a
+value exists, not only what it is.
 
 ## Boundaries
 
@@ -13,18 +13,61 @@ In scope:
 - Default network values for `lan0` and `cam0`, including the `10.77.0.0/24` camera segment
 - DHCP pool, reservation range, lease time, and NTP option defaults
 - Firewall policy defaults and the exceptions that are deliberately not configurable
-- Update channel URLs, timeouts, retention targets, and pinned versions
+- Update channel URLs, timeouts, retention targets, and pinned component versions
+- Frigate image, runtime, detector, decode, and privacy policy that is not owner configuration
 
 Out of scope:
 
 - Site-specific configuration, which belongs in `appliance.yaml`
 - Templates and rendered output (templates, agent)
 - Secrets and generated device identity
-- Frigate runtime policy that belongs in the managed Frigate config
+- Camera inventory, addresses, and retention, which are owner configuration
 
-Status: not implemented as files yet. The BIT-003 renderer keeps its provisional renderer defaults
-in code: a 12-hour DHCP lease, the public `pool.ntp.org` time source (OQ-20), and the interface names
-`lan0`, `cam0`, and `tailscale0`. Move configurable product defaults into this directory when the
-defaults layer is implemented, and add the files to the asset copy step at the same time.
+## Files
 
-Related: [architecture](../docs/architecture.md), [ADR 0005 and ADR 0006](../docs/adr/README.md).
+| Path | Purpose |
+| --- | --- |
+| `frigate.yaml` | Pinned Frigate image and runtime policy, detector and decode mappings, compose device and group lists, and the rendered `config.yml` policy that is not owner configuration |
+
+`frigate.yaml` is embedded into the agent with the templates and schema. The generated copy lives in
+`agent/internal/assets/defaults/`, is gitignored, and is checked for drift by
+`agent/internal/assets/assets_test.go`. Run `make assets` or `agent/scripts/sync-assets.sh` after
+editing a default.
+
+## Frigate policy
+
+`defaults/frigate.yaml` carries only product decisions. Cameras, RTSP paths, addresses, the media
+mount point, and `storage.recording.retention_days` stay in `appliance.yaml`.
+
+| Section | Decision |
+| --- | --- |
+| `image` | Frigate `0.18.2` pinned by tag and GHCR index digest, re-verified on 2026-11-14 |
+| `runtime` | Host networking companion policy: 1 GiB `shm_size`, `unless-stopped`, `no-new-privileges`, bounded json-file logs, and a 1 GiB cache tmpfs |
+| `config` | MQTT off, analytics and version check off, authentication on, loopback listeners, the media database path, 5 fps detection, event recording, snapshots, and `person` tracking |
+| `detectors` | Detector config name, Frigate detector type, and the compose device and group list for `cpu`, `openvino`, `coral_usb`, and `hailo8` |
+| `video_decode` | Frigate `hwaccel_args` and the compose device and group list for `auto`, `none`, `vaapi`, and `qsv` |
+
+The detector and decode device lists are unioned and deduplicated. A CPU build with no decode
+passes no devices. `/dev/dri` appears only for OpenVINO, VAAPI, or QSV. `/dev/bus/usb` appears only
+for a Coral USB. `/dev/hailo0` appears only for a Hailo-8. `video` and `render` groups appear only
+when `/dev/dri` is passed.
+
+`shm_size` is a conservative 1 GiB fixed policy for the four-camera target. The fixture README notes
+that the product renderer will raise it when configured streams need more; that calculation needs
+camera resolution in the schema and is deliberately not invented here.
+
+Frigate with zero enabled cameras is not a valid service. The renderer emits no Frigate config,
+compose file, or unit for that state, and first boot with an empty inventory therefore does not
+depend on Frigate for its health check. When an owner removes the last camera, stopping and removing
+the previous Frigate unit is part of the apply wiring described in
+[the Frigate renderer note](../docs/notes/2026-11-14-frigate-renderer.md).
+
+## Renderer defaults still in code
+
+The BIT-003 renderer still keeps provisional values in code that have not moved into this directory:
+a 12-hour DHCP lease, the public `pool.ntp.org` time source (OQ-20), and the interface names `lan0`,
+`cam0`, and `tailscale0`. Move them here when they become file-backed product policy, and add the
+files to the asset copy step at the same time.
+
+Related: [architecture](../docs/architecture.md), [ADR 0005, ADR 0006, and ADR 0016](../docs/adr/README.md),
+[Frigate assessment](../docs/research/frigate-assessment.md).

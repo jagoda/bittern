@@ -33,9 +33,11 @@ implemented at the skeleton level described in the component READMEs.
 - Defaults are annotations in the schema and defaults for the UI and agent when they create a new
   document. JSON Schema validation does not insert them, so required fields must still be present.
 - Secrets never appear in this document. On a device, secrets live in `/etc/bittern/secrets.yaml`
-  with mode 0600, and camera entries reference a key there through `credentials_ref`. This is the
-  hard rule in [AGENTS.md](../AGENTS.md): never commit a secret, never print one, and never render a
-  file that contains one. The example uses placeholder key names, never a password or username.
+  with mode 0600, and camera entries reference a key there through `credentials_ref`. The referenced
+  value is a complete RTSP URL, not a username or password, and the renderer passes it to Frigate
+  through environment substitution. This is the hard rule in [AGENTS.md](../AGENTS.md): never commit
+  a secret, never print one, and never render a file that contains one. The example uses placeholder
+  key names, never a password or username.
 - The camera schema has no credential fields. `additionalProperties: false` rejects `password`,
   `username`, `secret`, and every other unknown key with a JSON path.
 - Version 2 has no network-storage target, no mirror or RAID setting, and no backup target. The
@@ -146,7 +148,7 @@ the display label. Addresses must be unique, must be on `cam0`, and must not be 
 | `enabled` | boolean | no | `true` | Whether the camera is enabled |
 | `rtsp_port` | integer, 1 to 65535 | no | `554` | Camera RTSP port |
 | `rtsp_path` | string, starts with `/` | no | `/` | RTSP path |
-| `credentials_ref` | string, key pattern | no | none | Key in `/etc/bittern/secrets.yaml`; required when the camera needs authentication, never a credential value |
+| `credentials_ref` | string, key pattern | no | none | Key in `/etc/bittern/secrets.yaml` whose value is the complete camera RTSP URL; required when the camera needs authentication, never a credential value |
 
 ## storage
 
