@@ -21,9 +21,10 @@ import (
 // AgentApplier persists the wizard configuration and runs the apply
 // transaction in the daemon process. The zero value uses apply.Apply; tests
 // replace applyFn to inspect the generated configuration without touching the
-// live system.
+// live system. SecretsPath overrides the secrets.yaml beside appliance.yaml.
 type AgentApplier struct {
-	applyFn func(*config.Config, apply.Options) (apply.Result, error)
+	SecretsPath string
+	applyFn     func(*config.Config, apply.Options) (apply.Result, error)
 }
 
 // Apply loads the existing appliance.yaml, applies the fields the wizard owns,
@@ -83,6 +84,18 @@ func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
 	if len(validationErrors) > 0 || validated == nil {
 		return fmt.Errorf("ui: the setup changes are not valid: %s", summarizeConfigErrors(validationErrors))
 	}
+
+	secretsPath := secretsPathFor(request.ConfigPath, firstNonEmpty(request.SecretsPath, a.SecretsPath))
+	if err := ensureCameraSecrets(validated, secretsPath); err != nil {
+		return err
+	}
+	data, err = yaml.Marshal(validated)
+	if err != nil {
+		return fmt.Errorf("ui: encode appliance.yaml: %w", err)
+	}
+	data = append([]byte("# Bittern appliance configuration written by the setup wizard.\n"+
+		"# Rendered files are generated from this document; do not edit them directly.\n\n"), data...)
+
 	if err := writeConfigFile(request.ConfigPath, data); err != nil {
 		return fmt.Errorf("ui: write appliance.yaml: %w", err)
 	}
@@ -92,7 +105,8 @@ func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
 		applyFn = apply.Apply
 	}
 	options := apply.Options{
-		Logger: logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New())},
+		Logger:      logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New())},
+		SecretsPath: secretsPath,
 	}
 	if _, err := applyFn(validated, options); err != nil {
 		return err

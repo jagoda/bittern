@@ -76,6 +76,7 @@ func (MockChecks) Storage(context.Context) StorageCheck {
 // ApplyRequest is the configuration the wizard asks the agent to apply.
 type ApplyRequest struct {
 	ConfigPath  string
+	SecretsPath string
 	Hostname    string
 	LANMode     string
 	LANAddress  string

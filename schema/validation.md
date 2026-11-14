@@ -168,6 +168,14 @@ scheme, write the env file atomically with mode 0600 before the Frigate config c
 remove stale camera entries, and redact the URLs from logs and support bundles. A missing key is a
 hard apply failure, not a fallback to an unauthenticated URL.
 
+The wizard applier treats a camera without `credentials_ref` as no-auth. Before it writes
+`appliance.yaml`, it assigns `cameras.<id>.rtsp_url`, derives the complete URL from `address`,
+`rtsp_port` and `rtsp_path`, and adds that value to `secrets.yaml`. The write is atomic at mode 0600
+and preserves every other key. A camera that already names a `credentials_ref` is treated as needing
+credentials: the key must already exist, and a missing key fails before the config is written because
+the wizard has no credential-entry fields yet. Existing keys are never overwritten. Apply still fails
+closed for a missing key and never derives one itself.
+
 `render.FrigateCameraSecrets` is the interface between the renderer and apply: it returns the camera
 id, secret key, and env var name. `render.FrigateCameraEnvPath` names the generated file.
 

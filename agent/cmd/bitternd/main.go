@@ -111,7 +111,7 @@ func run() error {
 			return err
 		}
 		statusProvider := bitternui.StatusProvider(bitternui.BuilderStatusProvider{Builder: builder})
-		applier := bitternui.Applier(bitternui.AgentApplier{})
+		applier := bitternui.Applier(bitternui.AgentApplier{SecretsPath: *uiSecrets})
 		if *uiMock {
 			statusProvider = bitternui.MockStatusProvider{Now: time.Now}
 			applier = bitternui.StubApplier{}

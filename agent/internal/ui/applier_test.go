@@ -1,10 +1,15 @@
 package ui
 
 import (
+	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
@@ -149,5 +154,243 @@ func TestAgentApplierRejectsInvalidSetupWithoutWritingOrApplying(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Fatal("invalid setup changed appliance.yaml")
+	}
+}
+
+type applierTestSystem struct {
+	files map[string][]byte
+	modes map[string]fs.FileMode
+}
+
+func newApplierTestSystem() *applierTestSystem {
+	return &applierTestSystem{
+		files: make(map[string][]byte),
+		modes: make(map[string]fs.FileMode),
+	}
+}
+
+func (s *applierTestSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {
+	s.files[path] = append([]byte(nil), data...)
+	s.modes[path] = mode
+	return nil
+}
+
+func (s *applierTestSystem) RemoveFile(path string) error {
+	delete(s.files, path)
+	delete(s.modes, path)
+	return nil
+}
+
+func (s *applierTestSystem) StartUnit(string) error {
+	return nil
+}
+
+func (s *applierTestSystem) RestartUnit(string) error {
+	return nil
+}
+
+func (s *applierTestSystem) RunCheck(check apply.Check) apply.CheckResult {
+	return apply.CheckResult{Name: check.Name, Kind: check.Kind, Status: apply.CheckPassed}
+}
+
+func (s *applierTestSystem) ProbeHealth(probe apply.Probe) apply.ProbeResult {
+	return apply.ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: apply.ProbePassed}
+}
+
+func TestAgentApplierWritesNoAuthCameraSecret(t *testing.T) {
+	configPath := writeApplierFixture(t)
+	secretsPath := filepath.Join(t.TempDir(), "secrets.yaml")
+	secretsBefore := []byte("schema_version: 1\nadmin_password: keep-me\nnotice: keep this key\n")
+	if err := os.WriteFile(secretsPath, secretsBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	port := 554
+	rtspPath := "/stream1"
+	var (
+		applied  *config.Config
+		system   *applierTestSystem
+		liveRoot string
+	)
+	applier := AgentApplier{
+		SecretsPath: secretsPath,
+		applyFn: func(cfg *config.Config, options apply.Options) (apply.Result, error) {
+			applied = cfg
+			system = newApplierTestSystem()
+			options.System = system
+			options.StateRoot = filepath.Join(t.TempDir(), "state")
+			liveRoot = filepath.Join(t.TempDir(), "live")
+			options.LiveRoot = liveRoot
+			options.Health = nil
+			return apply.Apply(cfg, options)
+		},
+	}
+
+	err := applier.Apply(context.Background(), ApplyRequest{
+		ConfigPath: configPath,
+		Hostname:   "bittern",
+		Cameras: []config.Camera{{
+			ID:       "front_door",
+			Name:     "Front door",
+			Address:  "10.77.0.20",
+			RTSPPort: &port,
+			RTSPPath: &rtspPath,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied == nil || len(applied.Cameras) != 1 {
+		t.Fatalf("apply did not receive the camera: %+v", applied)
+	}
+	const key = "cameras.front_door.rtsp_url"
+	if applied.Cameras[0].CredentialsRef == nil || *applied.Cameras[0].CredentialsRef != key {
+		t.Fatalf("camera credentials_ref = %v, want %s", applied.Cameras[0].CredentialsRef, key)
+	}
+
+	const cameraURL = "rtsp://10.77.0.20:554/stream1"
+	envPath := filepath.Join(liveRoot, "var/lib/bittern/frigate/cameras.env")
+	wantEnv := "FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL=" + cameraURL + "\n"
+	if got := string(system.files[envPath]); got != wantEnv {
+		t.Fatalf("env file = %q, want %q", got, wantEnv)
+	}
+	if system.modes[envPath] != 0o600 {
+		t.Fatalf("env file mode = %o, want 600", system.modes[envPath])
+	}
+
+	info, err := os.Stat(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("secrets.yaml mode = %o, want 600", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	if document["admin_password"] != "keep-me" || document["notice"] != "keep this key" {
+		t.Fatalf("other secrets were not preserved: %s", data)
+	}
+
+	reloaded, validationErrors := config.Load(configPath)
+	if len(validationErrors) != 0 {
+		t.Fatalf("written config is invalid: %v", validationErrors)
+	}
+	if len(reloaded.Cameras) != 1 || reloaded.Cameras[0].CredentialsRef == nil ||
+		*reloaded.Cameras[0].CredentialsRef != key {
+		t.Fatalf("written config does not carry the generated key: %+v", reloaded.Cameras)
+	}
+}
+
+func TestAgentApplierKeepsExistingCameraSecretByteForByte(t *testing.T) {
+	configPath := writeApplierFixture(t)
+	secretsPath := filepath.Join(t.TempDir(), "secrets.yaml")
+	secretsBefore := []byte(`schema_version: 1
+identity:
+  id: test-appliance
+admin_password: keep-me
+cameras:
+  front_door:
+    rtsp_url: rtsp://viewer:secret@10.77.0.20:554/stream1
+`)
+	if err := os.WriteFile(secretsPath, secretsBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := "cameras.front_door"
+	var applied *config.Config
+	applier := AgentApplier{
+		SecretsPath: secretsPath,
+		applyFn: func(cfg *config.Config, _ apply.Options) (apply.Result, error) {
+			applied = cfg
+			return apply.Result{Status: apply.StatusApplied, Generation: 2}, nil
+		},
+	}
+
+	err := applier.Apply(context.Background(), ApplyRequest{
+		ConfigPath: configPath,
+		Cameras: []config.Camera{{
+			ID:             "front_door",
+			Name:           "Front door",
+			Address:        "10.77.0.20",
+			CredentialsRef: &key,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretsAfter, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(secretsBefore, secretsAfter) {
+		t.Fatalf("existing secrets changed:\nwant:\n%s\ngot:\n%s", secretsBefore, secretsAfter)
+	}
+	if applied == nil || applied.Cameras[0].CredentialsRef == nil ||
+		*applied.Cameras[0].CredentialsRef != key {
+		t.Fatalf("camera secret reference changed: %+v", applied)
+	}
+}
+
+func TestAgentApplierRejectsMissingCredentialSecretBeforeWritingConfig(t *testing.T) {
+	configPath := writeApplierFixture(t)
+	secretsPath := filepath.Join(t.TempDir(), "secrets.yaml")
+	secretsBefore := []byte("schema_version: 1\nadmin_password: keep-me\n")
+	if err := os.WriteFile(secretsPath, secretsBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configBefore, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := "cameras.front_door.rtsp_url"
+	called := false
+	applier := AgentApplier{
+		SecretsPath: secretsPath,
+		applyFn: func(*config.Config, apply.Options) (apply.Result, error) {
+			called = true
+			return apply.Result{}, nil
+		},
+	}
+
+	err = applier.Apply(context.Background(), ApplyRequest{
+		ConfigPath: configPath,
+		Cameras: []config.Camera{{
+			ID:             "front_door",
+			Name:           "Front door",
+			Address:        "10.77.0.20",
+			CredentialsRef: &key,
+		}},
+	})
+	if err == nil {
+		t.Fatal("a camera with an explicit credential key but no secret was accepted")
+	}
+	if !strings.Contains(err.Error(), "front_door") || !strings.Contains(err.Error(), key) {
+		t.Fatalf("failure does not name the camera and key: %v", err)
+	}
+	if strings.Contains(err.Error(), "10.77.0.20") || strings.Contains(err.Error(), "rtsp://") {
+		t.Fatalf("failure leaked a camera URL: %v", err)
+	}
+	if called {
+		t.Fatal("missing credential secret reached the apply transaction")
+	}
+	configAfter, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(configBefore, configAfter) {
+		t.Fatal("missing credential secret changed appliance.yaml")
+	}
+	secretsAfter, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(secretsBefore, secretsAfter) {
+		t.Fatal("missing credential secret changed secrets.yaml")
 	}
 }

@@ -218,10 +218,14 @@ journal, including a failed or rolled-back attempt.
 ## UI apply path
 
 The first-run handler's `ui.AgentApplier` loads the existing `appliance.yaml`, applies the fields the
-wizard owns, validates the result, writes the document, and calls `apply.Apply`. It is selected when
-the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI tests keep
-`ui.StubApplier`, which writes nothing. Setup network and storage checks are still sample data. The
-UI listener is TLS by default; `--ui-listen` overrides the address for tests, and
+wizard owns, validates the result, writes the document, and calls `apply.Apply`. A camera without a
+`credentials_ref` is treated as no-auth: the applier assigns `cameras.<id>.rtsp_url`, derives the URL
+from the camera address, port and path, and writes it to `secrets.yaml` atomically at mode 0600 before
+writing the config. Existing keys are preserved. A camera that names a `credentials_ref` whose key is
+missing fails before `appliance.yaml` is written, because credential entry is not part of this wizard
+yet. It is selected when the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI
+tests keep `ui.StubApplier`, which writes nothing. Setup network and storage checks are still sample
+data. The UI listener is TLS by default; `--ui-listen` overrides the address for tests, and
 `--ui-insecure-http` is a loopback-only development mode. The status API remains on its separate
 loopback listener and is not mounted on the UI listener.
 

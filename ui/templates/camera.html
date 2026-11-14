@@ -47,7 +47,7 @@
     <legend>Credentials</legend>
     <div class="field">
       <label for="camera-credentials">Credential key</label>
-      <p class="hint" id="camera-credentials-hint">Optional key name in the appliance secret store, for example cameras.front_door. Do not enter a username or password here.</p>
+      <p class="hint" id="camera-credentials-hint">Optional key name in the appliance secret store, for example cameras.front_door. Leave it blank for a camera without a username or password; Bittern then generates a key and stores the no-auth URL there. Do not enter a username or password here.</p>
       {{if hasError .Errors "credentials_ref"}}<p class="field-error" id="camera-credentials-error">{{index .Errors "credentials_ref"}}</p>{{end}}
       <input id="camera-credentials" name="credentials_ref" type="text" value="{{.Form.CredentialsRef}}" autocomplete="off" aria-describedby="camera-credentials-hint{{if hasError .Errors "credentials_ref"}} camera-credentials-error{{end}}"{{if hasError .Errors "credentials_ref"}} aria-invalid="true"{{end}} />
     </div>

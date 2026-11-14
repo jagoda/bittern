@@ -42,7 +42,7 @@ JavaScript.
 | `/ui/wizard` | Welcome and the first-run path |
 | `/ui/wizard/network` | Network check against sample setup data |
 | `/ui/wizard/storage` | Storage check against sample setup data |
-| `/ui/wizard/camera` | Camera name, IPv4 address, RTSP port, RTSP path, and credential key |
+| `/ui/wizard/camera` | Camera name, IPv4 address, RTSP port, RTSP path, and optional credential key |
 | `/ui/wizard/review` | Readable list of the configuration the apply step would receive |
 | `/ui/wizard/done` | Completion page after a successful apply call |
 | `/ui/status` | Read-only status on the BIT-006 contract |
@@ -55,6 +55,12 @@ that flag the status page uses the real BIT-006 builder. Setup network and stora
 sample data in this skeleton. The apply boundary is an `Applier` interface: `AgentApplier` writes the
 validated config and calls the apply transaction, `StubApplier` returns `apply is not implemented`,
 and tests use a fake.
+
+A camera without a credential key is no-auth. `AgentApplier` generates `cameras.<id>.rtsp_url`, derives
+the URL from the camera address, port and path, and writes it to `secrets.yaml` atomically at mode 0600
+before writing `appliance.yaml`. Existing secrets are never overwritten. A camera that names a key
+which is missing fails before the config is written; credential entry for authenticated cameras is
+still missing.
 
 The TLS certificate is loaded from `/etc/bittern/tls/server.crt` and the private key from
 `tls.private_key_pem` in `/etc/bittern/secrets.yaml`. A missing certificate or key stops the daemon
