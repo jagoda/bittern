@@ -184,6 +184,9 @@ Implement BIT-003 against the BIT-002 schema. Add golden fixtures for dual NIC, 
 plus validation hooks. Output must be byte-identical.
 ```
 
+Before starting a session, pick a one-page work order from [session briefs](session-briefs/README.md),
+which pairs a ticket set with a branch, a reading list and acceptance criteria.
+
 ## Links
 
 - [Vision](../vision.md), [architecture](../architecture.md), [ADR index](../adr/README.md)

@@ -97,7 +97,8 @@ Cross-cutting rules:
 - App bundle updates only. Rejected: cannot deliver kernel or base OS security fixes.
 - A managed update service. Deferred: adds a vendor dependency and cost, but remains a candidate
   for the OS mechanism.
-- No A/B from day one. Rejected: retrofitting slots in the field is much harder.
+- Single slot with USB recovery first. Open question: see [OQ-05](../open-questions.md); retrofitting
+  slots in the field is expensive, which is part of the trade-off.
 - Fully automatic updates for everything. Rejected: feature changes can disrupt recording.
 - Manual updates only. Rejected: the target operator will not keep the appliance secure.
 
@@ -108,3 +109,9 @@ Cross-cutting rules:
 - Mender: <https://mender.io/>
 - [Open questions](../open-questions.md)
 - [Architecture](../architecture.md)
+
+## Change log
+
+- 2026-11-14: Editorial correction in "Alternatives considered" for consistency with
+  [OQ-05](../open-questions.md). The decision is unchanged; single-slot with USB recovery is open,
+  not rejected.

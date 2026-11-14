@@ -1,0 +1,72 @@
+# Session brief: P0 config compiler
+
+- Status: ready
+- Tickets: BIT-001, BIT-002, BIT-003
+- Branch: `p0/config-compiler`
+- Plan: [implementation plan](../implementation-plan.md)
+
+## Goal
+
+Produce a schema-valid `appliance.yaml` and a deterministic renderer that emits systemd-networkd,
+nftables, dnsmasq and chrony configuration with offline validation, so the configuration pipeline
+can be tested without hardware.
+
+## Read first
+
+- [Vision](../../vision.md) and [architecture](../../architecture.md), especially the three layers
+  and the configuration flow.
+- [ADR 0005](../../adr/0005-dual-nic-isolated-camera-network.md) for the network model,
+  [ADR 0006](../../adr/0006-declarative-config-and-renderer.md) for the renderer contract,
+  [ADR 0011](../../adr/0011-monorepo-layout-and-naming.md) for the repository layout, and
+  [ADR 0012](../../adr/0012-testing-and-release-gates.md) for the test layers.
+- [Open questions](../../open-questions.md), entries OQ-02 and OQ-03. Both stay open; neither blocks
+  this brief.
+- Component boundaries: [schema](../../../schema/README.md),
+  [templates](../../../templates/README.md), [defaults](../../../defaults/README.md),
+  [tests](../../../tests/README.md).
+- The BIT-001, BIT-002 and BIT-003 entries in [the implementation plan](../implementation-plan.md).
+
+## Scope
+
+- Repository skeleton with a `Makefile` and local checks: link check, style check, `make check`.
+- `appliance.yaml` schema v1, a four-camera example with an SMB target, and a validator.
+- Renderer with golden fixtures for the four config families: networkd, nftables, dnsmasq, chrony.
+- Validation hooks (`nft -c`, `dnsmasq --test`) and do-not-edit headers on every generated file.
+
+## Non-goals
+
+- No agent daemon, no HTTP API, no UI.
+- No Docker image and no Frigate deployment.
+- No live network changes on the development host.
+- No update, rollback or reset machinery.
+
+## Acceptance criteria
+
+Each bullet is a test, not a claim.
+
+- `make check` passes offline on a clean clone and names the failing check and file on failure.
+- The four-camera example validates. Unknown keys and overlapping subnets are rejected with a path.
+- A missing or unsupported `schema_version` fails with a path.
+- Renderer output is byte-identical across runs and golden fixtures fail on drift.
+- Bad pools or gateways are rejected before any file is written.
+- No forwarding or WAN rules exist for `cam0`, and every generated file has a do-not-edit header.
+
+## Constraints
+
+- Checks run offline. Do not add a network dependency to `make check`.
+- Keep the validator language-neutral where possible: JSON Schema is the contract, the CLI is the
+  boundary. Do not decide OQ-02.
+- Never apply generated configuration to the host. Render into a temporary directory.
+- No secrets in fixtures or golden files.
+- Every new schema field needs documentation and a failing-case test.
+
+## Deliverable
+
+Branch `p0/config-compiler`. Commits in the form `config: ...` or `schema: ...`. One review report
+at the end listing the commands run and their output. No push.
+
+## Rules
+
+- Do not edit Accepted ADRs.
+- Record a new decision as an ADR and update [open questions](../../open-questions.md).
+- Stop and ask if a ticket needs an open question answered.
