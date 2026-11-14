@@ -13,6 +13,7 @@ still governs its use. This file is informational and does not replace the upstr
 | Default detection models | Apache-2.0 | Models Frigate ships by default; verify each model before redistributing it in a Bittern image. |
 | Google Coral and OpenVINO tooling and models | Apache-2.0, as applicable | Hardware runtimes and model formats; the specifics are documented upstream. |
 | ffmpeg | GPL | Bundled in the upstream Frigate image; Bittern does not relicense or rebuild it, and distribution must honor the applicable source-offer obligations. |
+| MediaMTX | MIT | Test-only RTSP server fetched by the QEMU camera fixture at a pinned version and checksum; not shipped in the image or app bundle. |
 | Frigate+ models | Proprietary | Licensed only for cameras the licensee owns or operates; excluded from the default open distribution and never bundled by Bittern. |
 | Debian packages in the OS image | Per package | Each package keeps its own license; the image ships the corresponding copyright files. |
 | PyYAML and jsonschema (`python3-yaml`, `python3-jsonschema`) | MIT | Development-only schema validation for local checks; not shipped in the appliance image or runtime. |

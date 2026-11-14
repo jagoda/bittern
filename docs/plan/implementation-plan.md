@@ -87,9 +87,11 @@ exists and is verified, not when directories exist. Language and UI stack are op
 - Boot an image or generic Debian with two virtio NICs, the second on an isolated bridge.
 - Virtual RTSP camera fixture; snapshot and reset; headless console access.
 **Acceptance.**
-- Boot completes in under two minutes; both NICs get expected addresses.
+- Boot completes within the KVM budget in `tests/qemu/config.json`; the TCG fallback has a larger
+  budget but is not the release measurement.
+- Both NICs get the expected addresses.
 - The host reaches the camera but not the guest on `cam0`.
-- Snapshot restores a known state; the harness passes without KVM.
+- Snapshot restores a known state; the measured cold-boot and restore times are recorded.
 **Depends on.** BIT-001. **Size.** M.
 
 ### BIT-005 Frigate compose bundle with digest pinning and config check
@@ -97,9 +99,11 @@ exists and is verified, not when directories exist. Language and UI stack are op
 - Compose with host networking, devices, groups, `shm_size`, restart and log rotation.
 - Manifest pins tag plus digest; config check before start; smoke test on 8971.
 **Acceptance.**
-- A missing digest fails the build; invalid config fails before start.
-- The container reaches healthy with a fixture config; 5000 and 1984 are unpublished.
-- Image digest and SBOM are recorded in the bundle manifest.
+- A missing digest fails the static bundle check; invalid config fails before start.
+- The container reaches healthy with a fixture config; 5000 and 1984 are unreachable from `lan0`
+  because the firewall drops them, not because host networking "unpublished" them.
+- Image digest is recorded in the bundle manifest, and the SBOM source is documented rather than
+  fabricated.
 **Depends on.** BIT-002, BIT-003. **Size.** M.
 
 ### BIT-006 bitternd health and state model

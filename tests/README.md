@@ -23,11 +23,14 @@ Out of scope:
 - Performance benchmarking of Frigate beyond the modest appliance targets
 - Production monitoring and telemetry collection
 
-Status: local checks and schema version 1 fixtures exist. The renderer, QEMU harness, virtual
-cameras, update tests, and hardware tests are not implemented yet.
+Status: local checks and schema version 1 fixtures exist. The QEMU two-NIC harness and the
+hand-written Frigate fixture bundle exist, but neither has been executed in the current container.
+The renderer, virtual cameras, update tests, and hardware tests are not implemented yet.
 
 Schema inputs and expected outcomes are in [tests/schema/cases.json](schema/cases.json), and the
 reference validator is [tests/checks/validate_config.py](checks/validate_config.py). Its contract is
-in [schema/validation.md](../schema/validation.md).
+in [schema/validation.md](../schema/validation.md). The QEMU harness is documented in
+[qemu/README.md](qemu/README.md) and the Frigate fixture in
+[fixtures/frigate/README.md](fixtures/frigate/README.md).
 
 Related: [architecture](../docs/architecture.md), [ADR 0012](../docs/adr/README.md).

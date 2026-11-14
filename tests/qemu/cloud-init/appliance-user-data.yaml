@@ -1,0 +1,60 @@
+#cloud-config
+hostname: __HOSTNAME__
+manage_etc_hosts: true
+disable_root: true
+ssh_pwauth: false
+
+users:
+  - default
+  - name: __SSH_USER__
+    gecos: Bittern QEMU harness
+    groups: [adm, sudo, docker]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - __SSH_PUBKEY__
+
+package_update: true
+package_upgrade: false
+packages:
+  - curl
+  - docker.io
+  - docker-compose-v2
+  - iproute2
+  - nftables
+
+write_files:
+  - path: /usr/local/bin/bittern-rtsp-probe
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env python3
+      import socket
+      import sys
+
+      host, port, path = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+      request = (
+          f"OPTIONS rtsp://{host}:{port}{path} RTSP/1.0\r\n"
+          "CSeq: 1\r\n"
+          "User-Agent: bittern-qemu-harness\r\n\r\n"
+      )
+      with socket.create_connection((host, port), timeout=5) as sock:
+          sock.sendall(request.encode())
+          response = sock.recv(4096)
+      first = response.split(b"\r\n", 1)[0].decode("utf-8", "replace")
+      if not first.startswith("RTSP/1.0 200"):
+          raise SystemExit(f"unexpected RTSP response: {first}")
+      print(first)
+
+  - path: /etc/sysctl.d/99-bittern-harness.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      net.ipv6.conf.cam0.disable_ipv6 = 1
+      net.ipv6.conf.cam0.accept_ra = 0
+
+runcmd:
+  - systemctl enable --now docker
+  - sysctl -w net.ipv6.conf.cam0.disable_ipv6=1
+  - sysctl -w net.ipv6.conf.cam0.accept_ra=0
+  - touch /run/bittern-harness-ready

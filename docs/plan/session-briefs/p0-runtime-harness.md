@@ -43,12 +43,16 @@ bundle that passes a config check and a smoke test.
 
 Each bullet is a test, not a claim.
 
-- Boot completes in under two minutes and both NICs get the expected addresses.
+- Boot completes within the KVM budget in `tests/qemu/config.json`, and both NICs get the expected
+  addresses. The TCG fallback has a larger budget but is not the release measurement.
 - The host reaches the virtual camera but not the guest on `cam0`.
-- Snapshot restores a known state, and the harness passes without KVM.
-- A missing digest fails the build, and an invalid config fails before the container starts.
-- The container reaches healthy with the fixture config, and 5000 and 1984 are unpublished.
-- The image digest and SBOM are recorded in the bundle manifest.
+- Snapshot restores a known state, and the measured cold-boot and restore times are recorded.
+- A missing digest fails the static bundle check, and an invalid config fails before the container
+  starts.
+- The container reaches healthy with the fixture config, and 5000 and 1984 are unreachable from
+  `lan0` because nftables drops them.
+- The image digest is recorded in the bundle manifest, and the SBOM source is documented rather than
+  fabricated.
 - A port check from the LAN side of the harness proves 5000 and 1984 are unreachable.
 
 ## Constraints
