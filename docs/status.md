@@ -151,16 +151,18 @@ per [ADR 0016](adr/0016-bittern-owns-frigate-config.md).
 
 ## Browser authentication
 
-First boot generates a one-time setup token and stores it as `setup_token` in
-`/etc/bittern/secrets.yaml`. `bittern first-boot` prints the token once to the
-console and therefore to the journal. The token is excluded from JSON results,
-the status document, and support output. It is not routed through the redacting
-logger because the console print is deliberate; every other log path masks it.
+First boot generates a one-time setup token and stores the authoritative copy
+as `setup_token` in `/etc/bittern/secrets.yaml`. It also writes an operator
+convenience copy to `/var/lib/bittern/setup-token` at mode 0600. First boot
+prints instructions only, never the token. The owner reads it explicitly on the
+appliance terminal or over SSH with `sudo bittern setup-token`; that command is
+the only path that prints the value, and it is not a service log.
 
-The first UI visit requires the setup token. On success the owner sets the
-administrator password, the token is removed from the secrets file, and an
-authenticated session is created. Later visits use the login page. The only
-interactive account name is `admin`.
+The token is excluded from first-boot results, the status document, and support
+output. The first UI visit requires it. On success the owner sets the
+administrator password, both token copies are removed, and an authenticated
+session is created. Later visits use the login page. The only interactive
+account name is `admin`.
 
 The password is stored in `/var/lib/bittern/auth.json` (mode 0600) as a salted
 PBKDF2-HMAC-SHA256 hash with 600,000 iterations, using only `crypto/hmac` and
@@ -202,10 +204,11 @@ as a secret. The status document never includes raw `appliance.yaml` content,
 rendered file bodies, secrets, or environment dumps. It never includes the setup
 token, the administrator password hash, a session identifier, or a CSRF token.
 
-The deliberate first-boot setup-token print is the one exception to log
-redaction: it is written directly to the console, not through the logger, and
-the token is removed from the secrets file as soon as setup succeeds. A token
-value registered with the redactor is still masked everywhere else.
+The setup token is never printed by first boot or by the daemon. It joins the
+redactor's literal values as soon as first boot reads the secrets file, so a
+token value cannot appear in status output, a structured log line, or support
+output. The explicit `bittern setup-token` command writes only to the caller's
+terminal; under systemd nothing invokes it.
 
 Logs are one JSON object per event on one line. The daemon logs
 `daemon.start`, `daemon.stopping`, `daemon.stopped`, `daemon.failed`,

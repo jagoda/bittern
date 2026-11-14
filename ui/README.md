@@ -19,11 +19,13 @@ The UI is served behind `bitternd --ui`. Without `--ui-mock` its applier persist
 `appliance.yaml` changes and calls the BIT-011 apply transaction. `--ui-mock` keeps the stub and
 writes nothing. The skeleton does not discover cameras.
 
-First boot writes a one-time setup token to `/etc/bittern/secrets.yaml` and prints it once on the
-console. The first visit to `/ui/` redirects to `/ui/setup`, which requires that token and asks the
-owner to set the administrator password. The password is stored as a salted PBKDF2-HMAC-SHA256 hash
-with 600,000 iterations in `/var/lib/bittern/auth.json`; the token is removed from the secrets file
-and cannot be reused. Later visits use `/ui/login`.
+First boot writes the authoritative one-time setup token to `/etc/bittern/secrets.yaml` and a mode
+0600 convenience copy to `/var/lib/bittern/setup-token`. It prints instructions only. Read the token
+on the appliance terminal or over SSH with `sudo bittern setup-token`. The first visit to `/ui/`
+redirects to `/ui/setup`, which requires that token and asks the owner to set the administrator
+password. The password is stored as a salted PBKDF2-HMAC-SHA256 hash with 600,000 iterations in
+`/var/lib/bittern/auth.json`; both token copies are removed and the token cannot be reused. Later
+visits use `/ui/login`.
 
 Sessions are server-side, expire after 12 hours, and use a `Secure`, `HttpOnly`,
 `SameSite=Strict` cookie scoped to `/ui`. Every mutating form carries a per-session CSRF token. Login

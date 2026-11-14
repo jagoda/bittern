@@ -29,7 +29,8 @@ The config loader, the BIT-003 renderer including Frigate config, compose and un
 hardware detection, the resumable apply transaction from BIT-011, first-boot provisioning, the
 read-only status daemon from BIT-006, and the BIT-007 first-run wizard and status page skeleton are
 implemented. The `bittern` CLI
-has `detect`, `render` and `first-boot`; it is still a local command, not a client of a daemon API.
+has `detect`, `render`, `first-boot` and `setup-token`; it is still a local command, not a client of a
+daemon API.
 `bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the authenticated
 UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The UI still uses mock setup data,
 but without `--ui-mock` its applier persists `appliance.yaml` and calls the BIT-011 apply
@@ -53,7 +54,7 @@ daemon.
 | `internal/redact/` | Secret redaction shared by status, logging, apply and first boot |
 | `internal/logging/` | Structured JSON logging with redaction on every attribute |
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
-| `cmd/bittern/` | Operator CLI: `detect`, `render` and `first-boot` |
+| `cmd/bittern/` | Operator CLI: `detect`, `render`, `first-boot` and `setup-token` |
 | `cmd/bitternd/` | Status API and optional UI server, with its HTTP handlers |
 | [packaging/](packaging/README.md) | Sample `bitternd.service` and first-boot units; nothing installs them yet |
 | `scripts/sync-assets.sh` | Copies root `templates/`, `defaults/`, the schema, and `ui/` assets into the module |
@@ -231,9 +232,11 @@ loopback listener and is not mounted on the UI listener.
 `/etc/bittern/tls/server.crt`, renders and applies, then writes
 `<state-root>/first-boot.json` only after the apply commits. The TLS private key lives only in the
 `0600` secrets file, together with the generated Frigate admin password and the one-time setup
-token. `bittern first-boot` prints the setup token once to the console. The certificate SANs contain
-the configured hostname and the current `lan0` address when one exists; a rerun keeps the
-fingerprint, and an identity reset regenerates it and the setup token.
+token. First boot also writes the token to `<state-root>/setup-token` at mode 0600 for operator
+convenience. It prints instructions only. Read the token with `sudo bittern setup-token`; the first
+successful setup removes both copies. The certificate SANs contain the configured hostname and the
+current `lan0` address when one exists; a rerun keeps the fingerprint, and an identity reset
+regenerates it and the setup token.
 
 A confident NIC proposal writes `network.lan0.match` and `network.cam0.match` into the generated
 `appliance.yaml`, using `mac` and falling back to `pci`. The renderer then emits `10-lan0.link` and

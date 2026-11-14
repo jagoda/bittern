@@ -502,6 +502,7 @@ func TestSecretInConfigDoesNotAppearInStatusOrLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const setupToken = "setup-token-value-0123456789"
 	documentWithSecret := append(append([]byte{}, valid...), []byte("\nadmin_password: swordfish\n")...)
 	path := filepath.Join(t.TempDir(), "appliance.yaml")
 	if err := os.WriteFile(path, documentWithSecret, 0o600); err != nil {
@@ -509,13 +510,14 @@ func TestSecretInConfigDoesNotAppearInStatusOrLog(t *testing.T) {
 	}
 
 	redactor := redact.FromDocument(documentWithSecret)
+	redactor.Add(setupToken)
 	probes := healthyProbes(t)
 	probes.Config = FileConfigProbe{}
 	probes.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {
 		return FrigateObservation{LastError: "login failed for password=swordfish"}
 	})
 	probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
-		return StorageObservation{LastError: "token=abc123 rejected"}
+		return StorageObservation{LastError: "token=abc123 rejected; setup value " + setupToken}
 	})
 
 	builder := New(path, Options{
@@ -527,14 +529,16 @@ func TestSecretInConfigDoesNotAppearInStatusOrLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(statusJSON, []byte("swordfish")) || bytes.Contains(statusJSON, []byte("abc123")) {
+	if bytes.Contains(statusJSON, []byte("swordfish")) || bytes.Contains(statusJSON, []byte("abc123")) ||
+		bytes.Contains(statusJSON, []byte(setupToken)) {
 		t.Fatalf("secret appeared in status JSON:\n%s", statusJSON)
 	}
 
 	var logOutput bytes.Buffer
 	logger := logging.New(&logOutput, redactor)
 	logger.Info("test.config", "document", string(documentWithSecret))
-	if strings.Contains(logOutput.String(), "swordfish") {
+	logger.Info("test.setup", "value", setupToken)
+	if strings.Contains(logOutput.String(), "swordfish") || strings.Contains(logOutput.String(), setupToken) {
 		t.Fatalf("secret appeared in captured log output:\n%s", logOutput.String())
 	}
 	if !strings.Contains(logOutput.String(), redact.Placeholder) {
