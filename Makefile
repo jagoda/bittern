@@ -1,21 +1,30 @@
 PYTHON ?= python3
+GO ?= go
 SCHEMA_VALIDATOR = tests/checks/validate_config.py
+AGENT_DIR = agent
+# Indirect reference: make -n must print this recipe, not execute it because the
+# shell line also contains a recursive make invocation.
+SUBMAKE = $(MAKE)
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test
+.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render
 
 help:
 	@printf '%s\n' \
 		'Bittern repository tasks:' \
 		'' \
-		'  make check       Run every local check (link, schema, style, bundle)' \
+		'  make check       Run every local check (link, schema, style, bundle, test)' \
 		'  make schema      Validate the schema example and fixture suite' \
 		'  make link-check  Check Markdown links and component READMEs' \
 		'  make style-check Check Markdown style rules' \
 		'  make bundle-check Check the pinned Frigate fixture manifest' \
 		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
+		'  make test        Run the Go tests offline (go test ./...)' \
+		'  make render      Run the golden render suite' \
+		'  make assets      Regenerate the embedded templates and schema' \
 		'  make help        Show this help' \
 		'' \
-		'Checks run offline and need Python 3, PyYAML, jsonschema, and make.'
+		'Checks run offline. make check needs Python 3, PyYAML, jsonschema, make and Go;' \
+		'make test and make render need the Go toolchain.'
 
 schema:
 	@$(PYTHON) $(SCHEMA_VALIDATOR) schema/examples/four-cameras.yaml
@@ -34,6 +43,7 @@ check:
 	$(PYTHON) $(SCHEMA_VALIDATOR) --suite tests/schema/cases.json || status=1; \
 	$(PYTHON) tests/checks/style_check.py || status=1; \
 	$(PYTHON) tests/fixtures/frigate/check.py || status=1; \
+	$(SUBMAKE) test || status=1; \
 	exit $$status
 
 bundle-check:
@@ -41,3 +51,15 @@ bundle-check:
 
 qemu-test:
 	@$(PYTHON) tests/qemu/run.py test
+
+# The Go module is under agent/, while templates/ and schema/ live at the
+# repository root. go:embed cannot reach outside the module, so copy the
+# repository-owned inputs into agent/internal/assets/ before every Go command.
+assets:
+	@agent/scripts/sync-assets.sh
+
+test: assets
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./...
+
+render: assets
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/render -run 'TestGolden|TestDiffDetectsOneCharacterDrift'
