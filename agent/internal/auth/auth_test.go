@@ -33,6 +33,11 @@ func testStore(t *testing.T, token string, policy RateLimitPolicy) (*Store, stri
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if token != "" {
+		if err := os.WriteFile(secretstore.SetupTokenPath(base), []byte(token+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
 	clock := &now
 	store, err := Open(Options{
@@ -102,6 +107,9 @@ func TestSetupTokenIsRequiredSingleUseAndRemoved(t *testing.T) {
 	}
 	if document.SetupToken != "" {
 		t.Fatal("the one-time setup token was not removed from secrets.yaml")
+	}
+	if _, err := os.Stat(secretstore.SetupTokenPath(filepath.Dir(statePath))); !os.IsNotExist(err) {
+		t.Fatalf("the setup token convenience file still exists: %v", err)
 	}
 	if document.AdminPassword != "frigate-admin-password" {
 		t.Fatal("clearing the setup token changed another secret")

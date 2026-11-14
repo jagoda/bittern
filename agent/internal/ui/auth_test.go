@@ -44,6 +44,10 @@ func newAuthTestServer(t *testing.T, token string, policy auth.RateLimitPolicy) 
 	}); err != nil {
 		t.Fatal(err)
 	}
+	setupTokenPath := secretstore.SetupTokenPath(base)
+	if err := os.WriteFile(setupTokenPath, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	store, err := auth.Open(auth.Options{
 		SecretsPath: secretsPath,
 		StatePath:   statePath,
@@ -187,6 +191,9 @@ func TestSetupRequiresTokenAndCreatesSession(t *testing.T) {
 	}
 	if document.SetupToken != "" {
 		t.Fatal("setup token remains in secrets.yaml after use")
+	}
+	if _, err := os.Stat(secretstore.SetupTokenPath(filepath.Dir(server.state))); !os.IsNotExist(err) {
+		t.Fatalf("setup token convenience file remains after use: %v", err)
 	}
 	statusCode, body = requestPage(t, server.client, http.MethodGet, server.server.URL+"/ui/status", nil)
 	if statusCode != http.StatusOK {

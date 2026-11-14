@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -52,14 +53,15 @@ var (
 // Options configures an authentication store. Tests set SetupToken and short
 // rate limits; production reads the token from SecretsPath.
 type Options struct {
-	SecretsPath string
-	StatePath   string
-	SetupToken  string
-	Now         func() time.Time
-	Random      io.Reader
-	Iterations  int
-	SessionTTL  time.Duration
-	RateLimit   RateLimitPolicy
+	SecretsPath    string
+	StatePath      string
+	SetupTokenPath string
+	SetupToken     string
+	Now            func() time.Time
+	Random         io.Reader
+	Iterations     int
+	SessionTTL     time.Duration
+	RateLimit      RateLimitPolicy
 }
 
 // Session is a server-side browser session. A guest session carries only a
@@ -78,17 +80,18 @@ type stateDocument struct {
 
 // Store holds the password record, setup token, sessions, and limiter.
 type Store struct {
-	mu         sync.Mutex
-	secrets    string
-	statePath  string
-	setupToken string
-	password   *passwordRecord
-	sessions   map[string]*Session
-	limiter    *rateLimiter
-	now        func() time.Time
-	random     io.Reader
-	iterations int
-	sessionTTL time.Duration
+	mu             sync.Mutex
+	secrets        string
+	statePath      string
+	setupTokenPath string
+	setupToken     string
+	password       *passwordRecord
+	sessions       map[string]*Session
+	limiter        *rateLimiter
+	now            func() time.Time
+	random         io.Reader
+	iterations     int
+	sessionTTL     time.Duration
 }
 
 // Open loads the secrets file and the authentication state. It fails closed
@@ -110,16 +113,21 @@ func Open(options Options) (*Store, error) {
 		options.SessionTTL = DefaultSessionTTL
 	}
 
+	setupTokenPath := options.SetupTokenPath
+	if setupTokenPath == "" {
+		setupTokenPath = secretstore.SetupTokenPath(filepath.Dir(options.StatePath))
+	}
 	store := &Store{
-		secrets:    options.SecretsPath,
-		statePath:  options.StatePath,
-		setupToken: options.SetupToken,
-		sessions:   make(map[string]*Session),
-		limiter:    newRateLimiter(options.RateLimit, options.Now),
-		now:        options.Now,
-		random:     options.Random,
-		iterations: options.Iterations,
-		sessionTTL: options.SessionTTL,
+		secrets:        options.SecretsPath,
+		statePath:      options.StatePath,
+		setupTokenPath: setupTokenPath,
+		setupToken:     options.SetupToken,
+		sessions:       make(map[string]*Session),
+		limiter:        newRateLimiter(options.RateLimit, options.Now),
+		now:            options.Now,
+		random:         options.Random,
+		iterations:     options.Iterations,
+		sessionTTL:     options.SessionTTL,
 	}
 
 	if options.SecretsPath != "" {
@@ -220,6 +228,9 @@ func (s *Store) CompleteSetup(token, password, remote string) (*Session, error) 
 		if err := secretstore.ClearSetupToken(s.secrets); err != nil {
 			return nil, fmt.Errorf("auth: clear setup token: %w", err)
 		}
+	}
+	if err := secretstore.RemoveSetupTokenFile(s.setupTokenPath); err != nil {
+		return nil, fmt.Errorf("auth: remove setup token file: %w", err)
 	}
 	session, err := s.createSessionLocked(true)
 	if err != nil {
@@ -368,6 +379,27 @@ func WithSession(ctx context.Context, session *Session) context.Context {
 }
 
 type sessionContextKey struct{}
+
+// PasswordConfigured reports whether the administrator password hash exists in
+// the state file. It is used by the explicit setup-token command to refuse to
+// print a token after setup has completed.
+func PasswordConfigured(statePath string) (bool, error) {
+	data, err := os.ReadFile(statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var document stateDocument
+	if err := json.Unmarshal(data, &document); err != nil {
+		return false, fmt.Errorf("auth: parse %s: %w", statePath, err)
+	}
+	if document.SchemaVersion != 1 {
+		return false, fmt.Errorf("auth: unsupported state schema version %d", document.SchemaVersion)
+	}
+	return document.Password != nil, nil
+}
 
 func (s *Store) saveState(document stateDocument) error {
 	data, err := json.MarshalIndent(document, "", "  ")

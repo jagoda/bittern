@@ -190,7 +190,7 @@ func (h *handler) setup(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrInvalidSetupToken):
 		h.render(w, r, http.StatusUnauthorized, "setup", pageData{
 			Title:     "Set up Bittern",
-			AuthError: "The setup token is not valid. Check the token printed on the appliance console.",
+			AuthError: "The setup token is not valid. Check the token from sudo bittern setup-token on the appliance.",
 		})
 		return
 	case errors.Is(err, auth.ErrWeakPassword):

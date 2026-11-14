@@ -1,6 +1,6 @@
 {{define "setup"}}{{template "head" .}}
 <h1>Set up Bittern</h1>
-<p class="lede">First run is locked until you enter the one-time setup token printed on the appliance console.</p>
+<p class="lede">First run is locked until you enter the one-time setup token. Read it on the appliance terminal or over SSH with <code>sudo bittern setup-token</code>.</p>
 {{if .AuthError}}
 <div class="alert" role="alert" tabindex="-1">
   <h2>Setup did not complete</h2>
@@ -22,7 +22,7 @@
       <legend>One-time setup token</legend>
       <div class="field">
         <label for="setup-token">Setup token</label>
-        <p class="hint" id="setup-token-hint">Find the token in the first-boot output on the appliance console or in its journal. It can be used once.</p>
+        <p class="hint" id="setup-token-hint">The token is in a root-only file and can be used once. Read it with <code>sudo bittern setup-token</code> before you continue.</p>
         <input id="setup-token" name="setup_token" type="password" autocomplete="off" required="required" aria-describedby="setup-token-hint" />
       </div>
     </fieldset>
