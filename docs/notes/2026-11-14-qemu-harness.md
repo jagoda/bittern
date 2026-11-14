@@ -23,7 +23,8 @@ budgets are limits to test on a KVM host, not measurements.
 - **Userspace camera segment.** The appliance and camera guests share `cam0` through QEMU's Unix
   datagram network backend (`-netdev dgram`). There is no host interface, route, bridge, or TAP on
   `10.77.0.0/24`, and the host needs no network privileges. The camera is a second Debian cloud guest
-  running an `ffmpeg` RTSP listener, so it has a real IP stack on the segment.
+  running a MediaMTX RTSP server fed by an `ffmpeg` test pattern, so it has a real IP stack on the
+  segment.
 - **Two guests, one cold boot each.** The appliance gets `lan0` on QEMU user networking and `cam0` on
   the datagram segment. The camera gets `mgmt0` on user networking for package installation and a
   loopback-only host test forward, plus `cam0` on the same datagram segment. Both are snapshotted after
@@ -46,14 +47,16 @@ budgets are limits to test on a KVM host, not measurements.
   Its sha256 is `e2d95cfb631bf38e30017c32653c2536b8d95447d4083040faffd147942ab9e9`; its sha512 matches
   the published `SHA512SUMS` for build `20261111-2659`.
 - The Python runner compiles. The cloud-init and compose YAML parse as YAML. Shell scripts pass `sh -n`.
-- The firewall fixture passes `nft -c -f` with nftables 1.0.6 on the host. It was not applied to a guest.
+- The firewall fixture was submitted to `nft -c -f` with nftables 1.0.6, but the check could not run:
+  netlink cache initialization returns `Operation not permitted` even through `sudo`, and `unshare`
+  is denied. The static bundle check validates the required rules, but the nftables syntax checker
+  remains unrun. The rules were not applied to a guest.
 - The RTSP fixture command was exercised on the host with MediaMTX 1.21.3 and ffmpeg 5.1, then
   probed with ffprobe. Direct `ffmpeg -f rtsp -rtsp_flags listen` was also tried and does not work,
   because `rtsp_flags listen` is a demuxer option. MediaMTX is fetched by the camera guest at the
   pinned URL and sha256 in `tests/qemu/config.json`; it is not committed. This checks the fixture
   syntax, not the guest network path.
-- `make check` covers links, style, and the static harness checks. The BIT-005 bundle manifest check is
-  added with that bundle.
+- `make check` covers links, style, the static harness checks, and the BIT-005 bundle manifest check.
 
 ## What remains unverified
 
@@ -63,7 +66,8 @@ budgets are limits to test on a KVM host, not measurements.
   budget only prevents an accidental infinite wait.
 - The Frigate digest was resolved through the OCI registry API with curl, not pulled by Docker. The
   config check, compose health, authenticated snapshot, and firewall port checks have not run.
-- The fixture nftables rules have not been loaded in the guest. They are syntax-checked only.
+- The fixture nftables rules have not been loaded in the guest, and `nft -c` could not initialize
+  netlink in this container. Their syntax is unverified beyond the static shape check.
 
 ## First run on a KVM container
 
@@ -100,8 +104,17 @@ budgets are limits to test on a KVM host, not measurements.
    raise a budget merely to make a run pass.
 
 5. Exercise BIT-005 on the same booted guest. Copy `tests/fixtures/frigate/` into the appliance guest,
-   then run its config check and smoke script with the QEMU-safe compose file. After Frigate is healthy,
-   run the firewall probe from the host:
+   then run its config check and smoke script with the QEMU-safe compose file:
+
+   ```sh
+   tar -C tests/fixtures -cf - frigate \
+     | ssh -i build/qemu/ssh/id_ed25519 -p 2222 bittern@127.0.0.1 \
+         'rm -rf /tmp/frigate && tar -C /tmp -xf -'
+   ssh -i build/qemu/ssh/id_ed25519 -p 2222 bittern@127.0.0.1 \
+     'cd /tmp/frigate && ./smoke.sh'
+   ```
+
+   After Frigate is healthy, run the firewall probe from the host:
 
    ```sh
    python3 tests/qemu/run.py firewall

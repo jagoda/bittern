@@ -10,8 +10,9 @@ exists and is verified, not when directories exist. Language and UI stack are op
   at the time of writing: `10827e0` (`chore: initialize repository`).
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0014; the design session note;
   research docs; this plan; open questions; component README stubs.
-- Missing: schema, templates, renderer, agent, UI, compose bundle, tests, QEMU harness, signing. Nothing
-  has run on hardware; no camera is onboarded; no Frigate version is pinned in a file, only prose.
+- Missing: schema, templates, renderer, agent, UI, signing. The BIT-004 QEMU harness and the BIT-005
+  hand-written Frigate fixture bundle exist, but neither has been executed in the current container.
+  Nothing has run on hardware; no camera is onboarded.
 
 ## Ground rules
 
@@ -84,7 +85,8 @@ exists and is verified, not when directories exist. Language and UI stack are op
 
 ### BIT-004 QEMU two-NIC dev harness and virtual camera
 **Goal.** A reproducible test bed that needs no hardware or camera. **Scope.**
-- Boot an image or generic Debian with two virtio NICs, the second on an isolated bridge.
+- Boot an image or generic Debian with two virtio NICs, the second on an isolated userspace segment
+  with no TAP device or host bridge.
 - Virtual RTSP camera fixture; snapshot and reset; headless console access.
 **Acceptance.**
 - Boot completes within the KVM budget in `tests/qemu/config.json`; the TCG fallback has a larger

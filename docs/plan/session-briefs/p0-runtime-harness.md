@@ -23,7 +23,8 @@ bundle that passes a config check and a smoke test.
 
 ## Scope
 
-- Two virtio NICs with the second on an isolated bridge, separate from the LAN of the host.
+- Two virtio NICs with the second on an isolated userspace segment, separate from the LAN of
+  the host and requiring no TAP device or bridge.
 - Snapshot, reset and headless console access.
 - A virtual camera fixture that serves RTSP.
 - Compose file with host networking, devices, `group_add`, `shm_size`, restart policy and log

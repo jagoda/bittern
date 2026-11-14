@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "bundle": {
+    "name": "bittern-frigate-fixture",
+    "version": "0.1.0-fixture",
+    "status": "fixture-not-product",
+    "updated": "2026-11-14"
+  },
+  "image": {
+    "registry": "ghcr.io",
+    "repository": "blakeblackshear/frigate",
+    "tag": "0.18.2",
+    "digest": "sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a",
+    "reference": "ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a",
+    "platform": "linux/amd64",
+    "platform_manifest_digest": "sha256:9ebab4801be69ab4ebc7f6ab1d582c859ff7412d457a3fa550056894e8444dad",
+    "config_blob_digest": "sha256:d8c79fd30635c830c5972dbc61c8c6c789af2373c654e7f4de1073eef435c982",
+    "resolved": "2026-11-14",
+    "resolution": {
+      "method": "OCI registry API over curl with an anonymous GHCR pull token",
+      "command": [
+        "TOKEN=$(curl -fsS 'https://ghcr.io/token?scope=repository:blakeblackshear/frigate:pull&service=ghcr.io' | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"token\"])')",
+        "curl -fsSI -H \"Authorization: Bearer $TOKEN\" -H 'Accept: application/vnd.oci.image.index.v1+json' https://ghcr.io/v2/blakeblackshear/frigate/manifests/0.18.2"
+      ],
+      "response_header": "docker-content-digest: sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a",
+      "response_media_type": "application/vnd.oci.image.index.v1+json"
+    }
+  },
+  "config": {
+    "file": "config/config.yml",
+    "camera": "cam0",
+    "check_command": "docker run --rm --network none --platform linux/amd64 -v \"$PWD/config:/config:ro\" --entrypoint python3 ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a -u -m frigate --validate-config",
+    "check_result": "not-run",
+    "check_reason": "No Docker daemon or CLI in this container."
+  },
+  "smoke": {
+    "endpoint": "http://127.0.0.1:8971/api/cam0/latest.jpg",
+    "login_endpoint": "http://127.0.0.1:8971/api/login",
+    "compose_file_qemu": "compose.qemu.yaml",
+    "compose_file_hardware": "compose.yaml",
+    "result": "not-run",
+    "reason": "No Docker daemon or CLI in this container."
+  },
+  "firewall": {
+    "file": "nftables/frigate-fixture.nft",
+    "lan0_allowed_tcp_ports": [
+      8971
+    ],
+    "guest_listeners_blocked_from_lan0": [
+      5000,
+      1984,
+      8554
+    ],
+    "check_result": "not-run-environment",
+    "reason": "nft -c could not initialize the netlink cache in this container (Operation not permitted, even with sudo); the rules have not been loaded in a guest."
+  },
+  "sbom": {
+    "status": "not-generated",
+    "source": "Generate from the pinned OCI image and its layers at bundle-build time, for example with Syft or registry SBOM support, and attach it to the signed bundle. Do not hand-write an SBOM."
+  }
+}

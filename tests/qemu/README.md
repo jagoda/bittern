@@ -127,7 +127,9 @@ and snapshot reset without a vendor appliance.
   QMP snapshot restore are unverified until the first KVM run.
 - The Frigate config check and smoke test need Docker and the pinned image. They are documented in
   `tests/fixtures/frigate/` but were not run in this container.
-- The firewall fixture was syntax-checked with `nft -c` only. It was not applied to a booted guest.
+- The firewall fixture was not accepted by `nft -c` here: the container cannot initialize the netlink
+  cache, even with `sudo` (no `CAP_NET_ADMIN`, and `unshare` is denied). Only its required shape is
+  checked. It was not applied to a booted guest.
 
 Related: [tests README](../README.md), [QEMU harness note](../../docs/notes/2026-11-14-qemu-harness.md),
 [ADR 0012](../../docs/adr/0012-testing-and-release-gates.md).

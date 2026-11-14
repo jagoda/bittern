@@ -1,0 +1,24 @@
+# Hand-written Frigate fixture firewall, not the product template.
+# Host networking means 5000, 1984, 8554, and 8971 listen in the guest; the firewall is the boundary.
+# The renderer will own the real ruleset later.
+table inet bittern_fixture {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iifname "lo" accept
+        ct state established,related accept
+
+        # DHCP client replies on lan0, so the QEMU harness keeps its lease.
+        iifname "lan0" udp sport 67 udp dport 68 accept
+
+        # The only service the LAN and tailnet may reach in this fixture.
+        iifname "lan0" ct state new tcp dport 8971 accept
+
+        # The QEMU runner replaces this marker with a management-only SSH rule.
+        # __HARNESS_MANAGEMENT__
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}
