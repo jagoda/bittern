@@ -1,7 +1,7 @@
 PYTHON ?= python3
 SCHEMA_VALIDATOR = tests/checks/validate_config.py
 
-.PHONY: help check schema link-check style-check
+.PHONY: help check schema link-check style-check qemu-test
 
 help:
 	@printf '%s\n' \
@@ -11,6 +11,7 @@ help:
 		'  make schema      Validate the schema example and fixture suite' \
 		'  make link-check  Check Markdown links and component READMEs' \
 		'  make style-check Check Markdown style rules' \
+		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
 		'  make help        Show this help' \
 		'' \
 		'Checks run offline and need Python 3, PyYAML, jsonschema, and make.'
@@ -32,3 +33,6 @@ check:
 	$(PYTHON) $(SCHEMA_VALIDATOR) --suite tests/schema/cases.json || status=1; \
 	$(PYTHON) tests/checks/style_check.py || status=1; \
 	exit $$status
+
+qemu-test:
+	@$(PYTHON) tests/qemu/run.py test
