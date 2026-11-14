@@ -5,9 +5,9 @@ without hardware: an appliance guest with two virtio NICs and a camera guest tha
 RTSP stream. The camera segment is a userspace datagram socket between the two QEMU processes, so the
 harness needs no TAP device, bridge, root network setup, or Docker socket on the host.
 
-Status: implemented and statically checked, **not executed in this container**. The container has no
-`/dev/kvm`, and a TCG boot was deliberately skipped. The first execution belongs on a KVM-enabled
-container. See [the harness note](../../docs/notes/2026-11-14-qemu-harness.md) for the exact procedure.
+Status: executed on a KVM-enabled container on 2026-11-14. All four harness tests, the Frigate fixture
+smoke test, and the firewall probe pass. The measured cold-boot, snapshot, and restore times are in
+[the harness note](../../docs/notes/2026-11-14-qemu-harness.md).
 
 ## Topology
 
@@ -36,7 +36,7 @@ sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client
 ```
 
 The camera guest installs `ffmpeg` with cloud-init. The appliance guest installs `docker.io`,
-`docker-compose-v2`, `nftables`, and `curl`. Those installs happen inside the guests on first boot and
+`docker-compose`, `nftables`, and `curl`. Those installs happen inside the guests on first boot and
 need outbound access through QEMU user networking. The host does not need Docker.
 
 ## Usage
@@ -72,10 +72,10 @@ The time budgets are in [config.json](config.json):
 | Snapshot restore and guest readiness | 30 s | 180 s |
 | Full test suite | 600 s | 3600 s |
 
-The KVM budget is the real gate. None of these budgets has been measured in this container, because
-the guest was not booted here. The first KVM run records the actual values in `build/qemu/logs/` and
-the run report. If the KVM budget is exceeded, treat it as a harness failure rather than raising the
-budget without evidence.
+The KVM budget is the real gate. Measured on 2026-11-14 with `-accel kvm -cpu host` on a 14 vCPU
+host: cold boot 78.5 s and 122.1 s on two runs, `savevm` 7.6 s, `loadvm` plus guest readiness 8.8 s,
+full suite 40.2 s. Every measurement is inside its budget, so the budgets stay as they are. The TCG
+column is still unmeasured: no TCG boot has completed.
 
 ## Snapshot reset
 
@@ -98,6 +98,11 @@ is in `build/qemu/logs/*-qemu.log`.
 `tests/fixtures/frigate/nftables/frigate-fixture.nft` in the appliance guest, adds the harness-only SSH
 rule, and probes the forwarded `8971`, `5000`, `1984`, and `8554` ports from the host. It requires
 Frigate to be running in the guest.
+
+The probe is application-level, not a bare `connect()`. QEMU user networking completes the host-side
+TCP handshake itself, so `connect()` succeeds even when the guest drops the packet. The runner sends
+a small HTTP or RTSP request and expects an answer on 8971, and no answer at all on the other three.
+A reset would mean the packet reached the guest stack, so the firewall would not be the boundary.
 
 ## Cloud-init and first boot
 
@@ -123,13 +128,13 @@ and snapshot reset without a vendor appliance.
 
 ## What is not tested here
 
-- The harness has never booted. Cloud-init convergence, interface naming, the ffmpeg service, and
-  QMP snapshot restore are unverified until the first KVM run.
-- The Frigate config check and smoke test need Docker and the pinned image. They are documented in
-  `tests/fixtures/frigate/` but were not run in this container.
-- The firewall fixture was not accepted by `nft -c` here: the container cannot initialize the netlink
-  cache, even with `sudo` (no `CAP_NET_ADMIN`, and `unshare` is denied). Only its required shape is
-  checked. It was not applied to a booted guest.
+- Hardware: no bare-metal boot, no real camera, no GPU or USB passthrough. The hardware compose file
+  has not run.
+- The firewall fixture is still hand-written and has not been reconciled with the renderer output.
+  `nft -c` and `nft -f` both work in the guest; the host container still cannot initialize netlink.
+- The baseline snapshot is taken before the Frigate image pull, so each `loadvm` discards the pulled
+  image and the next smoke run pulls it again.
+- The TCG fallback has never completed a boot.
 
 Related: [tests README](../README.md), [QEMU harness note](../../docs/notes/2026-11-14-qemu-harness.md),
 [ADR 0012](../../docs/adr/0012-testing-and-release-gates.md).

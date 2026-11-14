@@ -46,13 +46,22 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 done
 [ "$status" = healthy ] || fail "Frigate did not become healthy within 300 seconds (last: $status)"
 
-PASSWORD=$(docker logs "$CID" 2>&1 | python3 -c '
+# The image health check goes green before Frigate has created the default admin
+# user, so poll for the password instead of reading the logs once. The pattern
+# is a raw string: 'Password:' plus whitespace plus the hex password.
+PASSWORD=""
+deadline=$(( $(date +%s) + 60 ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+    PASSWORD=$(docker logs "$CID" 2>&1 | python3 -c '
 import re
 import sys
-passwords = re.findall(r"Password:\\s*([0-9a-fA-F]{12,})", sys.stdin.read())
+passwords = re.findall(r"Password:\s*([0-9a-fA-F]{12,})", sys.stdin.read())
 print(passwords[-1] if passwords else "")
 ')
-[ -n "$PASSWORD" ] || fail "no generated admin password found in the container logs"
+    [ -n "$PASSWORD" ] && break
+    sleep 2
+done
+[ -n "$PASSWORD" ] || fail "no generated admin password found in the container logs within 60 seconds"
 
 login_code=$(curl -sS -o "$TMP/login.json" -w '%{http_code}' \
     -c "$TMP/cookies" \

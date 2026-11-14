@@ -428,6 +428,13 @@ class Vm:
             "-m",
             str(config["vm"]["memory_mb"]),
             "-nodefaults",
+            # Debian's GRUB config is GRUB_TERMINAL_OUTPUT="gfxterm serial" and calls
+            # load_video before booting. With -nodefaults and no video device, GRUB faults
+            # and the guest resets right after printing "Booting", before the kernel or
+            # the initrd is loaded; there is no serial output to explain it. A standard
+            # VGA device keeps GRUB and the guest happy. -display none still means headless.
+            "-vga",
+            "std",
             "-boot",
             "order=c",
             "-drive",
@@ -778,6 +785,16 @@ def load_baseline(appliance: Vm, camera: Vm) -> None:
     appliance.load_snapshot()
 
 
+def save_baseline(appliance: Vm, camera: Vm) -> float:
+    log("saving baseline snapshots")
+    started = time.monotonic()
+    appliance.save_snapshot()
+    camera.save_snapshot()
+    seconds = time.monotonic() - started
+    log(f"baseline snapshots saved in {seconds:.1f}s")
+    return seconds
+
+
 def test_addresses(appliance: Vm, camera: Vm, config: dict[str, Any]) -> str:
     output = appliance.ssh(
         "ip -4 -o addr show dev lan0; "
@@ -861,12 +878,16 @@ def run_tests(args: argparse.Namespace) -> int:
         f"suite<={limits['test_suite']}s"
     )
 
+    state = load_state()
+    boot_seconds: float | None = state.get("cold_boot_seconds")
+    snapshot_seconds: float | None = state.get("snapshot_seconds")
     if appliance.running() or camera.running():
         log("using already running guests")
         if not (appliance.has_snapshot() and camera.has_snapshot()):
             wait_ready(appliance, camera, config, accelerator, limits["boot"], cold_boot=True)
-            appliance.save_snapshot()
-            camera.save_snapshot()
+            snapshot_seconds = save_baseline(appliance, camera)
+            state["snapshot_seconds"] = round(snapshot_seconds, 2)
+            save_state(state)
     else:
         cold = not (appliance.has_snapshot() and camera.has_snapshot())
         started = time.monotonic()
@@ -880,9 +901,10 @@ def run_tests(args: argparse.Namespace) -> int:
                     f"cold boot took {boot_seconds:.1f}s, budget is {limits['boot']}s"
                 )
             log(f"cold boot: {boot_seconds:.1f}s (budget {limits['boot']}s)")
-            log("saving baseline snapshots")
-            appliance.save_snapshot()
-            camera.save_snapshot()
+            snapshot_seconds = save_baseline(appliance, camera)
+            state["cold_boot_seconds"] = round(boot_seconds, 2)
+            state["snapshot_seconds"] = round(snapshot_seconds, 2)
+            save_state(state)
         else:
             log("loaded baseline snapshots; skipping cold boot")
             wait_ready(
@@ -927,6 +949,10 @@ def run_tests(args: argparse.Namespace) -> int:
             {
                 "accelerator": accelerator,
                 "budgets": limits,
+                "boot_seconds": None if boot_seconds is None else round(boot_seconds, 2),
+                "snapshot_seconds": (
+                    None if snapshot_seconds is None else round(snapshot_seconds, 2)
+                ),
                 "suite_seconds": round(suite_seconds, 2),
                 "tests": results,
             },
@@ -962,6 +988,10 @@ def prepare(args: argparse.Namespace) -> int:
         log("base image changed; recreating overlays")
     for name in ("appliance", "camera"):
         create_overlay(config, base_image, name, force=force)
+    if force:
+        # Fresh overlays have no baseline, so any timing from an older run is stale.
+        state.pop("cold_boot_seconds", None)
+        state.pop("snapshot_seconds", None)
     state["image_sha256"] = config["image"]["sha256"]
     state["prepared_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     save_state(state)
@@ -992,9 +1022,11 @@ def bootstrap(args: argparse.Namespace) -> int:
         if seconds > limits["boot"]:
             raise HarnessError(f"cold boot took {seconds:.1f}s, budget is {limits['boot']}s")
         log(f"cold boot: {seconds:.1f}s (budget {limits['boot']}s)")
-        appliance.save_snapshot()
-        camera.save_snapshot()
-        log("baseline snapshots saved")
+        snapshot_seconds = save_baseline(appliance, camera)
+        state = load_state()
+        state["cold_boot_seconds"] = round(seconds, 2)
+        state["snapshot_seconds"] = round(snapshot_seconds, 2)
+        save_state(state)
     else:
         log(
             f"snapshot restore: {time.monotonic() - started:.1f}s "
@@ -1054,6 +1086,37 @@ def console(args: argparse.Namespace) -> int:
     return 0
 
 
+def probe_port(port: int, request: bytes, timeout: float = 6.0) -> tuple[str, str]:
+    """Probe a host port that QEMU user networking forwards into a guest.
+
+    QEMU's user-mode network stack completes the host-side TCP handshake itself, so
+    connect() succeeds even when the guest drops the packet. A connection that is
+    accepted or refused by the guest answers or resets immediately; a connection the
+    guest firewall drops produces no answer at all. The distinction matters here:
+    'no response' is the evidence that nftables dropped the packet.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(3)
+        try:
+            probe.connect(("127.0.0.1", port))
+        except OSError as exc:
+            return "no-route", exc.strerror or str(exc)
+        try:
+            probe.sendall(request)
+            probe.settimeout(timeout)
+            response = probe.recv(256)
+        except socket.timeout:
+            return "dropped", f"no answer within {timeout:.0f}s"
+        except ConnectionResetError:
+            return "refused-by-guest", "the guest stack answered with a reset"
+        except OSError as exc:
+            return "closed", exc.strerror or str(exc)
+        if not response:
+            return "closed", "the guest closed the connection"
+        first = response.split(b"\r\n", 1)[0].decode("utf-8", "replace")
+        return "answered", first
+
+
 def firewall(args: argparse.Namespace) -> int:
     config = load_config()
     appliance = Vm("appliance", config)
@@ -1066,31 +1129,44 @@ def firewall(args: argparse.Namespace) -> int:
         "# __HARNESS_MANAGEMENT__",
         'iifname "lan0" ct state new tcp dport 22 accept',
     )
+    # Reloading the same table name appends chains and fails, so drop the old table first.
+    appliance.ssh("sudo -n nft delete table inet bittern_fixture 2>/dev/null || true", timeout=30)
     appliance.ssh("sudo -n nft -f -", input_text=rules, timeout=30)
     log("applied fixture nftables rules in the appliance guest")
+    # The committed fixture has no SSH rule; the harness marker added one for lan0. If that
+    # rule is wrong this command is the last one that can run before the guest is unreachable.
+    appliance.ssh("true", timeout=15)
+    log("management SSH still works through the substituted lan0 rule")
     forwards = config["network"]["lan"]["hostfwd"]
     # The forwards for 15000, 11984, and 18554 exist only so the negative assertions below
     # cannot pass merely because the host has no route to the guest. nftables must drop them.
     checks = (
-        ("frigate", forwards["frigate"], True),
-        ("frigate-internal", forwards["frigate_internal"], False),
-        ("go2rtc", forwards["go2rtc"], False),
-        ("rtsp", forwards["rtsp"], False),
+        ("frigate", forwards["frigate"], True, b"GET /api/version HTTP/1.0\r\n\r\n"),
+        ("frigate-internal", forwards["frigate_internal"], False, b"GET / HTTP/1.0\r\n\r\n"),
+        ("go2rtc", forwards["go2rtc"], False, b"GET / HTTP/1.0\r\n\r\n"),
+        (
+            "rtsp",
+            forwards["rtsp"],
+            False,
+            b"OPTIONS rtsp://127.0.0.1:8554/cam0 RTSP/1.0\r\nCSeq: 1\r\n\r\n",
+        ),
     )
-    for name, port, expected in checks:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.settimeout(3)
-            reachable = probe.connect_ex(("127.0.0.1", int(port))) == 0
-        if reachable != expected:
-            state = "reachable" if reachable else "blocked"
-            raise HarnessError(
-                f"{name} on host 127.0.0.1:{port} is {state}, "
-                f"expected {'reachable' if expected else 'blocked'}"
-            )
-        log(
-            f"  {name} on host 127.0.0.1:{port}: "
-            f"{'reachable' if reachable else 'blocked'} (expected)"
-        )
+    for name, port, expected, request in checks:
+        outcome, detail = probe_port(int(port), request)
+        if expected:
+            if outcome != "answered":
+                raise HarnessError(
+                    f"{name} on host 127.0.0.1:{port} is not reachable: {outcome} ({detail}), "
+                    "expected an application answer"
+                )
+            log(f"  {name} on host 127.0.0.1:{port}: reachable ({detail}) (expected)")
+        else:
+            if outcome != "dropped":
+                raise HarnessError(
+                    f"{name} on host 127.0.0.1:{port} produced {outcome} ({detail}); "
+                    "a dropped packet produces no answer, so the firewall is not the boundary"
+                )
+            log(f"  {name} on host 127.0.0.1:{port}: dropped by nftables ({detail}) (expected)")
     return 0
 
 

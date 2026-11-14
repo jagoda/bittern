@@ -2,21 +2,105 @@
 
 - Date: 2026-11-14
 - Ticket: BIT-004, with the BIT-005 fixture bundle
-- Status: harness written and statically checked; guest never booted in this container
+- Status: executed on a KVM-enabled container. All four harness tests, the Frigate config check, the
+  smoke test, and the firewall probe pass. This note records what was measured and what is still
+  unverified.
 
-## Environment facts
+## Measured on the first KVM run
 
-Measured or confirmed in this pi-agent container before writing the harness:
+Host: 14 vCPU, 62 GB RAM, QEMU 7.2.22 (Debian `1:7.2+dfsg-7+deb12u18+b3`). `/dev/kvm` is present,
+`KVM_GET_API_VERSION` returns 12, and the runner selects `-accel kvm -cpu host`. It did not fall back
+to TCG. Guest: Debian 13 (trixie) genericcloud build `20261111-2659`, kernel
+`6.12.116+deb13-cloud-amd64`, cloud-init 25.1.4, Docker 26.1.5, Compose 2.26.1, nftables 1.1.3.
 
-| Fact | Consequence |
-| --- | --- |
-| `/dev/kvm` is absent, and the device cgroup refuses the device with `EPERM`. | QEMU can only use TCG here. A TCG boot is not a useful measurement for the release gate, so it was not run. |
-| There is no Docker daemon and no Docker CLI. | The Frigate config check, image pull, compose start, and authenticated smoke test cannot run here. They are written but unexecuted. |
-| There is no `/dev/net/tun`. | The camera segment cannot use TAP or a Linux bridge. It must stay in userspace. |
-| The host has 14 vCPU, 62 GB RAM, and roughly 640 GB free under the workspace. | Two 4 vCPU guests plus a 20 GB overlay fit comfortably. The camera and appliance each boot once. |
+Two cold boots and two full suites were run with the same image and configuration:
 
-No boot time, snapshot restore time, or Frigate start time is claimed for this container. The runner's
-budgets are limits to test on a KVM host, not measurements.
+| Step | Command | Measured | Budget |
+| --- | --- | --- | --- |
+| Prepare, empty cache: download and verify 341,901,312 bytes (326 MiB) | `python3 tests/qemu/run.py prepare` | 32.2 s | n/a |
+| Prepare, warm cache | `python3 tests/qemu/run.py prepare --force` | 0.2 s | n/a |
+| Cold boot, first run: cloud-init, Docker, ffmpeg, camera service | `python3 tests/qemu/run.py boot` | 122.1 s | 180 s |
+| Cold boot, second run, same image | `python3 tests/qemu/run.py boot` | 78.5 s | 180 s |
+| Baseline `savevm`, both guests | part of `boot` and `test` | 7.1 s, 7.6 s | n/a |
+| `loadvm` and guest readiness | `python3 tests/qemu/run.py reset` | 6.9 s, 8.8 s | 30 s |
+| Harness suite, four tests | `make qemu-test` | 40.8 s, 40.2 s | 600 s |
+| Frigate config check plus first image pull | `./check-config.sh` in the guest | 225 s | n/a |
+| Frigate smoke test, image already pulled | `./smoke.sh` in the guest | 10.1 s | n/a |
+| Firewall probe, including three 6 s drop timeouts | `python3 tests/qemu/run.py firewall` | 18.9 s | n/a |
+
+The second cold boot is much faster than the first. Both runs started from fresh overlays and
+reinstalled the same packages, so the difference is consistent with a cold apt mirror and page cache
+on the first run, not with a configuration change. Both are inside the 180 s KVM budget.
+
+Per-test times in the final suite: `addresses` 7.9 s, `camera-reachable` 7.9 s, `cam0-isolated`
+11.8 s, `snapshot-reset` 12.7 s. Every test restores the baseline before it runs, so these include
+the restore.
+
+The suite result is written to `build/qemu/logs/test-results-<timestamp>.json` with the accelerator,
+the budgets, the measured cold boot and snapshot times, and the per-test detail. Recent runs:
+
+- `test-results-20261114-115030.json`: kvm, boot 78.54 s, snapshot 7.55 s, suite 40.25 s, all pass.
+
+## What the run executed
+
+In order, on the final code state of the branch:
+
+1. `make check`: green. Needs Go 1.27.4 and the Python checks.
+2. `python3 tests/qemu/run.py prepare`: fetched the pinned image, verified sha256 and sha512, built
+   two qcow2 overlays and the two cloud-init seed ISOs. No guest booted.
+3. `python3 tests/qemu/run.py boot`: cold booted both guests, waited for cloud-init, Docker,
+   `bittern-camera.service`, the `cam0` address, and the RTSP `OPTIONS` probe on both paths, then
+   saved `baseline` on both overlays.
+4. `make qemu-test`: `addresses`, `camera-reachable`, `cam0-isolated`, and `snapshot-reset` all pass.
+5. `tar -C tests/fixtures -cf - frigate | ssh ...`: copied the fixture bundle into the guest.
+6. `./smoke.sh` in `/tmp/frigate` on the appliance guest: the upstream config check reported "Your
+   config file is valid", the container reached healthy, `/api/login` returned 200, an authenticated
+   `/api/cam0/latest.jpg` returned HTTP 200 `image/jpeg` (51868 bytes in the final run), and the same
+   request without a session did not return 200.
+7. `python3 tests/qemu/run.py firewall`: loaded the fixture rules in the guest, checked that the
+   harness SSH rule still admits port 22, then probed the four forwarded ports. 8971 answered
+   `HTTP/1.1 401 Unauthorized`. 5000, 1984, and 8554 produced no answer at all, which is the
+   signature of an nftables drop.
+
+`nft -c -f tests/fixtures/frigate/nftables/frigate-fixture.nft` also succeeds in the guest with
+nftables 1.1.3. It still fails in the pi-agent container itself: netlink cache initialization returns
+`EPERM` without `CAP_NET_ADMIN`. The guest is the environment that matters for this fixture.
+
+`ss -lntp` in the guest confirms the boundary the fixture claims: 8971 listens on `0.0.0.0`, 5000
+listens on `127.0.0.1`, and 1984 and 8554 listen on all interfaces through go2rtc. Nothing is
+"unpublished" by Docker, because the container uses host networking. The drops come from nftables.
+
+## Bugs the first run found, and the fixes
+
+All fixes are in the test harness, not the product code. None of them weakened an assertion, and the
+new firewall probe is strictly stronger than the one it replaced.
+
+- **The guest reset in a loop right after GRUB printed `Booting`.** There was no kernel output and no
+  serial explanation. It reproduced with KVM and hung under TCG. Cause: `-nodefaults` left no video
+  device, Debian's GRUB config is `GRUB_TERMINAL_OUTPUT="gfxterm serial"` and calls `load_video`, and
+  GRUB faulted before loading the kernel or initrd. Fix: add `-vga std`; `-display none` still means
+  headless.
+- **`cloud-init status --wait` exited non-zero and the boot budget expired.** The appliance user-data
+  installed `docker-compose-v2`, which does not exist in trixie, so the whole package module failed.
+  Fix: install `docker-compose`, the 2.26.1 Compose v2 package.
+- **`smoke.sh` reported "no generated admin password found".** The regex was written as
+  `r"Password:\\s*..."`, a double-escaped raw string that matches a literal backslash, so it never
+  matched. The image health check also goes green before Frigate creates the admin user. Fix: poll
+  for the password for up to 60 s with the correct `r"Password:\s*..."` pattern.
+- **The firewall probe reported 5000 reachable while nftables dropped it.** QEMU user networking
+  completes the host-side TCP handshake itself, so `connect()` succeeds no matter what the guest
+  does. Fix: probe at the application level. An answer or a reset means the packet reached the guest
+  stack; no answer within 6 s means nftables dropped it. This distinguishes a drop from a closed
+  port, which `connect_ex` could not.
+- **Re-running `run.py firewall` would fail on duplicate chains.** The fixture declares a fixed table
+  name and nftables appends on reload. Fix: delete `table inet bittern_fixture` before loading.
+- **The cold-boot and snapshot times were only in the terminal log.** The runner never recorded them.
+  Fix: `boot` and `test` store `cold_boot_seconds` and `snapshot_seconds` in
+  `build/qemu/run/state.json` and in the suite result JSON, and `prepare --force` clears stale
+  values.
+
+The timeout budgets in [tests/qemu/config.json](../../tests/qemu/config.json) were left unchanged.
+They are now measured rather than assumed, and every measurement is inside them.
 
 ## Design consequences
 
@@ -27,104 +111,46 @@ budgets are limits to test on a KVM host, not measurements.
   segment.
 - **Two guests, one cold boot each.** The appliance gets `lan0` on QEMU user networking and `cam0` on
   the datagram segment. The camera gets `mgmt0` on user networking for package installation and a
-  loopback-only host test forward, plus `cam0` on the same datagram segment. Both are snapshotted after
-  cloud-init, Docker, and the camera service are ready.
+  loopback-only host test forward, plus `cam0` on the same datagram segment. Both are snapshotted
+  after cloud-init, Docker, and the camera service are ready.
 - **Snapshot reset.** The qcow2 overlays hold a `baseline` VM snapshot. The first run pays the full
-  cold boot; each test then uses QMP `loadvm baseline` instead of rebooting. The runner reports the
-  cold boot and restore times separately.
-- **Accelerator detection.** The runner uses KVM only if it can open `/dev/kvm` and `KVM_GET_API_VERSION`
-  succeeds. Otherwise it prints the reason and falls back to `-accel tcg,thread=multi`. A host with
-  neither accelerator fails before QEMU starts.
+  cold boot; each test then uses QMP `loadvm baseline` instead of rebooting.
+- **Accelerator detection.** The runner uses KVM only if it can open `/dev/kvm` and
+  `KVM_GET_API_VERSION` succeeds. Otherwise it prints the reason and falls back to
+  `-accel tcg,thread=multi`. A host with neither accelerator fails before QEMU starts.
 - **No host port exposure.** All user-net forwards bind `127.0.0.1`. The camera's RTSP test forward is
-  loopback-only as well. The harness does not publish Frigate or camera ports on the host LAN.
+  loopback-only as well.
 - **Large artifacts stay out of git.** The Debian image is cached under `build/qemu/cache/`, and all
   overlays, seeds, keys, sockets, serial logs, and results live under `build/qemu/`. The base image is
   pinned by URL, sha256, and the published sha512 in `tests/qemu/config.json`.
 
-## What was actually run here
+## Environment facts
 
-- The Debian 13 genericcloud image was fetched once to compute and cross-check the pinned checksums.
-  Its sha256 is `e2d95cfb631bf38e30017c32653c2536b8d95447d4083040faffd147942ab9e9`; its sha512 matches
-  the published `SHA512SUMS` for build `20261111-2659`.
-- The Python runner compiles. The cloud-init and compose YAML parse as YAML. Shell scripts pass `sh -n`.
-- The firewall fixture was submitted to `nft -c -f` with nftables 1.0.6, but the check could not run:
-  netlink cache initialization returns `Operation not permitted` even through `sudo`, and `unshare`
-  is denied. The static bundle check validates the required rules, but the nftables syntax checker
-  remains unrun. The rules were not applied to a guest.
-- The RTSP fixture command was exercised on the host with MediaMTX 1.21.3 and ffmpeg 5.1, then
-  probed with ffprobe. Direct `ffmpeg -f rtsp -rtsp_flags listen` was also tried and does not work,
-  because `rtsp_flags listen` is a demuxer option. MediaMTX is fetched by the camera guest at the
-  pinned URL and sha256 in `tests/qemu/config.json`; it is not committed. This checks the fixture
-  syntax, not the guest network path.
-- `make check` covers links, style, the static harness checks, and the BIT-005 bundle manifest check.
+| Fact | Consequence |
+| --- | --- |
+| `/dev/kvm` is present and usable, `KVM_GET_API_VERSION=12`. | The harness runs on `-accel kvm -cpu host`, which is the release-relevant path. TCG is a fallback, not a measurement. |
+| There is no Docker daemon on the host. | Docker runs inside the appliance guest. The Frigate fixture consumes it there, not on the host. |
+| There is no `/dev/net/tun`. | The camera segment stays in userspace on QEMU's Unix datagram backend. |
+| The host has 14 vCPU, 62 GB RAM, and roughly 640 GB free under the workspace. | Two 4 vCPU guests plus a 20 GB overlay fit comfortably. |
+| `nft` in the host container cannot initialize netlink. | The host cannot load or check rules. The guest can, and does. |
 
 ## What remains unverified
 
-- No QEMU process was started. Cloud-init convergence, MAC-based interface naming, Docker installation,
-  snapshot creation, and snapshot restore have never run.
-- The KVM and TCG budgets in `tests/qemu/config.json` are unmeasured. The KVM budget is the gate; the TCG
-  budget only prevents an accidental infinite wait.
-- The Frigate digest was resolved through the OCI registry API with curl, not pulled by Docker. The
-  config check, compose health, authenticated snapshot, and firewall port checks have not run.
-- The fixture nftables rules have not been loaded in the guest, and `nft -c` could not initialize
-  netlink in this container. Their syntax is unverified beyond the static shape check.
+- Hardware: no bare-metal boot, no real camera, no GPU or USB passthrough, no drive layout from
+  [ADR 0014](../adr/0014-dedicated-recording-drive.md). The QEMU guest has one overlay disk.
+- The hardware compose file has not run. Only `compose.qemu.yaml` ran, in the guest.
+- The firewall fixture is still hand-written. The renderer's
+  `tests/render/four-cameras/expected/nftables/bittern.nft` has not been reconciled with it, and that
+  is the open join between BIT-003 and BIT-005.
+- The baseline snapshot is taken before the Frigate image is pulled, so every `loadvm` discards the
+  pulled image and the next `smoke.sh` pulls it again. That is correct for the test order used here
+  (harness tests first, fixture afterwards) but it is not a warm-cache workflow.
+- No update, rollback, power-cut, or HIL test exists yet. Those belong to BIT-009 and later.
+- The TCG fallback still has never completed a boot.
 
-## First run on a KVM container
+## If KVM is unavailable
 
-1. Confirm the recreated container has a usable KVM device:
-
-   ```sh
-   test -r /dev/kvm && test -w /dev/kvm
-   python3 - <<'PY'
-   import fcntl, os
-   fd = os.open("/dev/kvm", os.O_RDWR)
-   print("KVM_GET_API_VERSION", fcntl.ioctl(fd, 0xAE00, 0))
-   os.close(fd)
-   PY
-   ```
-
-2. Install the host-side harness tools if the image does not already have them:
-
-   ```sh
-   sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client
-   ```
-
-3. Prepare and run the harness. The first command fetches the pinned image and creates the overlays.
-   The second boots both guests once, saves the baseline, and runs the tests with snapshot restores:
-
-   ```sh
-   python3 tests/qemu/run.py prepare
-   make qemu-test
-   ```
-
-   `make qemu-test` is intentionally outside `make check`; it is slow and needs a booted guest.
-
-4. Read `build/qemu/logs/test-results-*.json` and the serial logs. Record the actual cold boot and
-   snapshot restore times in this note and, if they differ, adjust the KVM budget with evidence. Do not
-   raise a budget merely to make a run pass.
-
-5. Exercise BIT-005 on the same booted guest. Copy `tests/fixtures/frigate/` into the appliance guest,
-   then run its config check and smoke script with the QEMU-safe compose file:
-
-   ```sh
-   tar -C tests/fixtures -cf - frigate \
-     | ssh -i build/qemu/ssh/id_ed25519 -p 2222 bittern@127.0.0.1 \
-         'rm -rf /tmp/frigate && tar -C /tmp -xf -'
-   ssh -i build/qemu/ssh/id_ed25519 -p 2222 bittern@127.0.0.1 \
-     'cd /tmp/frigate && ./smoke.sh'
-   ```
-
-   After Frigate is healthy, run the firewall probe from the host:
-
-   ```sh
-   python3 tests/qemu/run.py firewall
-   ```
-
-6. If a step fails, leave this note and the ticket open with the failing command, the log path, and the
-   first error line. Do not replace an unrun check with a claim.
-
-## If KVM is still unavailable
-
-The runner falls back to TCG, but a TCG run is an explicit slow path, not a release measurement. Start
-it only when the wall-clock cost is acceptable, and record the chosen accelerator at the top of the
-run results. If neither KVM nor TCG can start, stop and report the exact accelerator error.
+The runner prints the reason and falls back to `-accel tcg,thread=multi`. A TCG run is an explicit
+slow path, not a release measurement. Start it only when the wall-clock cost is acceptable, and
+record the chosen accelerator at the top of the run results. If neither KVM nor TCG can start, stop
+and report the exact accelerator error.

@@ -30,16 +30,21 @@
     "file": "config/config.yml",
     "camera": "cam0",
     "check_command": "docker run --rm --network none --platform linux/amd64 -v \"$PWD/config:/config:ro\" --entrypoint python3 ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a -u -m frigate --validate-config",
-    "check_result": "not-run",
-    "check_reason": "No Docker daemon or CLI in this container."
+    "check_result": "pass",
+    "check_command_result": "Your config file is valid.",
+    "check_reason": "Ran in the QEMU appliance guest on 2026-11-14 with the pinned image; the image was pulled from the pinned digest. The read-only config mount logs 'Config file is read-only, unable to migrate config file', which does not change the verdict."
   },
   "smoke": {
     "endpoint": "http://127.0.0.1:8971/api/cam0/latest.jpg",
     "login_endpoint": "http://127.0.0.1:8971/api/login",
     "compose_file_qemu": "compose.qemu.yaml",
     "compose_file_hardware": "compose.yaml",
-    "result": "not-run",
-    "reason": "No Docker daemon or CLI in this container."
+    "result": "pass",
+    "command": "cd /tmp/frigate && ./smoke.sh",
+    "result_detail": "healthy, /api/login 200, authenticated /api/cam0/latest.jpg 200 image/jpeg 51868 bytes, unauthenticated request not served",
+    "result_seconds": 10.1,
+    "result_seconds_including_image_pull": 244.6,
+    "reason": "Ran in the QEMU appliance guest on 2026-11-14 with compose.qemu.yaml."
   },
   "firewall": {
     "file": "nftables/frigate-fixture.nft",
@@ -51,8 +56,10 @@
       1984,
       8554
     ],
-    "check_result": "not-run-environment",
-    "reason": "nft -c could not initialize the netlink cache in this container (Operation not permitted, even with sudo); the rules have not been loaded in a guest."
+    "check_result": "pass",
+    "command": "python3 tests/qemu/run.py firewall",
+    "check_seconds": 18.9,
+    "reason": "Rules loaded in the QEMU appliance guest on 2026-11-14. 8971 answered; 5000, 1984, and 8554 produced no answer from lan0. nft -c -f accepts the file with nftables 1.1.3 in the guest. The pi-agent host container still cannot initialize netlink, so the check runs in the guest."
   },
   "sbom": {
     "status": "not-generated",

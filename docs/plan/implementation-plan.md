@@ -13,9 +13,11 @@ exists and is verified, not when directories exist. The agent language is Go
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0016; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
   config loader and renderer; render goldens.
-- Missing: `bitternd`, the `bittern` CLI, the UI, signing, and the apply pipeline. Neither the QEMU
-  harness nor the Frigate fixture has been executed in the current container. Nothing has run
-  against a live network or hardware, and no camera is onboarded.
+- Missing: `bitternd`, the `bittern` CLI, the UI, signing, and the apply pipeline. The QEMU harness
+  and the Frigate fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the
+  measured numbers and what is still unverified are in
+  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live hardware,
+  and no camera is onboarded.
 
 ## Ground rules
 

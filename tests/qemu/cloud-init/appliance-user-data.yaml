@@ -19,7 +19,9 @@ package_upgrade: false
 packages:
   - curl
   - docker.io
-  - docker-compose-v2
+  # Debian 13 ships Compose v2 as the standalone binary in 'docker-compose';
+  # there is no 'docker-compose-v2' package in trixie.
+  - docker-compose
   - iproute2
   - nftables
 
