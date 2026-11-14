@@ -134,7 +134,7 @@ func TestCAM0Isolation(t *testing.T) {
 	}
 }
 
-func TestTailscaleRulesAreConditional(t *testing.T) {
+func TestTailscaleAddsNoFrigateAccepts(t *testing.T) {
 	disabled := renderedFile(t, renderExample(t), "nftables/bittern.nft")
 	if strings.Contains(disabled, "tailscale0") {
 		t.Error("tailscale0 rules were rendered while Tailscale is disabled")
@@ -149,8 +149,15 @@ func TestTailscaleRulesAreConditional(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := renderedFile(t, files, "nftables/bittern.nft")
-	if strings.Count(enabled, `iifname "tailscale0"`) != 3 {
-		t.Errorf("expected three tailnet accept rules, got:\n%s", enabled)
+	for _, line := range strings.Split(enabled, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, `iifname "tailscale0"`) {
+			continue
+		}
+		if strings.Contains(trimmed, "accept") &&
+			(strings.Contains(trimmed, "8971") || strings.Contains(trimmed, "8555")) {
+			t.Errorf("Tailscale enabled adds a Frigate accept on tailscale0: %s", trimmed)
+		}
 	}
 }
 

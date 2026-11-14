@@ -11,8 +11,9 @@ A Bittern appliance sits between a house LAN, a private camera segment, and opti
 
 - **House LAN and internet.** Admin browsers reach only the Bittern UI; the Bittern UI stack and
   port are fixed by [OQ-03](open-questions.md). Frigate's UI is not exposed on `lan0`; 8971 binds
-  to loopback for deliberate support. This is the default route and the outbound path for signed
-  updates, container pulls, and NTP; no inbound ports exist.
+  to loopback, and deliberate support access is via a documented support path that is not yet
+  defined. This is the default route and the outbound path for signed updates, container pulls, and
+  NTP; no inbound ports exist.
 - **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
   with no forwarding, no general DNS, and no route to the LAN or internet.
 - **Tailscale and cloud features.** Tailscale is an optional outbound-only support path. Frigate+ and

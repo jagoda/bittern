@@ -1,6 +1,6 @@
 # Render fixture: cam0 is IPv4-only and Tailscale is enabled. Schema version 1
 # has no IPv6 toggle because ADR 0005 always disables IPv6 on cam0; this fixture
-# makes that output explicit and exercises the tailnet firewall branch.
+# makes that output explicit and verifies Tailscale adds no inbound service rule.
 schema_version: 1
 
 identity:

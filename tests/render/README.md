@@ -7,7 +7,7 @@ temporary directory and compares the tree byte for byte.
 | Case | Input | Expected output | Checks |
 | --- | --- | --- | --- |
 | `four-cameras` | `schema/examples/four-cameras.yaml` | `four-cameras/expected/` | The dual-NIC example with four cameras and a recording mount point |
-| `ipv6-off` | `ipv6-off/appliance.yaml` | `ipv6-off/expected/` | `cam0` is IPv4-only; Tailscale is enabled, so the tailnet rules are present |
+| `ipv6-off` | `ipv6-off/appliance.yaml` | `ipv6-off/expected/` | `cam0` is IPv4-only; Tailscale is enabled but adds no inbound tailnet service rule |
 | `overlap` | `overlap/appliance.yaml` | none | `lan0` and `cam0` overlap; validation fails at `$.network.lan0.subnet` with `network.subnet-overlap` and no file is written |
 
 The `overlap` case deliberately has no `expected/` directory. The test asserts that validation fails

@@ -141,7 +141,8 @@ They are now measured rather than assumed, and every measurement is inside them.
 The hand-written firewall fixture is gone. The harness now loads
 `tests/render/four-cameras/expected/nftables/bittern.nft` and adds exactly one `lan0` SSH rule for
 management. The same change moves the Frigate fixture UI to `127.0.0.1:8971`, closes `8555` on
-`lan0`, and adds explicit drops for `8555` and `8971`. Run on 2026-11-14:
+`lan0`, adds explicit drops for `8555` and `8971`, and removes the dead tailnet accepts for both
+ports. The tailnet support path is an ADR 0016 follow-up, not a rendered rule. Run on 2026-11-14:
 
 | Step | Command | Measured | Budget |
 | --- | --- | --- | --- |
