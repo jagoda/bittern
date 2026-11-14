@@ -25,7 +25,7 @@ A case with at least one enabled camera also has:
 | Path | Contract |
 | --- | --- |
 | `frigate/config.yml` | Cameras, direct RTSP URLs or `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholders, detector, decode, continuous and motion recording plus event retention from `retention_days`, snapshots, database path, and loopback listeners |
-| `compose/compose.yaml` | Pinned tag and digest, host networking, selected devices and groups, read-only config mount, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
+| `compose/compose.yaml` | Pinned tag and digest, host networking, selected devices and groups, writable config directory with the managed config file mounted read-only inside it, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
 | `systemd/bittern-frigate.service` | Oneshot `docker compose --file ... up --detach` on start and `down` on stop, with config, compose and media conditions |
 
 The POC and four-camera goldens use `credentials_ref`, so their configs contain env placeholders and

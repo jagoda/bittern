@@ -83,21 +83,19 @@ no-camera case with no env file and no unit, and the camera case with the env va
 
 ## What remains for QEMU
 
-- Run the staged env file through the real pinned image config check inside the guest.
-- Confirm the oneshot starts, remains active, and stops the compose project cleanly.
+- Confirm the oneshot stops the compose project cleanly; the first-boot run covered start and active.
 - Confirm a failed health probe or a killed container rolls back to the previous unit and files.
-- Confirm the camera URL substitution works against the virtual RTSP camera.
-- Check that the live env file is mode 0600 and absent when the last camera is removed.
+- Check that the live env file is absent when the last camera is removed.
 
 ## QEMU first-boot run
 
-The first-boot scenario reached the Frigate apply path on 2026-11-14. The config check passed against
-the pinned image. The container started but never became healthy because the renderer mounts
-`/var/lib/bittern/frigate/config.yml` at `/config`, while Frigate expects `/config` to be a directory
-containing `config.yml`. The container logs `NotADirectoryError: /config/config.yaml`, the health gate
-times out and apply rolls back. The exact failure is recorded in
-[the first-boot note](2026-11-14-qemu-firstboot.md). The renderer was not changed in the harness
-change.
+The first-boot scenario ran the full path on 2026-11-14. The config check passed against the pinned
+image, apply committed generation 2, `bittern-frigate.service` was active, Frigate was healthy, and
+the loopback API returned a JPEG snapshot. The compose file mounts `/var/lib/bittern/frigate`
+read-write at `/config` and the managed `config.yml` read-only at `/config/config.yml`; Docker
+reports the directory mount RW and the file mount RO. Frigate writes its model cache, JWT secret,
+runtime state, and go2rtc HomeKit state in the directory. The measured phase times and snapshot size
+are in [the first-boot note](2026-11-14-qemu-firstboot.md).
 
 The health gate keeps `/api/version` on the loopback 5000 API and retries for five minutes so a slow
 first start does not roll back immediately. The QEMU run confirmed that endpoint answers 200 even with

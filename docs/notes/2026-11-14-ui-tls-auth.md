@@ -29,8 +29,8 @@ ruleset remains the network boundary for the LAN listener.
 ## What remains
 
 - The QEMU first-boot harness exercised the TLS listener, setup token, sessions and wizard over
-  HTTPS on 2026-11-14. It stops at the apply step on the renderer compose-volume bug recorded in
-  [the first-boot note](2026-11-14-qemu-firstboot.md).
+  HTTPS on 2026-11-14. It completed the apply at generation 2 with Frigate healthy and a JPEG
+  snapshot; see [the first-boot note](2026-11-14-qemu-firstboot.md).
 - The certificate fingerprint is shown in the UI footer and setup page, and the CLI prints it after
   first boot. The image and console runbook still need to point at that output.
 - The GK41 runbook now uses `sudo bittern setup-token`; the image and support bundle still need the

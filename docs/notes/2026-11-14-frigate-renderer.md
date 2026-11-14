@@ -18,9 +18,10 @@ asset copy step with the templates and schema.
 - The image is `ghcr.io/blakeblackshear/frigate:0.18.2` pinned by the index digest
   `sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a`, re-verified through
   the anonymous GHCR OCI registry API on 2026-11-14. The fixture manifest carries the same pin.
-- The compose file uses host networking, the generated config mounted read-only, the configured
-  media mount, a cache tmpfs, `no-new-privileges`, bounded json-file logs, and only the devices and
-  groups selected by the detector and video decode policy.
+- The compose file uses host networking, a writable `/config` directory with the managed
+  `config.yml` mounted read-only inside it, the configured media mount, a cache tmpfs,
+  `no-new-privileges`, bounded json-file logs, and only the devices and groups selected by the
+  detector and video decode policy.
 - The unit is a oneshot. `ExecStart` runs `docker compose --file ... up --detach`, `ExecStop` runs
   `down`, and `ConditionPathExists` covers the config, compose file, and media path.
 - `config.yml` carries the do-not-edit header, loopback listeners from ADR 0016, the database at
@@ -84,23 +85,22 @@ command.
 
 `make check`, `make test`, `make render`, and `make schema` pass, and the apply and first-boot
 suites cover the camera env file, config check, unit lifecycle, rollback, and a cut before start. The
-QEMU two-NIC harness was
-re-run on 2026-11-14 after the renderer change: the addresses, camera-reachable, cam0-isolated, and
-snapshot-reset tests passed in 43.3 s on KVM. The harness still uses the hand-written Frigate fixture
-and was not switched to renderer output.
+QEMU two-NIC harness was re-run on 2026-11-14 after the renderer change: the addresses,
+camera-reachable, cam0-isolated, and snapshot-reset tests passed in 43.3 s on KVM. The QEMU
+firstboot scenario then ran the rendered config and compose against the pinned image: generation 2,
+Frigate healthy, one camera, and a JPEG snapshot. See
+[the first-boot note](2026-11-14-qemu-firstboot.md).
+
+The harness tests still use the hand-written Frigate fixture under `tests/fixtures/frigate/`; the
+firstboot scenario uses renderer output.
 
 ## What remains unverified
 
-There is no Docker daemon in this container, so the rendered config was not run through
-`python3 -m frigate --validate-config`, and the compose file was not started. The output was checked
-against the 0.18.2 source and reference config, and the golden suite covers deterministic rendering
-and the device mapping. The QEMU harness still uses the hand-written fixture under
-`tests/fixtures/frigate/`; switching it to renderer output is a separate change.
+There is no Docker daemon in this container, so the golden suite cannot run the upstream config
+check or start the compose file here. The QEMU run covered the config check, the env-placeholder
+substitution against the virtual camera, the unit start, and the media database on the recording
+mount. Still unverified:
 
-Still unverified without Docker:
-
-- The upstream config check accepts the rendered env-placeholder path when the env file exists.
-- The oneshot starts, remains active, and stops the compose project cleanly under systemd.
-- Device access works on hardware for Coral, OpenVINO, Hailo, VAAPI, and QSV.
-- Frigate actually keeps `frigate.db` and recordings on the media mount with the config mount
-  read-only.
+- The oneshot stop transition under systemd.
+- A failed health probe or killed container rolling back to the previous unit and files.
+- Device access on hardware for Coral, OpenVINO, Hailo, VAAPI, and QSV.

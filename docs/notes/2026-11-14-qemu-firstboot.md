@@ -2,11 +2,11 @@
 
 - Date: 2026-11-14
 - Ticket: M2 first boot to a reachable wizard
-- Status: blocked on the renderer's Frigate compose volume. Phases through the wizard apply pass;
-  the apply reaches the Frigate health gate and rolls back. The product image is out of scope.
+- Status: pass. The scenario completes first boot, the setup token, TLS, the wizard, apply at
+  generation 2, a healthy Frigate with one camera and a JPEG snapshot, and a clean log scan.
 - Command: `python3 tests/qemu/run.py firstboot`
-- Log: `build/qemu/logs/firstboot-<timestamp>/summary.json` and `failure-guest.txt` in the same
-  directory. `build/qemu/` is gitignored.
+- Log: `build/qemu/logs/firstboot-<timestamp>/summary.json`, `journal.txt` and
+  `harness-transcript.txt` in the same directory. `build/qemu/` is gitignored.
 
 ## What the scenario does
 
@@ -22,31 +22,50 @@ The harness adds two management-only nftables rules on `lan0`, SSH and 443, thro
 
 ## Results
 
+The table is the second run, which restored the baseline snapshot. The first run cold-booted the
+guests and saved that baseline in 112.2 s.
+
 | Phase | Result |
 | --- | --- |
-| Baseline restore and readiness | Pass, about 7 s |
-| Static host builds, install and unit reload | Pass, about 4 s |
-| First boot, marker and rendered tree | Pass, generation 1, NIC roles confirmed, 19 files |
-| Reboot and marker skip | Pass, about 14 s |
-| Setup token read | Pass, file and secrets mode 0600, token absent from the service journal |
-| TLS UI | Pass, `/ui/` redirects to `/ui/setup`; plain HTTP gets an HTTP 400 instead of the UI |
+| Baseline restore and readiness | Pass, 5.8 s |
+| Static host builds, install and unit reload | Pass, 3.7 s |
+| First boot, marker and rendered tree | Pass, generation 1, NIC roles confirmed, 19 files, 5.8 s |
+| Reboot and marker skip | Pass, 14.2 s |
+| Setup token read | Pass, file and secrets mode 0600, token absent from the service journal, 1.0 s |
+| TLS UI | Pass, `/ui/` redirects to `/ui/setup`; plain HTTP gets an HTTP 400 instead of the UI, 0.4 s |
 | Wizard setup token and admin password | Pass |
 | Network, storage and camera steps | Pass, camera at `10.77.0.20:8554/cam0` |
-| Review and apply | Reached apply; rollback on the Frigate health gate |
-| Applied assertions and snapshot on the committed branch | Not reached |
-| Diagnostic with local renderer edits | Pass, generation 2, Frigate healthy, one camera, snapshot `image/jpeg` 11838 bytes |
+| Review and apply | Pass, generation 2, Frigate healthy, 251.9 s including the first image pull |
+| Applied assertions | Pass, rendered files, one camera, Frigate API and JPEG snapshot, 7.6 s |
+| Cleanup | Pass, setup token file removed and `auth.json` mode 0600, 0.4 s |
+| Log scan | Pass, no setup token, administrator password or camera URL, 0.2 s |
 
-The apply checks passed for chrony, dnsmasq, the pinned Frigate image config and nftables. The
-Frigate container started and its log reported
-`NotADirectoryError: [Errno 20] Not a directory: '/config/config.yaml'`. The renderer compose file
-mounts the file `/var/lib/bittern/frigate/config.yml` at `/config`, but the pinned image expects
-`/config` to be a directory containing `config.yml`. A temporary local check with the directory mount
-then showed the second renderer issue: the mount is read-only, and Frigate must create
-`/config/model_cache` and the go2rtc files. With that also relaxed locally, Frigate became healthy and
-the loopback 5000 API answered `/api/version`, `/api/stats` and a JPEG snapshot. The committed branch
-still has the blocking renderer behaviour.
+The applied assertions confirmed generation 2, one enabled camera, `bittern-frigate.service` active,
+Frigate healthy, the rendered network, firewall, DHCP, chrony, Frigate, compose, env, unit,
+certificate and secrets files, and a snapshot with status 200, content type `image/jpeg` and 11085
+bytes.
 
-## Product wiring fixed in this change
+## Frigate mount shape
+
+The rendered compose file mounts:
+
+```yaml
+volumes:
+  - /var/lib/bittern/frigate:/config
+  - /var/lib/bittern/frigate/config.yml:/config/config.yml:ro
+  - /var/lib/bittern/media:/media/frigate
+```
+
+Docker reports `/config` read-write and `/config/config.yml` read-only. The nested file mount keeps
+Bittern as the only writer of the managed config. In the run, Frigate created
+`/config/model_cache`, `/config/.jwt_secret`, `/config/.exports`, `/config/.vacuum`,
+`/config/.runtime_state.json.lock` and `/config/go2rtc_homekit.yml`. It created `frigate.db` and its
+WAL and shared-memory files under `/media/frigate`, not under `/config`.
+
+The directory mount is required. Mounting only the file at `/config` made `/config` a file, and
+Frigate failed with `NotADirectoryError: [Errno 20] Not a directory: '/config/config.yaml'`.
+
+## Product wiring covered by this change
 
 | Area | Change |
 | --- | --- |
@@ -69,14 +88,11 @@ inspection; `run.py reset` restores the baseline.
 
 ## What remains
 
-- Fix the renderer compose volume to mount the Frigate config directory at `/config`, not the
-  `config.yml` file, and make that mount writable. This is the blocking product change.
 - Decide the product packaging that makes Debian load `/etc/dnsmasq.d/bittern.conf`, or move the
   dnsmasq target with a new ADR-level decision.
 - Reconcile the stored Frigate administrator password with the image's user table. The loopback 5000
   snapshot was unauthenticated in this run, but the stored credential is still not applied to Frigate
   as ADR 0010 requires.
-- Run the committed scenario again after the renderer fix and record the JPEG content type, bytes and
-  the full file assertions without local edits.
+- Cover the oneshot stop transition and a failed-health rollback in the QEMU scenario.
 - Repeat on the GK41 manual Debian install, including real NIC carrier states, the recording drive,
   Coral and VAAPI.

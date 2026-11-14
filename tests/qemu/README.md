@@ -7,8 +7,9 @@ harness needs no TAP device, bridge, root network setup, or Docker socket on the
 
 Status: executed on a KVM-enabled container on 2026-11-14. All four harness tests, the Frigate fixture
 smoke test, and the firewall probe pass. The measured cold-boot, snapshot, and restore times are in
-[the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario reaches the
-wizard apply and stops on a renderer compose-volume bug; the result and the exact failure are in
+[the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario also passes:
+generation 2, Frigate healthy, one camera, and a JPEG snapshot. The mount-shape assertions and
+measured phase times are in
 [the first-boot note](../../docs/notes/2026-11-14-qemu-firstboot.md).
 
 ## Topology
@@ -168,9 +169,9 @@ and snapshot reset without a vendor appliance.
 
 - Hardware: no bare-metal boot, no real camera, no GPU or USB passthrough. The hardware compose file
   has not run.
-- The firewall is the renderer output, but the Frigate config and compose files are still hand-written
-  fixtures. `nft -c` and `nft -f` both work in the guest; the host container still cannot initialize
-  netlink.
+- The harness tests still use the hand-written Frigate fixture. The `firstboot` scenario exercises
+  the rendered Frigate config and compose files. `nft -c` and `nft -f` both work in the guest; the
+  host container still cannot initialize netlink.
 - The baseline snapshot is taken before the Frigate image pull, so each `loadvm` discards the pulled
   image and the next smoke run pulls it again.
 - The TCG fallback has never completed a boot.

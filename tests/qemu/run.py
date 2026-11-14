@@ -1621,6 +1621,7 @@ class FirstbootScenario:
         self.appliance.ssh("sudo -n systemctl is-active --quiet bittern-frigate.service", timeout=30)
         self.wait_for_frigate_health()
         self.assert_rendered_files()
+        self.assert_frigate_mounts()
         snapshot = self.fetch_snapshot()
         return (
             f"config valid, render applied at generation {render['generation']}, "
@@ -1757,6 +1758,11 @@ rm -f /tmp/bittern-frigate.cookies
             ("/var/lib/bittern/compose/compose.yaml", "ghcr.io/blakeblackshear/frigate:0.18.2@sha256:"),
             ("/var/lib/bittern/compose/compose.yaml", "/var/lib/bittern/media:/media/frigate"),
             ("/var/lib/bittern/compose/compose.yaml", "/var/lib/bittern/frigate/cameras.env"),
+            ("/var/lib/bittern/compose/compose.yaml", "/var/lib/bittern/frigate:/config"),
+            (
+                "/var/lib/bittern/compose/compose.yaml",
+                "/var/lib/bittern/frigate/config.yml:/config/config.yml:ro",
+            ),
         ):
             content = self.guest_file(path)
             if expected not in content:
@@ -1793,6 +1799,30 @@ rm -f /tmp/bittern-frigate.cookies
         if "tls:" not in secrets or "private_key_pem:" not in secrets:
             raise HarnessError("secrets.yaml does not carry the TLS private key")
         self.asserted_files.append("/etc/bittern/secrets.yaml")
+
+    def assert_frigate_mounts(self) -> None:
+        raw = self.appliance.ssh(
+            "sudo -n docker inspect --format '{{json .Mounts}}' frigate", timeout=30
+        ).stdout
+        try:
+            mounts = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HarnessError(f"cannot parse the Frigate mounts: {raw!r}") from exc
+        by_destination = {
+            mount.get("Destination"): mount
+            for mount in mounts
+            if isinstance(mount, dict) and mount.get("Destination")
+        }
+        directory = by_destination.get("/config", {})
+        managed_file = by_destination.get("/config/config.yml", {})
+        if directory.get("Source") != "/var/lib/bittern/frigate" or directory.get("RW") is not True:
+            raise HarnessError(f"Frigate /config is not the writable managed directory: {directory}")
+        if (
+            managed_file.get("Source") != "/var/lib/bittern/frigate/config.yml"
+            or managed_file.get("RW") is not False
+        ):
+            raise HarnessError(f"Frigate /config/config.yml is not the read-only managed file: {managed_file}")
+        self.asserted_files.append("frigate /config rw, /config/config.yml ro")
 
     def assert_cleanup(self) -> str:
         result = self.appliance.ssh(

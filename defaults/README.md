@@ -52,6 +52,12 @@ passes no devices. `/dev/dri` appears only for OpenVINO, VAAPI, or QSV. `/dev/bu
 for a Coral USB. `/dev/hailo0` appears only for a Hailo-8. `video` and `render` groups appear only
 when `/dev/dri` is passed.
 
+The compose file mounts `/var/lib/bittern/frigate` read-write at `/config` and mounts the managed
+`config.yml` read-only at `/config/config.yml`. Frigate needs to write its model cache, JWT secret,
+runtime state, and go2rtc files in the directory. The nested file mount keeps Bittern as the only
+writer of the managed config, so `config.yml` must never become writable. A QEMU run against the
+pinned image on 2026-11-14 confirmed the directory mount is writable and the file mount is read-only.
+
 `shm_size` is a conservative 1 GiB fixed policy for the four-camera target. The fixture README notes
 that the product renderer will raise it when configured streams need more; that calculation needs
 camera resolution in the schema and is deliberately not invented here.
