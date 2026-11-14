@@ -29,8 +29,8 @@ renderer will own the camera-count calculation and will raise it when the config
 
 There is no committed copy of the firewall under this bundle. `tests/qemu/run.py firewall` reads the
 renderer golden at `tests/render/four-cameras/expected/nftables/bittern.nft`, adds exactly one SSH rule
-on `lan0` so the harness can drive the guest, and loads that. The renderer does not emit the SSH rule,
-and no product port is allowed inbound on `lan0`.
+on `lan0` so the harness can drive the guest, and loads that. The renderer does not emit the SSH rule.
+The only product inbound port on `lan0` is the Bittern UI on 443.
 
 The Frigate database path is `/media/frigate/frigate.db`, following ADR 0014: recordings, snapshots,
 and the media database live on the recording drive, not the OS or config drive. This is the layout
@@ -130,6 +130,7 @@ The firewall policy is the renderer output:
 
 - default drop for input and forward;
 - established, related, and loopback traffic allowed;
+- the Bittern UI on 443 is allowed on `lan0`, and on `tailscale0` when Tailscale is enabled;
 - Frigate's UI on 8971 and its internal API on 5000 are not reachable on `lan0`;
 - 1984, 5000, 8554, 8555, and 8971 are explicitly dropped on both `lan0` and `cam0`, with 8555
   dropped for both TCP and UDP;
@@ -140,7 +141,8 @@ closed until OQ-03 decides the live-video path, including whether WebRTC is expo
 renderer comment names both questions and does not choose an answer.
 
 The only `lan0` inbound rule the harness adds is the management SSH rule. It is not in the renderer
-golden and is not a product rule.
+golden and is not a product rule. The Bittern UI on 443 is a rendered product rule, not a harness
+rule.
 
 The rendered rules were loaded in the appliance guest on 2026-11-14. `nft -c -f` accepts them with
 nftables 1.1.3. With them loaded, 8971 answered on `127.0.0.1` inside the guest and 5000, 1984,
@@ -177,9 +179,11 @@ python3 tests/qemu/run.py firewall
 ```
 
 That command expects the login page on `127.0.0.1:8971` inside the guest, and 5000, 1984, 8554, and
-8555 blocked from `lan0`. There is no host forward for 8971, so a browser on the host cannot reach the
-Frigate UI. The probe is application-level because QEMU user networking accepts the host connection
-even when the guest drops the packet; a bare `connect()` cannot tell them apart.
+8555 blocked from `lan0`. The rendered golden also allows 443 on `lan0` for the Bittern UI; the
+firstboot scenario checks that path with no harness UI rule. There is no host forward for 8971, so a
+browser on the host cannot reach the Frigate UI. The probe is application-level because QEMU user
+networking accepts the host connection even when the guest drops the packet; a bare `connect()`
+cannot tell them apart.
 
 ## What is unverified
 

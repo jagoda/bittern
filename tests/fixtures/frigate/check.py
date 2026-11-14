@@ -126,11 +126,19 @@ def validate(base: Path = BASE) -> list[str]:
         'iifname "lan0" tcp dport 8971 accept',
         'iifname "lan0" tcp dport 8555 accept',
         'iifname "lan0" udp dport 8555 accept',
+        'iifname "cam0" tcp dport 443 accept',
     ):
         require(forbidden not in firewall, f"rendered firewall still accepts {forbidden}")
+    require(
+        'iifname "lan0" tcp dport 443 accept' in firewall,
+        "rendered firewall does not allow the Bittern UI on lan0 tcp 443",
+    )
 
     allowed = manifest["firewall"].get("lan0_allowed_tcp_ports")
-    require(allowed == [], "the only lan0 exposure is the harness SSH rule, not a product port")
+    require(
+        allowed == [443],
+        "the product lan0 service is the Bittern UI on 443, not the harness SSH rule",
+    )
     require(
         manifest["firewall"].get("harness_management_tcp_port") == 22,
         "manifest must name the harness-only SSH management port",
@@ -143,7 +151,7 @@ def validate(base: Path = BASE) -> list[str]:
         f"image {reference}",
         "compose files use host networking and pin the digest",
         "config fixture has one camera and loopback-only Frigate listeners",
-        "firewall is the renderer golden and blocks 1984, 5000, 8554, 8555 and 8971",
+        "firewall is the renderer golden and allows the Bittern UI on 443, not 8971",
         "SBOM is explicitly not generated",
     ]
 

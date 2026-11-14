@@ -114,6 +114,20 @@ func TestCAM0Isolation(t *testing.T) {
 		}
 	}
 
+	if !strings.Contains(nft, `iifname "lan0" tcp dport 443 accept`) {
+		t.Error("lan0 does not accept the Bittern UI on tcp 443")
+	}
+	for _, line := range strings.Split(nft, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.Contains(trimmed, `iifname "cam0"`) && strings.Contains(trimmed, "443") &&
+			strings.Contains(trimmed, "accept") {
+			t.Errorf("cam0 accepts the Bittern UI on 443: %s", trimmed)
+		}
+	}
+
 	for _, line := range strings.Split(nft, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "#") {
@@ -135,7 +149,7 @@ func TestCAM0Isolation(t *testing.T) {
 	}
 }
 
-func TestTailscaleAddsNoFrigateAccepts(t *testing.T) {
+func TestTailscaleAddsOnlyUI(t *testing.T) {
 	disabled := renderedFile(t, renderExample(t), "nftables/bittern.nft")
 	if strings.Contains(disabled, "tailscale0") {
 		t.Error("tailscale0 rules were rendered while Tailscale is disabled")
@@ -150,6 +164,9 @@ func TestTailscaleAddsNoFrigateAccepts(t *testing.T) {
 		t.Fatal(err)
 	}
 	enabled := renderedFile(t, files, "nftables/bittern.nft")
+	if !strings.Contains(enabled, `iifname "tailscale0" tcp dport 443 accept`) {
+		t.Error("Tailscale enabled does not accept the Bittern UI on tailscale0 tcp 443")
+	}
 	for _, line := range strings.Split(enabled, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, `iifname "tailscale0"`) {

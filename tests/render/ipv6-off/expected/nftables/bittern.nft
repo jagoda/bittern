@@ -17,9 +17,15 @@ table inet bittern {
         # IPv6 neighbour discovery on the LAN, if the LAN provides IPv6.
         iifname "lan0" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
 
+        # Bittern UI over TLS on 443 (ADR 0019). It is the only browser-facing
+        # surface on the house LAN.
+        iifname "lan0" tcp dport 443 accept
+
+        # The Tailscale tailnet is an allowed Bittern UI path (ADR 0019).
+        iifname "tailscale0" tcp dport 443 accept
+
         # Frigate's UI is loopback-only (ADR 0016), not a LAN or tailnet service.
-        # No tailnet service is exposed while the Bittern UI is unbuilt. The
-        # support path is an ADR 0016 follow-up and the live-video path is
+        # The support path is an ADR 0016 follow-up and the live-video path is
         # OQ-03, so 8555 stays closed.
 
         # Unauthenticated upstream ports and the RTSP restream stay closed.
