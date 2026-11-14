@@ -12,7 +12,10 @@ The first-boot unit runs `bittern first-boot` after `local-fs.target` and before
 `bitternd.service`. `ConditionPathExists=!/var/lib/bittern/first-boot.json`
 makes it skip after a successful run, while a missing marker after a power cut
 runs the same idempotent provisioning path again. `StateDirectory=bittern` and
-`ConfigurationDirectory=bittern` create the state and config roots.
+`ConfigurationDirectory=bittern` create the state and config roots. The run
+writes the TLS certificate, the Frigate administrator password, and the
+one-time UI setup token into the config root. The token is printed once by the
+CLI, which the unit sends to the journal.
 
 The unit keeps the hardening baseline but must write more than the status
 daemon: `ReadWritePaths` grants `/etc/bittern`, `/var/lib/bittern`,
@@ -22,12 +25,15 @@ not enable `PrivateDevices` because hardware detection needs the physical device
 tree. Do not widen these paths or capabilities without changing the apply
 transaction and its tests.
 
-## Status daemon
+## Status and UI daemon
 
-`bitternd.service` is a hardening baseline, not the final apply unit. It makes
-the system read-only, confines network access to loopback, drops capabilities,
-and applies a system-call filter. The apply implementation must add only the
-writable paths and privileges it actually needs. Do not weaken the baseline as
-a shortcut.
+`bitternd.service` is a hardening baseline, not the final apply unit. It runs the
+status API on loopback and the authenticated UI on `0.0.0.0:443`, makes the
+system read-only except `/var/lib/bittern` and the appliance and secrets files,
+drops every capability except `CAP_NET_BIND_SERVICE`, and applies a system-call
+filter. The nftables ruleset is the network boundary for the UI listener; an
+`IPAddressDeny=any` rule cannot be kept because it would also block LAN clients.
+The apply implementation must add only the writable paths and privileges it
+actually needs. Do not weaken the rest of the baseline as a shortcut.
 
 Related: [status contract](../../docs/status.md), [architecture](../../docs/architecture.md).
