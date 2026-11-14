@@ -78,6 +78,17 @@
       "state": "ok",
       "level": "configuration",
       "completed_at": "2026-11-14T11:00:00Z"
+    },
+    "hardware": {
+      "state": "ok",
+      "cpu": {
+        "model": "Intel N100",
+        "cores": 4
+      },
+      "memory_bytes": 17179869184,
+      "accelerators": [
+        "openvino"
+      ]
     }
   }
 }

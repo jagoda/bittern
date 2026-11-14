@@ -280,6 +280,28 @@ func TestBootingAndUpdatingPhases(t *testing.T) {
 	}
 }
 
+func TestHardwareSectionIsOmittedOnlyOnProbeFailure(t *testing.T) {
+	probes := healthyProbes(t)
+	probes.Hardware = HardwareProbeFunc(func(context.Context) (*HardwareObservation, error) {
+		return &HardwareObservation{}, nil
+	})
+	document := newTestBuilder(t, probes).Build(context.Background())
+	if document.Sections.Hardware == nil {
+		t.Fatal("empty but successful hardware detection should still include the section")
+	}
+	if len(document.Sections.Hardware.Accelerators) != 0 {
+		t.Fatalf("unexpected accelerators: %v", document.Sections.Hardware.Accelerators)
+	}
+
+	probes.Hardware = HardwareProbeFunc(func(context.Context) (*HardwareObservation, error) {
+		return nil, errors.New("detection failed")
+	})
+	document = newTestBuilder(t, probes).Build(context.Background())
+	if document.Sections.Hardware != nil {
+		t.Fatalf("failed hardware probe should omit the section: %+v", document.Sections.Hardware)
+	}
+}
+
 func TestStatusSchemaIsStable(t *testing.T) {
 	document := newTestBuilder(t, healthyProbes(t)).Build(context.Background())
 	data, err := json.Marshal(document)

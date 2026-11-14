@@ -14,8 +14,6 @@ var update = flag.Bool("update", false, "regenerate status golden files")
 
 func TestGoldenStatusDocuments(t *testing.T) {
 	healthy := healthyProbes(t)
-	// Hardware detection is not on this branch, so the daemon omits the section.
-	healthy.Hardware = nil
 
 	degraded := healthyProbes(t)
 	degraded.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {
@@ -24,7 +22,6 @@ func TestGoldenStatusDocuments(t *testing.T) {
 	degraded.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
 		return StorageObservation{LastError: "stat /var/lib/bittern/media: no such file or directory"}
 	})
-	degraded.Hardware = nil
 
 	cases := []struct {
 		name   string

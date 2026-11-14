@@ -101,8 +101,9 @@ Frigate details are upstream behavior verified 2026-11-14: the container runs as
 `bitternd` serves one read-only status document on loopback. The overall state is `booting`, `ready`,
 `degraded`, `updating`, or `failed`, and each section reports its own state. Config and render faults
 fail the appliance; an unreachable Frigate or missing media path degrades it. Update and reset data
-are explicitly unknown until BIT-009 and BIT-010 implement their records. The schema, fields,
-redaction rules, and API are in [status.md](status.md).
+are explicitly unknown until BIT-009 and BIT-010 implement their records. Hardware detection adds
+CPU, memory, and accelerator evidence when the probe succeeds. The schema, fields, redaction rules,
+and API are in [status.md](status.md).
 
 ## Configuration flow
 

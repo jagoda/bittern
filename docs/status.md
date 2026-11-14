@@ -62,7 +62,8 @@ The top level is stable for schema 1:
 
 `generated_at` is the UTC time of the build. `sections` always contains
 `config`, `render`, `frigate`, `storage`, `network`, `updates`, and `reset`.
-`hardware` is present only when a hardware detection probe is wired.
+`hardware` is present when hardware detection succeeds. It is omitted only when
+the probe fails.
 
 | Section | Fields | Unknown or absent data |
 | --- | --- | --- |
@@ -73,7 +74,13 @@ The top level is stable for schema 1:
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `current_slot`, `generation` | Both are null until BIT-009 implements the update transaction and a current-generation record |
 | `reset` | `level`, `completed_at` | Both are null until BIT-010 implements a reset record |
-| `hardware` | `cpu.model`, `cpu.cores`, `memory_bytes`, `accelerators[]` | The whole section is omitted when hardware detection is not available |
+| `hardware` | `cpu.model`, `cpu.cores`, `memory_bytes`, `accelerators[]` | The whole section is omitted only when the hardware probe fails; missing files inside the detection roots produce empty fields and an empty accelerator list instead |
+
+Hardware detection is read-only. It reads `/proc`, `/sys`, and `/dev`, never
+writes those trees, and needs no elevated privileges. The `accelerators` list
+contains the supported classes that are present: `openvino` for a DRM render
+node, `coral_usb` for a USB Coral, and `hailo8` for a Hailo-8. CPU model, core
+count, and total memory come from `/proc/cpuinfo` and `/proc/meminfo`.
 
 `render.validation` reports only checks the daemon can run in memory: file
 count, sorted and unique relative paths, and the generated file header. The
@@ -97,9 +104,11 @@ Both endpoints are read-only and reject other methods with `405`.
 
 `bitternd` defaults to `--listen 127.0.0.1:8080` and
 `--config /etc/bittern/appliance.yaml`. A non-loopback `--listen` address is
-rejected. There is no TLS in this build; TLS and the browser-facing UI are a
-separate decision. Frigate is probed at `http://127.0.0.1:5000` with a
-two-second client timeout, per [ADR 0016](adr/0016-bittern-owns-frigate-config.md).
+rejected. The status API has no TLS and stays on loopback. The browser-facing UI
+is separate: server-rendered Go templates with HTMX over TLS on 443, per
+[ADR 0019](adr/0019-ui-stack.md). Frigate is probed at `http://127.0.0.1:5000`
+with a two-second client timeout, per
+[ADR 0016](adr/0016-bittern-owns-frigate-config.md).
 
 ## Redaction
 
@@ -135,4 +144,5 @@ Related: [architecture](architecture.md), [agent README](../agent/README.md),
 [ADR 0012](adr/0012-testing-and-release-gates.md),
 [ADR 0016](adr/0016-bittern-owns-frigate-config.md),
 [ADR 0017](adr/0017-reset-levels-and-decommissioning.md),
-[ADR 0018](adr/0018-recording-capacity-pool.md).
+[ADR 0018](adr/0018-recording-capacity-pool.md),
+[ADR 0019](adr/0019-ui-stack.md).

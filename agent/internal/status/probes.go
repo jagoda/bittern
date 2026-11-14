@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/render"
 )
 
@@ -169,6 +170,45 @@ func (f HardwareProbeFunc) Probe(ctx context.Context) (*HardwareObservation, err
 	return f(ctx)
 }
 
+// DetectionHardwareProbe adapts the read-only hardware package to the status
+// contract. Missing files in the detection roots produce an inventory with
+// empty fields, not an error; only a cancelled context makes the probe fail.
+type DetectionHardwareProbe struct {
+	Roots hardware.Roots
+}
+
+// Probe returns CPU, memory, and the accelerator classes that are present.
+func (p DetectionHardwareProbe) Probe(ctx context.Context) (*HardwareObservation, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	inventory := hardware.Detect(p.Roots)
+	return &HardwareObservation{
+		CPU: HardwareCPU{
+			Model: inventory.CPU.Model,
+			Cores: inventory.CPU.Cores,
+		},
+		MemoryBytes:  inventory.Memory.TotalBytes,
+		Accelerators: hardwareAccelerators(inventory.Accelerators),
+	}, nil
+}
+
+func hardwareAccelerators(accelerators hardware.Accelerators) []string {
+	result := make([]string, 0, 3)
+	if len(accelerators.DRMRenderNodes) > 0 {
+		result = append(result, "openvino")
+	}
+	if len(accelerators.CoralUSB) > 0 {
+		result = append(result, "coral_usb")
+	}
+	if len(accelerators.Hailo8) > 0 {
+		result = append(result, "hailo8")
+	}
+	return result
+}
+
 // Probes is the injectable set used by a Builder. A nil field uses the
 // production probe from DefaultProbes when the builder is constructed.
 type Probes struct {
@@ -182,8 +222,7 @@ type Probes struct {
 	Hardware HardwareProbe
 }
 
-// DefaultProbes returns the read-only production probes. Hardware is nil until
-// the hardware detection package is present in this branch and wired by main.
+// DefaultProbes returns the read-only production probes.
 func DefaultProbes() Probes {
 	return Probes{
 		Config:   FileConfigProbe{},
@@ -193,7 +232,7 @@ func DefaultProbes() Probes {
 		Network:  SystemNetworkProbe{},
 		Updates:  UnavailableUpdateProbe{},
 		Reset:    UnavailableResetProbe{},
-		Hardware: nil,
+		Hardware: DetectionHardwareProbe{},
 	}
 }
 
