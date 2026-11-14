@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
+	secretstore "bittern.invalid/agent/internal/secrets"
 	"bittern.invalid/agent/internal/status"
 	"bittern.invalid/agent/internal/ui"
 )
@@ -194,5 +198,138 @@ func TestUIRoutesAreMountedSeparately(t *testing.T) {
 	}
 	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("status API content type: %q", contentType)
+	}
+}
+
+func TestUIListenerDoesNotServeStatusAPI(t *testing.T) {
+	uiHandler, err := ui.NewHandler(ui.Options{
+		Status:  ui.MockStatusProvider{},
+		Checks:  ui.MockChecks{},
+		Applier: ui.StubApplier{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newUIHandler(uiHandler, logging.New(&bytes.Buffer{}, redact.New()))
+
+	request := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("UI listener served /api/status with %d", response.Code)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/ui/status", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("UI listener /ui/status returned %d", response.Code)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/ui/" {
+		t.Fatalf("UI listener root returned %d %q", response.Code, response.Header().Get("Location"))
+	}
+}
+
+func TestValidateUIListen(t *testing.T) {
+	valid := []string{"0.0.0.0:443", "127.0.0.1:0", "localhost:8443", "[::]:443", "[::1]:8443"}
+	for _, address := range valid {
+		if err := validateUIListen(address); err != nil {
+			t.Errorf("%s should be accepted: %v", address, err)
+		}
+	}
+	invalid := []string{"", "127.0.0.1", "appliance:443", "127.0.0.1:https", "127.0.0.1:70000"}
+	for _, address := range invalid {
+		if err := validateUIListen(address); err == nil {
+			t.Errorf("%s should be rejected", address)
+		}
+	}
+	if !listenIsLoopback("127.0.0.1:443") || !listenIsLoopback("[::1]:443") || !listenIsLoopback("localhost:443") {
+		t.Fatal("loopback UI addresses were not recognized")
+	}
+	if listenIsLoopback("0.0.0.0:443") || listenIsLoopback("[::]:443") {
+		t.Fatal("wildcard UI addresses were reported as loopback")
+	}
+}
+
+func TestAuthFlowLogsNoSecret(t *testing.T) {
+	const token = "setup-token-value-0123456789"
+	const password = "correct horse battery staple"
+	base := t.TempDir()
+	secretsPath := filepath.Join(base, "secrets.yaml")
+	statePath := filepath.Join(base, "auth.json")
+	if err := secretstore.Save(secretsPath, secretstore.Document{
+		SchemaVersion: 1,
+		Identity:      secretstore.Identity{ID: "test-identity"},
+		AdminPassword: "generated-frigate-password",
+		SetupToken:    token,
+		TLS:           secretstore.TLS{PrivateKeyPEM: "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := auth.Open(auth.Options{
+		SecretsPath: secretsPath,
+		StatePath:   statePath,
+		Iterations:  1000,
+		RateLimit:   auth.DefaultRateLimitPolicy(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiHandler, err := ui.NewHandler(ui.Options{
+		Status:  ui.MockStatusProvider{},
+		Checks:  ui.MockChecks{},
+		Applier: ui.StubApplier{},
+		Auth:    store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	handler := newUIHandler(uiHandler, logging.New(&logs, redact.New(token, password)))
+
+	request := httptest.NewRequest(http.MethodGet, "/ui/setup", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("setup page: %d", response.Code)
+	}
+	setupCSRF := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(response.Body.String())
+	if len(setupCSRF) != 2 {
+		t.Fatal("setup page has no CSRF token")
+	}
+	guestCookie := response.Result().Cookies()[0]
+
+	form := url.Values{
+		"csrf_token":       {setupCSRF[1]},
+		"setup_token":      {token},
+		"password":         {password},
+		"password_confirm": {password},
+	}
+	request = httptest.NewRequest(http.MethodPost, "/ui/setup", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(guestCookie)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("setup completion: %d %s", response.Code, response.Body.String())
+	}
+	sessionCookie := response.Result().Cookies()[0]
+
+	request = httptest.NewRequest(http.MethodGet, "/ui/status", nil)
+	request.AddCookie(sessionCookie)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status page: %d", response.Code)
+	}
+
+	for _, secret := range []string{token, password, guestCookie.Value, sessionCookie.Value, setupCSRF[1]} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatalf("captured log line contains a secret: %s", secret)
+		}
 	}
 }

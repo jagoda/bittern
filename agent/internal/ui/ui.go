@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/assets"
+	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/status"
 )
 
@@ -35,6 +36,12 @@ type Options struct {
 	Applier     Applier
 	Now         func() time.Time
 	MockPreview bool
+	// Auth enables the authenticated browser boundary. The product daemon
+	// always supplies it; a nil store keeps the preview layout tests usable.
+	Auth *auth.Store
+	// CertificateFingerprint is shown on every page and on the first-run
+	// setup page so the owner can compare the browser warning.
+	CertificateFingerprint string
 }
 
 // NewHandler builds the UI routes on their own handler so the status API stays
@@ -64,13 +71,15 @@ func NewHandler(options Options) (http.Handler, error) {
 	}
 
 	handler := &handler{
-		templates: templates,
-		static:    http.FileServer(http.FS(staticFS)),
-		sessions:  newSessionStore(options.Now),
-		status:    options.Status,
-		checks:    options.Checks,
-		applier:   options.Applier,
-		preview:   options.MockPreview,
+		templates:   templates,
+		static:      http.FileServer(http.FS(staticFS)),
+		sessions:    newSessionStore(options.Now),
+		status:      options.Status,
+		checks:      options.Checks,
+		applier:     options.Applier,
+		preview:     options.MockPreview,
+		auth:        options.Auth,
+		fingerprint: options.CertificateFingerprint,
 	}
 
 	mux := http.NewServeMux()
@@ -80,6 +89,11 @@ func NewHandler(options Options) (http.Handler, error) {
 	mux.HandleFunc("GET /ui/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, BasePath+"/wizard", http.StatusSeeOther)
 	})
+	mux.HandleFunc("GET /ui/login", handler.showLogin)
+	mux.HandleFunc("POST /ui/login", handler.login)
+	mux.HandleFunc("GET /ui/setup", handler.showSetup)
+	mux.HandleFunc("POST /ui/setup", handler.setup)
+	mux.HandleFunc("POST /ui/logout", handler.logout)
 	mux.HandleFunc("GET /ui/wizard", handler.welcome)
 	mux.HandleFunc("GET /ui/wizard/network", handler.showNetwork)
 	mux.HandleFunc("POST /ui/wizard/network", handler.enterNetwork)
@@ -96,38 +110,46 @@ func NewHandler(options Options) (http.Handler, error) {
 	mux.HandleFunc("GET /ui/status/fragment", handler.showStatusFragment)
 	mux.Handle("GET /ui/static/", handler.staticFiles())
 	mux.HandleFunc("/ui/", handler.notFound)
-	return securityHeaders(mux), nil
+	return securityHeaders(handler.authenticate(mux)), nil
 }
 
 type handler struct {
-	templates *template.Template
-	static    http.Handler
-	sessions  *sessionStore
-	status    StatusProvider
-	checks    ChecksProvider
-	applier   Applier
-	preview   bool
+	templates   *template.Template
+	static      http.Handler
+	sessions    *sessionStore
+	status      StatusProvider
+	checks      ChecksProvider
+	applier     Applier
+	preview     bool
+	auth        *auth.Store
+	fingerprint string
 }
 
 type pageData struct {
-	Title             string
-	Step              int
-	Preview           bool
-	Network           NetworkCheck
-	Storage           StorageCheck
-	Form              cameraForm
-	Errors            map[string]string
-	ErrorList         []fieldError
-	Plan              ApplyRequest
-	Cameras           []cameraView
-	ApplyError        string
-	Message           string
-	NextStep          string
-	Status            status.Document
-	StatusFragmentURL string
-	StatusQuery       string
-	MockPreview       bool
-	StateOptions      []stateOption
+	Title                  string
+	Step                   int
+	Preview                bool
+	Network                NetworkCheck
+	Storage                StorageCheck
+	Form                   cameraForm
+	Errors                 map[string]string
+	ErrorList              []fieldError
+	Plan                   ApplyRequest
+	Cameras                []cameraView
+	ApplyError             string
+	Message                string
+	NextStep               string
+	Status                 status.Document
+	StatusFragmentURL      string
+	StatusQuery            string
+	MockPreview            bool
+	StateOptions           []stateOption
+	CSRFToken              string
+	CertificateFingerprint string
+	Authenticated          bool
+	AuthError              string
+	Username               string
+	Next                   string
 }
 
 func parseTemplates() (*template.Template, error) {
@@ -149,9 +171,18 @@ func parseTemplates() (*template.Template, error) {
 	return template.New("bittern").Funcs(functions).ParseFS(assets.UI, "ui/templates/*.html")
 }
 
-func (h *handler) render(w http.ResponseWriter, code int, name string, data pageData) {
+func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name string, data pageData) {
 	if data.Title == "" {
 		data.Title = "Bittern"
+	}
+	if data.CertificateFingerprint == "" {
+		data.CertificateFingerprint = h.fingerprint
+	}
+	if h.auth != nil {
+		if session := auth.SessionFromContext(r.Context()); session != nil {
+			data.CSRFToken = session.CSRF
+			data.Authenticated = session.Authenticated
+		}
 	}
 	var output bytes.Buffer
 	if err := h.templates.ExecuteTemplate(&output, name, data); err != nil {
@@ -177,7 +208,7 @@ func (h *handler) staticFiles() http.Handler {
 }
 
 func (h *handler) notFound(w http.ResponseWriter, r *http.Request) {
-	h.render(w, http.StatusNotFound, "error", pageData{
+	h.render(w, r, http.StatusNotFound, "error", pageData{
 		Title:    "Page not found",
 		Message:  "That page is not part of the setup flow.",
 		NextStep: "Open setup to continue, open status to see the appliance state, or check the address in the browser.",
@@ -187,7 +218,7 @@ func (h *handler) notFound(w http.ResponseWriter, r *http.Request) {
 func (h *handler) showStatus(w http.ResponseWriter, r *http.Request) {
 	document := h.buildStatus(r)
 	query := h.statusQuery(document.State)
-	h.render(w, http.StatusOK, "status", pageData{
+	h.render(w, r, http.StatusOK, "status", pageData{
 		Title:             "Status",
 		Status:            document,
 		StatusFragmentURL: BasePath + "/status/fragment" + query,
@@ -199,7 +230,7 @@ func (h *handler) showStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) showStatusFragment(w http.ResponseWriter, r *http.Request) {
 	document := h.buildStatus(r)
-	h.render(w, http.StatusOK, "status-panel", pageData{
+	h.render(w, r, http.StatusOK, "status-panel", pageData{
 		Status:       document,
 		MockPreview:  h.preview,
 		StateOptions: mockStateOptions(document.State),
@@ -222,10 +253,14 @@ func (h *handler) statusQuery(state status.State) string {
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+			"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
+		// No Strict-Transport-Security: the product certificate is
+		// self-signed, so pinning HSTS would lock the owner out of a renamed
+		// or re-addressed appliance. Revisit if a publicly trusted
+		// certificate becomes part of the product path.
 		next.ServeHTTP(w, r)
 	})
 }

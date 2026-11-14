@@ -48,6 +48,7 @@
   <h2>Apply the configuration</h2>
   <p>Applying asks the appliance agent to validate, render, and write this configuration. The preview build stops at the apply interface and writes no files.</p>
   <form method="post" action="/ui/wizard/apply">
+    {{template "csrf" .}}
     <div class="form-actions">
       <button type="submit">Apply configuration</button>
       <a href="/ui/wizard/camera">Edit camera</a>

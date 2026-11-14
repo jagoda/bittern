@@ -17,6 +17,7 @@
   </dl>
   <p>{{.Storage.Detail}}</p>
   <form method="post" action="/ui/wizard/camera/continue">
+    {{template "csrf" .}}
     <div class="form-actions">
       <button type="submit">Continue to camera</button>
       <a href="/ui/wizard/network">Back to network</a>

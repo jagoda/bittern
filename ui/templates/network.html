@@ -31,6 +31,7 @@
   </div>
   <p>{{.Network.Detail}}</p>
   <form method="post" action="/ui/wizard/storage">
+    {{template "csrf" .}}
     <div class="form-actions">
       <button type="submit">Continue to storage</button>
       <a href="/ui/wizard">Back to welcome</a>

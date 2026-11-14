@@ -131,7 +131,7 @@ func (h *handler) welcome(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.session(w, r); !ok {
 		return
 	}
-	h.render(w, http.StatusOK, "welcome", pageData{
+	h.render(w, r, http.StatusOK, "welcome", pageData{
 		Title:   "Welcome",
 		Step:    1,
 		Preview: h.preview,
@@ -142,7 +142,7 @@ func (h *handler) showNetwork(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.session(w, r); !ok {
 		return
 	}
-	h.render(w, http.StatusOK, "network", pageData{
+	h.render(w, r, http.StatusOK, "network", pageData{
 		Title:   "Network check",
 		Step:    2,
 		Preview: h.preview,
@@ -161,7 +161,7 @@ func (h *handler) showStorage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.session(w, r); !ok {
 		return
 	}
-	h.render(w, http.StatusOK, "storage", pageData{
+	h.render(w, r, http.StatusOK, "storage", pageData{
 		Title:   "Storage check",
 		Step:    3,
 		Preview: h.preview,
@@ -188,7 +188,7 @@ func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.render(w, http.StatusOK, "camera", pageData{
+	h.render(w, r, http.StatusOK, "camera", pageData{
 		Title:   "Add a camera",
 		Step:    4,
 		Preview: h.preview,
@@ -203,7 +203,7 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.render(w, http.StatusBadRequest, "error", pageData{
+		h.render(w, r, http.StatusBadRequest, "error", pageData{
 			Title:    "The form could not be read",
 			Message:  "The camera details did not arrive in a usable form.",
 			NextStep: "Return to the camera step, check the fields, and submit the form again.",
@@ -220,7 +220,7 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 	}
 	camera, validationErrors := form.validate(session.Camera)
 	if len(validationErrors) != 0 {
-		h.render(w, http.StatusUnprocessableEntity, "camera", pageData{
+		h.render(w, r, http.StatusUnprocessableEntity, "camera", pageData{
 			Title:     "Add a camera",
 			Step:      4,
 			Preview:   h.preview,
@@ -245,7 +245,7 @@ func (h *handler) showReview(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
 		return
 	}
-	h.render(w, http.StatusOK, "review", h.reviewData(r, session))
+	h.render(w, r, http.StatusOK, "review", h.reviewData(r, session))
 }
 
 func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +262,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	if err := h.applier.Apply(r.Context(), request); err != nil {
 		data := h.reviewData(r, session)
 		data.ApplyError = applyFailureMessage(err)
-		h.render(w, http.StatusOK, "review", data)
+		h.render(w, r, http.StatusOK, "review", data)
 		return
 	}
 
@@ -279,7 +279,7 @@ func (h *handler) showDone(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
 		return
 	}
-	h.render(w, http.StatusOK, "done", pageData{
+	h.render(w, r, http.StatusOK, "done", pageData{
 		Title:   "Setup complete",
 		Step:    6,
 		Preview: h.preview,
@@ -294,7 +294,7 @@ func (h *handler) cancel(w http.ResponseWriter, r *http.Request) {
 func (h *handler) session(w http.ResponseWriter, r *http.Request) (*wizardSession, bool) {
 	session, err := h.sessions.getOrCreate(w, r)
 	if err != nil {
-		h.render(w, http.StatusInternalServerError, "error", pageData{
+		h.render(w, r, http.StatusInternalServerError, "error", pageData{
 			Title:    "The setup session could not start",
 			Message:  "Bittern could not create a private browser session.",
 			NextStep: "Reload this page. If it still fails, restart bitternd and open setup again.",
@@ -531,8 +531,8 @@ func (s *sessionStore) delete(w http.ResponseWriter, r *http.Request) {
 		Path:     BasePath,
 		MaxAge:   -1,
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   true,
 	})
 }
 
@@ -544,8 +544,8 @@ func (s *sessionStore) setCookie(w http.ResponseWriter, r *http.Request, session
 		Expires:  session.expires,
 		MaxAge:   int(sessionTTL / time.Second),
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   true,
 	})
 }
 

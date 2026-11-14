@@ -12,6 +12,7 @@
 </div>
 {{end}}
 <form method="post" action="/ui/wizard/camera">
+  {{template "csrf" .}}
   <fieldset>
     <legend>Camera identity</legend>
     <div class="field">

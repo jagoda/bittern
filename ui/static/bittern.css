@@ -103,10 +103,33 @@ a:hover {
 
 .site-header nav ul {
   display: flex;
+  align-items: center;
   gap: 1rem;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.inline-form {
+  display: inline;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-link);
+  font: inherit;
+  font-weight: 400;
+  text-decoration: underline;
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.16em;
+}
+
+.link-button:hover {
+  background: none;
+  color: var(--color-link);
+  text-decoration-thickness: 0.14em;
 }
 
 main {

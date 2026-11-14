@@ -1,0 +1,46 @@
+{{define "setup"}}{{template "head" .}}
+<h1>Set up Bittern</h1>
+<p class="lede">First run is locked until you enter the one-time setup token printed on the appliance console.</p>
+{{if .AuthError}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>Setup did not complete</h2>
+  <p>{{.AuthError}}</p>
+</div>
+{{end}}
+<div class="card">
+  <h2>About the certificate warning</h2>
+  <p>The appliance uses a self-signed certificate, so the browser will show a warning before this page loads. That warning is expected. Compare the certificate fingerprint shown by the browser with this value before you continue.</p>
+  <dl class="facts">
+    <dt>SHA-256 fingerprint</dt>
+    <dd><code>{{.CertificateFingerprint}}</code></dd>
+  </dl>
+</div>
+<div class="card">
+  <form method="post" action="/ui/setup">
+    {{template "csrf" .}}
+    <fieldset>
+      <legend>One-time setup token</legend>
+      <div class="field">
+        <label for="setup-token">Setup token</label>
+        <p class="hint" id="setup-token-hint">Find the token in the first-boot output on the appliance console or in its journal. It can be used once.</p>
+        <input id="setup-token" name="setup_token" type="password" autocomplete="off" required="required" aria-describedby="setup-token-hint" />
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Administrator password</legend>
+      <div class="field">
+        <label for="setup-password">Password</label>
+        <p class="hint" id="setup-password-hint">Use at least 8 characters. The appliance stores only a salted PBKDF2-HMAC-SHA256 hash.</p>
+        <input id="setup-password" name="password" type="password" autocomplete="new-password" minlength="8" required="required" aria-describedby="setup-password-hint" />
+      </div>
+      <div class="field">
+        <label for="setup-password-confirm">Confirm password</label>
+        <input id="setup-password-confirm" name="password_confirm" type="password" autocomplete="new-password" minlength="8" required="required" />
+      </div>
+    </fieldset>
+    <div class="form-actions">
+      <button type="submit">Finish setup</button>
+    </div>
+  </form>
+</div>
+{{template "foot" .}}{{end}}
