@@ -70,3 +70,29 @@ func TestRenderRequiresPaths(t *testing.T) {
 		t.Fatal("render without --config and --out was accepted")
 	}
 }
+
+func TestFirstBootOffline(t *testing.T) {
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	configRoot := filepath.Join(root, "etc")
+	liveRoot := filepath.Join(root, "live")
+	if err := runFirstBoot([]string{
+		"--offline",
+		"--state-root", stateRoot,
+		"--config-root", configRoot,
+		"--live-root", liveRoot,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(stateRoot, "first-boot.json"),
+		filepath.Join(configRoot, "appliance.yaml"),
+		filepath.Join(configRoot, "secrets.yaml"),
+		filepath.Join(configRoot, "tls", "server.crt"),
+		filepath.Join(liveRoot, "etc", "nftables.conf"),
+	} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("first boot did not write %s: %v", path, err)
+		}
+	}
+}

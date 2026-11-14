@@ -254,8 +254,8 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 	case ProbeNftTable:
 		nft := findExecutable("nft", "/usr/sbin/nft", "/sbin/nft", "/usr/local/sbin/nft")
 		if nft == "" {
-			result.Status = ProbeSkipped
-			result.Reason = "nft is not installed"
+			result.Status = ProbeFailed
+			result.Reason = "nft is not installed; the firewall health gate cannot run"
 			return result
 		}
 		output, err := s.command(nft, "list", "table", "inet", "bittern")

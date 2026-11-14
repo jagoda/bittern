@@ -393,7 +393,7 @@ func TestApplyPowerLossBetweenEachPairOfSteps(t *testing.T) {
 		t.Fatalf("plan has only %d steps", len(planned))
 	}
 
-	for cut := 1; cut < len(planned)-1; cut++ {
+	for cut := 1; cut < len(planned); cut++ {
 		t.Run(fmt.Sprintf("after_step_%d", cut), func(t *testing.T) {
 			system := newFakeSystem()
 			options := testOptions(t, system)
