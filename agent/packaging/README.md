@@ -1,10 +1,10 @@
 # packaging
 
 `bitternd.service` is the status and UI daemon. `bittern-first-boot.service` is
-the oneshot that provisions a fresh install. The QEMU first-boot harness installs
-both units and runs them; the image and app bundle packaging work in the
-implementation plan will decide the installed paths, users, and service
-ordering.
+the oneshot that provisions a fresh install. The QEMU first-boot harness and the
+POC payload installer (`packaging/install.sh`) install both units and run them.
+The product image and app bundle packaging work in the implementation plan will
+decide the final installed paths, users, and service ordering.
 
 ## First boot
 

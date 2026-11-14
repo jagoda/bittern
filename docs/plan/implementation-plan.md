@@ -18,6 +18,10 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   still hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the guest
   loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is loopback-only.
   There is still no image build, CI, update or reset path, or product container bundle.
+- The QEMU firstboot scenario is green as of 2026-11-14: first boot, TLS wizard, generation 2,
+  healthy Frigate, one camera and a JPEG snapshot. The POC payload target and the
+  [GK41 POC runbook](../runbooks/gk41-poc.md) now exist; the first GK41 hardware run with the USB
+  Coral, 1 TB recording drive and real cameras is pending.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v2, its validator and
   migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
@@ -77,6 +81,10 @@ criterion is a test.
 The image is the last step. A manual Debian install running the same first-boot unit validates the
 same first-boot code first; only then does the image wrap it. The GK41 is the current test unit, not
 a BOM decision; OQ-09 still owns the shipping SKU.
+
+Status on 2026-11-14: the QEMU firstboot scenario meets the boot, network and TLS, provisioning, and
+owner criteria with one camera and a snapshot. The manual Debian path has a POC payload and the
+[GK41 POC runbook](../runbooks/gk41-poc.md); the hardware run is the next M2 test.
 
 ## Workstreams
 

@@ -6,7 +6,18 @@ AGENT_DIR = agent
 # shell line also contains a recursive make invocation.
 SUBMAKE = $(MAKE)
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test qemu-firstboot assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc
+# POC payload metadata. The archive name carries the release tag, or 0.0.0-poc
+# when there is no tag, plus the commit hash so a copied tarball is traceable.
+PAYLOAD_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || printf '0.0.0-poc')
+PAYLOAD_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null || printf 'unknown')
+PAYLOAD_COMMIT_SHORT = $(shell printf '%s' '$(PAYLOAD_COMMIT)' | cut -c1-12)
+PAYLOAD_NAME ?= bittern-poc-$(PAYLOAD_VERSION)-$(PAYLOAD_COMMIT_SHORT)
+PAYLOAD_DIR = build/payload
+PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
+PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
+PAYLOAD_EPOCH ?= 0
+
+.PHONY: help check schema link-check style-check bundle-check qemu-test qemu-firstboot assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -27,6 +38,7 @@ help:
 		'  make render-poc  Render CONFIG=... into OUT=...' \
 		'  make apply-test  Run the apply and first-boot tests' \
 		'  make first-boot-poc FIRST_BOOT_ROOT=...  Run first boot offline in a temp root' \
+		'  make poc-payload Build the POC bridge tarball under build/payload' \
 		'  make bitternd    Build the daemon into agent/bin' \
 		'  make assets      Regenerate the embedded templates, defaults, schema, and UI assets' \
 		'  make help        Show this help' \
@@ -68,6 +80,46 @@ qemu-firstboot:
 # repository-owned inputs into agent/internal/assets/ before every Go command.
 assets:
 	@agent/scripts/sync-assets.sh
+
+# POC bridge payload. This target is deliberately not part of make check: it
+# needs the Go toolchain and produces a gitignored artifact. The two binaries
+# are static linux/amd64 builds with stripped symbols. File order and mtimes are
+# fixed so the same tree produces the same tarball.
+poc-payload: assets
+	@set -eu; \
+	stage="$(PAYLOAD_STAGE)"; \
+	stage_root="$(PAYLOAD_DIR)/stage"; \
+	archive="$(PAYLOAD_ARCHIVE)"; \
+	trap 'rm -rf "$$stage_root"' EXIT; \
+	rm -rf "$$stage_root"; \
+	mkdir -p "$$stage" "$(PAYLOAD_DIR)"; \
+	(cd $(AGENT_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off GOFLAGS=-mod=vendor \
+		$(GO) build -trimpath -buildvcs=false -ldflags='-s -w' \
+		-o "$(abspath $(PAYLOAD_STAGE))/bittern" ./cmd/bittern); \
+	(cd $(AGENT_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off GOFLAGS=-mod=vendor \
+		$(GO) build -trimpath -buildvcs=false \
+		-ldflags='-s -w -X main.version=$(PAYLOAD_VERSION)-$(PAYLOAD_COMMIT_SHORT)' \
+		-o "$(abspath $(PAYLOAD_STAGE))/bitternd" ./cmd/bitternd); \
+	install -m 0644 agent/packaging/bittern-first-boot.service "$$stage/bittern-first-boot.service"; \
+	install -m 0644 agent/packaging/bitternd.service "$$stage/bitternd.service"; \
+	install -m 0755 packaging/install.sh "$$stage/install.sh"; \
+	sed -e 's/@PAYLOAD_VERSION@/$(PAYLOAD_VERSION)/g' \
+		-e 's/@PAYLOAD_COMMIT@/$(PAYLOAD_COMMIT)/g' \
+		-e 's/@PAYLOAD_COMMIT_SHORT@/$(PAYLOAD_COMMIT_SHORT)/g' \
+		packaging/README-payload.md > "$$stage/README.md"; \
+	(cd "$$stage" && \
+		sha256sum bittern bitternd bittern-first-boot.service bitternd.service install.sh README.md > SHA256SUMS); \
+	tar_file="$$archive.tar"; \
+	rm -f "$$tar_file" "$$archive"; \
+	tar --sort=name --mtime="@$(PAYLOAD_EPOCH)" --owner=0 --group=0 --numeric-owner \
+		-C "$(PAYLOAD_DIR)/stage" -cf "$$tar_file" "$(PAYLOAD_NAME)"; \
+	gzip -9n -c "$$tar_file" > "$$archive"; \
+	rm -f "$$tar_file"; \
+	printf 'payload: %s\n' "$$archive"; \
+	printf 'contents:\n'; \
+	tar -tzf "$$archive"; \
+	printf 'sha256: '; sha256sum "$$archive" | cut -d' ' -f1; \
+	printf 'size: '; du -h "$$archive" | cut -f1
 
 test: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./...

@@ -79,8 +79,12 @@ Frigate failed with `NotADirectoryError: [Errno 20] Not a directory: '/config/co
 ## Harness-only environment
 
 Debian 13 comments out `conf-dir=/etc/dnsmasq.d/,*.conf` in `/etc/dnsmasq.conf`. The appliance
-cloud-init writes the include before first boot so the rendered drop-in is loaded. Product packaging
-still needs to own that include; the renderer target stays `/etc/dnsmasq.d/bittern.conf`.
+cloud-init writes the include before first boot so the rendered drop-in is loaded. The commented
+main line is not the only loader: Debian's packaged `/etc/default/dnsmasq` sets
+`CONFIG_DIR=/etc/dnsmasq.d,...`, and `/usr/share/dnsmasq/systemd-helper` passes it as `-7`.
+`packaging/install.sh` checks both the active `conf-dir` and that wrapper, and appends a minimal
+`conf-dir` line only when neither includes the directory. The renderer target stays
+`/etc/dnsmasq.d/bittern.conf`; the product image packaging must carry the same check.
 
 The baseline snapshot is taken before the first-boot scenario. The scenario always restores it first,
 so a failed run leaves no state in the next run. It leaves the guests running after a failure for
@@ -88,8 +92,8 @@ inspection; `run.py reset` restores the baseline.
 
 ## What remains
 
-- Decide the product packaging that makes Debian load `/etc/dnsmasq.d/bittern.conf`, or move the
-  dnsmasq target with a new ADR-level decision.
+- Carry the dnsmasq include check from `packaging/install.sh` into the product image packaging, or
+  move the dnsmasq target with a new ADR-level decision.
 - Reconcile the stored Frigate administrator password with the image's user table. The loopback 5000
   snapshot was unauthenticated in this run, but the stored credential is still not applied to Frigate
   as ADR 0010 requires.

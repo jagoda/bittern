@@ -1,0 +1,487 @@
+# GK41 POC runbook
+
+- Date: 2026-11-14
+- Status: checklist for the first hardware run, not a product install
+- Hardware: Minisforum GK41, Celeron J4125, 8 GB, dual Realtek Gigabit Ethernet, UHD 600,
+  USB Coral, 1 TB USB SATA drive
+- Payload: `make poc-payload` on the development machine
+- Config reference: [poc-gk41.yaml](../../schema/examples/poc-gk41.yaml)
+- Related: [ADR 0005](../adr/0005-dual-nic-isolated-camera-network.md),
+  [ADR 0014](../adr/0014-dedicated-recording-drive.md),
+  [ADR 0018](../adr/0018-recording-capacity-pool.md),
+  [QEMU first boot](../notes/2026-11-14-qemu-firstboot.md),
+  [earlier manual POC note](../notes/2026-11-14-poc-gk41.md)
+
+This is a checklist, not prose. Work from the console and tick each box. The payload is a POC
+bridge: it installs the same binaries and units the QEMU scenario used, but it is not a product
+image, has no update path, and has no reset path.
+
+## Before starting
+
+- [ ] Confirm the machine is a GK41 with two Realtek wired NICs and a UHD 600 GPU.
+- [ ] Keep an HDMI or serial console connected for every network and firewall step.
+- [ ] Decide which drive is the OS drive and which is the 1 TB recording drive. Never use the OS
+      drive for recordings.
+- [ ] The GK41 has an internal 2.5-inch SATA slot. If the 1 TB drive is 2.5-inch, use that slot
+      instead of the USB adapter. The USB path is the POC path, not the reference path.
+- [ ] Record the BIOS version, both NIC MAC addresses, the recording drive serial, and the Coral
+      USB ID.
+- [ ] Download Debian 13 (trixie) amd64 and verify its published checksum on the development
+      machine.
+- [ ] Build the payload on the development machine and copy the tarball and its printed SHA-256 to
+      the appliance:
+
+```sh
+make poc-payload
+sha256sum build/payload/bittern-poc-*.tar.gz
+```
+
+## Install Debian 13
+
+- [ ] Boot the installer in UEFI mode. Secure Boot must be off.
+- [ ] Install Debian 13 amd64, minimal, no desktop, no container stack, and no unattended
+      upgrades.
+- [ ] Put the root filesystem on the OS drive, not the 1 TB recording drive.
+- [ ] Set the time zone to UTC.
+- [ ] Create a local administrator with `sudo`, enable the OpenSSH server, and install your public
+      key.
+- [ ] Keep the console usable until the temporary SSH rule is in place. The rendered firewall has
+      no SSH accept rule.
+- [ ] Do not configure the two appliance NICs in NetworkManager, ifupdown, or a desktop network
+      applet. First boot owns `lan0` and `cam0` through systemd-networkd.
+- [ ] Make SSH key-only before first boot, with password login disabled. Keep the console as the
+      fallback:
+
+```sh
+sudo install -d -m 0700 /root/.ssh
+sudoedit /etc/ssh/sshd_config.d/10-bittern-poc.conf
+# PasswordAuthentication no
+# PermitRootLogin no
+sudo systemctl restart ssh
+```
+
+- [ ] Plug in the USB Coral before first boot.
+- [ ] Connect the house LAN to one NIC only. Leave the camera NIC unplugged until first boot has
+      proposed the roles.
+- [ ] Reboot into the installed system.
+
+## Prepare the recording drive
+
+This is destructive. Confirm the serial and the transport before running `mkfs`.
+
+- [ ] List every block device and its stable identifier:
+
+```sh
+lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,MOUNTPOINTS
+ls -l /dev/disk/by-id
+```
+
+- [ ] Set a shell variable for the candidate, then inspect that exact device:
+
+```sh
+DISK=/dev/disk/by-id/usb-USB_SATA_Recording_Disk_USB-GK41-0:0
+lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,MOUNTPOINTS "$DISK"
+sudo blkid "$DISK"
+```
+
+- [ ] Confirm the by-id path points at the 1 TB recording drive and not the OS drive. Do not
+      continue if the serial or size is wrong.
+- [ ] Format the whole drive only after the confirmation. Answer the `mkfs` prompt explicitly:
+
+```sh
+sudo mkfs.ext4 -L bittern-media "$DISK"
+```
+
+- [ ] Create the mount point, mount once, and set the mode:
+
+```sh
+sudo mkdir -p /var/lib/bittern/media
+sudo mount "$DISK" /var/lib/bittern/media
+sudo chmod 0755 /var/lib/bittern/media
+findmnt -T /var/lib/bittern/media
+```
+
+- [ ] Read the filesystem UUID and add one `/etc/fstab` line by UUID. Do not use `nofail`: a
+      missing recording drive is a hard failure, not a silent fallback to the OS drive.
+
+```sh
+UUID=$(sudo blkid -s UUID -o value "$DISK")
+printf '%s\n' "UUID=$UUID /var/lib/bittern/media ext4 defaults,noatime 0 2"
+sudoedit /etc/fstab
+```
+
+- [ ] Apply the fstab entry and confirm the mount survives a remount:
+
+```sh
+sudo systemctl daemon-reload
+sudo mount -a
+findmnt -T /var/lib/bittern/media
+```
+
+- [ ] Confirm the media path is not on the root filesystem:
+
+```sh
+findmnt -n -o SOURCE /
+findmnt -n -o SOURCE /var/lib/bittern/media
+```
+
+- [ ] If the drive is in the internal 2.5-inch slot, use the SATA by-id path with the same steps.
+- [ ] Pool mount units and mergerfs are deferred ([ADR 0018](../adr/0018-recording-capacity-pool.md)).
+      This single fstab mount is the POC path only.
+
+## Copy and install the payload
+
+- [ ] Compare the SHA-256 on the appliance with the value printed on the development machine:
+
+```sh
+sha256sum bittern-poc-*.tar.gz
+```
+
+- [ ] Unpack, inspect the contents, and run the installer. The installer verifies `SHA256SUMS`
+      before changing anything:
+
+```sh
+tar -xzf bittern-poc-*.tar.gz
+cd bittern-poc-*/
+sudo ./install.sh --dry-run
+sudo ./install.sh
+```
+
+- [ ] In the installer output, confirm all of these:
+
+```text
+verifying bundled SHA256SUMS
+installing Debian packages: docker.io docker-compose nftables dnsmasq chrony curl ca-certificates
+docker compose: Docker Compose version ...
+install complete
+```
+
+- [ ] Confirm the dnsmasq line. The installer accepts either an active `conf-dir` in
+      `/etc/dnsmasq.conf` or Debian's packaged `CONFIG_DIR` wrapper in `/etc/default/dnsmasq`. It
+      appends a minimal `conf-dir=/etc/dnsmasq.d/,*.conf` line and says so only when neither loader
+      includes the directory.
+
+- [ ] Confirm the units are enabled and the directories have the expected modes:
+
+```sh
+systemctl is-enabled bittern-first-boot.service bitternd.service
+stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
+```
+
+- [ ] Reboot. First boot runs before `bitternd` and should finish without console input:
+
+```sh
+sudo reboot
+```
+
+## First boot and NIC roles
+
+- [ ] Keep the camera NIC unplugged through first boot. One live link is what makes the role
+      proposal confident.
+- [ ] After the reboot, check first boot and the detected hardware:
+
+```sh
+systemctl status bittern-first-boot.service --no-pager
+sudo journalctl -u bittern-first-boot.service -b --no-pager
+sudo bittern detect
+```
+
+- [ ] In the `bittern detect` summary, confirm `lan0` is the NIC with carrier, `cam0` is the other
+      NIC, and the recording disk is the 1 TB drive. Keep the JSON output for the POC record.
+- [ ] Confirm the logical links and addresses after the generated `.link` files are applied:
+
+```sh
+networkctl status lan0 cam0
+ip -br address show lan0 cam0
+```
+
+- [ ] `lan0` has a DHCP lease and the default route. `cam0` has `10.77.0.1/24` and no default
+      route.
+
+If the UI ends up on the wrong port:
+
+- [ ] First try swapping the house LAN and camera cables, then reboot. The roles are matched by
+      MAC, so a cable swap is enough when first boot was confident.
+- [ ] If both NICs had carrier during first boot, the proposal is unconfirmed and no `.link` files
+      were written. Use the console to correct the MAC matches, then re-run first boot as a POC
+      reapply:
+
+```sh
+sudo bittern detect
+sudoedit /etc/bittern/appliance.yaml
+# Set network.lan0.match.mac and network.cam0.match.mac from bittern detect.
+sudo rm /var/lib/bittern/first-boot.json
+sudo systemctl restart bittern-first-boot.service
+sudo reboot
+```
+
+- [ ] Do not hand-edit files under `/etc/systemd/network`; the renderer owns them.
+
+## Temporary management rules
+
+The rendered nftables table drops new LAN connections, including SSH and the UI on 443. While the
+console is available, add live rules after first boot. A separate nft table with an accept rule does
+not work here: accept is not final across base chains, so the rendered table's drop still runs.
+Insert the rules into `inet bittern input`:
+
+- [ ] Add the temporary rules:
+
+```sh
+sudo nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-poc-ssh"
+sudo nft insert rule inet bittern input iifname "lan0" tcp dport 443 accept comment "bittern-poc-ui"
+```
+
+- [ ] List the rules and note their handles:
+
+```sh
+sudo nft -a list chain inet bittern input | grep bittern-poc-
+```
+
+- [ ] The rules are live only. They disappear on reboot; re-add them from the console when needed.
+      Do not hand-edit the generated `/etc/nftables.conf`.
+
+## Setup token and TLS
+
+- [ ] Read the one-time token on the console, or over the temporary SSH rule:
+
+```sh
+sudo bittern setup-token
+```
+
+- [ ] Confirm the operator copy is root-owned mode 0600:
+
+```sh
+sudo stat -c '%a %U:%G %n' /var/lib/bittern/setup-token
+```
+
+- [ ] Do not redirect the token into a file, a log, or a support bundle. The token is single use.
+- [ ] Get the `lan0` address and open the wizard from the house LAN:
+
+```sh
+ip -4 -br address show lan0
+# Open https://<lan0-address>/ui/ and accept the self-signed certificate warning.
+```
+
+- [ ] Compare the certificate fingerprint in the browser with the console value:
+
+```sh
+sudo openssl x509 -in /etc/bittern/tls/server.crt -noout -fingerprint -sha256
+```
+
+- [ ] If the UI does not answer, check the service, the 443 rule, and the journal:
+
+```sh
+systemctl status bitternd.service --no-pager
+sudo journalctl -u bitternd.service -b --no-pager
+```
+
+- [ ] Enter the setup token once and set the administrator password.
+- [ ] Confirm setup removed both token copies:
+
+```sh
+sudo test ! -e /var/lib/bittern/setup-token && echo setup-token-file-removed
+sudo grep -q '^setup_token:' /etc/bittern/secrets.yaml && echo setup-token-still-present || echo setup-token-secret-removed
+```
+
+## Add a camera
+
+The wizard currently manages one camera and rewrites the camera list on apply. Use one camera for
+the first hardware run. The network and storage values on the review page still come from sample
+checks; check them before applying.
+
+- [ ] In the wizard, enter the camera name, address on `10.77.0.0/24`, RTSP port, and RTSP path.
+- [ ] Leave the credential key blank for a camera without authentication. The wizard generates
+      `cameras.camera_1.rtsp_url`.
+- [ ] For an authenticated camera, write the complete RTSP URL before applying. The wizard has a
+      credential key field but no username or password field. Add the URL under
+      `cameras.camera_1.rtsp_url`, or under the exact key you type in the credential key field:
+
+```sh
+sudoedit /etc/bittern/secrets.yaml
+```
+
+```yaml
+cameras:
+  camera_1:
+    rtsp_url: "rtsp://USERNAME:PASSWORD@10.77.0.20:554/stream1"
+```
+
+- [ ] Keep `secrets.yaml` mode 0600 and do not print the URL. Restart the daemon after editing it,
+      then start a new wizard session:
+
+```sh
+sudo stat -c '%a %U:%G' /etc/bittern/secrets.yaml
+sudo systemctl restart bitternd.service
+```
+
+- [ ] Review and apply. The first apply pulls the pinned Frigate image and can take several
+      minutes.
+- [ ] Confirm generation 2, a healthy Frigate, and the camera in the status API:
+
+```sh
+sudo cat /var/lib/bittern/current
+sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool
+systemctl status bittern-frigate.service --no-pager
+```
+
+## Coral and VAAPI
+
+- [ ] Confirm the host sees the Coral and the render node before first boot:
+
+```sh
+lsusb | grep -E '18d1:9302|18d1:9303'
+ls -l /dev/dri/renderD128
+```
+
+- [ ] Confirm detection proposes the Coral and read the recorded hardware fields:
+
+```sh
+sudo bittern detect
+sudo sed -n '/^hardware:/,/^[^ ]/p' /etc/bittern/appliance.yaml
+```
+
+- [ ] `hardware.detector.type` is `coral_usb` with `device: usb`, and
+      `hardware.video_decode.acceleration` is `vaapi` when `/dev/dri/renderD128` exists.
+- [ ] Confirm the renderer selected them in the live Frigate files:
+
+```sh
+sudo sed -n '/^detectors:/,/^[^ ]/p' /var/lib/bittern/frigate/config.yml
+sudo sed -n '/^ffmpeg:/,/^[^ ]/p' /var/lib/bittern/frigate/config.yml
+```
+
+- [ ] Confirm the Frigate logs show the Coral detector active. A CPU fallback is a failed Coral
+      check, not a pass.
+- [ ] If VAAPI fails, record the error and do not claim hardware decode.
+
+If the Coral is plugged in after first boot:
+
+- [ ] Stop, plug the Coral, then edit the `hardware` block in `appliance.yaml` to:
+
+```yaml
+hardware:
+  detector:
+    type: coral_usb
+    device: usb
+  video_decode:
+    acceleration: vaapi
+```
+
+- [ ] Reapply through the same POC path. This is a reapply, not a reset; identity, secrets, and the
+      existing camera configuration are kept:
+
+```sh
+sudo rm /var/lib/bittern/first-boot.json
+sudo systemctl restart bittern-first-boot.service
+sudo systemctl restart bitternd.service
+```
+
+- [ ] Reboot so udev and the Frigate unit see the device, then repeat the detector checks.
+
+## Collect for debugging
+
+Collect only these files. Do not include `secrets.yaml`, `auth.json`, camera URLs with
+credentials, or the setup token.
+
+- [ ] Full hardware inventory, no secrets:
+
+```sh
+sudo bittern detect > /tmp/bittern-detect.json
+```
+
+- [ ] Status document from the loopback API:
+
+```sh
+sudo curl -fsS http://127.0.0.1:8080/api/status > /tmp/bittern-status.json
+```
+
+- [ ] Journal for the units that own the POC:
+
+```sh
+sudo journalctl -b --no-pager \
+  -u bittern-first-boot.service \
+  -u bitternd.service \
+  -u bittern-frigate.service \
+  -u systemd-networkd.service \
+  -u nftables.service \
+  -u dnsmasq.service \
+  -u chrony.service > /tmp/bittern-journal.txt
+```
+
+- [ ] Read the journal before sharing it. Redaction covers generated secrets, not every value an
+      operator typed into a camera URL.
+- [ ] One JPEG snapshot from the Frigate UI, or from the loopback API when it is unauthenticated:
+
+```sh
+sudo curl -fsS -o /tmp/bittern-snapshot.jpg http://127.0.0.1:5000/api/camera_1/latest.jpg
+file /tmp/bittern-snapshot.jpg
+```
+
+- [ ] Record the kernel messages for USB resets and drive dropouts:
+
+```sh
+sudo dmesg --ctime | grep -Ei 'usb|reset|sd[a-z]|nvme|error' > /tmp/bittern-dmesg.txt
+```
+
+## Rollback and recovery
+
+Keep the console attached until the network is back.
+
+- [ ] Stop the POC services:
+
+```sh
+sudo systemctl disable --now bittern-frigate.service 2>/dev/null || true
+sudo systemctl disable --now bitternd.service bittern-first-boot.service
+```
+
+- [ ] Remove the temporary management rules, or reboot to clear them. To remove them live, use the
+      handles recorded earlier:
+
+```sh
+sudo nft -a list chain inet bittern input | grep bittern-poc-
+sudo nft delete rule inet bittern input handle <handle>
+```
+
+- [ ] Remove the POC unit files and binary copies:
+
+```sh
+sudo rm -f /etc/systemd/system/bittern-first-boot.service \
+  /etc/systemd/system/bitternd.service \
+  /etc/systemd/system/bittern-frigate.service
+sudo systemctl daemon-reload
+sudo rm -f /usr/bin/bittern /usr/bin/bitternd
+```
+
+- [ ] Remove the rendered firewall and DHCP files, or reinstall Debian. The POC overwrote
+      `/etc/nftables.conf` and wrote `/etc/dnsmasq.d/bittern.conf`:
+
+```sh
+sudo systemctl disable --now nftables.service dnsmasq.service chrony.service
+sudo rm -f /etc/dnsmasq.d/bittern.conf /etc/chrony/chrony.conf
+sudo rm -f /etc/systemd/network/10-lan0.link /etc/systemd/network/10-lan0.network
+sudo rm -f /etc/systemd/network/10-cam0.link /etc/systemd/network/10-cam0.network
+sudo rm -f /etc/nftables.conf
+```
+
+- [ ] Stop the Frigate container before unmounting media:
+
+```sh
+sudo docker compose -f /var/lib/bittern/compose/compose.yaml down 2>/dev/null || true
+sudo umount /var/lib/bittern/media
+```
+
+- [ ] Remove the POC fstab line with `sudoedit /etc/fstab`. Do not reformat the recording drive
+      during rollback; its ext4 filesystem and recordings are independent of the OS.
+- [ ] Reinstall Debian on the OS drive if the network or firewall is unrecoverable. Install only on
+      the OS drive and leave the recording drive untouched.
+- [ ] Reset is not implemented yet. There is no factory reset, config reset, media wipe, or
+      decommission path in this POC. Starting over means reinstalling Debian and removing
+      `/etc/bittern` and `/var/lib/bittern` after unmounting the recording drive. Never remove
+      `/var/lib/bittern` while the recording drive is mounted.
+
+## Record after the run
+
+- [ ] NIC MACs, PCI addresses, driver versions, and confirmed roles.
+- [ ] Recording drive by-id path, UUID, serial, transport, and measured throughput.
+- [ ] Detector actually used, Coral USB ID, and VAAPI result.
+- [ ] Idle and load power, CPU load, memory use, USB resets, and drive dropouts.
+- [ ] The `bittern detect` output, `/api/status`, journal, and one snapshot, with no secrets.

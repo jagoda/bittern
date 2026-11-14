@@ -83,6 +83,7 @@ component directory has a README describing its boundaries and status.
 | [docs/research/agent-language-spike.md](docs/research/agent-language-spike.md) | Dated Python versus Go evidence for the agent language |
 | [docs/open-questions.md](docs/open-questions.md) | Undecided questions that must not be silently answered |
 | [docs/plan/implementation-plan.md](docs/plan/implementation-plan.md) | Phased plan from documentation to a release |
+| [docs/runbooks/gk41-poc.md](docs/runbooks/gk41-poc.md) | Manual Debian 13 POC install and first GK41 hardware run |
 | [docs/notes/2026-11-14-initial-design-session.md](docs/notes/2026-11-14-initial-design-session.md) | Narrative record of the founding design session |
 | [LICENSE](LICENSE), [TRADEMARK.md](TRADEMARK.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | License, trademark policy, and third-party notices |
 | [AGENTS.md](AGENTS.md) | Working rules for coding agents in this repository |

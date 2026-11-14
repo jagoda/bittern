@@ -1,0 +1,316 @@
+#!/bin/sh
+# Bittern POC payload installer for a manual Debian 13 amd64 test machine.
+#
+# This is a proof-of-concept bridge, not the product image installer. It
+# verifies the bundled payload, installs only the packages the POC needs,
+# installs the two static binaries and units, and leaves first boot to systemd
+# on the next boot. Every step is idempotent.
+set -eu
+
+PACKAGES='docker.io docker-compose nftables dnsmasq chrony curl ca-certificates'
+
+DRY_RUN=0
+OS_RELEASE=${BITTERN_OS_RELEASE:-/etc/os-release}
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+usage() {
+    cat <<'EOF'
+usage: sudo ./install.sh [--dry-run] [--os-release PATH]
+
+Install the Bittern POC payload on a manual Debian 13 amd64 test machine.
+
+  --dry-run          verify the payload and print every planned action
+  --os-release PATH  read Debian identity from PATH instead of /etc/os-release
+  -h, --help         show this help
+
+The os-release override exists so this script can be exercised on a Debian 12
+development container with a Debian 13 fixture. It does not relax the root,
+Debian 13, or amd64 checks.
+EOF
+}
+
+log() {
+    printf '%s\n' "$*"
+}
+
+warn() {
+    printf 'warning: %s\n' "$*" >&2
+}
+
+die() {
+    printf 'error: %s\n' "$*" >&2
+    exit 1
+}
+
+run() {
+    log "+ $*"
+    if [ "$DRY_RUN" -eq 0 ]; then
+        "$@"
+    fi
+}
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --dry-run)
+                DRY_RUN=1
+                ;;
+            --os-release)
+                [ "$#" -ge 2 ] || die "--os-release needs a path"
+                OS_RELEASE=$2
+                shift
+                ;;
+            --os-release=*)
+                OS_RELEASE=${1#*=}
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                usage >&2
+                die "unknown argument: $1"
+                ;;
+        esac
+        shift
+    done
+    [ -n "$OS_RELEASE" ] || die "the os-release path is empty"
+}
+
+os_release_value() {
+    _or_key=$1
+    while IFS= read -r _or_line || [ -n "$_or_line" ]; do
+        _or_line=$(printf '%s' "$_or_line" | tr -d '\r')
+        case "$_or_line" in
+            "$_or_key"=*)
+                _or_value=${_or_line#*=}
+                case "$_or_value" in
+                    \"*\")
+                        _or_value=${_or_value#\"}
+                        _or_value=${_or_value%\"}
+                        ;;
+                    \'*\')
+                        _or_value=${_or_value#\'}
+                        _or_value=${_or_value%\'}
+                        ;;
+                esac
+                printf '%s\n' "$_or_value"
+                return 0
+                ;;
+        esac
+    done < "$OS_RELEASE"
+    return 1
+}
+
+check_host() {
+    [ "$(id -u)" -eq 0 ] || die "run as root, for example: sudo $SCRIPT_DIR/install.sh"
+
+    _arch=$(uname -m)
+    case "$_arch" in
+        x86_64|amd64)
+            ;;
+        *)
+            die "unsupported architecture $_arch; this payload is linux/amd64 only"
+            ;;
+    esac
+
+    [ -r "$OS_RELEASE" ] || die "cannot read os-release file: $OS_RELEASE"
+    _id=$(os_release_value ID) || die "cannot read ID from $OS_RELEASE"
+    _version=$(os_release_value VERSION_ID) || die "cannot read VERSION_ID from $OS_RELEASE"
+    [ "$_id" = debian ] || die "Debian is required; $OS_RELEASE reports ID=$_id"
+    case "$_version" in
+        13|13.*)
+            ;;
+        *)
+            die "Debian 13 is required; $OS_RELEASE reports VERSION_ID=$_version"
+            ;;
+    esac
+}
+
+verify_payload() {
+    for _file in \
+        bittern \
+        bitternd \
+        bittern-first-boot.service \
+        bitternd.service \
+        install.sh \
+        README.md \
+        SHA256SUMS
+    do
+        [ -f "$SCRIPT_DIR/$_file" ] || die "payload is incomplete: missing $_file"
+    done
+
+    log "verifying bundled SHA256SUMS"
+    (cd "$SCRIPT_DIR" && sha256sum --check --strict SHA256SUMS) ||
+        die "bundled checksums do not match; re-copy the payload"
+}
+
+install_packages() {
+    command -v apt-get >/dev/null 2>&1 || die "apt-get is not available; this payload expects Debian"
+
+    log "installing Debian packages: $PACKAGES"
+    run env DEBIAN_FRONTEND=noninteractive apt-get update ||
+        die "apt-get update failed; check the Debian mirror and network"
+    run env DEBIAN_FRONTEND=noninteractive apt-get install \
+        --yes --no-install-recommends \
+        docker.io docker-compose nftables dnsmasq chrony curl ca-certificates ||
+        die "package installation failed. On Debian 13 the compose package is docker-compose; docker-compose-v2 does not exist."
+}
+
+enable_docker() {
+    run systemctl enable --now docker || die "could not enable the Docker service"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "would verify: docker compose version"
+        return 0
+    fi
+    if ! docker compose version >/dev/null 2>&1; then
+        die "docker compose version failed. The POC needs Docker Compose v2 from the Debian docker-compose package; install it before continuing."
+    fi
+    log "docker compose: $(docker compose version | sed -n '1p')"
+}
+
+dnsmasq_include_active() {
+    _dnsmasq_conf=/etc/dnsmasq.conf
+    if [ -r "$_dnsmasq_conf" ] &&
+        grep -Eq '^[[:space:]]*conf-dir=/etc/dnsmasq\.d/?([[:space:]]*,[[:space:]]*\*\.conf)?[[:space:]]*$' "$_dnsmasq_conf"
+    then
+        log "dnsmasq: $_dnsmasq_conf loads /etc/dnsmasq.d/*.conf"
+        return 0
+    fi
+
+    _dnsmasq_defaults=/etc/default/dnsmasq
+    if [ -r "$_dnsmasq_defaults" ]; then
+        _config_dir=$(sed -n 's/^[[:space:]]*CONFIG_DIR=//p' "$_dnsmasq_defaults" | tail -n 1 | tr -d '"')
+        case "$_config_dir" in
+            /etc/dnsmasq.d|/etc/dnsmasq.d,*|/etc/dnsmasq.d/*)
+                log "dnsmasq: the Debian wrapper in $_dnsmasq_defaults loads /etc/dnsmasq.d"
+                return 0
+                ;;
+        esac
+    fi
+    return 1
+}
+
+ensure_dnsmasq_include() {
+    if dnsmasq_include_active; then
+        return 0
+    fi
+
+    warn "dnsmasq does not load /etc/dnsmasq.d; adding a conf-dir line to /etc/dnsmasq.conf"
+    [ -r /etc/dnsmasq.conf ] ||
+        die "cannot add the dnsmasq include because /etc/dnsmasq.conf is missing"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "+ append 'conf-dir=/etc/dnsmasq.d/,*.conf' to /etc/dnsmasq.conf"
+        return 0
+    fi
+
+    _backup=/etc/dnsmasq.conf.bittern-poc.bak
+    if [ ! -e "$_backup" ]; then
+        cp -a /etc/dnsmasq.conf "$_backup"
+        log "backed up /etc/dnsmasq.conf to $_backup"
+    fi
+
+    _tmp=$(mktemp /etc/dnsmasq.conf.bittern-poc.XXXXXX)
+    cp /etc/dnsmasq.conf "$_tmp"
+    cat >> "$_tmp" <<'EOF'
+
+# Added by Bittern packaging/install.sh: load drop-ins when Debian does not.
+conf-dir=/etc/dnsmasq.d/,*.conf
+EOF
+    chmod --reference=/etc/dnsmasq.conf "$_tmp"
+    chown --reference=/etc/dnsmasq.conf "$_tmp"
+    mv "$_tmp" /etc/dnsmasq.conf
+    log "added conf-dir=/etc/dnsmasq.d/,*.conf to /etc/dnsmasq.conf"
+}
+
+install_binary() {
+    _source=$1
+    _target=$2
+    _temporary="${_target}.bittern-poc.$$"
+    log "+ install -o root -g root -m 0755 $_source $_temporary"
+    log "+ mv -f $_temporary $_target"
+    if [ "$DRY_RUN" -eq 0 ]; then
+        install -o root -g root -m 0755 "$_source" "$_temporary"
+        mv -f "$_temporary" "$_target"
+    fi
+}
+
+install_files() {
+    install_binary "$SCRIPT_DIR/bittern" /usr/bin/bittern
+    install_binary "$SCRIPT_DIR/bitternd" /usr/bin/bitternd
+
+    run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bittern-first-boot.service" \
+        /etc/systemd/system/bittern-first-boot.service ||
+        die "could not install bittern-first-boot.service"
+    run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bitternd.service" \
+        /etc/systemd/system/bitternd.service ||
+        die "could not install bitternd.service"
+
+    run install -d -o root -g root -m 0750 /etc/bittern /var/lib/bittern ||
+        die "could not create /etc/bittern and /var/lib/bittern"
+
+    run systemctl daemon-reload || die "systemctl daemon-reload failed"
+    run systemctl enable bittern-first-boot.service bitternd.service ||
+        die "could not enable the Bittern units"
+}
+
+print_notes() {
+    cat <<'EOF'
+
+POC WARNING
+This payload is a proof-of-concept bridge for disposable test hardware. It is
+not a product image, has no update or reset path, and does not install
+unattended upgrades. Do not run it on a machine you cannot reinstall.
+
+RECORDING DRIVE
+First boot records a recording drive only when it is already mounted at
+/var/lib/bittern/media. Format and mount the dedicated drive before the first
+boot; see docs/runbooks/gk41-poc.md.
+
+TEMPORARY SSH
+The rendered firewall has no SSH accept rule. Use the console, or add a live
+rule after first boot and remove it when the management path is no longer
+needed:
+
+  sudo nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-poc-ssh"
+  sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
+  sudo nft delete rule inet bittern input handle <handle>
+
+A separate nft table with an accept rule does not bypass the rendered drop,
+because accept is not final across base chains. A reboot removes the live rule.
+Do not persist it.
+
+SETUP TOKEN
+After the first boot and reboot, read the one-time token on the console or over
+the temporary SSH path:
+
+  sudo bittern setup-token
+
+The token is single use. Never redirect it into a file, log, or support bundle.
+EOF
+}
+
+parse_args "$@"
+check_host
+verify_payload
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    log "Bittern POC payload installer: dry run on $(uname -m) with $OS_RELEASE"
+else
+    log "Bittern POC payload installer: $OS_RELEASE on $(uname -m)"
+fi
+
+install_packages
+enable_docker
+ensure_dnsmasq_include
+install_files
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    log "dry run complete: no packages, files, units, or services were changed"
+else
+    log "install complete: reboot, then read the setup token with sudo bittern setup-token"
+fi
+print_notes
