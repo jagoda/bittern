@@ -44,16 +44,15 @@ Frigate" were chosen and checked against the Frigate trademark policy.
 
 ## What was deferred
 
-Licensing was deliberately left unresolved at the start of the session. ADR 0013 records the tension
-between Apache-2.0 and MIT and requires a new decision before any `LICENSE` file is added; the
-decision was made later the same day: MIT (see ADR 0013 and `LICENSE`). Also deferred: the agent
-language, the UI stack, the OS update mechanism (systemd-sysupdate, RAUC, or Mender), whether A/B
-updates ship
+Licensing was deliberately left unresolved at the start of the session. ADR 0013 originally recorded
+the tension between Apache-2.0 and MIT; the decision was made later the same day, and the ADR now
+records MIT for Bittern's own work (see ADR 0013 and `LICENSE`). Also deferred: the agent language,
+the UI stack, the OS update mechanism (systemd-sysupdate, RAUC, or Mender), whether A/B updates ship
 from day one, disk encryption and secure boot, the hardware SKU and bill of materials, Frigate+
 support under its commercial terms, Home Assistant add-on support, the camera compatibility list,
 multi-site fleet management, telemetry and update-check defaults, the support and warranty model,
-localization, and target price. These are tracked in
-[open questions](../open-questions.md) rather than guessed.
+localization, and target price. These are tracked in [open questions](../open-questions.md) rather
+than guessed.
 
 ## What surprised us
 
