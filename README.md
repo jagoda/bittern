@@ -109,9 +109,10 @@ Frigate, go2rtc, detection models, and ffmpeg, keep their own licenses; see
 
 ## Local checks
 
-A clean clone runs the offline checks with `make check`. This covers Markdown links and style. Run
-`make help` to list the individual targets. The check scripts are in `tests/checks/` and use only the
-Python standard library.
+A clean clone runs the offline checks with `make check`. This covers Markdown links,
+`appliance.yaml` schema validation, and Markdown style. Run `make help` to list the individual
+targets. The check scripts are in `tests/checks/`. Link and style checks use only the Python standard
+library; schema validation needs the Debian packages listed in [schema/README.md](schema/README.md).
 
 ## Contributing
 

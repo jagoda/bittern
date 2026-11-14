@@ -1,26 +1,203 @@
 # schema
 
-`schema/` owns the JSON Schema for `appliance.yaml`, the device configuration file. It defines the
-version field, the shape of every section, allowed values, and the compatibility contract between the
-UI, the CLI, the renderer, and any fleet bundle. Schema versions and migrations live here, together
-with examples that are used by tests and documentation.
+`schema/` owns the JSON Schema for `appliance.yaml`, the device configuration file. The schema
+defines the version field, the shape of every section, allowed values, and the contract between the
+UI, CLI, renderer, and fleet bundles. Schema versions and migrations live here, with examples used by
+tests and documentation.
 
-## Boundaries
+Status: schema version 1 is implemented, with a four-camera example and a reference validator. The
+renderer, agent, and UI are not implemented yet.
 
-In scope:
+## Files
 
-- JSON Schema documents for each supported schema version
-- Migration definitions between adjacent versions
-- Annotated examples, including a minimal first-boot config and a four-camera config
-- Validation rules that are expressible in the schema rather than in the renderer
+| Path | Purpose |
+| --- | --- |
+| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 1 |
+| `examples/four-cameras.yaml` | Valid example with four cameras and a local recording drive |
+| `validation.md` | Validator contract, structural and semantic rules, migration contract |
+| [migrations/README.md](migrations/README.md) | Stub location for future version migrations |
 
-Out of scope:
+## Contract
 
-- Rendering templates or applying configuration (agent)
-- Product default values (defaults)
-- Secret values, which live in `/etc/bittern/secrets.yaml` and are referenced, not embedded
-- Runtime state such as leases, generations, and health history
+- `appliance.yaml` is the single source of truth for device configuration, as decided in
+  [ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md).
+- `schema_version` is a required integer and version 1 is the only accepted value. An unknown
+  version is rejected; it is never guessed or migrated implicitly.
+- Unknown keys are rejected at every level. Adding a setting requires a schema change, documentation,
+  a migration if the version changes, and a test.
+- Defaults are annotations in the schema and defaults for the UI and agent when they create a new
+  document. JSON Schema validation does not insert them, so required fields must still be present.
+- Secrets never appear in this document. On a device, secrets live in `/etc/bittern/secrets.yaml`
+  with mode 0600, and camera entries reference a key there through `credentials_ref`. This is the
+  hard rule in [AGENTS.md](../AGENTS.md): never commit a secret, never print one, and never render a
+  file that contains one. The example uses placeholder key names, never a password or username.
+- The camera schema has no credential fields. `additionalProperties: false` rejects `password`,
+  `username`, `secret`, and every other unknown key with a JSON path.
+- Version 1 has no network-storage target, no mirror or RAID setting, and no backup target. The
+  recording drive is local and follows
+  [ADR 0014](../docs/adr/0014-dedicated-recording-drive.md).
+- The schema does not encode open questions. See "Not in version 1" below.
 
-Status: not implemented yet.
+## Development prerequisites
 
-Related: [architecture](../docs/architecture.md), [ADR 0006](../docs/adr/README.md).
+The reference validator uses a real JSON Schema implementation rather than a hand-rolled subset. On
+Debian, install the system packages once:
+
+```sh
+sudo apt-get install python3-yaml python3-jsonschema
+```
+
+These versions were used for the schema v1 reference checks:
+
+| Package | Version | License | Use |
+| --- | --- | --- | --- |
+| `python3-yaml` | `6.0-3+b2` | MIT | Safe YAML loading |
+| `python3-jsonschema` | `4.10.3-1` | MIT | Draft 2020-12 structural validation |
+
+They are development prerequisites for `tests/checks/validate_config.py`, not runtime dependencies of
+the appliance and not a decision on the agent language in OQ-02. The checks run offline and do not
+fetch the `$schema` or any other URL. If either module is missing, `make schema` exits with a clear
+install message instead of silently passing.
+
+## Top-level fields
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `schema_version` | integer, constant `1` | yes | none | Document schema version |
+| `identity` | object | yes | none | Device name and time zone |
+| `network` | object | yes | none | The two fixed interface roles |
+| `cameras` | array | yes | `[]` | Camera inventory; may be empty on first boot |
+| `storage` | object | yes | none | Recording-drive role and retention |
+| `updates` | object | yes | none | Release channel |
+| `privacy` | object | yes | none | Privacy-relevant settings that are decided |
+
+## identity
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `hostname` | string, DNS label | yes | `bittern` | Hostname of the appliance |
+| `timezone` | string, IANA name | yes | `UTC` | Time zone for logs and schedules |
+
+## network
+
+`lan0` connects to the house LAN and `cam0` connects to the isolated camera segment. Both interfaces
+are required, and their subnets must not overlap. See
+[ADR 0005](../docs/adr/0005-dual-nic-isolated-camera-network.md).
+
+### network.lan0
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `mode` | string, constant `dhcp` | yes | `dhcp` | `lan0` uses DHCP with a static reservation |
+| `subnet` | string, IPv4 network CIDR | yes | none | House LAN subnet, for example `192.168.1.0/24` |
+| `gateway` | string, IPv4 | no | none, learned by DHCP | Expected LAN gateway, checked against `subnet` |
+
+### network.cam0
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `mode` | string, constant `static` | yes | `static` | `cam0` uses a static address, has no default gateway, and has IPv6 disabled |
+| `address` | string, IPv4 CIDR | yes | none | Appliance address on the camera segment, for example `10.77.0.1/24` |
+| `dhcp` | object | yes | none | DHCP and NTP options served only on `cam0` |
+
+### network.cam0.dhcp
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `pool_start` | string, IPv4 | yes | none | First address of the dynamic DHCP pool |
+| `pool_end` | string, IPv4 | yes | none | Last address of the dynamic DHCP pool |
+| `reservation_start` | string, IPv4 | yes | none | First address reserved for cameras |
+| `reservation_end` | string, IPv4 | yes | none | Last address reserved for cameras |
+| `gateway` | string, IPv4 | yes | none | Gateway option advertised to cameras; must be inside the `cam0` subnet |
+| `ntp_server` | string, IPv4 | yes | none | NTP server option advertised to cameras; must be inside the `cam0` subnet |
+
+## cameras
+
+`cameras` is an ordered list. `id` is the stable key used in generated configuration, while `name` is
+the display label. Addresses must be unique, must be on `cam0`, and must not be on `lan0`.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `id` | string, `^[a-z][a-z0-9_]{0,31}$` | yes | none | Stable camera identifier |
+| `name` | string, 1 to 64 characters | yes | none | Display name |
+| `address` | string, IPv4 | yes | none | Camera address on the `cam0` subnet |
+| `enabled` | boolean | no | `true` | Whether the camera is enabled |
+| `rtsp_port` | integer, 1 to 65535 | no | `554` | Camera RTSP port |
+| `rtsp_path` | string, starts with `/` | no | `/` | RTSP path |
+| `credentials_ref` | string, key pattern | no | none | Key in `/etc/bittern/secrets.yaml`; required when the camera needs authentication, never a credential value |
+
+## storage
+
+`storage.recording` describes the dedicated recording drive. The drive is separate from the OS and
+app drive; a missing drive is a hard failure and there is no fallback to the OS drive. Name the drive
+by exactly one of `mount_point` or `device_role`. See
+[ADR 0014](../docs/adr/0014-dedicated-recording-drive.md).
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `mount_point` | string, absolute path | one of `mount_point` or `device_role` | none | Mount point of the dedicated recording drive, normally `/var/lib/bittern/media` |
+| `device_role` | string, constant `recording` | one of `mount_point` or `device_role` | none | Device role resolved to the recording drive when no mount point is configured |
+| `retention_days` | integer, 1 to 3650 | yes | `14` | Days of recordings kept before pruning |
+| `free_space_reserve_gb` | integer, 1 to 100000 | yes | `50` | Free space kept on the recording drive in GiB |
+
+A `mount_point` is accepted only at `/var/lib/bittern/media` or under `/mnt`, `/media`, or
+`/run/media`. Every other path is rejected as an OS-drive path, including `/`, `/boot`, `/etc`,
+`/usr`, `/var`, `/var/lib/bittern`, and `/var/lib/bittern/backups`. The validator also normalizes
+`..` before checking, so a path cannot escape an accepted root.
+
+## updates
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `channel` | string, `stable` or `beta` | yes | `stable` | Release channel recorded by this device |
+
+`updates` intentionally has no update mechanism, A/B, automatic-update, or update-check field while
+OQ-04, OQ-05, and OQ-12 remain open.
+
+## privacy
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `tailscale` | object | yes | none | Optional outbound-only remote access |
+| `tailscale.enabled` | boolean | yes | `false` | Whether Tailscale is enabled |
+| `tailscale.camera_subnet_route` | boolean | no | `false` | Whether the opt-in `10.77.0.0/24` subnet route is advertised to the tailnet |
+
+The privacy section currently carries only the remote-access settings decided in
+[ADR 0009](../docs/adr/0009-remote-access-via-tailscale.md). It is deliberately not a general
+telemetry or egress panel.
+
+## Not in version 1
+
+These settings are open questions and must not be added as fields until an ADR resolves them:
+
+| Open question | Why there is no field |
+| --- | --- |
+| OQ-04, OQ-05 | OS A/B update mechanism and whether A/B ships day one |
+| OQ-06 | Disk encryption, secure boot, and TPM |
+| OQ-07 | Frigate+ models and commercial licensing |
+| OQ-12 | Telemetry and update-check defaults; a toggle now would silently answer it |
+| OQ-15 | Whether port 8554 and Home Assistant access are exposed |
+| OQ-16 | Off-appliance recording backup |
+| OQ-19 | Recording-drive redundancy, mirror, or RAID |
+
+No network-storage, SMB, NFS, or share-credential fields exist. Adding any of these needs an ADR or a
+resolution in [open questions](../docs/open-questions.md), then a new schema version.
+
+## Validation and migrations
+
+Run `make schema` to validate the example, or run the reference validator directly:
+
+```sh
+python3 tests/checks/validate_config.py schema/examples/four-cameras.yaml
+python3 tests/checks/validate_config.py --suite tests/schema/cases.json
+```
+
+The validator contract, error format, rule identifiers, and migration contract are in
+[validation.md](validation.md). The fixture inputs and expected outcomes are in
+[tests/schema/cases.json](../tests/schema/cases.json). `make check` runs the schema suite before the
+style check, offline and without reading secrets.
+
+Related: [architecture](../docs/architecture.md),
+[ADR 0005](../docs/adr/0005-dual-nic-isolated-camera-network.md),
+[ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md),
+[ADR 0014](../docs/adr/0014-dedicated-recording-drive.md).

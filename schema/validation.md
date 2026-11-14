@@ -1,0 +1,172 @@
+# Validator contract
+
+This document defines what "valid `appliance.yaml`" means for schema version 1. The JSON Schema is
+the structural contract. The reference validator in `tests/checks/validate_config.py` implements the
+structural rules and the semantic rules that JSON Schema cannot express, and is the executable
+example for the agent and renderer that come later.
+
+The validator is a development check, not the product CLI. It does not choose the agent language
+(OQ-02), and it never reads `/etc/bittern/secrets.yaml`.
+
+## Running the validator
+
+```sh
+make schema
+python3 tests/checks/validate_config.py schema/examples/four-cameras.yaml
+python3 tests/checks/validate_config.py --suite tests/schema/cases.json
+```
+
+| Command | Behaviour |
+| --- | --- |
+| `make schema` | Validates the four-camera example and runs the fixture suite |
+| `validate_config.py PATH` | Validates one document and exits 0 or 1 |
+| `validate_config.py --suite MANIFEST` | Runs every fixture from `tests/schema/cases.json` and compares the actual errors with the expected outcome |
+
+Exit codes are `0` for valid, `1` for invalid or a failed fixture suite, and `2` for a missing
+dependency, unreadable file, or bad invocation. The checks are offline. The `$schema` URL is
+informational and is never fetched.
+
+## Error format and JSON paths
+
+Every error is printed on one line:
+
+```text
+JSON_PATH: RULE: MESSAGE
+```
+
+JSON paths use `$` for the document root, dots for object keys, and brackets for array indexes. For
+example:
+
+```text
+$.network.lan0.subnet: network.subnet-overlap: lan0 subnet 10.77.0.0/24 overlaps cam0 subnet 10.77.0.0/24
+$.cameras[1].address: cameras.duplicate-address: camera address is already used at cameras[0]
+```
+
+Structural errors are reported at the offending value where JSON Schema provides a path. JSON Schema
+reports missing required properties and extra properties at the containing object, so the reference
+validator appends the property name to the path for `schema.required` and `schema.unknown-key`.
+That makes a missing `schema_version` fail at `$.schema_version` and an unknown key fail at the key
+itself, not at its parent.
+
+Structural validation runs first. If any structural error exists, semantic checks do not run, so an
+invalid type does not produce a pile of follow-on errors. Semantic checks run only on a structurally
+valid document.
+
+## Structural rules
+
+These rules come from `schema/appliance.schema.json`, draft 2020-12. The schema uses
+`additionalProperties: false` at every level.
+
+| Rule ID | JSON Schema keyword | Path | Meaning |
+| --- | --- | --- | --- |
+| `schema.required` | `required` | missing property | A required property is absent |
+| `schema.unknown-key` | `additionalProperties` | unknown property | An unknown key is present; this also rejects camera password and username fields |
+| `schema.type` | `type` | value | A value has the wrong JSON type |
+| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 2` |
+| `schema.enum` | `enum` | value | A value is outside an allowed set, such as an update channel |
+| `schema.pattern` | `pattern` | value | A string does not match the required form |
+| `schema.format` | `format` | value | An IPv4 address is malformed |
+| `schema.minimum`, `schema.maximum` | numeric bounds | value | A number is outside its permitted range |
+| `schema.oneOf` | `oneOf` | containing object | A storage block names both or neither of `mount_point` and `device_role` |
+
+The schema also fixes the top-level sections: `schema_version`, `identity`, `network`, `cameras`,
+`storage`, `updates`, and `privacy`. Missing sections are `schema.required` errors.
+
+## Semantic rules
+
+These rules are cross-field or address checks that JSON Schema cannot express cleanly. They are
+implemented in `tests/checks/validate_config.py` and must be implemented by the product validator.
+
+| Rule ID | Path | Check |
+| --- | --- | --- |
+| `network.subnet-invalid` | `$.network.lan0.subnet` | The LAN subnet must be a network address with no host bits |
+| `network.address-invalid` | `$.network.cam0.address` | The camera interface address must parse as IPv4 CIDR |
+| `network.subnet-overlap` | `$.network.lan0.subnet` | The `lan0` and `cam0` subnets must not overlap |
+| `network.gateway-outside-subnet` | `$.network.lan0.gateway` or `$.network.cam0.dhcp.gateway` | Every configured gateway must be inside its own interface subnet |
+| `network.ntp-outside-subnet` | `$.network.cam0.dhcp.ntp_server` | The NTP option must be inside the `cam0` subnet |
+| `network.dhcp-range-outside-subnet` | `$.network.cam0.dhcp.<field>` | Pool and reservation bounds must be inside the `cam0` subnet |
+| `network.dhcp-range-order` | `$.network.cam0.dhcp.pool_start` or `reservation_start` | A range start must not be after its end |
+| `network.dhcp-ranges-overlap` | `$.network.cam0.dhcp` | The dynamic pool and reservation range must not overlap |
+| `cameras.duplicate-id` | `$.cameras[i].id` | Camera IDs must be unique |
+| `cameras.duplicate-address` | `$.cameras[i].address` | Camera addresses must be unique |
+| `cameras.address-on-lan` | `$.cameras[i].address` | A camera address must never be on the `lan0` subnet |
+| `cameras.address-outside-cam0` | `$.cameras[i].address` | A camera address must be on the `cam0` subnet |
+| `cameras.address-conflicts-with-appliance` | `$.cameras[i].address` | A camera must not use the `cam0` appliance address |
+| `cameras.address-network-or-broadcast` | `$.cameras[i].address` | A camera must not use a network or broadcast address |
+| `cameras.address-in-dhcp-pool` | `$.cameras[i].address` | A camera must use a static or reserved address, not the dynamic pool |
+| `storage.os-drive-path` | `$.storage.recording.mount_point` | The recording mount point must be `/var/lib/bittern/media` or under `/mnt`, `/media`, or `/run/media`; every other path is on the OS drive |
+
+For a camera, the address is classified once. If it is on `lan0`, the validator reports
+`cameras.address-on-lan` and stops checking that camera. If it is outside `cam0`, it reports
+`cameras.address-outside-cam0` and stops. This avoids reporting the same address as three different
+problems.
+
+The storage check normalizes the path before comparing it. A path such as
+`/var/lib/bittern/media/../../../etc` is rejected as an OS-drive path, not accepted because it starts
+with the media directory.
+
+## Credentials and the secrets boundary
+
+The schema has no credential value fields. A camera may carry `credentials_ref`, which is only a key
+name. The example uses placeholder keys such as `cameras.front_door`.
+
+The reference validator checks the syntax of the reference and stops there. It does not open
+`/etc/bittern/secrets.yaml`, and it cannot prove that the key exists. The agent must check existence
+and permissions at apply time. The hard rule is in [AGENTS.md](../AGENTS.md): secrets live only in
+`/etc/bittern/secrets.yaml` with mode 0600, never in git, never in a rendered file, and never in logs
+or test output.
+
+## Migration contract
+
+Schema version 1 is current. No migration exists yet, and none should be written until a version 2
+document exists to migrate to.
+
+A migration is a pure function from one schema version to the next:
+
+```text
+migrate(document at version N) -> document at version N+1
+```
+
+The function has these properties:
+
+- It is deterministic. The same input always produces the same output.
+- It does not mutate its input. The caller keeps the original document for backup and rollback.
+- It performs no I/O, reads no clock, network, environment, secrets, or device state, and does not
+  fill new fields from anything outside the input. New defaults are explicit in the migration and
+  documented in the release notes.
+- It changes only the shape needed for the new version. It does not re-render, re-apply, or validate
+  live services.
+- It runs one adjacent version at a time, in order. A v1 document on a v4 appliance runs v1 to v2,
+  v2 to v3, then v3 to v4.
+- An older or newer version that has no migration path is rejected with the version path, not
+  guessed or passed through.
+
+Every migration ships with a test that proves all of the following:
+
+| Test | Assertion |
+| --- | --- |
+| Input fixture | The fixture validates against the old schema and is a realistic old document |
+| Output fixture | The migrated output equals the expected new document exactly |
+| New schema | The migrated output validates against the new schema |
+| No mutation | The input document is byte-for-byte unchanged after the call |
+| Chain | Running every migration from the oldest supported version reaches the current version |
+| Rejection | An unsupported version fails with a JSON path and a clear message |
+
+### Stub layout for version 2
+
+When a version 2 is proposed, use this layout. Nothing below exists until then; this is a layout
+stub, not migration logic.
+
+| Path | Purpose |
+| --- | --- |
+| `schema/appliance.schema.json` | Current schema; version 1 today and version 2 after acceptance |
+| `schema/versions/v1/appliance.schema.json` | Frozen version 1 schema kept for old documents |
+| `schema/versions/v2/appliance.schema.json` | Proposed version 2 schema, copied to `schema/appliance.schema.json` when accepted |
+| `schema/migrations/v1_to_v2/README.md` | What changed and why, linked to the ADR |
+| `schema/migrations/v1_to_v2/input/*.yaml` | Valid version 1 fixtures |
+| `schema/migrations/v1_to_v2/expected/*.yaml` | Exact expected version 2 documents |
+| `schema/migrations/v1_to_v2/test_*` | Pure-function and fixture tests, in the language selected by OQ-02 |
+
+The migration test belongs in the same change as the new schema version and its fixtures. Adding a
+field to version 1 does not need a migration, but it still needs a schema change, documentation, and
+a failing-case fixture.

@@ -9,6 +9,7 @@ image or bundle is published. The release-gate details are defined in ADR 0012.
 
 In scope:
 
+- Schema fixtures and expected outcomes for `appliance.yaml`, with a reference validator
 - Fixtures and expected output for golden configuration renders
 - QEMU images and scripts for a two-NIC appliance boot
 - Virtual ONVIF/RTSP cameras and network isolation assertions
@@ -22,6 +23,11 @@ Out of scope:
 - Performance benchmarking of Frigate beyond the modest appliance targets
 - Production monitoring and telemetry collection
 
-Status: not implemented yet.
+Status: local checks and schema version 1 fixtures exist. The renderer, QEMU harness, virtual
+cameras, update tests, and hardware tests are not implemented yet.
+
+Schema inputs and expected outcomes are in [tests/schema/cases.json](schema/cases.json), and the
+reference validator is [tests/checks/validate_config.py](checks/validate_config.py). Its contract is
+in [schema/validation.md](../schema/validation.md).
 
 Related: [architecture](../docs/architecture.md), [ADR 0012](../docs/adr/README.md).

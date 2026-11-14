@@ -15,6 +15,7 @@ still governs its use. This file is informational and does not replace the upstr
 | ffmpeg | GPL | Bundled in the upstream Frigate image; Bittern does not relicense or rebuild it, and distribution must honor the applicable source-offer obligations. |
 | Frigate+ models | Proprietary | Licensed only for cameras the licensee owns or operates; excluded from the default open distribution and never bundled by Bittern. |
 | Debian packages in the OS image | Per package | Each package keeps its own license; the image ships the corresponding copyright files. |
+| PyYAML and jsonschema (`python3-yaml`, `python3-jsonschema`) | MIT | Development-only schema validation for local checks; not shipped in the appliance image or runtime. |
 
 ## Maintenance
 
