@@ -1,0 +1,189 @@
+// Package render turns a validated appliance.yaml configuration into
+// systemd-networkd, nftables, dnsmasq and chrony files.
+//
+// Rendering is deterministic: file order is sorted, templates contain no map
+// iteration, and no output contains a timestamp or a build-host name. Every
+// file starts with a header that names appliance.yaml and the schema version.
+package render
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/template"
+
+	"bittern.invalid/agent/internal/assets"
+	"bittern.invalid/agent/internal/config"
+)
+
+// File is one rendered file, with a slash-separated path relative to the
+// generated configuration root.
+type File struct {
+	Path string
+	Data []byte
+}
+
+// Render produces the generated file set. The configuration must have passed
+// config.Parse, which rejects bad pools, gateways and overlaps before this
+// function can write anything.
+func Render(cfg *config.Config) ([]File, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("render: nil configuration")
+	}
+	if cfg.SchemaVersion != config.SchemaVersion {
+		return nil, fmt.Errorf("render: unsupported appliance.yaml schema version %d", cfg.SchemaVersion)
+	}
+
+	camPrefix, err := parsePrefix(cfg.Network.CAM0.Address)
+	if err != nil {
+		return nil, fmt.Errorf("render: cam0 address: %w", err)
+	}
+
+	files := make([]File, 0, 5)
+	networkdLAN, err := execute("networkd/lan0.network.tmpl", cfg.SchemaVersion, struct {
+		Subnet  string
+		Gateway string
+	}{
+		Subnet:  cfg.Network.LAN0.Subnet,
+		Gateway: gatewayValue(cfg.Network.LAN0.Gateway),
+	})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "networkd/10-lan0.network", Data: networkdLAN})
+
+	networkdCAM, err := execute("networkd/cam0.network.tmpl", cfg.SchemaVersion, struct {
+		Address string
+		Subnet  string
+	}{
+		Address: cfg.Network.CAM0.Address,
+		Subnet:  camPrefix.Masked().String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "networkd/10-cam0.network", Data: networkdCAM})
+
+	nftables, err := execute("nftables/bittern.nft.tmpl", cfg.SchemaVersion, struct {
+		TailscaleEnabled   bool
+		TailscaleInterface string
+	}{
+		TailscaleEnabled:   cfg.Privacy.Tailscale.Enabled,
+		TailscaleInterface: "tailscale0",
+	})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "nftables/bittern.nft", Data: nftables})
+
+	dnsmasq, err := execute("dnsmasq/dnsmasq.conf.tmpl", cfg.SchemaVersion, struct {
+		PoolStart        string
+		PoolEnd          string
+		Netmask          string
+		LeaseTime        string
+		Gateway          string
+		NTPServer        string
+		ReservationStart string
+		ReservationEnd   string
+	}{
+		PoolStart:        cfg.Network.CAM0.DHCP.PoolStart,
+		PoolEnd:          cfg.Network.CAM0.DHCP.PoolEnd,
+		Netmask:          dottedNetmask(camPrefix.Bits()),
+		LeaseTime:        defaultDHCPLeaseTime,
+		Gateway:          cfg.Network.CAM0.DHCP.Gateway,
+		NTPServer:        cfg.Network.CAM0.DHCP.NTPServer,
+		ReservationStart: cfg.Network.CAM0.DHCP.ReservationStart,
+		ReservationEnd:   cfg.Network.CAM0.DHCP.ReservationEnd,
+	})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "dnsmasq/dnsmasq.conf", Data: dnsmasq})
+
+	chrony, err := execute("chrony/chrony.conf.tmpl", cfg.SchemaVersion, struct {
+		BindAddress  string
+		CameraSubnet string
+	}{
+		BindAddress:  camPrefix.Addr().String(),
+		CameraSubnet: camPrefix.Masked().String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "chrony/chrony.conf", Data: chrony})
+
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+// WriteTree writes a rendered file set under dir. It refuses absolute paths and
+// paths that escape the root.
+func WriteTree(dir string, files []File) error {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		clean := filepath.Clean(filepath.FromSlash(file.Path))
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("render: unsafe output path %q", file.Path)
+		}
+		target := filepath.Join(root, clean)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, file.Data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func gatewayValue(gateway *string) string {
+	if gateway == nil {
+		return ""
+	}
+	return *gateway
+}
+
+func execute(name string, schemaVersion int, data any) ([]byte, error) {
+	raw, err := assets.Templates.ReadFile("templates/" + name)
+	if err != nil {
+		return nil, fmt.Errorf("render: read template %s: %w", name, err)
+	}
+	parsed, err := template.New(name).Option("missingkey=error").Parse(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("render: parse template %s: %w", name, err)
+	}
+
+	var body bytes.Buffer
+	if err := parsed.Execute(&body, data); err != nil {
+		return nil, fmt.Errorf("render: execute template %s: %w", name, err)
+	}
+
+	var result bytes.Buffer
+	fmt.Fprintf(&result, "# Generated by Bittern from appliance.yaml; do not edit.\n")
+	fmt.Fprintf(&result, "# appliance.yaml schema version: %d\n\n", schemaVersion)
+	result.Write(body.Bytes())
+	return result.Bytes(), nil
+}
+
+// Generate is the safe entry point for a caller that has only a file path. It
+// validates the document first and writes nothing when validation fails.
+func Generate(configPath, outputDir string) ([]File, []config.Error, error) {
+	cfg, validationErrors := config.Load(configPath)
+	if len(validationErrors) > 0 {
+		return nil, validationErrors, nil
+	}
+	files, err := Render(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := WriteTree(outputDir, files); err != nil {
+		return nil, nil, err
+	}
+	return files, nil, nil
+}
