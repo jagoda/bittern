@@ -5,8 +5,9 @@ the structural contract. The reference validator in `tests/checks/validate_confi
 structural rules and the semantic rules that JSON Schema cannot express, and is the executable
 example for the agent and renderer that come later.
 
-The validator is a development check, not the product CLI. It does not choose the agent language
-(OQ-02), and it never reads `/etc/bittern/secrets.yaml`.
+The validator is a development check, not the product CLI. The agent language is Go
+([ADR 0015](../docs/adr/0015-agent-language.md)); this Python validator is a development reference,
+not the product. It never reads `/etc/bittern/secrets.yaml`.
 
 ## Running the validator
 
@@ -165,7 +166,7 @@ stub, not migration logic.
 | `schema/migrations/v1_to_v2/README.md` | What changed and why, linked to the ADR |
 | `schema/migrations/v1_to_v2/input/*.yaml` | Valid version 1 fixtures |
 | `schema/migrations/v1_to_v2/expected/*.yaml` | Exact expected version 2 documents |
-| `schema/migrations/v1_to_v2/test_*` | Pure-function and fixture tests, in the language selected by OQ-02 |
+| `schema/migrations/v1_to_v2/test_*` | Pure-function and fixture tests in Go, the agent language ([ADR 0015](../docs/adr/0015-agent-language.md)) |
 
 The migration test belongs in the same change as the new schema version and its fixtures. Adding a
 field to version 1 does not need a migration, but it still needs a schema change, documentation, and

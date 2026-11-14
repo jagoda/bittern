@@ -21,8 +21,9 @@ can be tested without hardware.
   [ADR 0012](../../adr/0012-testing-and-release-gates.md) for the test layers, and
   [ADR 0014](../../adr/0014-dedicated-recording-drive.md) for the recording-drive separation and
   storage block.
-- [Open questions](../../open-questions.md), entries OQ-02 and OQ-03. Both stay open; neither blocks
-  this brief.
+- [Open questions](../../open-questions.md), entry OQ-03, which stays open and does not block this
+  brief. OQ-02 is resolved by [ADR 0015](../../adr/0015-agent-language.md); this brief does not reopen
+  it.
 - Component boundaries: [schema](../../../schema/README.md),
   [templates](../../../templates/README.md), [defaults](../../../defaults/README.md),
   [tests](../../../tests/README.md).
@@ -58,7 +59,8 @@ Each bullet is a test, not a claim.
 
 - Checks run offline. Do not add a network dependency to `make check`.
 - Keep the validator language-neutral where possible: JSON Schema is the contract, the CLI is the
-  boundary. Do not decide OQ-02.
+  boundary. Do not reopen OQ-02; the agent language is Go per
+  [ADR 0015](../../adr/0015-agent-language.md).
 - Never apply generated configuration to the host. Render into a temporary directory.
 - No secrets in fixtures or golden files.
 - Schema v1 has no network-storage fields. The storage block names the recording drive by mount

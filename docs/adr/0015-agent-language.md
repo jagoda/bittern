@@ -3,11 +3,12 @@
 *Implement `bitternd` and the `bittern` CLI in Go as statically linked binaries built from vendored
 modules.*
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-14
+- Decided: 2026-11-14 (language)
 - Deciders: maintainer
-- Author's recommendation: Go. This ADR is not binding while it is Proposed.
-- Related: [OQ-02](../open-questions.md), [agent language spike](../research/agent-language-spike.md),
+- Related: [OQ-02](../open-questions.md#resolved-questions),
+  [agent language spike](../research/agent-language-spike.md),
   [ADR-0006](./0006-declarative-config-and-renderer.md),
   [ADR-0007](./0007-mkosi-os-image-and-releases.md),
   [ADR-0008](./0008-updates-rollback-and-reset.md),
@@ -17,12 +18,12 @@ modules.*
 
 ## Context
 
-OQ-02 blocks application code beyond the schema. The agent is a root daemon that serves the status
-API, validates `appliance.yaml`, renders systemd-networkd, nftables, dnsmasq, chrony, Compose and
-Frigate fragments, applies and rolls back generations, drives camera discovery, runs the app-bundle
-update transaction, and performs reset and support-bundle work. The CLI is a thin operator front end
-over the same API. The agent also has to behave correctly across an A/B OS update, an app-bundle
-rollback, a power cut, and a signal during a long-running step.
+OQ-02 blocked application code beyond the schema until this ADR resolved it. The agent is a root
+daemon that serves the status API, validates `appliance.yaml`, renders systemd-networkd, nftables,
+dnsmasq, chrony, Compose and Frigate fragments, applies and rolls back generations, drives camera
+discovery, runs the app-bundle update transaction, and performs reset and support-bundle work. The
+CLI is a thin operator front end over the same API. The agent also has to behave correctly across an
+A/B OS update, an app-bundle rollback, a power cut, and a signal during a long-running step.
 
 The runtime facts, dated 2026-11-14:
 
@@ -52,8 +53,7 @@ test harness language. Those remain separate.
 
 ## Decision
 
-**Author's recommendation, not binding until the maintainer approves this ADR.** Implement
-`bitternd` and the `bittern` CLI in Go.
+**Bittern implements `bitternd` and the `bittern` CLI in Go.**
 
 - The Go module lives under `agent/` and builds `bitternd` and `bittern`. Whether that is two binaries
   or one binary with modes is left to the agent design.
@@ -67,14 +67,13 @@ test harness language. Those remain separate.
   build must work without network access once the source tree and toolchain are present.
 - Use `text/template` for generated systemd units and other plain-text files. The YAML and JSON Schema
   libraries are provisional in this ADR: the spike used `gopkg.in/yaml.v3` v3.0.1 and
-  `github.com/santhosh-tekuri/jsonschema/v6` v6.0.3. BIT-002 chooses and pins the final pair and must
-  test strict decoding, duplicate keys, and the `yes`/`no`/`on`/`off` behavior.
+  `github.com/santhosh-tekuri/jsonschema/v6` v6.0.3. BIT-003 chooses and pins the final pair and must
+  test strict decoding, duplicate keys, and the `yes`/`no`/`on`/`off` behavior. BIT-002 is already
+  merged and its Python validator is a development reference, not the product; BIT-003 must prove the
+  Go parser matches the fixture suite.
 - The QEMU harness talks to the agent over HTTP and the CLI and is not constrained by this decision.
 - Out of scope: the UI stack (OQ-03), the OS A/B mechanism (OQ-04), the test runner choice, and the
   exact split between daemon and CLI.
-- If the maintainer does not approve this recommendation, the fallback is Python with Debian
-  packages, not a Python venv inside the app bundle. The spike and the alternatives below explain
-  why.
 
 ## Consequences
 
@@ -122,8 +121,10 @@ test harness language. Those remain separate.
 
 ### Follow-ups
 
-- BIT-002: choose and pin the YAML and JSON Schema libraries; add strict decoding tests, duplicate-key
-  tests, and documented YAML 1.1/1.2 behavior.
+- BIT-003: choose and pin the YAML and JSON Schema library pair; add strict decoding tests,
+  duplicate-key tests, and documented YAML 1.1/1.2 behavior. BIT-002 is already merged and its Python
+  validator is a development reference, not the product; BIT-003 must prove the Go parser matches the
+  fixture suite.
 - Image build: pin the Go toolchain, verify the vendor tree, add Go modules to the SBOM, and add the
   toolchain and modules to the CVE scan.
 - BIT-006: define the status contract and the state machine in Go, with context timeouts and a single

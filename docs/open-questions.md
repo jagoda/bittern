@@ -29,8 +29,8 @@ Reading the columns:
 
 Blocking status, stated honestly:
 
-- Public release is blocked by OQ-02 (agent language). OQ-01 (license) was resolved on 2026-11-14.
-  Everything can be designed without OQ-02, but not shipped.
+- OQ-02 (agent language) was resolved on 2026-11-14 by [ADR 0015](adr/0015-agent-language.md), so it
+  no longer blocks public release. OQ-01 (license) was resolved on 2026-11-14.
 - Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
   [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy) is not
@@ -40,7 +40,6 @@ Blocking status, stated honestly:
 
 | ID | Question | Why it matters | Options | Next step / owner |
 | --- | --- | --- | --- | --- |
-| OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Determines repo layout, test harness, image size and contributor pool. **Blocking** for code beyond schema. | Python (fast iteration, Frigate ecosystem, larger image); Go (static binary, small image, slower iteration). | Review [the language spike](research/agent-language-spike.md) and [proposed ADR 0015](adr/0015-agent-language.md); owner: maintainer. |
 | OQ-03 | Which UI stack for `bittern-ui`? | The first-run wizard decides whether a non-technical owner succeeds; locks build tooling and accessibility work. | React plus Vite SPA served by the agent; server-rendered Go templates or HTMX; Flutter; reuse the Frigate UI only. | Prototype first run in two options, then ADR; owner: frontend. |
 | OQ-04 | Which OS A/B update mechanism? | Update safety and rollback are core promises; the choice shapes the image and signing chain. | systemd-sysupdate (in-tree, signed, simple); RAUC (bundle format, bootloader integration); Mender (hosted control plane). | Prototype sysupdate on a QEMU image, compare with RAUC; ADR; owner: image. |
 | OQ-05 | Is A/B present from day one, or added later? | Effort versus bricking risk; P3 exit criteria depend on it. | A/B from the first image; single slot with USB recovery first. | Decide together with OQ-04; owner: maintainer. |
@@ -67,7 +66,7 @@ ADR:
 | Pairing | Why they travel together |
 | --- | --- |
 | OQ-04 then OQ-05 | The A/B mechanism determines whether day-one A/B is cheap or expensive. |
-| OQ-02 then OQ-03 | Agent language constrains how the UI is served and built. |
+| OQ-02 then OQ-03 | OQ-02 is resolved by [ADR 0015](adr/0015-agent-language.md); OQ-03 is now unblocked and remains open. |
 | OQ-09 then OQ-06 | TPM and disk encryption depend on the chosen board and firmware. |
 | OQ-09 then OQ-18 | Price follows the BOM, not the other way round. |
 | OQ-12 then OQ-13 | Support access and telemetry share the same remote path and privacy story. |
@@ -85,6 +84,7 @@ recorded in [ADR 0001](adr/0001-adopt-architecture-decision-records.md).
 | ID | Question | Resolution | Decision | Date |
 | --- | --- | --- | --- | --- |
 | OQ-01 | Which license does Bittern use? | MIT for all original Bittern code and documentation. No Apache-2.0, no CLA; contributions are inbound under MIT; a DCO is optional and not adopted; the Bittern name and logo are not licensed under MIT. | [ADR 0013](adr/0013-branding-and-licensing-constraints.md), [LICENSE](../LICENSE) | 2026-11-14 |
+| OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Go for `bitternd` and the `bittern` CLI, statically linked binaries built from vendored modules. | [ADR 0015](adr/0015-agent-language.md) | 2026-11-14 |
 
 Frigate+ support remains open as OQ-07; the MIT decision does not settle it.
 

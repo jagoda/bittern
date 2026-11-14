@@ -59,7 +59,7 @@ need an ADR. When in doubt, write a short one.
 | 0012 | [Testing and release gates](./0012-testing-and-release-gates.md) | Accepted | 2026-11-14 | Layered tests and objective release gates before shipping. |
 | 0013 | [Branding constraints and MIT license](./0013-branding-and-licensing-constraints.md) | Accepted | 2026-11-14 | MIT for own work; Frigate marks and Frigate+ kept separate. |
 | 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted | 2026-11-14 | Recordings on a dedicated drive; OS and app never write there. |
-| 0015 | [Agent language](./0015-agent-language.md) | Proposed | 2026-11-14 | Go for agent and CLI, statically linked and vendored. |
+| 0015 | [Agent language](./0015-agent-language.md) | Accepted | 2026-11-14 | Go for agent and CLI, statically linked and vendored. |
 
 ## Related documents
 

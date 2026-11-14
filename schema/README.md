@@ -55,8 +55,9 @@ These versions were used for the schema v1 reference checks:
 | `python3-jsonschema` | `4.10.3-1` | MIT | Draft 2020-12 structural validation |
 
 They are development prerequisites for `tests/checks/validate_config.py`, not runtime dependencies of
-the appliance and not a decision on the agent language in OQ-02. The checks run offline and do not
-fetch the `$schema` or any other URL. If either module is missing, `make schema` exits with a clear
+the appliance. The agent language is Go ([ADR 0015](../docs/adr/0015-agent-language.md)); this Python
+validator is a development reference, not the product. The checks run offline and do not fetch the
+`$schema` or any other URL. If either module is missing, `make schema` exits with a clear
 install message instead of silently passing.
 
 ## Top-level fields

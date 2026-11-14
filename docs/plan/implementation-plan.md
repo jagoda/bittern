@@ -1,8 +1,9 @@
 # Implementation plan
 
 This plan turns accepted decisions into an ordered, testable sequence: a phase is done when behaviour
-exists and is verified, not when directories exist. Language and UI stack are open
-([open questions](../open-questions.md)), and the links at the end are the required reading.
+exists and is verified, not when directories exist. The agent language is Go
+([ADR 0015](../adr/0015-agent-language.md)); the UI stack is still open
+([OQ-03](../open-questions.md)). The links at the end are the required reading.
 
 ## Current state
 
@@ -22,7 +23,8 @@ exists and is verified, not when directories exist. Language and UI stack are op
 - No cloud dependency in the default path. Update checks, model downloads, STUN, push and remote access
   are explicit opt-ins with a written data-flow note.
 - Stop and write an ADR when contradicting one, because silent deviations are how docs become fiction.
-  Contracts come before stacks: OQ-02 and OQ-03 pick language and framework later.
+  Contracts come before stacks: [ADR 0015](../adr/0015-agent-language.md) fixes the agent language,
+  and OQ-03 picks the UI framework later.
 - Generated files are never hand-edited: if the renderer cannot express a setting, fix the schema. Every
   risky change is reversible, and risky features ship off by default.
 
@@ -186,9 +188,6 @@ exists and is verified, not when directories exist. Language and UI stack are op
 
 ```text
 Implement BIT-002. Decide no OQ. Deliver schema v1, example, validator contract and tests.
-
-Prepare an ADR for OQ-02, agent language. Timebox one session: compare Python and Go on the status API,
-update transaction, image size and harness. Do not implement the agent.
 
 Implement BIT-003 against the BIT-002 schema. Add golden fixtures for dual NIC, overlap and IPv6-off,
 plus validation hooks. Output must be byte-identical.
