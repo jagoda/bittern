@@ -1698,7 +1698,7 @@ rm -f /tmp/bittern-frigate.cookies
                     size = 0
                 if size > 1024 and parts[1].startswith("image/jpeg"):
                     self.snapshot = {"status": parts[0], "content_type": parts[1], "bytes": size}
-                    self.appliance.ssh("rm -f /tmp/bittern-snapshot.jpg", timeout=15)
+                    self.appliance.ssh("sudo -n rm -f /tmp/bittern-snapshot.jpg", timeout=15)
                     return self.snapshot
             time.sleep(3)
         raise HarnessError(f"snapshot from {base} did not return a JPEG: {last}")

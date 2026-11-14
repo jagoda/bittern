@@ -31,7 +31,7 @@ the renderer's direct URL and needs no env entry.
 | `remove:<path>` | Removes files absent from the new generation, including the last camera env file |
 | `daemon-reload` | Runs `systemctl daemon-reload` when a unit file or its config changed |
 | `start:<unit>` / `restart:<unit>` | Starts or restarts in firewall, DHCP, chrony, networkd, Frigate order |
-| `health:frigate-api` | Probes the loopback UI at `http://127.0.0.1:8971/` for up to five minutes; a failed start or unreachable UI starts rollback |
+| `health:frigate-api` | Probes `http://127.0.0.1:5000/api/version` for up to five minutes; a failed start or unreachable API starts rollback |
 | `commit` | Marks the generation applied and moves the current pointer |
 
 The env file is part of the generation manifest, the journal, and rollback. A power cut after it is
@@ -99,8 +99,9 @@ times out and apply rolls back. The exact failure is recorded in
 [the first-boot note](2026-11-14-qemu-firstboot.md). The renderer was not changed in the harness
 change.
 
-The health gate now uses the loopback UI login page because `/api/version` returns 401 in the pinned
-0.18.2 image with authentication enabled. It retries for five minutes so a slow first start does not
-roll back immediately. The config check and unit start no longer hit the old 30 second command
+The health gate keeps `/api/version` on the loopback 5000 API and retries for five minutes so a slow
+first start does not roll back immediately. The QEMU run confirmed that endpoint answers 200 even with
+authentication enabled; the external 8971 listener returned 400 before an administrator user existed,
+so it is not the health gate. The config check and unit start no longer hit the old 30 second command
 timeout. The TLS UI listener also keeps its response connection open for the apply transaction instead
 of the old 10 second write timeout.

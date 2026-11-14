@@ -39,16 +39,18 @@ The apply checks passed for chrony, dnsmasq, the pinned Frigate image config and
 Frigate container started and its log reported
 `NotADirectoryError: [Errno 20] Not a directory: '/config/config.yaml'`. The renderer compose file
 mounts the file `/var/lib/bittern/frigate/config.yml` at `/config`, but the pinned image expects
-`/config` to be a directory containing `config.yml`. The health probe at
-`http://127.0.0.1:8971/` stayed refused, the transaction rolled back to generation 1, and the wizard
-returned the review page. The renderer was not changed here.
+`/config` to be a directory containing `config.yml`. A temporary local check with the directory mount
+then showed the second renderer issue: the mount is read-only, and Frigate must create
+`/config/model_cache` and the go2rtc files. With that also relaxed locally, Frigate became healthy and
+the loopback 5000 API answered `/api/version`, `/api/stats` and a JPEG snapshot. The committed branch
+still has the blocking renderer behaviour.
 
 ## Product wiring fixed in this change
 
 | Area | Change |
 | --- | --- |
 | Chrony check | Debian's AppArmor profile cannot read the staged generation. The check copies the config to `/etc/chrony` for the duration of `chronyd -p` and removes it. |
-| Apply health | The pinned image returns 401 for `/api/version`, so the health gate uses the loopback UI login page and retries for five minutes. |
+| Apply health | The health gate keeps `/api/version` on the loopback 5000 API and retries for five minutes. The external 8971 listener returned 400 before an administrator user existed. |
 | Apply timeouts | The Frigate config check and unit start get fifteen minutes for the first image pull instead of the old 30 second command timeout. |
 | TLS wizard | The UI listener keeps a 20 minute write timeout for the apply response instead of the old 10 seconds. |
 | `bittern-first-boot.service` | `/etc` is writable because atomic replacement of `/etc/nftables.conf` creates a temporary file beside it. |

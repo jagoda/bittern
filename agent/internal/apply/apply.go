@@ -46,10 +46,11 @@ func DefaultHealthProbes() []Probe {
 	}
 }
 
-// FrigateHealthURL is Frigate's loopback UI. The pinned 0.18.2 image returns
-// 401 for /api/version with authentication enabled, while the login page is
-// the stable unauthenticated positive check.
-const FrigateHealthURL = "http://127.0.0.1:8971/"
+// FrigateHealthURL is Frigate's unauthenticated loopback API. The QEMU
+// first-boot run on 2026-11-14 confirmed /api/version answers 200 on 5000 even
+// with authentication enabled; the external 8971 listener returned 400 before
+// an administrator user existed, so it is not a health gate.
+const FrigateHealthURL = "http://127.0.0.1:5000/api/version"
 
 // FrigateHealthProbe is the health gate added when the Frigate unit is part of
 // the transaction. A failed start or an unreachable UI rolls the apply back.
