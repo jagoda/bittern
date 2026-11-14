@@ -10,7 +10,7 @@ exists and is verified, not when directories exist. The agent language is Go
 - Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
   hand-written Frigate fixture bundle, and the BIT-003 Go renderer library with golden tests exist.
   There is no daemon or product binary, CI, image build, or product container bundle yet.
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0016; the design session note;
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0017; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
   config loader and renderer; render goldens.
 - Missing: `bitternd`, the `bittern` CLI, the UI, signing, and the apply pipeline. The QEMU harness
@@ -156,11 +156,23 @@ exists and is verified, not when directories exist. The agent language is Go
 
 ### BIT-010 Factory reset and support bundle skeleton
 **Goal.** A recoverable device and diagnostics that do not leak secrets. **Scope.**
-- Reset levels: network, cameras, factory crypto-erase.
+- Reset levels: configuration reset to a reachable default, factory reset that keeps the archive,
+  and wipe and reset with a logical media delete
+  ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)).
 - Support bundle contents and redaction rules; recovery runbook; no upload path.
 **Acceptance.**
-- Reset regenerates identity and secrets; recordings and snapshots on the dedicated recording drive
-  survive, per [ADR 0014](../adr/0014-dedicated-recording-drive.md).
+- Configuration reset writes a minimal default config and rendered config with `lan0` DHCP, `cam0`
+  defaults and no cameras, keeps identity, secrets and footage, and leaves the wizard reachable on
+  `lan0`.
+- Factory reset regenerates identity and secrets and keeps the recording drive, including the Frigate
+  database, recordings and snapshots, per [ADR 0014](../adr/0014-dedicated-recording-drive.md) and
+  [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md); the wizard is reachable on `lan0`.
+- Wipe and reset removes recordings, snapshots, and the Frigate database by logical delete; with no
+  recording drive it reports that media was not wiped; the wizard is reachable on `lan0`.
+- Wipe and reset requires typed confirmation and is unreachable from a physical button or console
+  path.
+- A reset is idempotent and power-loss safe; a cut mid-reset boots to a valid state and reports what
+  happened.
 - The bundle contains no passwords, keys or camera credentials.
 - The bundle is reproducible and size-bounded; a second person recovers from the runbook.
 **Depends on.** BIT-006, BIT-009. **Size.** M.
@@ -172,7 +184,8 @@ exists and is verified, not when directories exist. The agent language is Go
 3. Live view and event alerts work from a phone on the LAN, and recordings survive a reboot.
 4. A default install produces no unsolicited egress; the privacy page matches observed traffic.
 5. A signed update applies, and a forced failure rolls back automatically without operator action.
-6. Factory reset returns the device to first-run state and regenerates identity and secrets.
+6. Wipe and reset returns the device to first-run state, regenerates identity and secrets, and leaves
+   no footage or camera credentials.
 7. Recovery is documented and has been executed by someone other than the author.
 8. `make check`, the QEMU suite and the ADR 0012 release gates are green for the released bundle.
 

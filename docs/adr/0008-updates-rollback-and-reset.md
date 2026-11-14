@@ -1,6 +1,6 @@
 # 0008. Updates, rollback, and reset
 
-- Status: Accepted
+- Status: Accepted; reset levels superseded in part by [ADR-0017](./0017-reset-levels-and-decommissioning.md)
 - Date: 2026-11-14
 - Deciders: project owner
 - Related: [ADR-0006](./0006-declarative-config-and-renderer.md),

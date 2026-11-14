@@ -94,8 +94,8 @@ v1 is done when, using only the published image and documentation:
   browser, using the linked Frigate UI for video and the Bittern UI for appliance status.
 - Application and OS updates can be applied, and both loops recover from a failed update or power
   cut without a reinstall. Rollback returns to the previous known-good state.
-- Factory reset returns to first-run state, erases recordings and secrets, and leaves a working OS
-  slot behind.
+- Wipe and reset returns to first-run state, erases recordings, snapshots, and secrets, and leaves a
+  working OS slot behind.
 - Under the default configuration, camera data stays on the LAN. Only documented update and time
   traffic leaves the appliance, and Frigate telemetry and version checks are handled explicitly.
 

@@ -119,21 +119,30 @@ There is no mirroring and Frigate's UI is not a source of camera changes.
 | Path | Contents | Backup posture | Erase posture |
 | --- | --- | --- | --- |
 | `/etc/bittern/appliance.yaml` | Device config, schema version, camera inventory | Included in config backups | Factory reset |
-| `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset, then regenerate |
+| `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset or wipe and reset, then regenerate |
 | `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
 | `/var/lib/bittern/frigate/config.yml` | Frigate config, generated from `appliance.yaml` | Included in config backups | Factory reset |
-| `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on the dedicated recording drive | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Survives reflash, OS update, and bundle rollback; reset behaviour is defined with the reset levels in BIT-010 |
+| `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on the dedicated recording drive | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Recordings, snapshots, and the Frigate database survive reflash, OS update, bundle rollback, and factory reset; wipe and reset logically deletes all three ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md)) |
 | `/var/lib/bittern/backups/`, `app/` | Update backups and bundle generations | Previous generation kept for rollback | Factory reset |
 | `/var/lib/docker/volumes/` | Docker volumes and the Frigate cache | Not backed up; the cache is rebuildable | Factory reset |
 
 Recordings, snapshots, and the Frigate media database live on a dedicated recording drive, separate
 from the OS and app drive, so reflash, OS updates, and bundle rollback do not touch footage
-([ADR 0014](adr/0014-dedicated-recording-drive.md)). Whether a factory reset wipes recordings is
-defined with the reset levels in BIT-010, under
-[ADR 0008](adr/0008-updates-rollback-and-reset.md). The drive is mounted at
+([ADR 0014](adr/0014-dedicated-recording-drive.md)). The drive is mounted at
 `/var/lib/bittern/media/` and must be present at boot; a missing or unreadable drive is a hard
 failure, never a fallback to the OS drive. v1 has no network storage and no mirror; backup remains
 open ([OQ-16](open-questions.md)) and redundancy is [OQ-19](open-questions.md).
+
+Reset has three levels ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md)). A configuration
+reset replaces `appliance.yaml` and rendered config with a minimal default, clears the camera
+inventory, and keeps identity, secrets, and footage. Every reset renders that default with `lan0` as
+a DHCP client, `cam0` on the product defaults, and an empty camera list, so the first-run wizard is
+reachable on `lan0` over DHCP. A factory reset also removes the old config, identity, secrets, the
+admin password, Tailscale state, SSH host keys, logs, Docker volumes, and the Frigate cache, but
+keeps the current OS slot and the recording drive, including the Frigate database, recordings, and
+snapshots. A wipe and reset also removes the recordings, snapshots, and Frigate database on the
+recording drive by logical delete. A wipe requires that drive to be present; otherwise the factory
+reset completes and the media is reported as not wiped. Reset never downgrades the OS.
 
 ## Update flow
 

@@ -54,7 +54,7 @@ need an ADR. When in doubt, write a short one.
 | 0005 | [Dual-NIC isolated camera network](./0005-dual-nic-isolated-camera-network.md) | Accepted | 2026-11-14 | Isolate cameras on a second NIC with DHCP and NTP only. |
 | 0006 | [Declarative config and renderer](./0006-declarative-config-and-renderer.md) | Accepted; ownership-mode decision superseded in part by 0016 | 2026-11-14 | appliance.yaml is the source; render, validate, apply atomically. |
 | 0007 | [mkosi OS image and releases](./0007-mkosi-os-image-and-releases.md) | Accepted | 2026-11-14 | Build a signed Debian 13 image from git with mkosi. |
-| 0008 | [Updates, rollback, and reset](./0008-updates-rollback-and-reset.md) | Accepted | 2026-11-14 | Two update loops with health-gated rollback and tiered reset. |
+| 0008 | [Updates, rollback, and reset](./0008-updates-rollback-and-reset.md) | Accepted; reset levels superseded in part by 0017 | 2026-11-14 | Two update loops with health-gated rollback and tiered reset. |
 | 0009 | [Remote access via Tailscale](./0009-remote-access-via-tailscale.md) | Accepted | 2026-11-14 | Tailscale outbound-only remote access; no inbound ports. |
 | 0010 | [Security and privacy posture](./0010-security-and-privacy-posture.md) | Accepted; port exposure superseded in part by 0016 | 2026-11-14 | Local-first defaults, narrow exposure, explicit accepted risks. |
 | 0011 | [Monorepo layout and naming](./0011-monorepo-layout-and-naming.md) | Accepted | 2026-11-14 | One monorepo, directory per component, bittern naming. |
@@ -63,6 +63,7 @@ need an ADR. When in doubt, write a short one.
 | 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted | 2026-11-14 | Recordings on a dedicated drive; OS and app never write there. |
 | 0015 | [Agent language](./0015-agent-language.md) | Accepted | 2026-11-14 | Go for agent and CLI, statically linked and vendored. |
 | 0016 | [Bittern owns the control surface and the Frigate config](./0016-bittern-owns-frigate-config.md) | Accepted | 2026-11-14 | Bittern owns Frigate config and the only browser control surface. |
+| 0017 | [Reset levels and decommissioning](./0017-reset-levels-and-decommissioning.md) | Accepted | 2026-11-14 | Three reset levels; wipe logically deletes media before handoff. |
 
 ## Related documents
 
