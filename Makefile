@@ -6,7 +6,7 @@ AGENT_DIR = agent
 # shell line also contains a recursive make invocation.
 SUBMAKE = $(MAKE)
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc
+.PHONY: help check schema link-check style-check bundle-check qemu-test qemu-firstboot assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc
 
 help:
 	@printf '%s\n' \
@@ -18,6 +18,7 @@ help:
 		'  make style-check Check Markdown style rules' \
 		'  make bundle-check Check the pinned Frigate fixture manifest' \
 		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
+		'  make qemu-firstboot  Run first boot, the TLS wizard and one camera in QEMU' \
 		'  make test        Run the Go tests offline (go test ./...)' \
 		'  make render      Run the golden render suite' \
 		'  make status      Run the status contract and golden tests' \
@@ -58,6 +59,9 @@ bundle-check:
 
 qemu-test:
 	@$(PYTHON) tests/qemu/run.py test
+
+qemu-firstboot:
+	@$(PYTHON) tests/qemu/run.py firstboot
 
 # The Go module is under agent/, while templates/, defaults/, schema/ and ui/ live
 # at the repository root. go:embed cannot reach outside the module, so copy the

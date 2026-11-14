@@ -22,6 +22,8 @@ packages:
   # Debian 13 ships Compose v2 as the standalone binary in 'docker-compose';
   # there is no 'docker-compose-v2' package in trixie.
   - docker-compose
+  - chrony
+  - dnsmasq
   - iproute2
   - nftables
 
@@ -56,6 +58,11 @@ write_files:
       net.ipv6.conf.cam0.accept_ra = 0
 
 runcmd:
+  - install -d -o root -g root -m 0755 /var/lib/bittern/media
+  # Debian 13 comments out conf-dir in /etc/dnsmasq.conf. The renderer writes
+  # /etc/dnsmasq.d/bittern.conf, so the harness appliance includes that
+  # directory before first boot.
+  - printf 'conf-dir=/etc/dnsmasq.d/,*.conf\n' > /etc/dnsmasq.conf
   - systemctl enable --now docker
   - sysctl -w net.ipv6.conf.cam0.disable_ipv6=1
   - sysctl -w net.ipv6.conf.cam0.accept_ra=0

@@ -22,7 +22,8 @@
         "frigate_internal": 15000,
         "go2rtc": 11984,
         "rtsp": 18554,
-        "webrtc": 18556
+        "webrtc": 18556,
+        "ui": 14443
       }
     },
     "cam": {

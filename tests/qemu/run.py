@@ -15,14 +15,21 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import html
+import http.cookiejar
+import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -36,6 +43,7 @@ SEEDS = BUILD / "seeds"
 RUN = BUILD / "run"
 LOGS = BUILD / "logs"
 SSH_DIR = BUILD / "ssh"
+BIN = BUILD / "bin"
 STATE_FILE = RUN / "state.json"
 QEMU = "qemu-system-x86_64"
 SNAPSHOT_TAG = "baseline"
@@ -57,19 +65,23 @@ def run_command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[s
 
 
 def load_config() -> dict[str, Any]:
-    with (HERE / "config.json").open(encoding="utf-8") as handle:
+    # The override keeps a second harness worktree from colliding with the
+    # fixed host forwards in config.json. The committed defaults stay unchanged.
+    override = os.environ.get("BITTERN_QEMU_CONFIG", "").strip()
+    path = Path(override) if override else HERE / "config.json"
+    with path.open(encoding="utf-8") as handle:
         return json.load(handle)
 
 
 def ensure_directories() -> None:
-    for path in (CACHE, VMS, SEEDS, RUN, LOGS, SSH_DIR):
+    for path in (CACHE, VMS, SEEDS, RUN, LOGS, SSH_DIR, BIN):
         path.mkdir(parents=True, exist_ok=True)
 
 
 def require_tools() -> None:
     missing = [
         tool
-        for tool in (QEMU, "qemu-img", "cloud-localds", "ssh", "ssh-keygen")
+        for tool in (QEMU, "qemu-img", "cloud-localds", "ssh", "scp", "ssh-keygen")
         if shutil.which(tool) is None
     ]
     if missing:
@@ -347,10 +359,19 @@ class Qmp:
         if self.sock is None:
             raise HarnessError(f"cannot connect to QMP socket {path}")
         self.reader = self.sock.makefile("rb")
-        greeting = self.reader.readline()
+        try:
+            greeting = self.reader.readline()
+        except (OSError, TimeoutError) as exc:
+            self.close()
+            raise HarnessError(f"QMP socket {path} did not send a greeting: {exc}") from exc
         if not greeting:
+            self.close()
             raise HarnessError(f"QMP socket {path} closed before greeting")
-        self.command("qmp_capabilities")
+        try:
+            self.command("qmp_capabilities")
+        except (OSError, TimeoutError) as exc:
+            self.close()
+            raise HarnessError(f"QMP socket {path} did not accept qmp_capabilities: {exc}") from exc
 
     def command(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
         assert self.sock is not None
@@ -464,6 +485,7 @@ class Vm:
                     (lan["hostfwd"]["go2rtc"], 1984),
                     (lan["hostfwd"]["rtsp"], 8554),
                     (lan["hostfwd"]["webrtc"], 8555),
+                    (lan["hostfwd"]["ui"], 443),
                 )
             )
             args.extend(
@@ -471,7 +493,7 @@ class Vm:
                     "-netdev",
                     f"user,id=lan0,{forwards}",
                     "-device",
-                    "virtio-net-pci,netdev=lan0,mac=52:54:00:be:00:01",
+                    "virtio-net-pci,id=bittern-lan0,netdev=lan0,mac=52:54:00:be:00:01",
                 ]
             )
         else:
@@ -481,7 +503,7 @@ class Vm:
                     f"user,id=mgmt0,hostfwd=tcp:127.0.0.1:{config['camera']['host_ssh_port']}-:22,"
                     f"hostfwd=tcp:127.0.0.1:{config['camera']['host_rtsp_port']}-:8554",
                     "-device",
-                    "virtio-net-pci,netdev=mgmt0,mac=52:54:00:be:00:03",
+                    "virtio-net-pci,id=bittern-mgmt0,netdev=mgmt0,mac=52:54:00:be:00:03",
                 ]
             )
         args.extend(
@@ -491,7 +513,8 @@ class Vm:
                 f"remote.type=unix,remote.path={RUN / ('cam0-camera.sock' if self.name == 'appliance' else 'cam0-appliance.sock')}",
                 "-device",
                 "virtio-net-pci,netdev=cam0,mac="
-                + ("52:54:00:be:00:02" if self.name == "appliance" else "52:54:00:be:00:04"),
+                + ("52:54:00:be:00:02" if self.name == "appliance" else "52:54:00:be:00:04")
+                + (",id=bittern-cam0" if self.name == "appliance" else ",id=bittern-camera-cam0"),
             ]
         )
         return args
@@ -500,7 +523,7 @@ class Vm:
         ports = (
             [
                 self.config["network"]["lan"]["hostfwd"][key]
-                for key in ("ssh", "frigate_internal", "go2rtc", "rtsp", "webrtc")
+                for key in ("ssh", "frigate_internal", "go2rtc", "rtsp", "webrtc", "ui")
             ]
             if self.name == "appliance"
             else [self.config["camera"]["host_ssh_port"], self.config["camera"]["host_rtsp_port"]]
@@ -540,7 +563,7 @@ class Vm:
                 tail = self.qemu_log.read_text(encoding="utf-8", errors="replace")[-4000:]
                 raise HarnessError(f"{self.name} exited during start:\n{tail}")
             try:
-                Qmp(self.qmp_path, timeout=0.5).close()
+                Qmp(self.qmp_path, timeout=2.0).close()
                 return True
             except HarnessError:
                 time.sleep(0.1)
@@ -559,6 +582,13 @@ class Vm:
         if text.lower().startswith("error"):
             raise HarnessError(f"HMP command failed on {self.name}: {command}: {text}")
         return text
+
+    def set_link(self, device: str, up: bool) -> None:
+        qmp = self.qmp()
+        try:
+            qmp.command("set_link", {"name": device, "up": up})
+        finally:
+            qmp.close()
 
     def save_snapshot(self, tag: str = SNAPSHOT_TAG) -> None:
         try:
@@ -607,6 +637,7 @@ class Vm:
         input_text: str | None = None,
         timeout: float = 30,
         check: bool = True,
+        retries: int = 3,
     ) -> subprocess.CompletedProcess[str]:
         key = ensure_ssh_key(self.config)
         args = [
@@ -628,16 +659,84 @@ class Vm:
             f"{self.config['vm']['ssh_user']}@127.0.0.1",
             command,
         ]
-        try:
-            result = run_command(args, input=input_text, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            raise HarnessError(f"ssh command timed out on {self.name}: {command}") from exc
+        result: subprocess.CompletedProcess[str] | None = None
+        for attempt in range(1, retries + 1):
+            try:
+                result = run_command(args, input=input_text, timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                if attempt < retries and input_text is None:
+                    time.sleep(1)
+                    continue
+                raise HarnessError(f"ssh command timed out on {self.name}: {command}") from exc
+            if result.returncode == 0 or attempt == retries or input_text is not None:
+                break
+            # A snapshot restore can briefly leave sshd answering before it
+            # accepts the harness key. Retry only transport/authentication
+            # failures, never a command that already ran.
+            transient = any(
+                marker in result.stderr
+                for marker in (
+                    "Permission denied (publickey)",
+                    "Connection closed by remote host",
+                    "Connection timed out during banner exchange",
+                    "Connection reset by peer",
+                )
+            )
+            if not transient:
+                break
+            time.sleep(1)
+        assert result is not None
         if check and result.returncode != 0:
             raise HarnessError(
                 f"ssh command failed on {self.name}: {command}\n"
                 f"{result.stdout}{result.stderr}".strip()
             )
         return result
+
+    def scp_to(self, source: Path, destination: str, *, timeout: float = 120) -> None:
+        key = ensure_ssh_key(self.config)
+        args = [
+            "scp",
+            "-q",
+            "-i",
+            str(key),
+            "-P",
+            str(self.ssh_port),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "LogLevel=ERROR",
+            str(source),
+            f"{self.config['vm']['ssh_user']}@127.0.0.1:{destination}",
+        ]
+        try:
+            result = run_command(args, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise HarnessError(f"scp to {self.name} timed out: {destination}") from exc
+        if result.returncode != 0:
+            raise HarnessError(
+                f"scp to {self.name} failed for {destination}: "
+                f"{result.stdout}{result.stderr}".strip()
+            )
+
+    def write_remote_file(
+        self,
+        path: str,
+        content: str,
+        *,
+        mode: str = "0644",
+        timeout: float = 30,
+    ) -> None:
+        # install reads /dev/stdin as root, which avoids a temporary file with
+        # the content and preserves the requested mode in one step.
+        command = f"sudo -n install -m {mode} /dev/stdin {shlex.quote(path)}"
+        self.ssh(command, input_text=content, timeout=timeout)
 
 
 def choose_accelerator(config: dict[str, Any]) -> tuple[str, str]:
@@ -972,6 +1071,845 @@ def run_tests(args: argparse.Namespace) -> int:
     return 0
 
 
+
+FIRSTBOOT_MARKER = "/var/lib/bittern/first-boot.json"
+FIRSTBOOT_TOKEN_PATH = "/var/lib/bittern/setup-token"
+FIRSTBOOT_SECRETS = "/etc/bittern/secrets.yaml"
+FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
+FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
+HARNESS_FIREWALL_SCRIPT = """#!/bin/sh
+# QEMU harness management only. The product table has no SSH or UI accept rule;
+# this script adds them after nftables loads so the harness can keep driving the
+# guest across a reboot. It never runs outside this harness.
+set -eu
+if ! nft list table inet bittern >/dev/null 2>&1; then
+    exit 0
+fi
+nft list chain inet bittern input 2>/dev/null | grep -q 'bittern-harness-ssh' ||
+    nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-harness-ssh"
+nft list chain inet bittern input 2>/dev/null | grep -q 'bittern-harness-ui' ||
+    nft insert rule inet bittern input iifname "lan0" tcp dport 443 accept comment "bittern-harness-ui"
+"""
+HARNESS_FIREWALL_DROPIN = """[Service]
+# QEMU harness management only; see /usr/local/sbin/bittern-harness-firewall.
+ExecStartPost=/usr/local/sbin/bittern-harness-firewall
+"""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+class WizardClient:
+    """Small HTTPS form driver with a cookie jar and per-page CSRF tokens."""
+
+    def __init__(self, port: int) -> None:
+        self.base = f"https://127.0.0.1:{port}"
+        self.jar = http.cookiejar.CookieJar()
+        context = ssl._create_unverified_context()  # noqa: SLF001 - self-signed appliance cert
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=context),
+            urllib.request.HTTPCookieProcessor(self.jar),
+            NoRedirect(),
+        )
+        self.csrf = ""
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        fields: dict[str, str] | None = None,
+        *,
+        timeout: float = 30,
+    ) -> tuple[int, str, str]:
+        data = None
+        headers = {"User-Agent": "bittern-qemu-firstboot/1"}
+        if fields is not None:
+            data = urllib.parse.urlencode(fields).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        try:
+            with self.opener.open(request, timeout=timeout) as response:
+                body = response.read().decode("utf-8", "replace")
+                return response.status, response.headers.get("Location", ""), body
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", "replace")
+            return exc.code, exc.headers.get("Location", ""), body
+        except urllib.error.URLError as exc:
+            raise HarnessError(f"wizard request {method} {path} failed: {exc.reason}") from exc
+
+    def get_page(self, path: str, *, expect: int = 200, timeout: float = 30) -> str:
+        status, _, body = self._request("GET", path, timeout=timeout)
+        if status != expect:
+            raise HarnessError(f"wizard GET {path} returned HTTP {status}, expected {expect}")
+        match = re.search(r'name="csrf_token" value="([^"]+)"', body)
+        if match:
+            self.csrf = match.group(1)
+        return body
+
+    def post(
+        self,
+        path: str,
+        fields: dict[str, str] | None = None,
+        *,
+        expect: int = 303,
+        timeout: float = 60,
+    ) -> tuple[str, str]:
+        values = dict(fields or {})
+        if self.csrf:
+            values["csrf_token"] = self.csrf
+        status, location, body = self._request("POST", path, values, timeout=timeout)
+        if status != expect:
+            plain = html.unescape(re.sub(r"<[^>]+>", " ", body))
+            snippet = re.sub(r"\s+", " ", plain).strip()[:1000]
+            raise HarnessError(
+                f"wizard POST {path} returned HTTP {status}, expected {expect}: {snippet}"
+            )
+        return location, body
+
+
+def build_firstboot_binaries() -> tuple[Path, Path]:
+    if shutil.which("go") is None:
+        raise HarnessError("go is not installed; the firstboot command builds the host binaries")
+    sync = run_command(["sh", str(ROOT / "agent" / "scripts" / "sync-assets.sh")], timeout=120)
+    if sync.returncode != 0:
+        raise HarnessError(f"sync-assets failed: {sync.stdout}{sync.stderr}".strip())
+    environment = os.environ.copy()
+    environment.update({"CGO_ENABLED": "0", "GOPROXY": "off", "GOFLAGS": "-mod=vendor"})
+    outputs = []
+    for command in ("bittern", "bitternd"):
+        destination = BIN / command
+        result = run_command(
+            [
+                "go",
+                "build",
+                "-trimpath",
+                "-ldflags=-s -w",
+                "-o",
+                str(destination),
+                f"./cmd/{command}",
+            ],
+            cwd=ROOT / "agent",
+            env=environment,
+            timeout=300,
+        )
+        if result.returncode != 0:
+            raise HarnessError(f"go build {command} failed: {result.stdout}{result.stderr}".strip())
+        outputs.append(destination)
+    return outputs[0], outputs[1]
+
+
+class FirstbootScenario:
+    def __init__(self, appliance: Vm, camera: Vm, config: dict[str, Any], accelerator: str) -> None:
+        self.appliance = appliance
+        self.camera = camera
+        self.config = config
+        self.accelerator = accelerator
+        self.limits = budgets(config, accelerator)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        self.log_dir = LOGS / f"firstboot-{stamp}"
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        self.phases: list[dict[str, Any]] = []
+        self.captured: list[str] = []
+        self.token = ""
+        self.admin_password = ""
+        self.camera_address = config["network"]["cam"]["camera_address"]
+        self.camera_port = 8554
+        self.camera_path = config["camera"]["rtsp_path"]
+        self.camera_url = f"rtsp://{self.camera_address}:{self.camera_port}{self.camera_path}"
+        self.marker: dict[str, Any] = {}
+        self.rendered_tree: list[str] = []
+        self.snapshot: dict[str, Any] = {}
+        self.status: dict[str, Any] = {}
+        self.asserted_files: list[str] = []
+        self.failed_phase = ""
+
+    def redact(self, text: str) -> str:
+        values = [value for value in (self.token, self.admin_password, self.camera_url) if value]
+        for value in values:
+            text = text.replace(value, "<redacted>")
+        return text
+
+    def note(self, message: str) -> None:
+        line = f"qemu-harness: {self.redact(message)}"
+        print(line, flush=True)
+        self.captured.append(line + "\n")
+
+    def capture(self, name: str, text: str) -> None:
+        self.captured.append(text)
+
+    def run_phase(self, name: str, function: Any) -> Any:
+        started = time.monotonic()
+        self.note(f"firstboot phase: {name}")
+        try:
+            detail = function()
+        except Exception as exc:
+            elapsed = time.monotonic() - started
+            self.failed_phase = name
+            self.phases.append(
+                {"name": name, "result": "fail", "seconds": round(elapsed, 2), "detail": self.redact(str(exc))}
+            )
+            self.write_summary("fail", self.redact(str(exc)))
+            raise
+        elapsed = time.monotonic() - started
+        self.phases.append(
+            {"name": name, "result": "pass", "seconds": round(elapsed, 2), "detail": str(detail)}
+        )
+        self.note(f"  pass: {detail} ({elapsed:.1f}s)")
+        return detail
+
+    def run(self) -> int:
+        self.run_phase("guests", self.ensure_guests)
+        self.run_phase("install", self.install_components)
+        self.run_phase("first-boot", self.run_first_boot)
+        self.run_phase("reboot", self.reboot_once)
+        self.run_phase("setup-token", self.read_setup_token)
+        self.run_phase("daemon", self.start_daemon)
+        self.run_phase("wizard", self.drive_wizard)
+        self.run_phase("assertions", self.assert_applied)
+        self.run_phase("cleanup", self.assert_cleanup)
+        self.run_phase("logs", self.assert_logs_clean)
+        self.write_summary("pass", "")
+        self.note(f"firstboot scenario passed; logs: {self.log_dir}")
+        return 0
+
+    def ensure_guests(self) -> str:
+        if not all(
+            path.exists()
+            for path in (
+                self.appliance.overlay,
+                self.camera.overlay,
+                self.appliance.seed,
+                self.camera.seed,
+            )
+        ):
+            prepare(argparse.Namespace(force=False, refresh_image=False))
+        if self.appliance.has_snapshot() and self.camera.has_snapshot():
+            if self.appliance.running() or self.camera.running():
+                load_baseline(self.appliance, self.camera)
+            else:
+                start_all(self.appliance, self.camera, self.config, self.accelerator, True)
+            wait_ready(
+                self.appliance,
+                self.camera,
+                self.config,
+                self.accelerator,
+                self.limits["snapshot_restore"],
+                cold_boot=False,
+            )
+            return "restored the baseline snapshot on both guests"
+        if self.appliance.running() or self.camera.running():
+            wait_ready(
+                self.appliance,
+                self.camera,
+                self.config,
+                self.accelerator,
+                self.limits["boot"],
+                cold_boot=True,
+            )
+        else:
+            start_all(self.appliance, self.camera, self.config, self.accelerator, False)
+            wait_ready(
+                self.appliance,
+                self.camera,
+                self.config,
+                self.accelerator,
+                self.limits["boot"],
+                cold_boot=True,
+            )
+        seconds = save_baseline(self.appliance, self.camera)
+        return f"cold-booted the guests and saved the baseline snapshot in {seconds:.1f}s"
+
+    def install_components(self) -> str:
+        bittern, bitternd = build_firstboot_binaries()
+        for source, name in ((bittern, "bittern"), (bitternd, "bitternd")):
+            self.appliance.scp_to(source, f"/tmp/{name}")
+            self.appliance.ssh(f"sudo -n install -m 0755 /tmp/{name} /usr/bin/{name}")
+            self.appliance.ssh(f"rm -f /tmp/{name}")
+        for unit in ("bittern-first-boot.service", "bitternd.service"):
+            content = (ROOT / "agent" / "packaging" / unit).read_text(encoding="utf-8")
+            self.appliance.write_remote_file(f"/etc/systemd/system/{unit}", content, mode="0644")
+        self.appliance.write_remote_file(
+            FIRSTBOOT_HARNESS_SCRIPT, HARNESS_FIREWALL_SCRIPT, mode="0755"
+        )
+        self.appliance.ssh(
+            "sudo -n install -d -m 0755 /etc/systemd/system/nftables.service.d", timeout=30
+        )
+        self.appliance.write_remote_file(
+            FIRSTBOOT_HARNESS_DROPIN, HARNESS_FIREWALL_DROPIN, mode="0644"
+        )
+        self.appliance.ssh("sudo -n systemctl daemon-reload", timeout=60)
+        self.appliance.ssh(
+            "sudo -n sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+            "command -v docker; command -v curl; command -v nft; command -v dnsmasq; "
+            "command -v chronyd; test -d /var/lib/bittern/media'",
+            timeout=60,
+        )
+        self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
+        return "installed both binaries and units; Docker, curl, nft, dnsmasq and chrony are present"
+
+    def run_first_boot(self) -> str:
+        self.appliance.ssh(f"sudo -n test ! -e {FIRSTBOOT_MARKER}")
+        # QEMU reports both virtio links as carrying. Take the isolated camera
+        # link down once so detection sees one live house-LAN link and proposes
+        # lan0/cam0, exactly as an idle camera segment would on the appliance.
+        try:
+            self.appliance.set_link("bittern-cam0", False)
+        except HarnessError as exc:
+            raise HarnessError(
+                "cannot take cam0 link down for the first-boot role proposal; "
+                f"guest was not started with the harness device id ({exc})"
+            ) from exc
+        time.sleep(2)
+        carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
+        if carrier != "0":
+            raise HarnessError(f"cam0 carrier is {carrier!r} after set_link down, expected 0")
+        # Detection needs the camera link down, but dnsmasq and chrony need the
+        # interface back before apply starts them. Start the oneshot without
+        # blocking, wait for first boot to write appliance.yaml (detection is
+        # complete at that point), then restore the QEMU link.
+        self.appliance.ssh(
+            "sudo -n systemctl reset-failed bittern-first-boot.service 2>/dev/null || true; "
+            "sudo -n systemctl start --no-block bittern-first-boot.service",
+            timeout=30,
+        )
+        detected = self.appliance.ssh(
+            "for _ in $(seq 1 200); do "
+            "if sudo -n test -s /etc/bittern/appliance.yaml; then echo detected; exit 0; fi; "
+            "sleep 0.05; done; exit 1",
+            timeout=30,
+            check=False,
+        )
+        if detected.returncode != 0:
+            detail = self.guest_failure_detail("bittern-first-boot.service")
+            raise HarnessError(
+                "first boot did not write appliance.yaml during detection\n"
+                f"{detected.stdout}{detected.stderr}\n{detail}"
+            )
+        self.appliance.set_link("bittern-cam0", True)
+        deadline = time.monotonic() + 600
+        marker_error = "marker not written"
+        while time.monotonic() < deadline:
+            check = self.appliance.ssh(
+                f"sudo -n test -s {FIRSTBOOT_MARKER} && echo marker || echo waiting",
+                timeout=30,
+                check=False,
+            )
+            if check.returncode == 0 and check.stdout.strip() == "marker":
+                break
+            marker_error = (check.stdout or check.stderr).strip()
+            time.sleep(2)
+        else:
+            detail = self.guest_failure_detail("bittern-first-boot.service")
+            raise HarnessError(
+                f"bittern-first-boot.service did not write the marker: {marker_error}\n{detail}"
+            )
+        status = self.appliance.ssh(
+            "sudo -n systemctl show -p Result --value bittern-first-boot.service",
+            timeout=30,
+        ).stdout.strip()
+        if status not in ("success", "exit-code"):
+            raise HarnessError(f"bittern-first-boot.service Result is {status!r}")
+        raw = self.appliance.ssh(f"sudo -n cat {FIRSTBOOT_MARKER}", timeout=30).stdout
+        self.marker = json.loads(raw)
+        if self.marker.get("generation", 0) < 1:
+            raise HarnessError(f"first-boot marker has no applied generation: {raw}")
+        if not self.marker.get("nic_roles_confirmed"):
+            raise HarnessError(f"first boot did not confirm NIC roles: {raw}")
+        self.rendered_tree = self.appliance.ssh(
+            "sudo -n sh -c 'find /etc/bittern /etc/systemd/network /etc/nftables.conf "
+            "/etc/dnsmasq.d /etc/chrony /var/lib/bittern -maxdepth 4 -type f | sort'",
+            timeout=30,
+        ).stdout.splitlines()
+        self.capture("marker.json", raw)
+        self.capture("rendered-tree.txt", "\n".join(self.rendered_tree) + "\n")
+        return (
+            f"marker generation {self.marker['generation']}, "
+            f"nic_roles_confirmed={self.marker['nic_roles_confirmed']}, "
+            f"{len(self.rendered_tree)} rendered files"
+        )
+
+    def reboot_once(self) -> str:
+        # The first apply writes .link and .network files while networkd is
+        # already active. Enable the managed units and reboot once so udev and
+        # networkd consume the generated files and the marker skip is exercised.
+        self.appliance.set_link("bittern-cam0", True)
+        time.sleep(1)
+        carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
+        if carrier != "1":
+            raise HarnessError(f"cam0 carrier is {carrier!r} after set_link up, expected 1")
+        self.appliance.ssh(
+            "sudo -n systemctl enable nftables.service dnsmasq.service chrony.service "
+            "systemd-networkd.service bittern-first-boot.service bitternd.service",
+            timeout=120,
+        )
+        self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
+        time.sleep(5)
+        self.wait_for_ssh(self.appliance, self.limits["boot"])
+        self.appliance.ssh(
+            "sudo -n sh -c 'test -s /var/lib/bittern/first-boot.json; "
+            "ip -4 addr show dev cam0 | grep -q 10.77.0.1/24; "
+            "ip route show default | grep -q \"dev lan0\"; "
+            "systemctl is-enabled nftables.service dnsmasq.service chrony.service "
+            "systemd-networkd.service bitternd.service >/dev/null'",
+            timeout=60,
+        )
+        return "rebooted once; marker survived and the generated network files are active"
+
+    def wait_for_ssh(self, vm: Vm, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        last_error = "no attempt"
+        while time.monotonic() < deadline:
+            try:
+                vm.ssh("true", timeout=8)
+                return
+            except HarnessError as exc:
+                last_error = str(exc)
+                time.sleep(2)
+        raise HarnessError(f"{vm.name} did not answer SSH within {timeout:.0f}s: {last_error}")
+
+    def read_setup_token(self) -> str:
+        stat = self.appliance.ssh(
+            f"sudo -n stat -c '%a %U:%G' {FIRSTBOOT_TOKEN_PATH}", timeout=30
+        ).stdout.strip()
+        if stat != "600 root:root":
+            raise HarnessError(f"setup token file has mode/owner {stat!r}, expected 600 root:root")
+        secrets_stat = self.appliance.ssh(
+            f"sudo -n stat -c '%a %U:%G' {FIRSTBOOT_SECRETS}", timeout=30
+        ).stdout.strip()
+        if secrets_stat != "600 root:root":
+            raise HarnessError(f"secrets.yaml has mode/owner {secrets_stat!r}, expected 600 root:root")
+        token = self.appliance.ssh("sudo -n bittern setup-token", timeout=30).stdout.strip()
+        if not token or any(char.isspace() for char in token):
+            raise HarnessError("bittern setup-token did not return one token value")
+        self.token = token
+        after = self.appliance.ssh(
+            f"sudo -n stat -c '%a %U:%G' {FIRSTBOOT_TOKEN_PATH}", timeout=30
+        ).stdout.strip()
+        if after != "600 root:root":
+            raise HarnessError(f"setup token file changed to {after!r} after reading it")
+        journal = self.appliance.ssh(
+            "sudo -n journalctl --no-pager -o cat -u bittern-first-boot.service "
+            "-u bitternd.service -u systemd-networkd.service -u nftables.service "
+            "-u dnsmasq.service -u chrony.service",
+            timeout=60,
+        ).stdout
+        if token in journal:
+            raise HarnessError("the setup token appears in the systemd journal")
+        self.capture("setup-token-journal.txt", journal)
+        return "token read with mode 0600 and absent from the service journal"
+
+    def start_daemon(self) -> str:
+        self.appliance.ssh("sudo -n systemctl restart bitternd.service", timeout=90)
+        self.appliance.ssh(
+            "sudo -n sh -c 'systemctl is-active --quiet bitternd.service; "
+            "test -s /etc/bittern/tls/server.crt'",
+            timeout=30,
+        )
+        port = int(self.config["network"]["lan"]["hostfwd"]["ui"])
+        wait_for_tcp(port, 60)
+        context = ssl._create_unverified_context()  # noqa: SLF001 - self-signed appliance cert
+        connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=15)
+        try:
+            connection.request("GET", "/ui/")
+            response = connection.getresponse()
+            status = response.status
+            location = response.getheader("Location", "")
+            response.read()
+        finally:
+            connection.close()
+        if status != 303 or location != "/ui/setup":
+            raise HarnessError(
+                f"TLS UI returned HTTP {status} Location {location!r}, expected 303 /ui/setup"
+            )
+        plain = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+        outcome = ""
+        try:
+            plain.request("GET", "/ui/")
+            response = plain.getresponse()
+            outcome = f"HTTP {response.status}"
+            response.read()
+        except (OSError, http.client.HTTPException) as exc:
+            outcome = type(exc).__name__
+        finally:
+            plain.close()
+        if outcome.startswith("HTTP 2") or outcome.startswith("HTTP 3"):
+            raise HarnessError(f"plain HTTP answered on the TLS UI port: {outcome}")
+        return f"TLS UI redirects to setup; plain HTTP rejected ({outcome})"
+
+    def drive_wizard(self) -> str:
+        self.admin_password = "Bittern-QEMU-" + hashlib.sha256(
+            (self.token + time.strftime("%s")).encode("utf-8")
+        ).hexdigest()[:20]
+        client = WizardClient(int(self.config["network"]["lan"]["hostfwd"]["ui"]))
+        client.get_page("/ui/setup")
+        client.post(
+            "/ui/setup",
+            {
+                "setup_token": self.token,
+                "password": self.admin_password,
+                "password_confirm": self.admin_password,
+            },
+        )
+        body = client.get_page("/ui/wizard")
+        if "Welcome to Bittern" not in body:
+            raise HarnessError("wizard welcome page is missing after setup")
+        client.post("/ui/wizard/network")
+        body = client.get_page("/ui/wizard/network")
+        if "Network check" not in body:
+            raise HarnessError("wizard network page is missing")
+        client.post("/ui/wizard/storage")
+        body = client.get_page("/ui/wizard/storage")
+        if "Storage check" not in body:
+            raise HarnessError("wizard storage page is missing")
+        client.post("/ui/wizard/camera/continue")
+        body = client.get_page("/ui/wizard/camera")
+        if "Add a camera" not in body:
+            raise HarnessError("wizard camera page is missing")
+        client.post(
+            "/ui/wizard/camera",
+            {
+                "name": "Virtual camera",
+                "address": self.camera_address,
+                "rtsp_port": str(self.camera_port),
+                "rtsp_path": self.camera_path,
+                "credentials_ref": "",
+            },
+        )
+        body = client.get_page("/ui/wizard/review")
+        for value in (self.camera_address, str(self.camera_port), self.camera_path):
+            if value not in body:
+                raise HarnessError(f"review page does not show {value!r}")
+        client.post("/ui/wizard/apply", timeout=1800)
+        body = client.get_page("/ui/wizard/done")
+        if "Setup complete" not in body:
+            raise HarnessError("wizard done page is missing after apply")
+        self.capture("wizard-done.html", body)
+        return "setup token, password, network, storage, camera, review and apply completed"
+
+    def status_document(self) -> dict[str, Any]:
+        raw = self.appliance.ssh(
+            "curl -fsS --max-time 20 http://127.0.0.1:8080/api/status", timeout=30
+        ).stdout
+        document = json.loads(raw)
+        self.status = document
+        self.capture("status.json", json.dumps(document, indent=2, sort_keys=True) + "\n")
+        return document
+
+    def assert_applied(self) -> str:
+        document = self.status_document()
+        sections = document.get("sections", {})
+        config_section = sections.get("config", {})
+        if not config_section.get("valid") or config_section.get("state") != "ok":
+            raise HarnessError(f"config is not valid: {json.dumps(config_section, sort_keys=True)}")
+        render = sections.get("render", {})
+        if render.get("apply_state") != "applied" or not render.get("generation"):
+            raise HarnessError(f"render is not applied: {json.dumps(render, sort_keys=True)}")
+        frigate = sections.get("frigate", {})
+        if not frigate.get("configured") or frigate.get("camera_count") != 1:
+            raise HarnessError(f"Frigate/camera inventory is wrong: {json.dumps(frigate, sort_keys=True)}")
+        if frigate.get("state") != "ok":
+            raise HarnessError(f"Frigate is not healthy in status: {json.dumps(frigate, sort_keys=True)}")
+        storage = sections.get("storage", {})
+        if not storage.get("present"):
+            raise HarnessError(f"recording path is not present: {json.dumps(storage, sort_keys=True)}")
+        network = sections.get("network", {})
+        if network.get("state") != "ok":
+            raise HarnessError(f"network is not healthy: {json.dumps(network, sort_keys=True)}")
+
+        self.appliance.ssh("sudo -n systemctl is-active --quiet bittern-frigate.service", timeout=30)
+        self.wait_for_frigate_health()
+        self.assert_rendered_files()
+        snapshot = self.fetch_snapshot()
+        return (
+            f"config valid, render applied at generation {render['generation']}, "
+            f"Frigate healthy, one camera, snapshot {snapshot['content_type']} "
+            f"{snapshot['bytes']} bytes"
+        )
+
+    def wait_for_frigate_health(self) -> None:
+        deadline = time.monotonic() + 300
+        last = "not checked"
+        while time.monotonic() < deadline:
+            result = self.appliance.ssh(
+                "sudo -n docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}"
+                "{{else}}none{{end}}' frigate",
+                timeout=30,
+                check=False,
+            )
+            last = (result.stdout or result.stderr).strip()
+            if result.returncode == 0 and last == "healthy":
+                return
+            time.sleep(3)
+        raise HarnessError(f"Frigate container did not become healthy: {last}")
+
+    def frigate_password(self) -> str:
+        result = self.appliance.ssh(
+            "sudo -n docker logs --tail 600 frigate 2>&1 | "
+            "python3 -c 'import re,sys; m=re.findall(r\"Password:\\s*([^\\s]+)\", sys.stdin.read()); "
+            "print(m[-1] if m else \"\")'",
+            timeout=60,
+            check=False,
+        )
+        return result.stdout.strip()
+
+    def fetch_snapshot(self) -> dict[str, Any]:
+        camera_id = "camera_1"
+        base = f"http://127.0.0.1:5000/api/{camera_id}/latest.jpg"
+        login = "http://127.0.0.1:5000/api/login"
+        password = self.frigate_password()
+        script = f"""
+set -eu
+rm -f /tmp/bittern-frigate.cookies /tmp/bittern-snapshot.jpg
+probe() {{
+    curl -sS -o /tmp/bittern-snapshot.jpg -w '%{{http_code}} %{{content_type}} %{{size_download}}' \
+        -b /tmp/bittern-frigate.cookies "{base}"
+}}
+result=$(probe)
+case "$result" in
+    200\\ image/jpeg*) ;;
+    *)
+        test -n "$1" || {{ printf '%s\\n' "$result"; exit 0; }}
+        curl -fsS -c /tmp/bittern-frigate.cookies \
+            -H 'Content-Type: application/json' \
+            --data '{{"user":"admin","password":"'"$1"'"}}' "{login}" >/dev/null
+        result=$(probe)
+        ;;
+esac
+printf '%s\\n' "$result"
+rm -f /tmp/bittern-frigate.cookies
+"""
+        last = ""
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            result = self.appliance.ssh(
+                "sudo -n sh -s -- " + shlex.quote(password),
+                input_text=script,
+                timeout=60,
+                check=False,
+            )
+            last = (result.stdout or result.stderr).strip()
+            parts = last.split()
+            if result.returncode == 0 and len(parts) >= 3 and parts[0] == "200":
+                try:
+                    size = int(parts[2])
+                except ValueError:
+                    size = 0
+                if size > 1024 and parts[1].startswith("image/jpeg"):
+                    self.snapshot = {"status": parts[0], "content_type": parts[1], "bytes": size}
+                    self.appliance.ssh("rm -f /tmp/bittern-snapshot.jpg", timeout=15)
+                    return self.snapshot
+            time.sleep(3)
+        raise HarnessError(f"snapshot from {base} did not return a JPEG: {last}")
+
+    def assert_mode(self, path: str, expected: str) -> None:
+        mode = self.appliance.ssh(f"sudo -n stat -c '%a' {shlex.quote(path)}", timeout=30).stdout.strip()
+        if mode != expected:
+            raise HarnessError(f"{path} has mode {mode}, expected {expected}")
+        self.asserted_files.append(f"{path} mode {mode}")
+
+    def guest_file(self, path: str, *, secret: bool = False) -> str:
+        content = self.appliance.ssh(f"sudo -n cat {shlex.quote(path)}", timeout=30).stdout
+        if not secret:
+            self.capture(f"file-{Path(path).name}.txt", content)
+        return content
+
+    def assert_rendered_files(self) -> None:
+        generated = [
+            "/etc/nftables.conf",
+            "/etc/dnsmasq.d/bittern.conf",
+            "/etc/chrony/chrony.conf",
+            "/etc/systemd/network/10-lan0.network",
+            "/etc/systemd/network/10-cam0.network",
+            "/etc/systemd/network/10-lan0.link",
+            "/etc/systemd/network/10-cam0.link",
+        ]
+        for path in generated:
+            content = self.guest_file(path)
+            if not content.startswith("# Generated by Bittern from appliance.yaml; do not edit."):
+                raise HarnessError(f"{path} is not renderer output")
+            self.asserted_files.append(path)
+
+        nft = self.guest_file("/etc/nftables.conf")
+        if "table inet bittern" not in nft:
+            raise HarnessError("/etc/nftables.conf does not define table inet bittern")
+        if "bittern-harness-ssh" in nft or "bittern-harness-ui" in nft:
+            raise HarnessError("the rendered nftables file contains a harness management rule")
+
+        for role in ("lan0", "cam0"):
+            network = self.guest_file(f"/etc/systemd/network/10-{role}.network")
+            link = self.guest_file(f"/etc/systemd/network/10-{role}.link")
+            mac = self.appliance.ssh(f"cat /sys/class/net/{role}/address", timeout=15).stdout.strip()
+            if f"Name={role}" not in network:
+                raise HarnessError(f"10-{role}.network does not set Name={role}")
+            if "[Match]" not in link or f"Name={role}" not in link or mac not in link:
+                raise HarnessError(f"10-{role}.link does not match {role} MAC {mac}")
+        cam_network = self.guest_file("/etc/systemd/network/10-cam0.network")
+        if "10.77.0.1/24" not in cam_network:
+            raise HarnessError("10-cam0.network does not carry the camera network address")
+
+        for path, expected in (
+            ("/etc/systemd/system/bittern-frigate.service", "ExecStart=/usr/bin/docker compose"),
+            ("/var/lib/bittern/frigate/config.yml", "camera_1"),
+            ("/var/lib/bittern/frigate/config.yml", "enabled: true"),
+            ("/var/lib/bittern/frigate/config.yml", "FRIGATE_CAMERA_CAMERA_1_RTSP_URL"),
+            ("/var/lib/bittern/compose/compose.yaml", "ghcr.io/blakeblackshear/frigate:0.18.2@sha256:"),
+            ("/var/lib/bittern/compose/compose.yaml", "/var/lib/bittern/media:/media/frigate"),
+            ("/var/lib/bittern/compose/compose.yaml", "/var/lib/bittern/frigate/cameras.env"),
+        ):
+            content = self.guest_file(path)
+            if expected not in content:
+                raise HarnessError(f"{path} does not contain {expected!r}")
+            self.asserted_files.append(path)
+        if self.camera_url in self.guest_file("/var/lib/bittern/frigate/config.yml"):
+            raise HarnessError("the rendered Frigate config contains the literal camera URL")
+        self.assert_mode("/var/lib/bittern/frigate/cameras.env", "600")
+        env = self.guest_file("/var/lib/bittern/frigate/cameras.env", secret=True)
+        if "FRIGATE_CAMERA_CAMERA_1_RTSP_URL=" not in env:
+            raise HarnessError("the camera env file does not name the expected variable")
+        self.asserted_files.append("/var/lib/bittern/frigate/cameras.env")
+
+        certificate = self.guest_file("/etc/bittern/tls/server.crt")
+        if "-----BEGIN CERTIFICATE-----" not in certificate:
+            raise HarnessError("the TLS certificate is not a PEM certificate")
+        self.assert_mode("/etc/bittern/tls/server.crt", "644")
+        parsed = run_command(
+            ["openssl", "x509", "-noout", "-subject", "-ext", "subjectAltName", "-fingerprint", "-sha256"],
+            input=certificate,
+        )
+        if parsed.returncode != 0:
+            raise HarnessError(f"openssl could not parse the certificate: {parsed.stderr.strip()}")
+        if "CN=bittern" not in parsed.stdout and "CN = bittern" not in parsed.stdout:
+            raise HarnessError(f"certificate subject is not hostname bittern:\n{parsed.stdout}")
+        if "IP Address:" not in parsed.stdout:
+            raise HarnessError(f"certificate has no LAN IP SAN:\n{parsed.stdout}")
+        self.asserted_files.append("/etc/bittern/tls/server.crt")
+
+        self.assert_mode("/etc/bittern/secrets.yaml", "600")
+        secrets = self.guest_file(FIRSTBOOT_SECRETS, secret=True)
+        if re.search(r"^setup_token:\s*\S", secrets, re.MULTILINE):
+            raise HarnessError("setup_token is still present in secrets.yaml after setup")
+        if "tls:" not in secrets or "private_key_pem:" not in secrets:
+            raise HarnessError("secrets.yaml does not carry the TLS private key")
+        self.asserted_files.append("/etc/bittern/secrets.yaml")
+
+    def assert_cleanup(self) -> str:
+        result = self.appliance.ssh(
+            f"sudo -n sh -c 'test ! -e {FIRSTBOOT_TOKEN_PATH} && echo removed || echo present'",
+            timeout=30,
+        ).stdout.strip()
+        if result != "removed":
+            raise HarnessError("the setup token file still exists after setup")
+        auth_mode = self.appliance.ssh(
+            "sudo -n stat -c '%a' /var/lib/bittern/auth.json", timeout=30
+        ).stdout.strip()
+        if auth_mode != "600":
+            raise HarnessError(f"auth.json has mode {auth_mode}, expected 600")
+        return "setup token file is gone and auth.json is mode 0600"
+
+    def assert_logs_clean(self) -> str:
+        forbidden = {
+            "setup token": self.token,
+            "administrator password": self.admin_password,
+            "camera URL": self.camera_url,
+        }
+        journal = self.appliance.ssh(
+            "sudo -n journalctl --no-pager -o cat", timeout=120
+        ).stdout
+        serial = ""
+        if self.appliance.serial_log.exists():
+            serial = self.appliance.serial_log.read_text(encoding="utf-8", errors="replace")
+        captured = "".join(self.captured)
+        for label, value in forbidden.items():
+            if not value:
+                continue
+            if value in journal:
+                raise HarnessError(f"the systemd journal contains the {label}")
+            if value in serial:
+                raise HarnessError(f"the appliance serial log contains the {label}")
+            if value in captured:
+                raise HarnessError(f"a captured harness log contains the {label}")
+        (self.log_dir / "journal.txt").write_text(journal, encoding="utf-8")
+        (self.log_dir / "harness-transcript.txt").write_text(captured, encoding="utf-8")
+        return "journal, serial log and harness transcript contain no token, admin password or camera URL"
+
+    def capture_failure(self) -> None:
+        parts: list[str] = []
+        commands = (
+            "sudo -n systemctl status bittern-first-boot.service bitternd.service "
+            "bittern-frigate.service --no-pager -l",
+            "sudo -n journalctl -u bittern-first-boot.service -u bitternd.service "
+            "-u bittern-frigate.service --no-pager -o cat -n 400",
+            "sudo -n docker ps -a --format '{{.Names}} {{.Status}}'",
+            "sudo -n sh -c 'for f in /var/lib/bittern/generations/*/manifest.json; do "
+            "echo ===$f===; python3 -c \"import json,sys; d=json.load(open(sys.argv[1])); "
+            "print(json.dumps({k:d.get(k) for k in (\\\"status\\\",\\\"checks\\\",\\\"health\\\")}, indent=2))\" \"$f\"; done'",
+        )
+        for command in commands:
+            try:
+                result = self.appliance.ssh(command, timeout=60, check=False)
+            except Exception as exc:  # diagnostics must never hide the real failure
+                parts.append(f"{command}: {type(exc).__name__}: {exc}")
+                continue
+            parts.append(f"$ {command}\n{result.stdout}{result.stderr}")
+        text = self.redact("\n".join(parts))
+        (self.log_dir / "failure-guest.txt").write_text(text, encoding="utf-8")
+
+    def guest_failure_detail(self, unit: str) -> str:
+        parts = [
+            self.appliance.ssh(
+                f"sudo -n systemctl status {unit} --no-pager -l", timeout=60, check=False
+            ).stdout,
+            self.appliance.ssh(
+                f"sudo -n journalctl --no-pager -o cat -u {unit} -n 200", timeout=60, check=False
+            ).stdout,
+        ]
+        detail = "\n".join(part for part in parts if part)
+        (self.log_dir / "failure.txt").write_text(detail, encoding="utf-8")
+        return f"failure detail: {self.log_dir / 'failure.txt'}"
+
+    def write_summary(self, status: str, error: str) -> None:
+        summary = {
+            "status": status,
+            "failed_phase": self.failed_phase,
+            "error": error,
+            "accelerator": self.accelerator,
+            "phases": self.phases,
+            "marker": self.marker,
+            "rendered_tree": self.rendered_tree,
+            "snapshot": self.snapshot,
+            "asserted_files": sorted(set(self.asserted_files)),
+            "logs": str(self.log_dir),
+        }
+        (self.log_dir / "summary.json").write_text(
+            json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+def firstboot(args: argparse.Namespace) -> int:
+    config = load_config()
+    require_tools()
+    ensure_directories()
+    appliance = Vm("appliance", config)
+    camera = Vm("camera", config)
+    accelerator, reason = choose_accelerator(config)
+    log(f"accelerator: {accelerator} ({reason})")
+    scenario = FirstbootScenario(appliance, camera, config, accelerator)
+    try:
+        return scenario.run()
+    except Exception as exc:
+        if not scenario.failed_phase:
+            scenario.failed_phase = "setup"
+            scenario.write_summary("fail", scenario.redact(str(exc)))
+        scenario.capture_failure()
+        if isinstance(exc, HarnessError):
+            raise
+        raise HarnessError(
+            f"{type(exc).__name__}: {scenario.redact(str(exc))}; "
+            f"logs: {scenario.log_dir}"
+        ) from exc
+
+
 def prepare(args: argparse.Namespace) -> int:
     config = load_config()
     require_tools()
@@ -1262,6 +2200,12 @@ def main() -> int:
 
     test_parser = subparsers.add_parser("test", help="boot if needed and run the harness tests")
     test_parser.set_defaults(function=run_tests)
+    firstboot_parser = subparsers.add_parser(
+        "firstboot",
+        help="run first boot, the TLS wizard and one Frigate camera on the appliance VM",
+    )
+    firstboot_parser.set_defaults(function=firstboot)
+
 
     reset_parser = subparsers.add_parser("reset", help="restore the baseline snapshot")
     reset_parser.set_defaults(function=reset)

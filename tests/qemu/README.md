@@ -7,7 +7,9 @@ harness needs no TAP device, bridge, root network setup, or Docker socket on the
 
 Status: executed on a KVM-enabled container on 2026-11-14. All four harness tests, the Frigate fixture
 smoke test, and the firewall probe pass. The measured cold-boot, snapshot, and restore times are in
-[the harness note](../../docs/notes/2026-11-14-qemu-harness.md).
+[the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario reaches the
+wizard apply and stops on a renderer compose-volume bug; the result and the exact failure are in
+[the first-boot note](../../docs/notes/2026-11-14-qemu-firstboot.md).
 
 ## Topology
 
@@ -36,8 +38,10 @@ sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client
 ```
 
 The camera guest installs `ffmpeg` with cloud-init. The appliance guest installs `docker.io`,
-`docker-compose`, `nftables`, and `curl`. Those installs happen inside the guests on first boot and
-need outbound access through QEMU user networking. The host does not need Docker.
+`docker-compose`, `nftables`, `dnsmasq`, `chrony`, and `curl`, and prepares
+`/var/lib/bittern/media`. Those installs happen inside the guests on first boot and need outbound
+access through QEMU user networking. The host does not need Docker. The `firstboot` scenario also
+needs a Go toolchain on the host to build the two static binaries.
 
 ## Usage
 
@@ -50,11 +54,16 @@ python3 tests/qemu/run.py console   # print recent appliance serial output
 python3 tests/qemu/run.py status
 python3 tests/qemu/run.py stop
 python3 tests/qemu/run.py firewall  # load the renderer rules and probe the ports
+python3 tests/qemu/run.py firstboot # first boot, TLS wizard, apply and one camera
 ```
 
 `prepare --force` recreates the overlays and snapshots. `prepare --refresh-image` fetches the image
 again. The Debian image is cached under `build/qemu/cache/`; all overlays, seeds, sockets, serial logs,
 and test results live under `build/qemu/`, which is gitignored. Never commit a disk image.
+
+Set `BITTERN_QEMU_CONFIG` to an alternate config file when another harness is already using the
+default host forwards. The override changes only the host ports and timeouts; the committed
+`config.json` remains the default.
 
 The image URL and sha256 are pinned in [config.json](config.json). The published SHA512 is checked as a
 second, independent value. The cached image is lazily fetched on first `prepare`.
@@ -85,6 +94,31 @@ baseline` through QMP to each qcow2 overlay. Every test starts with `loadvm base
 so package installation and camera startup happen once. `run.py reset` does the same restore manually.
 The appliance's serial console is written to `build/qemu/logs/appliance-serial.log`; QEMU's own output
 is in `build/qemu/logs/*-qemu.log`.
+
+## First-boot scenario
+
+`run.py firstboot` proves the M2 path on the existing two guests. It restores the baseline, builds
+`bittern` and `bitternd` statically on the host, installs both binaries and the packaging units,
+starts `bittern-first-boot.service`, and reboots once so udev and systemd-networkd consume the
+generated `.link` and `.network` files. The QEMU camera link is taken down only during hardware
+detection so the two virtio NICs produce one live house-LAN link; it is restored before apply starts
+dnsmasq and chrony.
+
+The scenario then reads the setup token with `sudo bittern setup-token`, asserts the token file is
+mode 0600 and absent from the service journal, starts `bitternd` on TLS, and drives the full wizard
+over HTTPS with cookies and CSRF tokens. It fetches the status API, checks the applied render and one
+enabled camera, fetches a JPEG from Frigate's loopback API, and asserts the generated network, firewall,
+Frigate, compose, env, unit, certificate and secrets files. Before finishing it checks that both setup
+token copies are gone and that no captured journal, serial or harness log contains the token,
+administrator password or camera RTSP URL.
+
+Every run writes `build/qemu/logs/firstboot-<timestamp>/summary.json`, the captured harness transcript,
+the service journal, and `failure-guest.txt` with the guest diagnostics when a phase fails. The
+scenario leaves both guests running for inspection; `reset` returns them to the baseline.
+
+The harness adds two management-only nftables rules on `lan0`, for SSH and 443, through a drop-in on
+`nftables.service`. The rendered `/etc/nftables.conf` stays untouched and is asserted not to contain
+those rules. The drop-in exists only inside the QEMU guest.
 
 ## Tests
 
