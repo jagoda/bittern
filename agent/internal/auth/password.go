@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 )
@@ -97,5 +96,3 @@ func deriveKey(password, salt []byte, iterations, keyLength int) []byte {
 	}
 	return result[:keyLength]
 }
-
-var errInvalidPasswordRecord = errors.New("auth: invalid password record")

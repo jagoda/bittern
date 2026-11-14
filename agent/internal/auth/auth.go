@@ -10,6 +10,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -192,7 +193,7 @@ func (s *Store) CompleteSetup(token, password, remote string) (*Session, error) 
 	expected := s.setupToken
 	s.mu.Unlock()
 
-	if expected == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if expected == "" || !secureEqual(token, expected) {
 		s.limiter.fail(address)
 		return nil, ErrInvalidSetupToken
 	}
@@ -313,7 +314,7 @@ func (s *Store) ValidateCSRF(session *Session, token string) bool {
 	if current == nil || !current.Expires.After(s.now()) {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(current.CSRF), []byte(token)) == 1
+	return secureEqual(current.CSRF, token)
 }
 
 // Logout removes the session from the server-side store.
@@ -384,6 +385,12 @@ func (s *Store) pruneLocked() {
 			delete(s.sessions, id)
 		}
 	}
+}
+
+func secureEqual(first, second string) bool {
+	firstSum := sha256.Sum256([]byte(first))
+	secondSum := sha256.Sum256([]byte(second))
+	return subtle.ConstantTimeCompare(firstSum[:], secondSum[:]) == 1
 }
 
 func randomValue(reader io.Reader) (string, error) {
