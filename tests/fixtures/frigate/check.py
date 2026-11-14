@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Static checks for the hand-written Frigate fixture bundle.
+"""Static checks for the Frigate fixture bundle.
 
 This does not need Docker. It fails when the manifest lacks a real digest, when a compose file names
 a floating image, when host networking is missing, when ports are published, or when the fixture
-config and firewall files drift from their required shape.
+config and rendered firewall drift from their required shape.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import tempfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
+ROOT = BASE.parents[2]
+RENDERED_NFTABLES = ROOT / "tests" / "render" / "four-cameras" / "expected" / "nftables" / "bittern.nft"
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 FLOATING_TAGS = {"latest", "stable", "dev", "main", "master", "edge"}
 
@@ -89,20 +91,50 @@ def validate(base: Path = BASE) -> list[str]:
         "cam0:",
         "rtsp://10.77.0.20:8554/cam0",
         "internal: 127.0.0.1:5000",
-        "external:",
+        "external: 127.0.0.1:8971",
         "path: /media/frigate/frigate.db",
         "version_check: false",
         "auth:",
         "reset_admin_password: true",
     ):
         require(required in config, f"config/config.yml is missing {required}")
+    require("0.0.0.0:8971" not in config, "config/config.yml exposes the Frigate UI on all addresses")
 
-    firewall = read(base / "nftables" / "frigate-fixture.nft")
-    require("policy drop;" in firewall, "firewall fixture must default to drop")
-    require("tcp dport 8971 accept" in firewall, "firewall fixture does not allow 8971")
-    require("# __HARNESS_MANAGEMENT__" in firewall, "firewall fixture lost the harness marker")
-    for blocked in ("dport 5000", "dport 1984", "dport 8554"):
-        require(blocked not in firewall, f"firewall fixture unexpectedly opens {blocked}")
+    require(
+        not (base / "nftables").exists(),
+        "bundle must not keep a second firewall copy; use the renderer golden",
+    )
+    firewall = read(RENDERED_NFTABLES)
+    declared = str(manifest["firewall"]["file"])
+    require(
+        (ROOT / declared).resolve() == RENDERED_NFTABLES.resolve(),
+        f"manifest firewall file is not the renderer golden: {declared}",
+    )
+    require("table inet bittern {" in firewall, "rendered firewall has the wrong table name")
+    require("policy drop;" in firewall, "rendered firewall must default to drop")
+    require("OQ-03" in firewall, "rendered firewall must name OQ-03 for the closed video path")
+    for iface in ("lan0", "cam0"):
+        require(
+            f'iifname "{iface}" tcp dport {{ 1984, 5000, 8554, 8555, 8971 }} drop' in firewall,
+            f"rendered firewall does not explicitly block the Frigate ports on {iface}",
+        )
+        require(
+            f'iifname "{iface}" udp dport 8555 drop' in firewall,
+            f"rendered firewall does not explicitly block WebRTC UDP on {iface}",
+        )
+    for forbidden in (
+        'iifname "lan0" tcp dport 8971 accept',
+        'iifname "lan0" tcp dport 8555 accept',
+        'iifname "lan0" udp dport 8555 accept',
+    ):
+        require(forbidden not in firewall, f"rendered firewall still accepts {forbidden}")
+
+    allowed = manifest["firewall"].get("lan0_allowed_tcp_ports")
+    require(allowed == [], "the only lan0 exposure is the harness SSH rule, not a product port")
+    require(
+        manifest["firewall"].get("harness_management_tcp_port") == 22,
+        "manifest must name the harness-only SSH management port",
+    )
 
     sbom = manifest.get("sbom", {})
     require(sbom.get("status") == "not-generated", "SBOM must not be claimed unless generated")
@@ -110,8 +142,8 @@ def validate(base: Path = BASE) -> list[str]:
     return [
         f"image {reference}",
         "compose files use host networking and pin the digest",
-        "config fixture has one camera and the 8971 boundary",
-        "firewall fixture drops by default and allows only 8971",
+        "config fixture has one camera and loopback-only Frigate listeners",
+        "firewall is the renderer golden and blocks 1984, 5000, 8554, 8555 and 8971",
         "SBOM is explicitly not generated",
     ]
 

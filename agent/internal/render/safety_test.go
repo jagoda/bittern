@@ -68,24 +68,48 @@ func TestCAM0Isolation(t *testing.T) {
 		t.Error("ruleset has an IPv6-specific table; the appliance uses one inet table")
 	}
 
-	for _, port := range []string{"1984", "5000", "8554"} {
-		dropped := false
+	// The Frigate UI is loopback-only (ADR 0016) and the live-video path is
+	// undecided (OQ-03), so these ports are explicitly blocked on both
+	// appliance interfaces, not merely caught by the default-deny policy.
+	blocked := make(map[string]bool)
+	for _, port := range []string{"1984", "5000", "8554", "8555", "8971"} {
 		for _, line := range strings.Split(nft, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, port) {
 				continue
 			}
-			if !strings.Contains(line, port) {
+			onLAN := strings.Contains(trimmed, `iifname "lan0"`)
+			onCAM := strings.Contains(trimmed, `iifname "cam0"`)
+			if !onLAN && !onCAM {
 				continue
 			}
-			if !strings.Contains(line, "drop") {
-				t.Errorf("line mentioning port %s is not a drop rule: %s", port, strings.TrimSpace(line))
+			if !strings.Contains(trimmed, "drop") {
+				t.Errorf("LAN or cam0 line mentioning port %s is not a drop rule: %s", port, trimmed)
+				continue
 			}
-			if strings.Contains(line, `iifname "lan0"`) || strings.Contains(line, `iifname "cam0"`) {
-				dropped = true
+			if onLAN {
+				blocked["lan0/"+port] = true
+			}
+			if onCAM {
+				blocked["cam0/"+port] = true
 			}
 		}
-		if !dropped {
-			t.Errorf("port %s is not dropped on lan0 and cam0", port)
+		for _, iface := range []string{"lan0", "cam0"} {
+			if !blocked[iface+"/"+port] {
+				t.Errorf("port %s is not explicitly dropped on %s", port, iface)
+			}
+		}
+	}
+
+	for _, line := range strings.Split(nft, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, `iifname "lan0"`) {
+			continue
+		}
+		for _, port := range []string{"8555", "8971"} {
+			if strings.Contains(trimmed, port) && strings.Contains(trimmed, "accept") {
+				t.Errorf("lan0 still accepts port %s: %s", port, trimmed)
+			}
 		}
 	}
 

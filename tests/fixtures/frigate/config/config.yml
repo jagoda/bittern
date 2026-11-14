@@ -20,7 +20,8 @@ networking:
     enabled: false
   listen:
     internal: 127.0.0.1:5000
-    external: 0.0.0.0:8971
+    # ADR 0016: the Frigate UI is a loopback-only support path, not a LAN surface.
+    external: 127.0.0.1:8971
 
 detectors:
   cpu:

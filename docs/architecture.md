@@ -61,12 +61,13 @@ flowchart LR
 ```
 
 `lan0` has the only default route. `cam0` is static, gatewayless, and IPv6-disabled. `nftables`
-defaults to deny input and forward, allows admin access to the Bittern UI and WebRTC on `8555`, and
-blocks Frigate's UI and API from the LAN. Frigate's unauthenticated API on `5000` and go2rtc on
-`1984` stay on loopback; the authenticated UI on `8971` also binds to loopback and is reached only by
-a deliberate console or tailnet support action. Cameras cannot reach the LAN, internet, or each other
-except for their streams. Docker host networking keeps container traffic under the same firewall
-instead of bypassing it through NAT.
+defaults to deny input and forward and allows admin access only to the Bittern UI, whose stack and
+port are OQ-03.
+Frigate's UI and API are not LAN services: `8971` and `5000` bind loopback, and go2rtc's `1984`
+and `8554` stay blocked from `lan0`. WebRTC on `8555` also stays closed until OQ-03 decides the
+live-video path. Cameras cannot reach the LAN, internet, or each other except for their streams.
+Docker host networking keeps container traffic under the same firewall instead of bypassing it
+through NAT.
 
 `dnsmasq` listens only on `cam0`: DHCP pool `.50` to `.199`, reservations `.10` to `.49`, option 42
 for NTP, and a gateway option pointing at the appliance for camera compatibility, with no forwarding

@@ -49,6 +49,7 @@ python3 tests/qemu/run.py reset     # loadvm baseline manually
 python3 tests/qemu/run.py console   # print recent appliance serial output
 python3 tests/qemu/run.py status
 python3 tests/qemu/run.py stop
+python3 tests/qemu/run.py firewall  # load the renderer rules and probe the ports
 ```
 
 `prepare --force` recreates the overlays and snapshots. `prepare --refresh-image` fetches the image
@@ -94,15 +95,18 @@ is in `build/qemu/logs/*-qemu.log`.
 | `cam0-isolated` | The host cannot open a TCP connection to the appliance's `cam0` address. |
 | `snapshot-reset` | A file created after the snapshot disappears after `loadvm`, and the network state is ready again. |
 
-`run.py firewall` is the BIT-005 companion. It applies
-`tests/fixtures/frigate/nftables/frigate-fixture.nft` in the appliance guest, adds the harness-only SSH
-rule, and probes the forwarded `8971`, `5000`, `1984`, and `8554` ports from the host. It requires
-Frigate to be running in the guest.
+`run.py firewall` is the BIT-005 companion. It takes the renderer golden at
+`tests/render/four-cameras/expected/nftables/bittern.nft`, adds exactly one harness-only SSH rule on
+`lan0`, and loads the result in the appliance guest. It then checks that the live table matches the
+golden apart from that SSH rule, that the loopback UI answers on `127.0.0.1:8971` inside the guest, and
+that the forwarded `5000`, `1984`, `8554`, and `8555` ports are dropped from `lan0`. There is no host
+forward for `8971`, so the loopback-only UI cannot be reached from the host. It requires Frigate to be
+running in the guest.
 
 The probe is application-level, not a bare `connect()`. QEMU user networking completes the host-side
 TCP handshake itself, so `connect()` succeeds even when the guest drops the packet. The runner sends
-a small HTTP or RTSP request and expects an answer on 8971, and no answer at all on the other three.
-A reset would mean the packet reached the guest stack, so the firewall would not be the boundary.
+a small HTTP or RTSP request and expects no answer at all on the forwarded negative ports. A reset
+would mean the packet reached the guest stack, so the firewall would not be the boundary.
 
 ## Cloud-init and first boot
 
@@ -130,8 +134,9 @@ and snapshot reset without a vendor appliance.
 
 - Hardware: no bare-metal boot, no real camera, no GPU or USB passthrough. The hardware compose file
   has not run.
-- The firewall fixture is still hand-written and has not been reconciled with the renderer output.
-  `nft -c` and `nft -f` both work in the guest; the host container still cannot initialize netlink.
+- The firewall is the renderer output, but the Frigate config and compose files are still hand-written
+  fixtures. `nft -c` and `nft -f` both work in the guest; the host container still cannot initialize
+  netlink.
 - The baseline snapshot is taken before the Frigate image pull, so each `loadvm` discards the pulled
   image and the next smoke run pulls it again.
 - The TCG fallback has never completed a boot.

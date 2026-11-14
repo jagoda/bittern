@@ -62,13 +62,15 @@ In order, on the final code state of the branch:
    `HTTP/1.1 401 Unauthorized`. 5000, 1984, and 8554 produced no answer at all, which is the
    signature of an nftables drop.
 
-`nft -c -f tests/fixtures/frigate/nftables/frigate-fixture.nft` also succeeds in the guest with
-nftables 1.1.3. It still fails in the pi-agent container itself: netlink cache initialization returns
-`EPERM` without `CAP_NET_ADMIN`. The guest is the environment that matters for this fixture.
+In this first run, `nft -c -f` on the then-current hand-written fixture also succeeded in the guest
+with nftables 1.1.3. That file was deleted in the M1 join; the harness now checks the renderer golden
+instead. `nft -c` still fails in the pi-agent container itself: netlink cache initialization returns
+`EPERM` without `CAP_NET_ADMIN`. The guest is the environment that matters.
 
-`ss -lntp` in the guest confirms the boundary the fixture claims: 8971 listens on `0.0.0.0`, 5000
-listens on `127.0.0.1`, and 1984 and 8554 listen on all interfaces through go2rtc. Nothing is
-"unpublished" by Docker, because the container uses host networking. The drops come from nftables.
+In this first run, `ss -lntp` in the guest confirmed the boundary the fixture claimed at the time:
+8971 listened on `0.0.0.0`, 5000 on `127.0.0.1`, and 1984 and 8554 on all interfaces through go2rtc.
+Nothing was "unpublished" by Docker, because the container uses host networking. The drops came from
+nftables. The M1 join changed the fixture config so 8971 binds loopback only; see the next section.
 
 ## Bugs the first run found, and the fixes
 
@@ -134,14 +136,48 @@ They are now measured rather than assumed, and every measurement is inside them.
 | The host has 14 vCPU, 62 GB RAM, and roughly 640 GB free under the workspace. | Two 4 vCPU guests plus a 20 GB overlay fit comfortably. |
 | `nft` in the host container cannot initialize netlink. | The host cannot load or check rules. The guest can, and does. |
 
+## M1 join run
+
+The hand-written firewall fixture is gone. The harness now loads
+`tests/render/four-cameras/expected/nftables/bittern.nft` and adds exactly one `lan0` SSH rule for
+management. The same change moves the Frigate fixture UI to `127.0.0.1:8971`, closes `8555` on
+`lan0`, and adds explicit drops for `8555` and `8971`. Run on 2026-11-14:
+
+| Step | Command | Measured | Budget |
+| --- | --- | --- | --- |
+| Static and render checks | `make check`, `make render` | pass | n/a |
+| Cold boot, first run | `python3 tests/qemu/run.py boot` | 108.0 s | 180 s |
+| Baseline `savevm`, both guests | part of `boot` | 7.3 s | n/a |
+| Harness suite, four tests | `make qemu-test` | 36.8 s | 600 s |
+| Frigate smoke test, image already pulled | `./smoke.sh` in the guest | 3.3 s | n/a |
+| Firewall probe, including four 6 s drop timeouts | `python3 tests/qemu/run.py firewall` | 25.8 s | n/a |
+
+Per-test times in the suite: `addresses` 7.8 s, `camera-reachable` 7.3 s, `cam0-isolated` 9.7 s,
+`snapshot-reset` 12.0 s. The suite result is
+`build/qemu/logs/test-results-20261114-120509.json`.
+
+The first smoke run in this session also pulled the pinned image and passed; the pull-inclusive
+measurement in the manifest remains 244.6 s from the earlier run. The warm re-run returned an
+authenticated `image/jpeg` snapshot of 11519 bytes in 3.3 s. `/api/version` answers 401 in the pinned
+0.18.2 image, so the probe uses the login page for the unauthenticated loopback positive check.
+
+The firewall probe loaded the rendered table plus the one SSH rule and compared the guest's
+`nft list table inet bittern` output with the golden, ignoring that rule. They matched after sorting
+the anonymous ICMPv6 set, whose element order nft rewrites. With the rules loaded:
+
+- `127.0.0.1:8971` answered the login page inside the guest, and `ss -lnt` showed no `0.0.0.0:8971`
+  or `[::]:8971` listener.
+- There is no `18971` host forward, so the host cannot reach the loopback-only UI.
+- `5000`, `1984`, `8554`, and `8555` produced no answer through their host forwards, which is the
+  nftables drop signature rather than a closed port.
+
 ## What remains unverified
 
 - Hardware: no bare-metal boot, no real camera, no GPU or USB passthrough, no drive layout from
   [ADR 0014](../adr/0014-dedicated-recording-drive.md). The QEMU guest has one overlay disk.
 - The hardware compose file has not run. Only `compose.qemu.yaml` ran, in the guest.
-- The firewall fixture is still hand-written. The renderer's
-  `tests/render/four-cameras/expected/nftables/bittern.nft` has not been reconciled with it, and that
-  is the open join between BIT-003 and BIT-005.
+- The firewall is the renderer output, but the Frigate config and compose files are still hand-written
+  fixtures. The product renderer for those files does not exist yet.
 - The baseline snapshot is taken before the Frigate image is pulled, so every `loadvm` discards the
   pulled image and the next `smoke.sh` pulls it again. That is correct for the test order used here
   (harness tests first, fixture afterwards) but it is not a warm-cache workflow.

@@ -17,15 +17,15 @@ table inet bittern {
         # IPv6 neighbour discovery on the LAN, if the LAN provides IPv6.
         iifname "lan0" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
 
-        # Frigate UI and WebRTC from the LAN.
-        iifname "lan0" tcp dport 8971 accept
-        iifname "lan0" tcp dport 8555 accept
-        iifname "lan0" udp dport 8555 accept
+        # Frigate's UI is loopback-only (ADR 0016), not a LAN service.
+        # The live-video path is undecided (OQ-03), so 8555 stays closed on lan0.
 
         # Unauthenticated upstream ports and the RTSP restream stay closed.
         # OQ-15 is not decided: 8554 remains closed by default until it is.
-        iifname "cam0" tcp dport { 1984, 5000, 8554 } drop
-        iifname "lan0" tcp dport { 1984, 5000, 8554 } drop
+        iifname "cam0" tcp dport { 1984, 5000, 8554, 8555, 8971 } drop
+        iifname "lan0" tcp dport { 1984, 5000, 8554, 8555, 8971 } drop
+        iifname "cam0" udp dport 8555 drop
+        iifname "lan0" udp dport 8555 drop
 
         # Cameras get DHCP and NTP only. cam0 has no DNS service.
         iifname "cam0" udp dport 67 accept

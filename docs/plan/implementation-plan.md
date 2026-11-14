@@ -8,8 +8,11 @@ exists and is verified, not when directories exist. The agent language is Go
 ## Current state
 
 - Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
-  hand-written Frigate fixture bundle, and the BIT-003 Go renderer library with golden tests exist.
-  There is no daemon or product binary, CI, image build, or product container bundle yet.
+  Frigate fixture bundle, and the BIT-003 Go renderer library with golden tests exist. The fixture
+  config and compose files are still hand-written; its firewall is the renderer golden plus the
+  harness-only SSH rule, so the guest loads the renderer's nftables golden rather than a hand-written
+  fixture, and 8971 is loopback-only. There is no daemon or product binary, CI, image build, or
+  product container bundle yet.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0017; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
   config loader and renderer; render goldens.

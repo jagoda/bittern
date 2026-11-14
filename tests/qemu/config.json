@@ -19,10 +19,10 @@
       "mode": "qemu-user",
       "hostfwd": {
         "ssh": 2222,
-        "frigate": 18971,
         "frigate_internal": 15000,
         "go2rtc": 11984,
-        "rtsp": 18554
+        "rtsp": 18554,
+        "webrtc": 18556
       }
     },
     "cam": {

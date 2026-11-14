@@ -40,6 +40,8 @@ STATE_FILE = RUN / "state.json"
 QEMU = "qemu-system-x86_64"
 SNAPSHOT_TAG = "baseline"
 KVM_GET_API_VERSION = 0xAE00
+RENDERED_NFTABLES = ROOT / "tests" / "render" / "four-cameras" / "expected" / "nftables" / "bittern.nft"
+HARNESS_SSH_RULE = 'iifname "lan0" ct state new tcp dport 22 accept'
 
 
 class HarnessError(RuntimeError):
@@ -458,10 +460,10 @@ class Vm:
                 f"hostfwd=tcp:127.0.0.1:{port}-:{guest}"
                 for port, guest in (
                     (lan["hostfwd"]["ssh"], 22),
-                    (lan["hostfwd"]["frigate"], 8971),
                     (lan["hostfwd"]["frigate_internal"], 5000),
                     (lan["hostfwd"]["go2rtc"], 1984),
                     (lan["hostfwd"]["rtsp"], 8554),
+                    (lan["hostfwd"]["webrtc"], 8555),
                 )
             )
             args.extend(
@@ -496,7 +498,10 @@ class Vm:
 
     def check_host_ports(self) -> None:
         ports = (
-            [self.config["network"]["lan"]["hostfwd"][key] for key in ("ssh", "frigate", "frigate_internal", "go2rtc", "rtsp")]
+            [
+                self.config["network"]["lan"]["hostfwd"][key]
+                for key in ("ssh", "frigate_internal", "go2rtc", "rtsp", "webrtc")
+            ]
             if self.name == "appliance"
             else [self.config["camera"]["host_ssh_port"], self.config["camera"]["host_rtsp_port"]]
         )
@@ -1117,56 +1122,128 @@ def probe_port(port: int, request: bytes, timeout: float = 6.0) -> tuple[str, st
         return "answered", first
 
 
+def load_harness_rules() -> str:
+    """Take the renderer's four-camera golden and add the harness SSH rule."""
+    if not RENDERED_NFTABLES.exists():
+        raise HarnessError(f"rendered nftables output missing: {RENDERED_NFTABLES}")
+    rules = RENDERED_NFTABLES.read_text(encoding="utf-8")
+    anchor = '        iifname "lo" accept\n'
+    if rules.count(anchor) != 1:
+        raise HarnessError(
+            f"rendered nftables output must contain exactly one loopback accept in {RENDERED_NFTABLES}"
+        )
+    management = (
+        "\n"
+        "        # QEMU harness management only; the renderer does not emit this rule.\n"
+        f"        {HARNESS_SSH_RULE}\n"
+    )
+    return rules.replace(anchor, anchor + management, 1)
+
+
+def nft_rule_lines(text: str) -> list[str]:
+    """Normalize nft output for comparison, dropping comments and blank lines.
+
+    nft may reorder the elements of an anonymous set, for example the ICMPv6
+    neighbour-discovery types. The set is unordered, so sort its elements before
+    comparing the rendered input with the live table.
+    """
+    lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        normalized = " ".join(stripped.split())
+
+        def sort_set(match: re.Match[str]) -> str:
+            elements = [element.strip() for element in match.group(1).split(",")]
+            return "{ " + ", ".join(sorted(elements)) + " }"
+
+        lines.append(re.sub(r"\{([^{}]*)\}", sort_set, normalized))
+    return lines
+
+
+def assert_rendered_rules_loaded(loaded: str, expected: str) -> None:
+    """Compare the guest's live table with the rendered table, ignoring the SSH rule."""
+    expected_lines = [
+        line for line in nft_rule_lines(expected) if HARNESS_SSH_RULE not in line
+    ]
+    loaded_lines = [
+        line for line in nft_rule_lines(loaded) if HARNESS_SSH_RULE not in line
+    ]
+    for index, (want, got) in enumerate(zip(expected_lines, loaded_lines), 1):
+        if want != got:
+            raise HarnessError(
+                "loaded nftables differ from the rendered output at rule "
+                f"{index}: expected {want!r}, got {got!r}"
+            )
+    if len(expected_lines) != len(loaded_lines):
+        raise HarnessError(
+            "loaded nftables have "
+            f"{len(loaded_lines)} rules; the rendered output has {len(expected_lines)}"
+        )
+
+
 def firewall(args: argparse.Namespace) -> int:
     config = load_config()
     appliance = Vm("appliance", config)
     if not appliance.running():
         raise HarnessError("appliance is not running; run 'run.py boot' first")
-    source = HERE.parent / "fixtures" / "frigate" / "nftables" / "frigate-fixture.nft"
-    if not source.exists():
-        raise HarnessError(f"firewall fixture missing: {source}")
-    rules = source.read_text(encoding="utf-8").replace(
-        "# __HARNESS_MANAGEMENT__",
-        'iifname "lan0" ct state new tcp dport 22 accept',
+    rules = load_harness_rules()
+    # Reloading the same table name appends chains and fails, so drop the old tables first.
+    # bittern_fixture is the name used by the hand-written fixture this replaced.
+    appliance.ssh("sudo -n nft delete table inet bittern 2>/dev/null || true", timeout=30)
+    appliance.ssh(
+        "sudo -n nft delete table inet bittern_fixture 2>/dev/null || true", timeout=30
     )
-    # Reloading the same table name appends chains and fails, so drop the old table first.
-    appliance.ssh("sudo -n nft delete table inet bittern_fixture 2>/dev/null || true", timeout=30)
+    appliance.ssh("sudo -n nft -c -f -", input_text=rules, timeout=30)
     appliance.ssh("sudo -n nft -f -", input_text=rules, timeout=30)
-    log("applied fixture nftables rules in the appliance guest")
-    # The committed fixture has no SSH rule; the harness marker added one for lan0. If that
+    log("applied rendered nftables rules in the appliance guest (plus the harness SSH rule)")
+    # The rendered table has no SSH rule; the harness added one for lan0. If that
     # rule is wrong this command is the last one that can run before the guest is unreachable.
     appliance.ssh("true", timeout=15)
     log("management SSH still works through the substituted lan0 rule")
+
+    loaded = appliance.ssh("sudo -n nft list table inet bittern", timeout=30).stdout
+    assert_rendered_rules_loaded(loaded, rules)
+    log("guest loaded the rendered bittern table (harness SSH rule ignored)")
+
+    listeners = appliance.ssh("ss -lnt", timeout=15).stdout
+    frigate_listeners = [line for line in listeners.splitlines() if ":8971" in line]
+    if not frigate_listeners or not any("127.0.0.1:8971" in line for line in frigate_listeners):
+        raise HarnessError(f"Frigate is not listening on 127.0.0.1:8971:\n{listeners}")
+    for line in frigate_listeners:
+        if "0.0.0.0:8971" in line or "[::]:8971" in line:
+            raise HarnessError(f"Frigate UI is listening beyond loopback: {line.strip()}")
+    log("  Frigate UI listens on 127.0.0.1:8971 only")
+
+    # In the pinned 0.18.2 image /api/version answers 401, so the login page is
+    # the unauthenticated positive check for the loopback UI.
+    appliance.ssh(
+        "curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:8971/", timeout=15
+    )
+    log("  frigate loopback 8971 inside guest: reachable (login page HTTP 200)")
+
     forwards = config["network"]["lan"]["hostfwd"]
-    # The forwards for 15000, 11984, and 18554 exist only so the negative assertions below
-    # cannot pass merely because the host has no route to the guest. nftables must drop them.
+    # These forwards exist so the negative assertions cannot pass merely because
+    # the host has no route to the guest. nftables must drop the packets.
     checks = (
-        ("frigate", forwards["frigate"], True, b"GET /api/version HTTP/1.0\r\n\r\n"),
-        ("frigate-internal", forwards["frigate_internal"], False, b"GET / HTTP/1.0\r\n\r\n"),
-        ("go2rtc", forwards["go2rtc"], False, b"GET / HTTP/1.0\r\n\r\n"),
+        ("frigate-internal", forwards["frigate_internal"], b"GET / HTTP/1.0\r\n\r\n"),
+        ("go2rtc", forwards["go2rtc"], b"GET / HTTP/1.0\r\n\r\n"),
         (
             "rtsp",
             forwards["rtsp"],
-            False,
             b"OPTIONS rtsp://127.0.0.1:8554/cam0 RTSP/1.0\r\nCSeq: 1\r\n\r\n",
         ),
+        ("webrtc", forwards["webrtc"], b"GET / HTTP/1.0\r\n\r\n"),
     )
-    for name, port, expected, request in checks:
+    for name, port, request in checks:
         outcome, detail = probe_port(int(port), request)
-        if expected:
-            if outcome != "answered":
-                raise HarnessError(
-                    f"{name} on host 127.0.0.1:{port} is not reachable: {outcome} ({detail}), "
-                    "expected an application answer"
-                )
-            log(f"  {name} on host 127.0.0.1:{port}: reachable ({detail}) (expected)")
-        else:
-            if outcome != "dropped":
-                raise HarnessError(
-                    f"{name} on host 127.0.0.1:{port} produced {outcome} ({detail}); "
-                    "a dropped packet produces no answer, so the firewall is not the boundary"
-                )
-            log(f"  {name} on host 127.0.0.1:{port}: dropped by nftables ({detail}) (expected)")
+        if outcome != "dropped":
+            raise HarnessError(
+                f"{name} on host 127.0.0.1:{port} produced {outcome} ({detail}); "
+                "a dropped packet produces no answer, so the firewall is not the boundary"
+            )
+        log(f"  {name} on host 127.0.0.1:{port}: dropped by nftables ({detail}) (expected)")
     return 0
 
 
@@ -1200,7 +1277,9 @@ def main() -> int:
     console_parser.add_argument("--lines", type=int, default=100)
     console_parser.set_defaults(function=console)
 
-    firewall_parser = subparsers.add_parser("firewall", help="apply fixture nftables and probe lan0 ports")
+    firewall_parser = subparsers.add_parser(
+        "firewall", help="apply the rendered nftables and probe lan0 ports"
+    )
     firewall_parser.set_defaults(function=firewall)
 
     args = parser.parse_args()

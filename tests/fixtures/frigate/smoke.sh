@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start the fixture, wait for health, log in on 8971, and fetch an authenticated snapshot.
+# Start the fixture, wait for health, log in on loopback 8971, and fetch an authenticated snapshot.
 # This script leaves the container running so the firewall probe can run afterwards.
 set -eu
 BASE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)

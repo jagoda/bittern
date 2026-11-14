@@ -24,10 +24,11 @@ Out of scope:
 - Production monitoring and telemetry collection
 
 Status: local checks, schema version 1 fixtures, the BIT-003 golden render suite, the QEMU two-NIC
-harness, and the hand-written Frigate fixture bundle exist. The QEMU harness and the fixture bundle
-were executed for the first time on 2026-11-14 in a KVM-enabled container; the results are in
-[the QEMU harness note](../docs/notes/2026-11-14-qemu-harness.md). Virtual cameras for onboarding,
-update tests, and hardware tests are not implemented yet.
+harness, and the Frigate fixture bundle exist. The fixture config and compose files are still
+hand-written, while its firewall is the renderer golden plus the harness-only SSH rule. The QEMU
+harness and the fixture bundle were executed on 2026-11-14 in a KVM-enabled container; the results
+are in [the QEMU harness note](../docs/notes/2026-11-14-qemu-harness.md). Virtual cameras for
+onboarding, update tests, and hardware tests are not implemented yet.
 
 Schema inputs and expected outcomes are in [tests/schema/cases.json](schema/cases.json), and the
 reference validator is [tests/checks/validate_config.py](checks/validate_config.py). Its contract is
