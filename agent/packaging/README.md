@@ -1,8 +1,8 @@
 # packaging
 
-`bitternd.service` is a sample systemd unit for the status and UI daemon.
-`bittern-first-boot.service` is the oneshot that provisions a fresh install.
-Nothing installs either unit yet; the image and app bundle packaging work in the
+`bitternd.service` is the status and UI daemon. `bittern-first-boot.service` is
+the oneshot that provisions a fresh install. The QEMU first-boot harness installs
+both units and runs them; the image and app bundle packaging work in the
 implementation plan will decide the installed paths, users, and service
 ordering.
 
@@ -20,24 +20,27 @@ prints instructions only. Nothing prints the token to the journal. The operator
 reads it with `sudo bittern setup-token` on the terminal or over SSH.
 
 The unit keeps the hardening baseline but must write more than the status
-daemon: `ReadWritePaths` grants `/etc/bittern`, `/var/lib/bittern`,
-`/etc/systemd/network`, `/etc/nftables.conf`, `/etc/dnsmasq.d`, and `/etc/chrony`.
-It keeps `CAP_NET_ADMIN` for `nft -c` and the firewall health probe, and it does
-not enable `PrivateDevices` because hardware detection needs the physical device
-tree. Do not widen these paths or capabilities without changing the apply
+daemon: `ReadWritePaths` grants `/etc` and `/var/lib/bittern`. The whole `/etc`
+directory is required because the apply transaction replaces `/etc/nftables.conf`
+atomically, which creates a temporary file beside the target. It keeps
+`CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c` and the firewall health probe, and
+it does not enable `PrivateDevices` because hardware detection needs the physical
+device tree. Do not widen these paths or capabilities without changing the apply
 transaction and its tests.
 
 ## Status and UI daemon
 
-`bitternd.service` is a hardening baseline, not the final apply unit. It runs the
-status API on loopback and the authenticated UI on `0.0.0.0:443`, makes the
-system read-only except `/var/lib/bittern` and the appliance and secrets files,
-drops every capability except `CAP_NET_BIND_SERVICE`, and applies a system-call
-filter. The nftables ruleset is the network boundary for the UI listener; an
-`IPAddressDeny=any` rule cannot be kept because it would also block LAN clients.
-Do not treat this unit as network-sandboxed: without that directive, the
-firewall template is the only layer that limits which LAN clients reach 443.
-The apply implementation must add only the writable paths and privileges it
-actually needs. Do not weaken the rest of the baseline as a shortcut.
+`bitternd.service` runs the status API on loopback and the authenticated UI on
+`0.0.0.0:443`, makes the system read-only except `/etc` and `/var/lib/bittern`,
+keeps `CAP_NET_BIND_SERVICE` for 443 and `CAP_NET_ADMIN` plus `AF_NETLINK` for
+the apply transaction's `nft -c` check, and applies a system-call filter. The
+wizard calls apply in this process, so `/etc` must be writable for the generated
+network, firewall, DHCP, chrony and Frigate unit files; `ProtectSystem=strict`
+still keeps `/usr`, `/boot` and the rest read-only. The nftables ruleset is the
+network boundary for the UI listener; an `IPAddressDeny=any` rule cannot be kept
+because it would also block LAN clients. Do not treat this unit as
+network-sandboxed: without that directive, the firewall template is the only
+layer that limits which LAN clients reach 443. Do not weaken the rest of the
+baseline as a shortcut.
 
 Related: [status contract](../../docs/status.md), [architecture](../../docs/architecture.md).

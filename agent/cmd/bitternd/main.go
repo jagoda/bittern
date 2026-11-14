@@ -140,6 +140,10 @@ func run() error {
 	}}
 	if uiHandler != nil {
 		uiServer := newHTTPServer(*uiListen, newUIHandler(uiHandler, logger))
+		// A first apply can pull the pinned Frigate image and wait for the
+		// container health gate. Keep the response connection open for that
+		// transaction instead of the short API timeout.
+		uiServer.WriteTimeout = 20 * time.Minute
 		if !*uiInsecureHTTP {
 			uiServer.TLSConfig = tlsMaterial.TLSConfig()
 		}

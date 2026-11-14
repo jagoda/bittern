@@ -83,7 +83,14 @@ func (s *ExecSystem) DaemonReload() error {
 }
 
 func (s *ExecSystem) unitCommand(action, unit string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout())
+	timeout := s.timeout()
+	if unit == "bittern-frigate.service" {
+		// The unit pulls the pinned image and runs docker compose up. A cold
+		// first start can take several minutes; the unit's own TimeoutStartSec
+		// is 600s.
+		timeout = 15 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, "systemctl", action, unit).CombinedOutput()
 	if err != nil {
@@ -101,6 +108,41 @@ func (s *ExecSystem) timeout() time.Duration {
 		return s.CheckTimeout
 	}
 	return 30 * time.Second
+}
+
+// chronyCheckFile returns a path the Debian chronyd AppArmor profile can read.
+// The profile allows /etc/chrony but not the apply staging tree, so the check
+// runs against a temporary copy in that directory and removes it afterwards.
+func chronyCheckFile(staged string) (string, func(), error) {
+	directory := "/etc/chrony"
+	if info, err := os.Stat(directory); err != nil || !info.IsDir() {
+		return staged, func() {}, nil
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		return "", func() {}, fmt.Errorf("read staged chrony config: %w", err)
+	}
+	temp, err := os.CreateTemp(directory, ".bittern-check-*.conf")
+	if err != nil {
+		return "", func() {}, fmt.Errorf("create chrony check file: %w", err)
+	}
+	name := temp.Name()
+	cleanup := func() { _ = os.Remove(name) }
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		cleanup()
+		return "", func() {}, fmt.Errorf("mode chrony check file: %w", err)
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		cleanup()
+		return "", func() {}, fmt.Errorf("write chrony check file: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		cleanup()
+		return "", func() {}, fmt.Errorf("close chrony check file: %w", err)
+	}
+	return name, cleanup, nil
 }
 
 func (s *ExecSystem) RunCheck(check Check) CheckResult {
@@ -163,7 +205,14 @@ func (s *ExecSystem) RunCheck(check Check) CheckResult {
 			result.Reason = "chronyd is not installed"
 			return result
 		}
-		output, err := s.command(chronyd, "-p", "-f", check.Path)
+		checkPath, cleanup, err := chronyCheckFile(check.Path)
+		if err != nil {
+			result.Status = CheckFailed
+			result.Reason = err.Error()
+			return result
+		}
+		defer cleanup()
+		output, err := s.command(chronyd, "-p", "-f", checkPath)
 		if err != nil {
 			result.Status = CheckFailed
 			result.Reason = strings.TrimSpace(output)
@@ -197,7 +246,7 @@ func (s *ExecSystem) RunCheck(check Check) CheckResult {
 		}
 		args := frigateCheckArgs(check)
 		result.Command = frigateCheckCommand(check)
-		output, err := s.command(docker, args...)
+		output, err := s.commandWithTimeout(15*time.Minute, docker, args...)
 		if err != nil {
 			result.Status = CheckFailed
 			result.Reason = strings.TrimSpace(output)
@@ -342,28 +391,36 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 				},
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), s.timeout())
-		defer cancel()
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, probe.Target, nil)
-		if err != nil {
-			result.Status = ProbeFailed
-			result.Reason = err.Error()
-			return result
+		// docker compose up returns before the container's application is
+		// ready. Poll for a bounded time so a slow first start is not an
+		// immediate rollback, while a genuinely broken service still fails.
+		deadline := time.Now().Add(5 * time.Minute)
+		lastReason := "no response"
+		for {
+			request, err := http.NewRequest(http.MethodGet, probe.Target, nil)
+			if err != nil {
+				result.Status = ProbeFailed
+				result.Reason = err.Error()
+				return result
+			}
+			response, err := client.Do(request)
+			if err == nil {
+				_ = response.Body.Close()
+				if response.StatusCode >= 200 && response.StatusCode < 400 {
+					result.Status = ProbePassed
+					return result
+				}
+				lastReason = fmt.Sprintf("HTTP %d", response.StatusCode)
+			} else {
+				lastReason = err.Error()
+			}
+			if time.Now().After(deadline) {
+				result.Status = ProbeFailed
+				result.Reason = lastReason
+				return result
+			}
+			time.Sleep(2 * time.Second)
 		}
-		response, err := client.Do(request)
-		if err != nil {
-			result.Status = ProbeFailed
-			result.Reason = err.Error()
-			return result
-		}
-		defer response.Body.Close()
-		if response.StatusCode < 200 || response.StatusCode >= 400 {
-			result.Status = ProbeFailed
-			result.Reason = fmt.Sprintf("HTTP %d", response.StatusCode)
-			return result
-		}
-		result.Status = ProbePassed
-		return result
 	default:
 		result.Status = ProbeSkipped
 		result.Reason = "no health probe for kind " + probe.Kind
@@ -372,7 +429,14 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 }
 
 func (s *ExecSystem) command(name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout())
+	return s.commandWithTimeout(s.timeout(), name, args...)
+}
+
+func (s *ExecSystem) commandWithTimeout(timeout time.Duration, name string, args ...string) (string, error) {
+	if timeout <= 0 {
+		timeout = s.timeout()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	return string(output), err

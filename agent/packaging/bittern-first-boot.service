@@ -21,7 +21,9 @@ ConfigurationDirectory=bittern
 
 # Apply writes the config and TLS certificate under /etc/bittern, its journal
 # and generations under /var/lib/bittern, and live service files under /etc.
-ReadWritePaths=/etc/bittern /var/lib/bittern /etc/systemd/network /etc/nftables.conf /etc/dnsmasq.d /etc/chrony
+# The whole /etc directory is writable because atomic replacement of
+# /etc/nftables.conf creates its temporary file beside the target.
+ReadWritePaths=/etc /var/lib/bittern
 
 # Minimal hardening baseline. Unlike bitternd, this unit needs to see physical
 # devices, so PrivateDevices is not enabled. It keeps CAP_NET_ADMIN because the

@@ -46,14 +46,15 @@ func DefaultHealthProbes() []Probe {
 	}
 }
 
-// FrigateVersionURL is the unauthenticated loopback API used by the apply
-// health gate and, independently, by the status probe.
-const FrigateVersionURL = "http://127.0.0.1:5000/api/version"
+// FrigateHealthURL is Frigate's loopback UI. The pinned 0.18.2 image returns
+// 401 for /api/version with authentication enabled, while the login page is
+// the stable unauthenticated positive check.
+const FrigateHealthURL = "http://127.0.0.1:8971/"
 
 // FrigateHealthProbe is the health gate added when the Frigate unit is part of
-// the transaction. A failed start or an unreachable API rolls the apply back.
+// the transaction. A failed start or an unreachable UI rolls the apply back.
 func FrigateHealthProbe() Probe {
-	return Probe{Name: "frigate-api", Kind: ProbeHTTP, Target: FrigateVersionURL}
+	return Probe{Name: "frigate-api", Kind: ProbeHTTP, Target: FrigateHealthURL}
 }
 
 // Apply validates and applies one configuration as a transaction.
@@ -817,7 +818,7 @@ func healthProbes(health []Probe, frigate bool) []Probe {
 		return probes
 	}
 	for _, probe := range probes {
-		if probe.Kind == ProbeHTTP && strings.HasPrefix(probe.Target, FrigateVersionURL) {
+		if probe.Kind == ProbeHTTP && strings.HasPrefix(probe.Target, FrigateHealthURL) {
 			return probes
 		}
 	}

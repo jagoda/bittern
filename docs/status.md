@@ -217,20 +217,22 @@ written.
 
 ## Packaging
 
-[`agent/packaging/bitternd.service`](../agent/packaging/bitternd.service) is a
-sample systemd unit with a hardening baseline. Nothing installs it yet. It runs
-the UI on 443 with only `CAP_NET_BIND_SERVICE`, keeps the status API on
-loopback, makes the system read-only except the auth state, appliance config,
-and secrets file, and applies a system-call filter. The nftables ruleset is the
-network boundary for the UI listener. The apply implementation must extend it
-with only the writable paths and privileges it actually needs.
+[`agent/packaging/bitternd.service`](../agent/packaging/bitternd.service) runs
+the UI on 443 with `CAP_NET_BIND_SERVICE`, keeps the status API on loopback,
+makes the system read-only except `/etc` and `/var/lib/bittern`, and applies a
+system-call filter. The wizard calls apply in this process, so the unit also
+keeps `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c`; `/etc` is writable because
+the transaction atomically replaces `/etc/nftables.conf` and writes the
+generated network, DHCP, chrony and Frigate unit files. The nftables ruleset is
+the network boundary for the UI listener.
 
 [`agent/packaging/bittern-first-boot.service`](../agent/packaging/bittern-first-boot.service)
 is the oneshot that runs `bittern first-boot` after local filesystems and before
-`bitternd`. It skips itself when `/var/lib/bittern/first-boot.json` exists, and
-it grants only the config, state, network, firewall, DHCP, and chrony paths the
-transaction writes, plus `CAP_NET_ADMIN` for `nft -c` and the firewall health
-probe.
+`bitternd`. It skips itself when `/var/lib/bittern/first-boot.json` exists. It
+grants `/etc` and `/var/lib/bittern` because the transaction atomically replaces
+`/etc/nftables.conf` and writes the generated network, DHCP and chrony files,
+plus `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c` and the firewall health probe.
+The QEMU first-boot scenario installs and runs both units.
 
 Related: [architecture](architecture.md), [agent README](../agent/README.md),
 [ADR 0012](adr/0012-testing-and-release-gates.md),

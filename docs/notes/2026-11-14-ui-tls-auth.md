@@ -21,14 +21,16 @@ Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes with 600,000 iterations
 `SameSite=Strict` cookie, and a per-session CSRF token. Failed login and setup attempts are rate
 limited per address and globally.
 
-The sample `bitternd.service` binds 443 with only `CAP_NET_BIND_SERVICE`, keeps the status API on
-loopback, and grants write access only to the auth state, `appliance.yaml`, and `secrets.yaml`. The
-nftables ruleset remains the network boundary for the LAN listener.
+The `bitternd.service` unit binds 443 with `CAP_NET_BIND_SERVICE`, keeps the status API on loopback,
+and grants write access to `/etc` and `/var/lib/bittern` because the wizard now calls the apply
+transaction in the daemon. It keeps `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c`. The nftables
+ruleset remains the network boundary for the LAN listener.
 
 ## What remains
 
-- No systemd, browser, or real appliance run has exercised the TLS listener or the setup-token read
-  command.
+- The QEMU first-boot harness exercised the TLS listener, setup token, sessions and wizard over
+  HTTPS on 2026-11-14. It stops at the apply step on the renderer compose-volume bug recorded in
+  [the first-boot note](2026-11-14-qemu-firstboot.md).
 - The certificate fingerprint is shown in the UI footer and setup page, and the CLI prints it after
   first boot. The image and console runbook still need to point at that output.
 - The GK41 runbook now uses `sudo bittern setup-token`; the image and support bundle still need the
