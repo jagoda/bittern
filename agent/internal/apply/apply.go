@@ -54,15 +54,16 @@ func Apply(cfg *config.Config, options Options) (Result, error) {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	redactor := redact.New(options.Secrets...)
-	result, err := apply(cfg, options, redactor)
+	logRedactor := redact.New(append(append([]string(nil), options.Secrets...), options.LogValues...)...)
+	secretRedactor := redact.New(options.Secrets...)
+	result, err := apply(cfg, options, logRedactor, secretRedactor)
 	if err != nil && !errors.Is(err, ErrPowerLoss) {
-		err = fmt.Errorf("%s", redactor.String(err.Error()))
+		err = fmt.Errorf("%s", logRedactor.String(err.Error()))
 	}
 	return result, err
 }
 
-func apply(cfg *config.Config, options Options, redactor *redact.Redactor) (Result, error) {
+func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact.Redactor) (Result, error) {
 	if err := os.MkdirAll(options.StateRoot, 0o755); err != nil {
 		return Result{}, fmt.Errorf("apply: create state root: %w", err)
 	}
@@ -127,7 +128,7 @@ func apply(cfg *config.Config, options Options, redactor *redact.Redactor) (Resu
 	if err != nil {
 		return Result{}, err
 	}
-	manifest, steps, err := buildApplyPlan(cfg, options, redactor, generation, previousManifest, rendered)
+	manifest, steps, err := buildApplyPlan(cfg, options, secretRedactor, generation, previousManifest, rendered)
 	if err != nil {
 		return Result{}, err
 	}

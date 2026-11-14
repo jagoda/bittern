@@ -207,6 +207,12 @@ func Run(options Options) (result Result, err error) {
 		return Result{}, err
 	}
 
+	var logValues []string
+	if data, readErr := os.ReadFile(configPath); readErr == nil {
+		logValues = redact.ValuesFromYAML(data)
+		redactor.Add(logValues...)
+	}
+
 	extraFiles := linkFiles(inventory)
 	applyOptions := apply.Options{
 		StateRoot:  options.StateRoot,
@@ -217,6 +223,7 @@ func Run(options Options) (result Result, err error) {
 		Now:        options.Now,
 		Logger:     logger,
 		Secrets:    secrets.Values(),
+		LogValues:  logValues,
 		BeforeStep: options.BeforeApplyStep,
 	}
 	applyResult, applyErr := apply.Apply(cfg, applyOptions)
@@ -320,7 +327,7 @@ func normalizeOptions(options Options) Options {
 	return options
 }
 
-func loadOrCreateIdentity(options Options, now time.Time, redactor *redact.Set) (identityRecord, error) {
+func loadOrCreateIdentity(options Options, now time.Time, redactor *redact.Redactor) (identityRecord, error) {
 	path := filepath.Join(options.StateRoot, "identity.json")
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -388,7 +395,7 @@ func loadOrCreateConfig(path, hostname string, recordingConfigured bool, logger 
 	return cfg, true, nil
 }
 
-func loadOrCreateSecrets(path string, identity identityRecord, random io.Reader, redactor *redact.Set) (secretsDocument, bool, error) {
+func loadOrCreateSecrets(path string, identity identityRecord, random io.Reader, redactor *redact.Redactor) (secretsDocument, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		secrets, generateErr := newSecrets(identity, random)
@@ -598,7 +605,7 @@ func writeJSON(path string, value any, mode fs.FileMode) error {
 
 type safeLogger struct {
 	target   apply.Logger
-	redactor *redact.Set
+	redactor *redact.Redactor
 }
 
 func (l *safeLogger) Printf(format string, args ...any) {

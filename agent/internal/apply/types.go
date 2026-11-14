@@ -229,6 +229,7 @@ type Options struct {
 	Now        func() time.Time
 	Logger     Logger
 	Secrets    []string
+	LogValues  []string
 
 	// BeforeStep is a test seam. Returning ErrPowerLoss stops the process
 	// model without rolling back or marking the current step complete.
