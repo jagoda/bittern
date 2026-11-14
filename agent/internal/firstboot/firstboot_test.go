@@ -230,8 +230,11 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 		t.Fatalf("secrets mode = %o, want 600", secretInfo.Mode().Perm())
 	}
 	secrets := readSecrets(t, filepath.Join(roots.config, "secrets.yaml"))
-	if secrets.AdminPassword == "" || secrets.TLS.PrivateKeyPEM == "" {
+	if secrets.AdminPassword == "" || secrets.SetupToken == "" || secrets.TLS.PrivateKeyPEM == "" {
 		t.Fatal("secrets file is missing generated values")
+	}
+	if result.SetupToken != secrets.SetupToken {
+		t.Fatal("the generated setup token was not returned once to the console path")
 	}
 	if _, err := parsePrivateKey(secrets.TLS.PrivateKeyPEM); err != nil {
 		t.Fatalf("stored TLS key is invalid: %v", err)
@@ -471,6 +474,9 @@ func TestFirstBootLogsNoSecret(t *testing.T) {
 	if strings.Contains(log.String(), secrets.AdminPassword) {
 		t.Fatal("log contains the generated admin password")
 	}
+	if strings.Contains(log.String(), secrets.SetupToken) {
+		t.Fatal("log contains the one-time setup token")
+	}
 	if strings.Contains(log.String(), secrets.TLS.PrivateKeyPEM) {
 		t.Fatal("log contains the private key")
 	}
@@ -486,7 +492,7 @@ func TestFirstBootWritesSecretsOnlyToSecretsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	secrets := readSecrets(t, filepath.Join(roots.config, "secrets.yaml"))
-	secretValues := []string{secrets.AdminPassword, secrets.TLS.PrivateKeyPEM}
+	secretValues := []string{secrets.AdminPassword, secrets.SetupToken, secrets.TLS.PrivateKeyPEM}
 	secretsPath := filepath.Join(roots.config, "secrets.yaml")
 
 	checkFile := func(path string, data []byte) error {
@@ -709,6 +715,7 @@ func snapshot(roots roots, system *fakeSystem) (map[string][]byte, error) {
 	if secrets != nil {
 		secrets.Identity.ID = "IDENTITY-REDACTED"
 		secrets.AdminPassword = "<redacted>"
+		secrets.SetupToken = "<redacted>"
 		secrets.TLS.PrivateKeyPEM = "<redacted>"
 		data, err := yaml.Marshal(secrets)
 		if err != nil {

@@ -35,6 +35,17 @@ func randomPassword(reader io.Reader) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(value[:]), nil
 }
 
+func randomSetupToken(reader io.Reader) (string, error) {
+	if reader == nil {
+		reader = rand.Reader
+	}
+	var value [32]byte
+	if _, err := io.ReadFull(reader, value[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(value[:]), nil
+}
+
 func newPrivateKeyPEM(reader io.Reader) (string, error) {
 	if reader == nil {
 		reader = rand.Reader

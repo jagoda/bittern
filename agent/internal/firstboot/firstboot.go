@@ -24,6 +24,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/redact"
+	secretstore "bittern.invalid/agent/internal/secrets"
 )
 
 const (
@@ -55,20 +56,24 @@ type Options struct {
 
 // Result is the non-secret summary of a first-boot run.
 type Result struct {
-	Status                 string       `json:"status"`
-	Generation             int          `json:"generation"`
-	IdentityID             string       `json:"identity_id,omitempty"`
-	ConfigPath             string       `json:"config_path"`
-	SecretsPath            string       `json:"secrets_path"`
-	CertificatePath        string       `json:"certificate_path,omitempty"`
-	CertificateFingerprint string       `json:"certificate_fingerprint,omitempty"`
-	RecordingDisk          string       `json:"recording_disk,omitempty"`
-	RecordingByID          string       `json:"recording_by_id,omitempty"`
-	RecordingConfigured    bool         `json:"recording_configured"`
-	NICRolesConfirmed      bool         `json:"nic_roles_confirmed"`
-	Notes                  []string     `json:"notes,omitempty"`
-	CompletedAt            string       `json:"completed_at,omitempty"`
-	Apply                  apply.Result `json:"apply"`
+	Status                 string `json:"status"`
+	Generation             int    `json:"generation"`
+	IdentityID             string `json:"identity_id,omitempty"`
+	ConfigPath             string `json:"config_path"`
+	SecretsPath            string `json:"secrets_path"`
+	CertificatePath        string `json:"certificate_path,omitempty"`
+	CertificateFingerprint string `json:"certificate_fingerprint,omitempty"`
+	// SetupToken is filled only when this run generated the token. It is
+	// deliberately excluded from JSON so it cannot reach status or support
+	// output; the CLI prints it once to the console and journal.
+	SetupToken          string       `json:"-"`
+	RecordingDisk       string       `json:"recording_disk,omitempty"`
+	RecordingByID       string       `json:"recording_by_id,omitempty"`
+	RecordingConfigured bool         `json:"recording_configured"`
+	NICRolesConfirmed   bool         `json:"nic_roles_confirmed"`
+	Notes               []string     `json:"notes,omitempty"`
+	CompletedAt         string       `json:"completed_at,omitempty"`
+	Apply               apply.Result `json:"apply"`
 }
 
 type identityRecord struct {
@@ -78,20 +83,9 @@ type identityRecord struct {
 	CreatedAt     string `json:"created_at"`
 }
 
-type secretsDocument struct {
-	SchemaVersion int             `yaml:"schema_version"`
-	Identity      secretsIdentity `yaml:"identity"`
-	AdminPassword string          `yaml:"admin_password"`
-	TLS           secretsTLS      `yaml:"tls"`
-}
-
-type secretsIdentity struct {
-	ID string `yaml:"id"`
-}
-
-type secretsTLS struct {
-	PrivateKeyPEM string `yaml:"private_key_pem"`
-}
+type secretsDocument = secretstore.Document
+type secretsIdentity = secretstore.Identity
+type secretsTLS = secretstore.TLS
 
 // Marker is the first-boot completion record under the state root.
 type Marker struct {
@@ -188,8 +182,10 @@ func Run(options Options) (result Result, err error) {
 	if err != nil {
 		return Result{}, err
 	}
+	setupToken := ""
 	if rotated {
-		logger.Printf("firstboot: generated the admin password and TLS private key")
+		setupToken = secrets.SetupToken
+		logger.Printf("firstboot: generated the admin password, TLS private key and one-time setup token")
 	}
 
 	lanAddress := safeLANAddress(options.LANAddress)
@@ -235,6 +231,7 @@ func Run(options Options) (result Result, err error) {
 			SecretsPath:            secretsPath,
 			CertificatePath:        certificate.Path,
 			CertificateFingerprint: certificate.Fingerprint,
+			SetupToken:             setupToken,
 			RecordingDisk:          inventory.Proposal.RecordingDisk,
 			RecordingByID:          inventory.Proposal.RecordingByID,
 			RecordingConfigured:    recordingConfigured,
@@ -288,6 +285,7 @@ func Run(options Options) (result Result, err error) {
 		SecretsPath:            secretsPath,
 		CertificatePath:        certificate.Path,
 		CertificateFingerprint: certificate.Fingerprint,
+		SetupToken:             setupToken,
 		RecordingDisk:          inventory.Proposal.RecordingDisk,
 		RecordingByID:          inventory.Proposal.RecordingByID,
 		RecordingConfigured:    recordingConfigured,
@@ -454,6 +452,14 @@ func loadOrCreateSecrets(path string, identity identityRecord, random io.Reader,
 		secrets.AdminPassword = password
 		rotated = true
 	}
+	if secrets.SetupToken == "" {
+		token, err := randomSetupToken(random)
+		if err != nil {
+			return secretsDocument{}, false, err
+		}
+		secrets.SetupToken = token
+		rotated = true
+	}
 	if secrets.TLS.PrivateKeyPEM == "" {
 		keyPEM, err := newPrivateKeyPEM(random)
 		if err != nil {
@@ -480,6 +486,10 @@ func newSecrets(identity identityRecord, random io.Reader) (secretsDocument, err
 	if err != nil {
 		return secretsDocument{}, err
 	}
+	setupToken, err := randomSetupToken(random)
+	if err != nil {
+		return secretsDocument{}, err
+	}
 	keyPEM, err := newPrivateKeyPEM(random)
 	if err != nil {
 		return secretsDocument{}, err
@@ -488,20 +498,13 @@ func newSecrets(identity identityRecord, random io.Reader) (secretsDocument, err
 		SchemaVersion: apply.SchemaVersion,
 		Identity:      secretsIdentity{ID: identity.ID},
 		AdminPassword: password,
+		SetupToken:    setupToken,
 		TLS:           secretsTLS{PrivateKeyPEM: keyPEM},
 	}, nil
 }
 
-func (s secretsDocument) Values() []string {
-	return []string{s.AdminPassword, s.TLS.PrivateKeyPEM}
-}
-
 func writeSecrets(path string, secrets secretsDocument) error {
-	data, err := marshalYAML(secrets)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(path, data, 0o600)
+	return secretstore.Save(path, secrets)
 }
 
 func readMarker(path string) (Marker, bool, error) {
