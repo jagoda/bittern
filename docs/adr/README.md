@@ -60,10 +60,11 @@ need an ADR. When in doubt, write a short one.
 | 0011 | [Monorepo layout and naming](./0011-monorepo-layout-and-naming.md) | Accepted | 2026-11-14 | One monorepo, directory per component, bittern naming. |
 | 0012 | [Testing and release gates](./0012-testing-and-release-gates.md) | Accepted | 2026-11-14 | Layered tests and objective release gates before shipping. |
 | 0013 | [Branding constraints and MIT license](./0013-branding-and-licensing-constraints.md) | Accepted | 2026-11-14 | MIT for own work; Frigate marks and Frigate+ kept separate. |
-| 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted | 2026-11-14 | Recordings on a dedicated drive; OS and app never write there. |
+| 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted; single-drive decision superseded in part by 0018 | 2026-11-14 | Recordings on dedicated drives; OS and app never write there. |
 | 0015 | [Agent language](./0015-agent-language.md) | Accepted | 2026-11-14 | Go for agent and CLI, statically linked and vendored. |
 | 0016 | [Bittern owns the control surface and the Frigate config](./0016-bittern-owns-frigate-config.md) | Accepted | 2026-11-14 | Bittern owns Frigate config and the only browser control surface. |
 | 0017 | [Reset levels and decommissioning](./0017-reset-levels-and-decommissioning.md) | Accepted | 2026-11-14 | Three reset levels; wipe logically deletes media before handoff. |
+| 0018 | [Recording capacity as an incremental multi-drive pool](./0018-recording-capacity-pool.md) | Accepted | 2026-11-14 | Recordings on an incremental mergerfs pool of dedicated ext4 drives. |
 
 ## Related documents
 

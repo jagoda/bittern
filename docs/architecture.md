@@ -124,16 +124,20 @@ There is no mirroring and Frigate's UI is not a source of camera changes.
 | `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset or wipe and reset, then regenerate |
 | `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
 | `/var/lib/bittern/frigate/config.yml` | Frigate config, generated from `appliance.yaml` | Included in config backups | Factory reset |
-| `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on the dedicated recording drive | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Recordings, snapshots, and the Frigate database survive reflash, OS update, bundle rollback, and factory reset; wipe and reset logically deletes all three ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md)) |
+| `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on a pool of one or more dedicated recording drives; a failed member loses only its share | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Factory reset keeps the pool, recordings, snapshots, and database; reflash, OS update, and bundle rollback also keep them; wipe and reset logically deletes all three across every member ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md), [ADR 0018](adr/0018-recording-capacity-pool.md)) |
 | `/var/lib/bittern/backups/`, `app/` | Update backups and bundle generations | Previous generation kept for rollback | Factory reset |
 | `/var/lib/docker/volumes/` | Docker volumes and the Frigate cache | Not backed up; the cache is rebuildable | Factory reset |
 
-Recordings, snapshots, and the Frigate media database live on a dedicated recording drive, separate
-from the OS and app drive, so reflash, OS updates, and bundle rollback do not touch footage
-([ADR 0014](adr/0014-dedicated-recording-drive.md)). The drive is mounted at
-`/var/lib/bittern/media/` and must be present at boot; a missing or unreadable drive is a hard
-failure, never a fallback to the OS drive. v1 has no network storage and no mirror; backup remains
-open ([OQ-16](open-questions.md)) and redundancy is [OQ-19](open-questions.md).
+Recordings, snapshots, and the Frigate media database live on a pool of one or more dedicated
+recording drives, separate from the OS and app drive, so reflash, OS updates, and bundle rollback do
+not touch footage ([ADR 0014](adr/0014-dedicated-recording-drive.md),
+[ADR 0018](adr/0018-recording-capacity-pool.md)). The pool is mergerfs over plain ext4 members and
+is mounted at `/var/lib/bittern/media/`. It must be mounted before Frigate starts; a missing pool is
+a hard failure, never a fallback to the OS drive, and a failed member loses only its share of the
+archive and is reported as degraded. Capacity grows by formatting a new drive and adding it to the
+pool; existing members and their recordings are not reformatted. v1 has no network storage and no
+redundancy; backup remains open ([OQ-16](open-questions.md)) and redundancy is
+[OQ-19](open-questions.md).
 
 Reset has three levels ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md)). A configuration
 reset replaces `appliance.yaml` and rendered config with a minimal default, clears the camera
@@ -141,10 +145,11 @@ inventory, and keeps identity, secrets, and footage. Every reset renders that de
 a DHCP client, `cam0` on the product defaults, and an empty camera list, so the first-run wizard is
 reachable on `lan0` over DHCP. A factory reset also removes the old config, identity, secrets, the
 admin password, Tailscale state, SSH host keys, logs, Docker volumes, and the Frigate cache, but
-keeps the current OS slot and the recording drive, including the Frigate database, recordings, and
+keeps the current OS slot and the recording pool, including the Frigate database, recordings, and
 snapshots. A wipe and reset also removes the recordings, snapshots, and Frigate database on the
-recording drive by logical delete. A wipe requires that drive to be present; otherwise the factory
-reset completes and the media is reported as not wiped. Reset never downgrades the OS.
+recording pool by logical delete across every member. A wipe requires the pool to be present;
+otherwise the factory reset completes and the media is reported as not wiped. Reset never downgrades
+the OS.
 
 ## Update flow
 
@@ -193,7 +198,7 @@ The Frigate container is root-equivalent because it runs as root, uses host netw
 | Failed OS update | Boot health check or watchdog deadline | Boot the previous slot |
 | Dead camera | Frigate API and RTSP probe | UI warning, retry, optional per-port PoE power cycle |
 | Full disk | Disk threshold and retention | Prune recordings, alert, refuse updates below the reserve |
-| Missing or unreadable recording drive | Boot mount check and health gate | Frigate does not start; the UI reports the fault; never fall back to the OS drive |
+| Missing pool or failed member | Boot mount check and health gate | A missing pool stops Frigate; a failed member loses its share and is reported; never fall back to the OS drive |
 | Lost admin password | Failed login or operator report | Local console recovery that rotates credentials without erasing recordings |
 | Dead appliance | No heartbeat, no UI | Reflash the signed image, restore config backup, cameras keep reservations |
 

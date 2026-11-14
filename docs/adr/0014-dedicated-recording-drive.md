@@ -3,7 +3,7 @@
 *Recordings, snapshots, and the Frigate media database live on one dedicated drive that the OS and
 app never write to.*
 
-- Status: Accepted
+- Status: Accepted; single-drive decision superseded in part by ADR-0018
 - Date: 2026-11-14
 - Deciders: project owner
 - Related: [ADR-0007](./0007-mkosi-os-image-and-releases.md),

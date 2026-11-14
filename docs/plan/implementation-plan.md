@@ -78,8 +78,8 @@ exists and is verified, not when directories exist. The agent language is Go
 **Acceptance.**
 - The example validates; unknown keys are rejected with a path.
 - A missing `schema_version` fails; overlapping subnets are rejected.
-- The storage block names the recording drive by mount point or device role, plus retention and
-  free-space reserve; an OS-drive path is rejected.
+- The storage block may list several recording drives by mount point or device role, plus retention
+  and free-space reserve; an OS-drive path is rejected.
 - Every field is documented. **Depends on.** BIT-001. **Size.** M.
 
 ### BIT-003 Renderer for networkd, nftables, dnsmasq and chrony
@@ -160,7 +160,7 @@ exists and is verified, not when directories exist. The agent language is Go
 ### BIT-010 Factory reset and support bundle skeleton
 **Goal.** A recoverable device and diagnostics that do not leak secrets. **Scope.**
 - Reset levels: configuration reset to a reachable default, factory reset that keeps the archive,
-  and wipe and reset with a logical media delete
+  and wipe and reset with a logical media delete across every pool member
   ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)).
 - Support bundle contents and redaction rules; recovery runbook; no upload path.
 **Acceptance.**
@@ -170,8 +170,9 @@ exists and is verified, not when directories exist. The agent language is Go
 - Factory reset regenerates identity and secrets and keeps the recording drive, including the Frigate
   database, recordings and snapshots, per [ADR 0014](../adr/0014-dedicated-recording-drive.md) and
   [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md); the wizard is reachable on `lan0`.
-- Wipe and reset removes recordings, snapshots, and the Frigate database by logical delete; with no
-  recording drive it reports that media was not wiped; the wizard is reachable on `lan0`.
+- Wipe and reset removes recordings, snapshots, and the Frigate database by logical delete across
+  every member of the recording pool; with no recording drive present it reports that media was not
+  wiped; the wizard is reachable on `lan0`.
 - Wipe and reset requires typed confirmation and is unreachable from a physical button or console
   path.
 - A reset is idempotent and power-loss safe; a cut mid-reset boots to a valid state and reports what
