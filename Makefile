@@ -6,7 +6,7 @@ AGENT_DIR = agent
 # shell line also contains a recursive make invocation.
 SUBMAKE = $(MAKE)
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc status bitternd
+.PHONY: help check schema link-check style-check bundle-check qemu-test assets test render detect render-poc status ui-test bitternd
 
 help:
 	@printf '%s\n' \
@@ -21,10 +21,11 @@ help:
 		'  make test        Run the Go tests offline (go test ./...)' \
 		'  make render      Run the golden render suite' \
 		'  make status      Run the status contract and golden tests' \
+		'  make ui-test     Run the first-run wizard and status page tests' \
 		'  make detect      Print the read-only hardware inventory and proposal' \
 		'  make render-poc  Render CONFIG=... into OUT=...' \
-		'  make bitternd    Build the status-only daemon into agent/bin' \
-		'  make assets      Regenerate the embedded templates and schema' \
+		'  make bitternd    Build the daemon into agent/bin' \
+		'  make assets      Regenerate the embedded templates, schema, and UI assets' \
 		'  make help        Show this help' \
 		'' \
 		'Checks run offline. make check needs Python 3, PyYAML, jsonschema, make and Go;' \
@@ -56,8 +57,8 @@ bundle-check:
 qemu-test:
 	@$(PYTHON) tests/qemu/run.py test
 
-# The Go module is under agent/, while templates/ and schema/ live at the
-# repository root. go:embed cannot reach outside the module, so copy the
+# The Go module is under agent/, while templates/, schema/ and ui/ live at
+# the repository root. go:embed cannot reach outside the module, so copy the
 # repository-owned inputs into agent/internal/assets/ before every Go command.
 assets:
 	@agent/scripts/sync-assets.sh
@@ -70,6 +71,9 @@ render: assets
 
 status: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/status
+
+ui-test: assets
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/ui
 
 detect: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) run ./cmd/bittern detect

@@ -119,3 +119,79 @@ func TestEmbeddedTemplatesMatchRepository(t *testing.T) {
 		}
 	}
 }
+
+// TestEmbeddedUIAssetsMatchRepository fails when a UI template or static file
+// was added, removed or edited without regenerating the embedded asset tree.
+func TestEmbeddedUIAssetsMatchRepository(t *testing.T) {
+	repository := make(map[string][]byte)
+	uiRoot := filepath.Join(root(t), "ui")
+	for _, directory := range []string{"templates", "static"} {
+		directoryRoot := filepath.Join(uiRoot, directory)
+		err := filepath.WalkDir(directoryRoot, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || entry.Name() == "README.md" {
+				return nil
+			}
+			relative, err := filepath.Rel(uiRoot, path)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			repository[filepath.ToSlash(relative)] = data
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	embedded := make(map[string][]byte)
+	err := fs.WalkDir(UI, "ui", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		data, err := UI.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		embedded[strings.TrimPrefix(path, "ui/")] = data
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for name := range repository {
+		names = append(names, name)
+	}
+	for name := range embedded {
+		if _, ok := repository[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		want, wantOK := repository[name]
+		got, gotOK := embedded[name]
+		if !wantOK {
+			t.Errorf("embedded UI asset %q has no repository source", name)
+			continue
+		}
+		if !gotOK {
+			t.Errorf("repository UI asset %q is missing from the embedded tree; run agent/scripts/sync-assets.sh", name)
+			continue
+		}
+		if !bytes.Equal(want, got) {
+			t.Errorf("embedded UI asset %q differs from ui/%s; run agent/scripts/sync-assets.sh", name, name)
+		}
+	}
+}

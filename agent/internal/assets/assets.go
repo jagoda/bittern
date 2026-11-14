@@ -17,3 +17,8 @@ var Templates embed.FS
 //
 //go:embed schema/appliance.schema.json
 var Schema []byte
+
+// UI is the embedded copy of the bittern-ui templates and static files.
+//
+//go:embed ui
+var UI embed.FS
