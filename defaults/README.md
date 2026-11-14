@@ -92,9 +92,9 @@ usable default, not a product decision about which objects an owner may track.
 
 Frigate with zero enabled cameras is not a valid service. The renderer emits no Frigate config,
 compose file, or unit for that state, and first boot with an empty inventory therefore does not
-depend on Frigate for its health check. When an owner removes the last camera, stopping and removing
-the previous Frigate unit is part of the apply wiring described in
-[the Frigate renderer note](../docs/notes/2026-11-14-frigate-renderer.md).
+depend on Frigate for its health check. When an owner removes the last camera, the apply transaction
+stops the previous Frigate unit, removes the generated env file, and reports Frigate as not
+configured. See [the Frigate apply note](../docs/notes/2026-11-14-frigate-apply.md).
 
 ## Renderer defaults still in code
 

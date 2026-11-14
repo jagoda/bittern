@@ -70,22 +70,21 @@ so the apply task does not have to reimplement the mapping. `render.FrigateCamer
 shared path. The value at `credentials_ref` in `/etc/bittern/secrets.yaml` is a complete RTSP URL,
 never a password. `schema/validation.md` records this contract.
 
-## Apply interface still to wire
+## Apply wiring
 
 The renderer adds default targets for the Frigate config, compose file, env file, and unit. The
-config target passes the pinned image to the existing Frigate config check. The following work is
-deliberately left to the next apply change because this task does not change the transaction:
-
-- Write `/var/lib/bittern/frigate/cameras.env` from the secrets file before the Frigate config
-  check, or pass an equivalent env file to the check. Without it, Frigate rejects an unknown
-  `FRIGATE_*` placeholder, which is the correct fail-closed behavior.
-- Run `systemctl daemon-reload` after installing `bittern-frigate.service` and before starting it.
-- Stop and remove the unit when the last camera disappears. The current transaction can remove files
-  and restart units, but it has no dedicated stop step.
+apply transaction now resolves the camera secret mapping, stages `frigate/cameras.env` with mode
+0600, runs the pinned config check with that file, writes the live env file only after validation
+passes, reloads systemd, and starts or restarts the unit after the network and firewall units. The
+last camera removed is a stop transition. See
+[the Frigate apply note](2026-11-14-frigate-apply.md) for the transaction and the exact check
+command.
 
 ## Verification
 
-`make check`, `make test`, `make render`, and `make schema` pass. The QEMU two-NIC harness was
+`make check`, `make test`, `make render`, and `make schema` pass, and the apply and first-boot
+suites cover the camera env file, config check, unit lifecycle, rollback, and a cut before start. The
+QEMU two-NIC harness was
 re-run on 2026-11-14 after the renderer change: the addresses, camera-reachable, cam0-isolated, and
 snapshot-reset tests passed in 43.3 s on KVM. The harness still uses the hand-written Frigate fixture
 and was not switched to renderer output.
