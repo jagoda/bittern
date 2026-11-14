@@ -26,6 +26,8 @@ need an ADR. When in doubt, write a short one.
 
 - `Proposed`: under discussion, not yet binding on implementation.
 - `Accepted`: binding. Implementation and later ADRs must follow it, or supersede it.
+- A status may read `Accepted; <topic> superseded in part by ADR-NNNN` when only one part of a
+  decision is replaced.
 - `Superseded by ADR-NNNN`: kept for history, no longer binding.
 - `Deprecated`: no longer relevant, with no replacement decision.
 
@@ -50,16 +52,17 @@ need an ADR. When in doubt, write a short one.
 | 0003 | [Frigate as NVR engine](./0003-frigate-as-nvr-engine.md) | Accepted | 2026-11-14 | Use upstream Frigate as the NVR engine, never fork it. |
 | 0004 | [Docker on bare-metal Debian](./0004-docker-on-bare-metal-debian.md) | Accepted | 2026-11-14 | Run Frigate in Docker on bare-metal Debian with host networking. |
 | 0005 | [Dual-NIC isolated camera network](./0005-dual-nic-isolated-camera-network.md) | Accepted | 2026-11-14 | Isolate cameras on a second NIC with DHCP and NTP only. |
-| 0006 | [Declarative config and renderer](./0006-declarative-config-and-renderer.md) | Accepted | 2026-11-14 | appliance.yaml is the source; render, validate, apply atomically. |
+| 0006 | [Declarative config and renderer](./0006-declarative-config-and-renderer.md) | Accepted; ownership-mode decision superseded in part by 0016 | 2026-11-14 | appliance.yaml is the source; render, validate, apply atomically. |
 | 0007 | [mkosi OS image and releases](./0007-mkosi-os-image-and-releases.md) | Accepted | 2026-11-14 | Build a signed Debian 13 image from git with mkosi. |
 | 0008 | [Updates, rollback, and reset](./0008-updates-rollback-and-reset.md) | Accepted | 2026-11-14 | Two update loops with health-gated rollback and tiered reset. |
 | 0009 | [Remote access via Tailscale](./0009-remote-access-via-tailscale.md) | Accepted | 2026-11-14 | Tailscale outbound-only remote access; no inbound ports. |
-| 0010 | [Security and privacy posture](./0010-security-and-privacy-posture.md) | Accepted | 2026-11-14 | Local-first defaults, narrow exposure, explicit accepted risks. |
+| 0010 | [Security and privacy posture](./0010-security-and-privacy-posture.md) | Accepted; port exposure superseded in part by 0016 | 2026-11-14 | Local-first defaults, narrow exposure, explicit accepted risks. |
 | 0011 | [Monorepo layout and naming](./0011-monorepo-layout-and-naming.md) | Accepted | 2026-11-14 | One monorepo, directory per component, bittern naming. |
 | 0012 | [Testing and release gates](./0012-testing-and-release-gates.md) | Accepted | 2026-11-14 | Layered tests and objective release gates before shipping. |
 | 0013 | [Branding constraints and MIT license](./0013-branding-and-licensing-constraints.md) | Accepted | 2026-11-14 | MIT for own work; Frigate marks and Frigate+ kept separate. |
 | 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted | 2026-11-14 | Recordings on a dedicated drive; OS and app never write there. |
 | 0015 | [Agent language](./0015-agent-language.md) | Accepted | 2026-11-14 | Go for agent and CLI, statically linked and vendored. |
+| 0016 | [Bittern owns the control surface and the Frigate config](./0016-bittern-owns-frigate-config.md) | Accepted | 2026-11-14 | Bittern owns Frigate config and the only browser control surface. |
 
 ## Related documents
 

@@ -10,7 +10,7 @@ exists and is verified, not when directories exist. The agent language is Go
 - Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
   hand-written Frigate fixture bundle, and the BIT-003 Go renderer library with golden tests exist.
   There is no daemon or product binary, CI, image build, or product container bundle yet.
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0015; the design session note;
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0016; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
   config loader and renderer; render goldens.
 - Missing: `bitternd`, the `bittern` CLI, the UI, signing, and the apply pipeline. Neither the QEMU
@@ -181,7 +181,7 @@ exists and is verified, not when directories exist. The agent language is Go
 | Frigate security or breaking changes | Advisories force urgent upgrades; config churn | Advisory gate, digest pin, migration tests, upgrade budget |
 | Hardware and driver variance | N100 versus N305, Coral USB, NIC firmware | One reference SKU, HIL soak, quirks documented, CPU fallback |
 | Camera quirks | Gateway, ONVIF auth, NTP option 42, odd RTSP URLs | Probe evidence, compatibility matrix, per-model templates, manual entry |
-| Scope creep into a platform | Fleet, plugins, HA and analytics crowd out the appliance | MVP list as gate, ADR for new surfaces, no P5 before P4 exits |
+| Scope creep into a platform | Fleet, plugins, HA and analytics crowd out the appliance | MVP list as gate, ADR for new surfaces, [extension points note](../notes/2026-11-14-extension-points.md); no P5 before P4 exits |
 | Update bricking | Power loss or a bad manifest leaves a dead device | A/B or recovery media, health before commit, power-cut tests |
 | Documentation drift | Plans and ADRs diverge from behaviour | Docs with behaviour, link check, phase-gate review |
 | Single-maintainer bus factor | Illness or burnout stalls the project | ADRs and runbooks as memory, second reviewer, small surface |

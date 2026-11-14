@@ -1,6 +1,6 @@
 # 0006. Declarative config and renderer
 
-- Status: Accepted
+- Status: Accepted; ownership-mode decision superseded in part by [ADR-0016](./0016-bittern-owns-frigate-config.md)
 - Date: 2026-11-14
 - Deciders: project owner
 - Related: [ADR-0005](./0005-dual-nic-isolated-camera-network.md),

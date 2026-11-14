@@ -9,8 +9,10 @@ in [the Frigate assessment](research/frigate-assessment.md).
 
 A Bittern appliance sits between a house LAN, a private camera segment, and optional remote access.
 
-- **House LAN and internet.** Admin browsers reach the Bittern and Frigate UIs. This is the default
-  route and the outbound path for signed updates, container pulls, and NTP; no inbound ports exist.
+- **House LAN and internet.** Admin browsers reach only the Bittern UI; the Bittern UI stack and
+  port are fixed by [OQ-03](open-questions.md). Frigate's UI is not exposed on `lan0`; 8971 binds
+  to loopback for deliberate support. This is the default route and the outbound path for signed
+  updates, container pulls, and NTP; no inbound ports exist.
 - **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
   with no forwarding, no general DNS, and no route to the LAN or internet.
 - **Tailscale and cloud features.** Tailscale is an optional outbound-only support path. Frigate+ and
@@ -59,10 +61,12 @@ flowchart LR
 ```
 
 `lan0` has the only default route. `cam0` is static, gatewayless, and IPv6-disabled. `nftables`
-defaults to deny input and forward, allows admin access to the Bittern UI and authenticated Frigate
-listener on `8971`, and blocks unauthenticated upstream ports `5000` and `1984` from the LAN. Cameras
-cannot reach the LAN, internet, or each other except for their streams. Docker host networking keeps
-container traffic under the same firewall instead of bypassing it through NAT.
+defaults to deny input and forward, allows admin access to the Bittern UI and WebRTC on `8555`, and
+blocks Frigate's UI and API from the LAN. Frigate's unauthenticated API on `5000` and go2rtc on
+`1984` stay on loopback; the authenticated UI on `8971` also binds to loopback and is reached only by
+a deliberate console or tailnet support action. Cameras cannot reach the LAN, internet, or each other
+except for their streams. Docker host networking keeps container traffic under the same firewall
+instead of bypassing it through NAT.
 
 `dnsmasq` listens only on `cam0`: DHCP pool `.50` to `.199`, reservations `.10` to `.49`, option 42
 for NTP, and a gateway option pointing at the appliance for camera compatibility, with no forwarding
@@ -107,8 +111,8 @@ The UI and CLI never write system files; they write `appliance.yaml` and ask the
 Rendered outputs are networkd interface files, nftables rules, dnsmasq and chrony configuration, the
 compose file, and managed Frigate fragments. Generated files are never hand-edited on a device.
 
-Frigate's `config.yml` is UI-owned by default. The agent backs it up, mirrors camera inventory into
-`appliance.yaml`, and never blindly overwrites it; Git-managed mode locks the UI editor instead.
+Frigate's `config.yml` is generated from `appliance.yaml` by `bitternd`, which is the only writer.
+There is no mirroring and Frigate's UI is not a source of camera changes.
 
 ## Data and state
 
@@ -117,7 +121,7 @@ Frigate's `config.yml` is UI-owned by default. The agent backs it up, mirrors ca
 | `/etc/bittern/appliance.yaml` | Device config, schema version, camera inventory | Included in config backups | Factory reset |
 | `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset, then regenerate |
 | `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
-| `/var/lib/bittern/frigate/config.yml` | Frigate config, UI-owned by default | Included in config backups | Factory reset |
+| `/var/lib/bittern/frigate/config.yml` | Frigate config, generated from `appliance.yaml` | Included in config backups | Factory reset |
 | `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on the dedicated recording drive | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Survives reflash, OS update, and bundle rollback; reset behaviour is defined with the reset levels in BIT-010 |
 | `/var/lib/bittern/backups/`, `app/` | Update backups and bundle generations | Previous generation kept for rollback | Factory reset |
 | `/var/lib/docker/volumes/` | Docker volumes and the Frigate cache | Not backed up; the cache is rebuildable | Factory reset |

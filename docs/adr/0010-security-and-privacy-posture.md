@@ -1,6 +1,6 @@
 # 0010. Security and privacy posture
 
-- Status: Accepted
+- Status: Accepted; port exposure superseded in part by [ADR-0016](./0016-bittern-owns-frigate-config.md)
 - Date: 2026-11-14
 - Deciders: project owner
 - Related: [ADR-0003](./0003-frigate-as-nvr-engine.md),
