@@ -1,0 +1,13 @@
+# Build and render artifacts.
+/build/
+/out/
+/.render/
+/.render-tmp/
+/render/
+/render-tmp/
+/rendered/
+/tmp/
+
+# Python bytecode.
+__pycache__/
+*.pyc

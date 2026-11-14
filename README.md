@@ -46,6 +46,22 @@ The camera segment is a leaf network: DHCP and NTP only, no forwarding, and no g
 support, when enabled, runs over a Tailscale tailnet with outbound connections only. The full design
 is in [docs/architecture.md](docs/architecture.md).
 
+## Components
+
+The monorepo layout is defined in [ADR 0011](docs/adr/0011-monorepo-layout-and-naming.md). Each
+component directory has a README describing its boundaries and status.
+
+| Component | README | Role |
+| --- | --- | --- |
+| Image | [image](image/README.md) | Reproducible Debian image, partitions, A/B slots, signing |
+| Agent | [agent](agent/README.md) | `bitternd` daemon and `bittern` CLI |
+| UI | [ui](ui/README.md) | First-run, onboarding, status, updates, logs, support, reset |
+| Schema | [schema](schema/README.md) | `appliance.yaml` schema, versions, migrations, examples |
+| Templates | [templates](templates/README.md) | Renderer inputs for networkd, nftables, dnsmasq, chrony, compose |
+| Defaults | [defaults](defaults/README.md) | Product defaults for networks, timeouts, channels, pins |
+| Tests | [tests](tests/README.md) | Golden renders, QEMU, virtual cameras, update and hardware tests |
+| Fleet | [fleet](fleet/README.md) | Optional GitOps bundles, not part of v1 |
+
 ## What Bittern is not
 
 - Not a fork of Frigate, and not a redistribution of a modified Frigate image.
@@ -90,6 +106,12 @@ The MIT License covers code and documentation only. The Bittern name and logo ar
 under MIT; see [TRADEMARK.md](TRADEMARK.md). Bundled and separately distributed components, such as
 Frigate, go2rtc, detection models, and ffmpeg, keep their own licenses; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Local checks
+
+A clean clone runs the offline checks with `make check`. This covers Markdown links and style. Run
+`make help` to list the individual targets. The check scripts are in `tests/checks/` and use only the
+Python standard library.
 
 ## Contributing
 
