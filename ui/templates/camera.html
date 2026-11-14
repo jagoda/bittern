@@ -1,0 +1,59 @@
+{{define "camera"}}{{template "head" .}}
+{{template "wizard-progress" .}}
+<h1>Add a camera</h1>
+<p class="lede">Enter the camera address and its RTSP stream details. The credential key is a name only, never a password.</p>
+{{template "preview-notice" .}}
+{{if .ErrorList}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>Check the camera details</h2>
+  <ul>
+    {{range .ErrorList}}<li>{{.Label}}: {{.Message}}</li>{{end}}
+  </ul>
+</div>
+{{end}}
+<form method="post" action="/ui/wizard/camera">
+  <fieldset>
+    <legend>Camera identity</legend>
+    <div class="field">
+      <label for="camera-name">Camera name</label>
+      <p class="hint" id="camera-name-hint">A short name for this camera, for example Front door.</p>
+      {{if hasError .Errors "name"}}<p class="field-error" id="camera-name-error">{{index .Errors "name"}}</p>{{end}}
+      <input id="camera-name" name="name" type="text" value="{{.Form.Name}}" maxlength="64" required="required" autocomplete="off" aria-describedby="camera-name-hint{{if hasError .Errors "name"}} camera-name-error{{end}}"{{if hasError .Errors "name"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="camera-address">Camera address</label>
+      <p class="hint" id="camera-address-hint">The IPv4 address on the camera network, for example 10.77.0.20.</p>
+      {{if hasError .Errors "address"}}<p class="field-error" id="camera-address-error">{{index .Errors "address"}}</p>{{end}}
+      <input id="camera-address" name="address" type="text" value="{{.Form.Address}}" inputmode="decimal" required="required" autocomplete="off" aria-describedby="camera-address-hint{{if hasError .Errors "address"}} camera-address-error{{end}}"{{if hasError .Errors "address"}} aria-invalid="true"{{end}} />
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>RTSP stream</legend>
+    <div class="field">
+      <label for="camera-port">RTSP port</label>
+      <p class="hint" id="camera-port-hint">Usually 554. Change it only if the camera uses another port.</p>
+      {{if hasError .Errors "port"}}<p class="field-error" id="camera-port-error">{{index .Errors "port"}}</p>{{end}}
+      <input id="camera-port" name="rtsp_port" type="number" value="{{.Form.Port}}" min="1" max="65535" inputmode="numeric" required="required" aria-describedby="camera-port-hint{{if hasError .Errors "port"}} camera-port-error{{end}}"{{if hasError .Errors "port"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="camera-path">RTSP path</label>
+      <p class="hint" id="camera-path-hint">The stream path from the camera manual, beginning with a slash. The default is /.</p>
+      {{if hasError .Errors "path"}}<p class="field-error" id="camera-path-error">{{index .Errors "path"}}</p>{{end}}
+      <input id="camera-path" name="rtsp_path" type="text" value="{{.Form.Path}}" required="required" autocomplete="off" aria-describedby="camera-path-hint{{if hasError .Errors "path"}} camera-path-error{{end}}"{{if hasError .Errors "path"}} aria-invalid="true"{{end}} />
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Credentials</legend>
+    <div class="field">
+      <label for="camera-credentials">Credential key</label>
+      <p class="hint" id="camera-credentials-hint">Optional key name in the appliance secret store, for example cameras.front_door. Do not enter a username or password here.</p>
+      {{if hasError .Errors "credentials_ref"}}<p class="field-error" id="camera-credentials-error">{{index .Errors "credentials_ref"}}</p>{{end}}
+      <input id="camera-credentials" name="credentials_ref" type="text" value="{{.Form.CredentialsRef}}" autocomplete="off" aria-describedby="camera-credentials-hint{{if hasError .Errors "credentials_ref"}} camera-credentials-error{{end}}"{{if hasError .Errors "credentials_ref"}} aria-invalid="true"{{end}} />
+    </div>
+  </fieldset>
+  <div class="form-actions">
+    <button type="submit">Review configuration</button>
+    <a href="/ui/wizard/storage">Back to storage</a>
+  </div>
+</form>
+{{template "foot" .}}{{end}}

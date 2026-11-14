@@ -1,0 +1,26 @@
+{{define "storage"}}{{template "head" .}}
+{{template "wizard-progress" .}}
+<h1>Storage check</h1>
+<p class="lede">Recordings and camera snapshots belong on a dedicated drive, separate from the operating system.</p>
+{{template "preview-notice" .}}
+<div class="card">
+  <h2>Recording drive</h2>
+  <dl class="facts">
+    <dt>Media path</dt>
+    <dd>{{.Storage.Path}}</dd>
+    <dt>Drive present</dt>
+    <dd>{{yesno .Storage.Present}}</dd>
+    <dt>Free space</dt>
+    <dd>{{.Storage.Free}}</dd>
+    <dt>Free-space reserve</dt>
+    <dd>{{.Storage.Reserve}}</dd>
+  </dl>
+  <p>{{.Storage.Detail}}</p>
+  <form method="post" action="/ui/wizard/camera/continue">
+    <div class="form-actions">
+      <button type="submit">Continue to camera</button>
+      <a href="/ui/wizard/network">Back to network</a>
+    </div>
+  </form>
+</div>
+{{template "foot" .}}{{end}}

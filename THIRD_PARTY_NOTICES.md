@@ -14,6 +14,7 @@ still governs its use. This file is informational and does not replace the upstr
 | Google Coral and OpenVINO tooling and models | Apache-2.0, as applicable | Hardware runtimes and model formats; the specifics are documented upstream. |
 | ffmpeg | GPL | Bundled in the upstream Frigate image; Bittern does not relicense or rebuild it, and distribution must honor the applicable source-offer obligations. |
 | MediaMTX | MIT | Test-only RTSP server fetched by the QEMU camera fixture at a pinned version and checksum; not shipped in the image or app bundle. |
+| HTMX 2.0.11 | Zero-Clause BSD (0BSD) | Vendored as `ui/static/htmx-2.0.11.min.js` with SHA-256 `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`; license text is in [ui/static/htmx-2.0.11.LICENSE](ui/static/htmx-2.0.11.LICENSE). Never loaded from the network. |
 | Frigate+ models | Proprietary | Licensed only for cameras the licensee owns or operates; excluded from the default open distribution and never bundled by Bittern. |
 | Debian packages in the OS image | Per package | Each package keeps its own license; the image ships the corresponding copyright files. |
 | Go toolchain and runtime | BSD-3-Clause | Builds the agent; the Go runtime is linked into Bittern's static binaries. |
@@ -24,8 +25,9 @@ still governs its use. This file is informational and does not replace the upstr
 
 ## Maintenance
 
-Update this file whenever a runtime component is added, removed, or changes license. Generate an
-SBOM for every release and attach it to the release artifacts, as required by
+Update this file whenever a runtime component is added, removed, or changes license. When HTMX is
+updated, change its filename, checksum, `ui/README.md`, and this row together. Generate an SBOM for
+every release and attach it to the release artifacts, as required by
 [ADR 0012](docs/adr/0012-testing-and-release-gates.md).
 
 Third-party license texts and copyright notices remain the property of their respective owners.

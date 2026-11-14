@@ -1,0 +1,50 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{.Title}} | Bittern</title>
+<link rel="stylesheet" href="/ui/static/bittern.css" />
+<script src="/ui/static/htmx-2.0.11.min.js" defer="defer"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/ui/">Bittern</a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="/ui/wizard">Setup</a></li>
+        <li><a href="/ui/status">Status</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+<main id="main" class="wrap" tabindex="-1">
+{{end}}
+
+{{define "foot"}}
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p>Bittern is an independent project. Camera video and recordings stay on your appliance.</p>
+  </div>
+</footer>
+</body>
+</html>
+{{end}}
+
+{{define "preview-notice"}}{{if .Preview}}<p class="notice" role="status">Preview build: setup checks use sample data and no system files are written. BIT-011 will connect these steps to the appliance.</p>{{end}}{{end}}
+
+{{define "wizard-progress"}}
+<nav class="steps" aria-label="Setup progress">
+  <ol>
+    <li{{if eq .Step 1}} class="current" aria-current="step"{{end}}>Welcome</li>
+    <li{{if eq .Step 2}} class="current" aria-current="step"{{end}}>Network</li>
+    <li{{if eq .Step 3}} class="current" aria-current="step"{{end}}>Storage</li>
+    <li{{if eq .Step 4}} class="current" aria-current="step"{{end}}>Camera</li>
+    <li{{if eq .Step 5}} class="current" aria-current="step"{{end}}>Review</li>
+    <li{{if eq .Step 6}} class="current" aria-current="step"{{end}}>Done</li>
+  </ol>
+</nav>
+{{end}}

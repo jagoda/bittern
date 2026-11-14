@@ -1,0 +1,18 @@
+{{define "done"}}{{template "head" .}}
+{{template "wizard-progress" .}}
+<h1>Setup complete</h1>
+<p class="lede">The configuration was accepted. The appliance can now continue with its normal startup checks.</p>
+{{template "preview-notice" .}}
+<div class="card">
+  <h2>What happens next</h2>
+  <ul>
+    <li>Open the status page to see the appliance state and its sections.</li>
+    <li>Keep the camera and storage checks in view while the first recording starts.</li>
+    <li>Return to setup if you need to change the camera details.</li>
+  </ul>
+  <div class="form-actions">
+    <a class="button" href="/ui/status">Open status</a>
+    <a href="/ui/wizard">Back to setup</a>
+  </div>
+</div>
+{{template "foot" .}}{{end}}

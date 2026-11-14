@@ -1,0 +1,8 @@
+{{define "status"}}{{template "head" .}}
+<h1>Appliance status</h1>
+<p class="lede">This page shows the read-only status document from the appliance agent. Unknown values stay unknown until a check reports them.</p>
+<div id="status-panel" hx-get="{{.StatusFragmentURL}}" hx-trigger="every 15s" hx-target="this" hx-swap="innerHTML">
+{{template "status-panel" .}}
+</div>
+<p><a href="/ui/status{{.StatusQuery}}">Refresh now</a> <a href="/ui/wizard">Back to setup</a></p>
+{{template "foot" .}}{{end}}

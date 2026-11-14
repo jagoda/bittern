@@ -1,0 +1,237 @@
+{{define "status-panel"}}
+<section class="status-summary" aria-labelledby="status-summary-heading">
+  <h2 id="status-summary-heading">Overall state</h2>
+  <p><span class="state-badge state-{{.Status.State}}">{{overallLabel .Status.State}}</span></p>
+  <p>{{.Status.Reason}}</p>
+  <p class="meta">Status built {{datetime .Status.GeneratedAt}} UTC. This page is read-only.</p>
+  {{if and .MockPreview .StateOptions}}
+  <nav class="state-links" aria-label="Preview status states">
+    <h3>Preview another state</h3>
+    <ul>
+      {{range .StateOptions}}<li><a href="/ui/status?state={{.State}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}
+    </ul>
+  </nav>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="status-config">
+  <div class="section-heading">
+    <h2 id="status-config">Configuration</h2>
+    <span class="state-badge state-{{.Status.Sections.Config.State}}">{{sectionLabel .Status.Sections.Config.State}}</span>
+  </div>
+  {{if eq .Status.Sections.Config.State "unknown"}}
+  <p>This section has not reported yet.</p>
+  {{else}}
+  <dl class="facts">
+    <dt>Path</dt>
+    <dd>{{.Status.Sections.Config.Path}}</dd>
+    <dt>File present</dt>
+    <dd>{{yesno .Status.Sections.Config.Present}}</dd>
+    <dt>Schema version</dt>
+    <dd>{{ptrInt .Status.Sections.Config.SchemaVersion}}</dd>
+    <dt>Valid</dt>
+    <dd>{{yesno .Status.Sections.Config.Valid}}</dd>
+  </dl>
+  {{if .Status.Sections.Config.Errors}}
+  <div class="table-wrap">
+    <table>
+      <caption>Configuration errors</caption>
+      <thead>
+        <tr>
+          <th scope="col">Path</th>
+          <th scope="col">Rule</th>
+          <th scope="col">Message</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Status.Sections.Config.Errors}}
+        <tr>
+          <td>{{.Path}}</td>
+          <td>{{.Rule}}</td>
+          <td>{{.Message}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p>No configuration errors.</p>
+  {{end}}
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="status-render">
+  <div class="section-heading">
+    <h2 id="status-render">Render and validation</h2>
+    <span class="state-badge state-{{.Status.Sections.Render.State}}">{{sectionLabel .Status.Sections.Render.State}}</span>
+  </div>
+  {{if eq .Status.Sections.Render.State "unknown"}}
+  <p>This section has not reported yet.</p>
+  {{else}}
+  <dl class="facts">
+    <dt>Generation</dt>
+    <dd>{{ptrString .Status.Sections.Render.Generation}}</dd>
+    <dt>Files rendered</dt>
+    <dd>{{.Status.Sections.Render.FileCount}}</dd>
+    <dt>Last render</dt>
+    <dd>{{ptrTime .Status.Sections.Render.LastRender}}</dd>
+  </dl>
+  {{if .Status.Sections.Render.Validation}}
+  <div class="table-wrap">
+    <table>
+      <caption>In-memory render checks</caption>
+      <thead>
+        <tr>
+          <th scope="col">Check</th>
+          <th scope="col">State</th>
+          <th scope="col">Message</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Status.Sections.Render.Validation}}
+        <tr>
+          <td>{{.Name}}</td>
+          <td><span class="state-badge state-{{.State}}">{{sectionLabel .State}}</span></td>
+          <td>{{.Message}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p>No render checks have reported yet.</p>
+  {{end}}
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="status-frigate">
+  <div class="section-heading">
+    <h2 id="status-frigate">Frigate</h2>
+    <span class="state-badge state-{{.Status.Sections.Frigate.State}}">{{sectionLabel .Status.Sections.Frigate.State}}</span>
+  </div>
+  {{if eq .Status.Sections.Frigate.State "unknown"}}
+  <p>This section has not reported yet.</p>
+  {{else}}
+  <dl class="facts">
+    <dt>API reachable</dt>
+    <dd>{{yesno .Status.Sections.Frigate.Reachable}}</dd>
+    <dt>Version</dt>
+    <dd>{{ptrString .Status.Sections.Frigate.Version}}</dd>
+    <dt>Cameras reported</dt>
+    <dd>{{ptrInt .Status.Sections.Frigate.CameraCount}}</dd>
+    <dt>Last error</dt>
+    <dd>{{if .Status.Sections.Frigate.LastError}}<span class="error-text">{{.Status.Sections.Frigate.LastError}}</span>{{else}}None{{end}}</dd>
+  </dl>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="status-storage">
+  <div class="section-heading">
+    <h2 id="status-storage">Storage</h2>
+    <span class="state-badge state-{{.Status.Sections.Storage.State}}">{{sectionLabel .Status.Sections.Storage.State}}</span>
+  </div>
+  {{if eq .Status.Sections.Storage.State "unknown"}}
+  <p>This section has not reported yet.</p>
+  {{else}}
+  <dl class="facts">
+    <dt>Media path</dt>
+    <dd>{{.Status.Sections.Storage.Path}}</dd>
+    <dt>Path present</dt>
+    <dd>{{yesno .Status.Sections.Storage.Present}}</dd>
+    <dt>Free space</dt>
+    <dd>{{bytesPtr .Status.Sections.Storage.FreeBytes}}</dd>
+    <dt>Free-space reserve</dt>
+    <dd>{{bytesPtr .Status.Sections.Storage.ReserveBytes}}</dd>
+    <dt>Pool members known</dt>
+    <dd>{{ptrInt .Status.Sections.Storage.MemberCount}}</dd>
+    <dt>Missing members</dt>
+    <dd>{{if .Status.Sections.Storage.MissingMembers}}{{join .Status.Sections.Storage.MissingMembers ", "}}{{else}}None{{end}}</dd>
+  </dl>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="status-network">
+  <div class="section-heading">
+    <h2 id="status-network">Network</h2>
+    <span class="state-badge state-{{.Status.Sections.Network.State}}">{{sectionLabel .Status.Sections.Network.State}}</span>
+  </div>
+  {{if eq .Status.Sections.Network.State "unknown"}}
+  <p>This section has not reported yet.</p>
+  {{else}}
+  <div class="table-wrap">
+    <table>
+      <caption>Interface status</caption>
+      <thead>
+        <tr>
+          <th scope="col">Interface</th>
+          <th scope="col">Address</th>
+          <th scope="col">Carrier</th>
+          <th scope="col">Last error</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lan0</th>
+          <td>{{ptrString .Status.Sections.Network.LAN0.Address}}</td>
+          <td>{{ptrBool .Status.Sections.Network.LAN0.Carrier}}</td>
+          <td>{{if .Status.Sections.Network.LAN0.LastError}}<span class="error-text">{{.Status.Sections.Network.LAN0.LastError}}</span>{{else}}None{{end}}</td>
+        </tr>
+        <tr>
+          <th scope="row">cam0</th>
+          <td>{{ptrString .Status.Sections.Network.CAM0.Address}}</td>
+          <td>{{ptrBool .Status.Sections.Network.CAM0.Carrier}}</td>
+          <td>{{if .Status.Sections.Network.CAM0.LastError}}<span class="error-text">{{.Status.Sections.Network.CAM0.LastError}}</span>{{else}}None{{end}}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+</section>
+
+<section class="card" aria-labelledby="status-updates">
+  <div class="section-heading">
+    <h2 id="status-updates">Updates</h2>
+    <span class="state-badge state-{{.Status.Sections.Updates.State}}">{{sectionLabel .Status.Sections.Updates.State}}</span>
+  </div>
+  <dl class="facts">
+    <dt>Current slot</dt>
+    <dd>{{ptrString .Status.Sections.Updates.CurrentSlot}}</dd>
+    <dt>Bundle generation</dt>
+    <dd>{{ptrInt64 .Status.Sections.Updates.Generation}}</dd>
+  </dl>
+</section>
+
+<section class="card" aria-labelledby="status-reset">
+  <div class="section-heading">
+    <h2 id="status-reset">Reset</h2>
+    <span class="state-badge state-{{.Status.Sections.Reset.State}}">{{sectionLabel .Status.Sections.Reset.State}}</span>
+  </div>
+  <dl class="facts">
+    <dt>Last reset level</dt>
+    <dd>{{ptrString .Status.Sections.Reset.Level}}</dd>
+    <dt>Completed at</dt>
+    <dd>{{ptrTime .Status.Sections.Reset.CompletedAt}}</dd>
+  </dl>
+</section>
+
+<section class="card" aria-labelledby="status-hardware">
+  <div class="section-heading">
+    <h2 id="status-hardware">Hardware</h2>
+    {{with .Status.Sections.Hardware}}<span class="state-badge state-{{.State}}">{{sectionLabel .State}}</span>{{end}}
+  </div>
+  {{with .Status.Sections.Hardware}}
+  <dl class="facts">
+    <dt>CPU</dt>
+    <dd>{{.CPU.Model}}</dd>
+    <dt>Cores</dt>
+    <dd>{{.CPU.Cores}}</dd>
+    <dt>Memory</dt>
+    <dd>{{humanBytes .MemoryBytes}}</dd>
+    <dt>Accelerators</dt>
+    <dd>{{if .Accelerators}}{{join .Accelerators ", "}}{{else}}None detected{{end}}</dd>
+  </dl>
+  {{else}}
+  <p>Hardware detection did not report on this build.</p>
+  {{end}}
+</section>
+{{end}}

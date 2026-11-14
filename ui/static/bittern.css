@@ -1,0 +1,484 @@
+:root {
+  --color-text: #1c1b18;
+  --color-muted: #56544d;
+  --color-background: #f7f5ef;
+  --color-surface: #ffffff;
+  --color-border: #c9c5bb;
+  --color-link: #0b4f8a;
+  --color-primary: #0b5d4b;
+  --color-primary-hover: #084a3c;
+  --color-on-primary: #ffffff;
+  --color-focus: #0b5d4b;
+  --color-ok-text: #14532d;
+  --color-ok-background: #e7f4ec;
+  --color-degraded-text: #7a4b00;
+  --color-degraded-background: #fff4db;
+  --color-failed-text: #8a1f1f;
+  --color-failed-background: #fdecec;
+  --color-unknown-text: #3f3d38;
+  --color-unknown-background: #ece9e1;
+  --color-info-text: #0b4f8a;
+  --color-info-background: #e8f0f8;
+  --radius: 0.5rem;
+  --spacing: 1rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 100%;
+  line-height: 1.55;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+a {
+  color: var(--color-link);
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.16em;
+}
+
+a:hover {
+  text-decoration-thickness: 0.14em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+.skip-link {
+  position: absolute;
+  top: -5rem;
+  left: 1rem;
+  z-index: 10;
+  padding: 0.75rem 1rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 2px solid var(--color-focus);
+  border-radius: var(--radius);
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+.wrap {
+  width: min(100% - 2rem, 68rem);
+  margin-inline: auto;
+}
+
+.site-header {
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.site-header .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing);
+  padding-block: 0.75rem;
+}
+
+.brand {
+  color: var(--color-text);
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.site-header nav ul {
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+main {
+  flex: 1 0 auto;
+  padding-block: 2rem 3rem;
+}
+
+main:focus {
+  outline: none;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  margin-block-start: 0;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 4vw, 2.4rem);
+  margin-block-end: 0.75rem;
+}
+
+h2 {
+  font-size: 1.35rem;
+  margin-block: 2rem 0.75rem;
+}
+
+h3 {
+  font-size: 1.1rem;
+  margin-block: 1.5rem 0.5rem;
+}
+
+p,
+ul,
+ol,
+dl,
+table {
+  margin-block: 0 1rem;
+}
+
+.lede {
+  color: var(--color-muted);
+  font-size: 1.1rem;
+  max-width: 62ch;
+}
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  margin-block: 1.5rem;
+}
+
+.card > :last-child {
+  margin-block-end: 0;
+}
+
+.notice,
+.alert {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  margin-block: 1rem 1.5rem;
+}
+
+.notice {
+  background: var(--color-info-background);
+  color: var(--color-info-text);
+}
+
+.alert {
+  background: var(--color-failed-background);
+  color: var(--color-failed-text);
+}
+
+.alert h2,
+.alert h3 {
+  margin-block-start: 0;
+  font-size: 1.1rem;
+}
+
+.alert ul {
+  margin-block-end: 0;
+}
+
+.steps {
+  margin-block: 0 1.5rem;
+}
+
+.steps ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  color: var(--color-muted);
+  font-size: 0.95rem;
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  font-size: 0.85rem;
+}
+
+.steps li.current {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.steps li.current::before {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16rem) 1fr;
+  gap: 0.5rem 1rem;
+  margin-block: 0 1rem;
+}
+
+.facts dt {
+  font-weight: 700;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--color-surface);
+}
+
+caption {
+  text-align: left;
+  font-weight: 700;
+  padding-block-end: 0.5rem;
+}
+
+th,
+td {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+thead th {
+  background: var(--color-background);
+}
+
+tbody th {
+  background: var(--color-background);
+  font-weight: 700;
+}
+
+.field {
+  margin-block: 0 1.25rem;
+}
+
+.field label,
+fieldset legend {
+  display: block;
+  font-weight: 700;
+  margin-block-end: 0.3rem;
+}
+
+.field input {
+  width: 100%;
+  max-width: 30rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--color-muted);
+  border-radius: 0.35rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.field input:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.hint {
+  color: var(--color-muted);
+  font-size: 0.92rem;
+  margin-block: 0.25rem 0.35rem;
+}
+
+.field-error {
+  color: var(--color-failed-text);
+  font-weight: 700;
+  margin-block: 0.25rem 0.35rem;
+}
+
+fieldset {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  margin-block: 0 1.5rem;
+  padding: 1rem;
+  background: var(--color-surface);
+}
+
+fieldset legend {
+  padding-inline: 0.35rem;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-block: 1.5rem 0;
+}
+
+.button,
+button {
+  display: inline-block;
+  border: 1px solid var(--color-primary);
+  border-radius: 0.35rem;
+  padding: 0.65rem 1rem;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover,
+button:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.button.secondary {
+  background: var(--color-surface);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.button.secondary:hover {
+  background: var(--color-info-background);
+}
+
+.state-badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.state-ready,
+.state-ok {
+  background: var(--color-ok-background);
+  color: var(--color-ok-text);
+}
+
+.state-degraded {
+  background: var(--color-degraded-background);
+  color: var(--color-degraded-text);
+}
+
+.state-failed {
+  background: var(--color-failed-background);
+  color: var(--color-failed-text);
+}
+
+.state-booting,
+.state-updating,
+.state-unknown {
+  background: var(--color-unknown-background);
+  color: var(--color-unknown-text);
+}
+
+.status-summary {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 0.45rem solid var(--color-primary);
+  border-radius: var(--radius);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  margin-block: 1.5rem;
+}
+
+.status-summary p {
+  margin-block: 0.6rem 0;
+}
+
+.status-summary .meta {
+  color: var(--color-muted);
+  font-size: 0.92rem;
+}
+
+.state-links ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.section-heading h2 {
+  margin-block-start: 0;
+}
+
+.error-text {
+  color: var(--color-failed-text);
+}
+
+.site-footer {
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  font-size: 0.92rem;
+}
+
+.site-footer p {
+  margin-block: 1rem;
+}
+
+@media (max-width: 38rem) {
+  .facts {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+
+  .facts dd {
+    margin-block-end: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}

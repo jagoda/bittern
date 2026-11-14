@@ -1,0 +1,20 @@
+{{define "welcome"}}{{template "head" .}}
+{{template "wizard-progress" .}}
+<h1>Welcome to Bittern</h1>
+<p class="lede">This short setup checks the appliance connections and adds your first camera.</p>
+{{template "preview-notice" .}}
+<div class="card">
+  <h2>Before you start</h2>
+  <ul>
+    <li>Connect the house LAN cable to the lan0 port.</li>
+    <li>Connect the camera switch to the cam0 port.</li>
+    <li>Have the camera address and its RTSP details ready.</li>
+  </ul>
+  <form method="post" action="/ui/wizard/network">
+    <div class="form-actions">
+      <button type="submit">Check the network</button>
+    </div>
+  </form>
+</div>
+<p>You can stop at any step. Nothing is written until you review the configuration and choose Apply.</p>
+{{template "foot" .}}{{end}}

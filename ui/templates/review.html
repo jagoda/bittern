@@ -1,0 +1,58 @@
+{{define "review"}}{{template "head" .}}
+{{template "wizard-progress" .}}
+<h1>Review configuration</h1>
+<p class="lede">These are the values that would be written to the appliance. Nothing has been written yet.</p>
+{{template "preview-notice" .}}
+{{if .ApplyError}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>The configuration was not applied</h2>
+  <p>{{.ApplyError}}</p>
+</div>
+{{end}}
+<div class="card">
+  <h2>Appliance settings</h2>
+  <dl class="facts">
+    <dt>Configuration file</dt>
+    <dd>{{.Plan.ConfigPath}}</dd>
+    <dt>Hostname</dt>
+    <dd>{{.Plan.Hostname}}</dd>
+    <dt>House LAN (lan0)</dt>
+    <dd>{{.Plan.LANMode}}, currently {{.Plan.LANAddress}}</dd>
+    <dt>Camera network (cam0)</dt>
+    <dd>{{.Plan.CAM0Address}}</dd>
+    <dt>Recording storage</dt>
+    <dd>{{.Plan.StoragePath}}</dd>
+  </dl>
+</div>
+<h2>Cameras</h2>
+{{range .Cameras}}
+<div class="card">
+  <h3>{{.Name}}</h3>
+  <dl class="facts">
+    <dt>Identifier</dt>
+    <dd>{{.ID}}</dd>
+    <dt>Address</dt>
+    <dd>{{.Address}}</dd>
+    <dt>RTSP port</dt>
+    <dd>{{.Port}}</dd>
+    <dt>RTSP path</dt>
+    <dd>{{.Path}}</dd>
+    <dt>Credential key</dt>
+    <dd>{{if .CredentialsRef}}{{.CredentialsRef}}{{else}}No credential key referenced{{end}}</dd>
+    <dt>Enabled</dt>
+    <dd>{{yesno .Enabled}}</dd>
+  </dl>
+</div>
+{{end}}
+<div class="card">
+  <h2>Apply the configuration</h2>
+  <p>Applying asks the appliance agent to validate, render, and write this configuration. The preview build stops at the apply interface and writes no files.</p>
+  <form method="post" action="/ui/wizard/apply">
+    <div class="form-actions">
+      <button type="submit">Apply configuration</button>
+      <a href="/ui/wizard/camera">Edit camera</a>
+      <a href="/ui/wizard">Back to welcome</a>
+    </div>
+  </form>
+</div>
+{{template "foot" .}}{{end}}
