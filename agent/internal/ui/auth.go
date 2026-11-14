@@ -175,7 +175,11 @@ func (h *handler) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := h.auth.CompleteSetup(r.PostFormValue("setup_token"), password, r.RemoteAddr)
+	token := r.PostFormValue("setup_token")
+	if token == "" {
+		token = r.PostFormValue("token")
+	}
+	session, err := h.auth.CompleteSetup(token, password, r.RemoteAddr)
 	switch {
 	case errors.Is(err, auth.ErrRateLimited):
 		h.render(w, r, http.StatusTooManyRequests, "setup", pageData{
