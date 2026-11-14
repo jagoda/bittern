@@ -23,8 +23,8 @@ Out of scope:
 - Performance benchmarking of Frigate beyond the modest appliance targets
 - Production monitoring and telemetry collection
 
-Status: local checks, schema version 1 fixtures, the BIT-003 golden render suite, the QEMU two-NIC
-harness, and the Frigate fixture bundle exist. The fixture config and compose files are still
+Status: local checks, schema version 1 fixtures, the BIT-003 golden render suite, the BIT-011
+apply and first-boot tests, the QEMU two-NIC harness, and the Frigate fixture bundle exist. The fixture config and compose files are still
 hand-written, while its firewall is the renderer golden plus the harness-only SSH rule. The QEMU
 harness and the fixture bundle were executed on 2026-11-14 in a KVM-enabled container; the results
 are in [the QEMU harness note](../docs/notes/2026-11-14-qemu-harness.md). Virtual cameras for
@@ -38,5 +38,8 @@ in [schema/validation.md](../schema/validation.md). The QEMU harness is document
 
 The renderer contract is the golden suite in [tests/render](render/README.md). It holds the
 dual-NIC, IPv6-off, and overlap cases, the native validation hooks, and the exact expected files.
+The first-boot golden is in [tests/firstboot/minimal](firstboot/minimal/expected); secret values
+are replaced with placeholders and the certificate body is omitted from the tree because it is
+not deterministic.
 
 Related: [architecture](../docs/architecture.md), [ADR 0012](../docs/adr/README.md).

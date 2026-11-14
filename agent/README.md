@@ -26,26 +26,29 @@ Out of scope:
 ## Status
 
 The config loader, the four-file-family renderer from BIT-003, read-only hardware detection, the
-minimal `bittern` CLI with `detect` and `render`, the read-only status daemon from BIT-006, and the
-BIT-007 first-run wizard and status page skeleton are implemented. `bitternd` serves `GET
-/api/status` and `GET /api/version` on loopback, and serves the UI under `/ui/` when started with
-`--ui`. The UI skeleton uses mock setup data and an apply stub; it does not write files. There is no
-full CLI, discovery, apply pipeline, compose bundle, update, reset, TLS listener, or first-boot
-wiring yet. The package boundaries above still describe the intended daemon.
+resumable apply transaction from BIT-011, first-boot provisioning, the read-only status daemon from
+BIT-006, and the BIT-007 first-run wizard and status page skeleton are implemented. The `bittern` CLI
+has `detect`, `render` and `first-boot`; it is still a local command, not a client of a daemon API.
+`bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the UI under
+`/ui/` when started with `--ui`. The UI skeleton uses mock setup data and an apply stub; it does not
+write files. There is no full CLI, discovery, compose bundle, update, reset, or TLS listener yet.
+The package boundaries above still describe the intended daemon.
 
 | Path | Role |
 | --- | --- |
 | `internal/config/` | YAML loading, JSON Schema validation, semantic rules, typed model |
 | `internal/render/` | Deterministic renderers and the validation-before-write entry point |
 | `internal/hardware/` | Read-only NIC, disk, accelerator, CPU and memory detection |
+| `internal/apply/` | Generation staging, native checks, atomic live writes, journal, rollback and `Inspect` |
+| `internal/firstboot/` | Identity, secrets, TLS certificate, minimal config, first apply and marker |
 | `internal/status/` | Status document, injected probes, state aggregation, in-memory render checks |
 | `internal/ui/` | First-run wizard, status pages, embedded templates and static assets, apply stub |
-| `internal/redact/` | Secret redaction shared by the status builder and the logger |
+| `internal/redact/` | Secret redaction shared by status, logging, apply and first boot |
 | `internal/logging/` | Structured JSON logging with redaction on every attribute |
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
-| `cmd/bittern/` | Minimal operator CLI: `detect` and `render` |
+| `cmd/bittern/` | Operator CLI: `detect`, `render` and `first-boot` |
 | `cmd/bitternd/` | Status API and optional UI server, with its HTTP handlers |
-| [packaging/](packaging/README.md) | Sample `bitternd.service` unit; nothing installs it yet |
+| [packaging/](packaging/README.md) | Sample `bitternd.service` and first-boot units; nothing installs them yet |
 | `scripts/sync-assets.sh` | Copies root `templates/`, the schema, and `ui/` assets into the module |
 
 The status contract, states, fields, unknown values, and redaction rules are in
@@ -105,11 +108,15 @@ make status     # run the status contract and golden tests
 make ui-test    # run the first-run wizard and status page tests
 make detect     # print the read-only hardware inventory and proposal
 make render-poc CONFIG=schema/examples/poc-gk41.yaml OUT=build/poc-gk41
+make apply-test # run the apply and first-boot tests only
+make first-boot-poc FIRST_BOOT_ROOT=build/first-boot
 make bitternd   # build the status daemon into agent/bin/bitternd
 ```
 
-`make detect` and `make render-poc` run `go run ./cmd/bittern` from `agent/`, so they need no
-installed binary. `render-poc` validates the document first and writes only under `OUT`.
+`make detect`, `make render-poc` and `make first-boot-poc` run `go run ./cmd/bittern` from `agent/`,
+so they need no installed binary. `render-poc` validates the document first and writes only under
+`OUT`. `first-boot-poc` is an explicit offline simulation: it writes files under
+`FIRST_BOOT_ROOT`, skips systemd and probes no live network, and says so in its output.
 
 `make check` runs the repository checks and then `make test`; a failing Go test fails
 `make check`. `make test` runs this from the repository root:
@@ -172,6 +179,46 @@ Every file starts with:
 Output is deterministic: templates have no map iteration, the file list is sorted, and no file
 contains a timestamp, a build-host hostname, or a random value. The golden suite renders every case
 twice and compares the trees byte for byte.
+
+## Apply transaction
+
+The apply path is in `internal/apply`. It never edits a live file in place and never calls
+`systemctl` outside its production `System` implementation.
+
+| Step | What happens |
+| --- | --- |
+| Stage | Render into `<state-root>/generations/<n>/files/` and write a manifest |
+| Validate | Run `nft -c`, `dnsmasq --test`, `chronyd -p` and the Frigate config check when present |
+| Write | Atomically replace only live files whose content, mode or owning unit changed |
+| Units | Start new units or restart changed units in firewall, DHCP, time, network order |
+| Health | Probe links, addresses, the firewall table and any caller-supplied API or service probe |
+| Commit | Mark the generation applied and move `<state-root>/current` |
+
+The journal at `<state-root>/journal.json` records the last completed step. A rerun continues from
+that step. On a live failure the previous generation is written back and its units restarted; the
+result names the failing step. `nft -c` netlink permission failures are recorded as skipped with
+the environment reason. A syntax error in the ruleset is still a failure. `internal/apply.Inspect`
+is the read-only state hook for the future status API; this work does not import a status package.
+
+## First boot
+
+`bittern first-boot` detects hardware, reuses or generates `identity.json` and
+`/etc/bittern/secrets.yaml`, writes a minimal `appliance.yaml`, generates
+`/etc/bittern/tls/server.crt`, renders and applies, then writes
+`<state-root>/first-boot.json` only after the apply commits. The TLS private key lives only in the
+`0600` secrets file. The certificate SANs contain the configured hostname and the current `lan0`
+address when one exists; a rerun keeps the fingerprint, and an identity reset regenerates it.
+
+A confident NIC proposal also writes `10-lan0.link` and `10-cam0.link` through the same apply
+transaction. An unconfident proposal writes no link file and records the owner confirmation in the
+marker. First boot never formats a disk. A confident recording candidate sets the media mount point;
+otherwise the config keeps `device_role: recording` without a mount point and reports recording as
+unconfigured. Schema version 1 has no separate unconfigured media value, which is recorded as
+[OQ-24](../docs/open-questions.md).
+
+`internal/apply` emits no Frigate or compose artifact yet because the BIT-003 renderer does not.
+The Frigate config checker is implemented but is not exercised until that output exists. The
+status API, UI, systemd, Docker and a real network remain unverified in this container.
 
 ## Deliberate omissions in BIT-003
 

@@ -10,18 +10,20 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 
 - Repository skeleton, local checks, schema version 1, the BIT-004 QEMU harness, the BIT-005
   Frigate fixture bundle, the BIT-003 Go renderer library with golden tests, read-only hardware
-  detection, a minimal `bittern` CLI with `detect` and `render`, the BIT-006 read-only status daemon,
-  and the BIT-007 first-run wizard and status page skeleton exist. The fixture config and compose
-  files are still hand-written; its firewall is the renderer golden plus the harness-only SSH rule,
-  so the guest loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is
-  loopback-only. There is still no apply pipeline, image build, CI, or product container bundle.
+  detection, a resumable apply transaction, first-boot provisioning, a minimal `bittern` CLI with
+  `detect`, `render` and `first-boot`, the BIT-006 read-only status daemon, and the BIT-007 first-run
+  wizard and status page skeleton exist. The fixture config and compose files are still hand-written;
+  its firewall is the renderer golden plus the harness-only SSH rule, so the guest loads the
+  renderer's nftables golden rather than a hand-written fixture, and 8971 is loopback-only. There is
+  still no image build, CI, compose and Frigate config rendering, update or reset path, or product
+  container bundle.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v1 and its validator; the Go
-  config loader and renderer; read-only hardware detection; the `bittern` CLI; render goldens; the
-  status contract and daemon; the wizard and status page skeleton with vendored HTMX and mock setup
-  data.
-- Missing: the apply pipeline and first-boot provisioning (BIT-011), camera discovery, updates,
-  reset, signing, and the image. The UI skeleton's unfinished BIT-011 wiring is recorded in
+  config loader and renderer; read-only hardware detection; the apply transaction and first-boot
+  provisioning; the status contract and daemon; the wizard and status page skeleton with vendored
+  HTMX and mock setup data; the `bittern` CLI; render, status and first-boot goldens.
+- Missing: camera discovery, updates, reset, signing, compose and Frigate config rendering, the image,
+  and a TLS listener. The UI skeleton's unfinished BIT-011 wiring is recorded in
   [the UI skeleton note](../notes/2026-11-14-ui-skeleton.md). The QEMU harness and the Frigate
   fixture ran for the first time on 2026-11-14 on a KVM-enabled container; the measured numbers and
   what is still unverified are in [the QEMU harness note](../notes/2026-11-14-qemu-harness.md).
@@ -178,6 +180,14 @@ install reach the wizard without console input. **Scope.**
 - The owner sets an admin password and adds one camera by URL; a snapshot appears. No discovery,
   update, or reset is part of this ticket.
 **Depends on.** BIT-003, BIT-006. **Size.** L.
+
+### BIT-011 follow-ups
+
+- First boot writes `10-lan0.link` and `10-cam0.link` directly from hardware detection, outside the
+  renderer. That is provisional and conflicts with the rule that the renderer owns generated files.
+  Move link-file generation into the renderer with schema version 2: the hardware proposal becomes a
+  renderer input, the files gain the generated header, and first boot stops supplying them as extra
+  files. Do not build schema version 2 until the NIC model is settled.
 
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**

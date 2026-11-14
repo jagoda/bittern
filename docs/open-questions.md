@@ -7,7 +7,7 @@ stop and ask, or write the ADR that settles it.
 
 How to use it:
 
-- Every question has a stable ID, OQ-01 to OQ-23, and IDs are never reused. Reference the ID in
+- Every question has a stable ID, OQ-01 onward, and IDs are never reused. Reference the ID in
   commits, tickets and ADRs.
 - Answer by writing an ADR. Then delete the row from the table and record it under "Resolved
   questions" with a link to the ADR.
@@ -62,6 +62,7 @@ Blocking status, stated honestly:
 | OQ-21 | Should the appliance capture camera audio, and under what privacy posture? | **Not blocking.** Audio can capture private conversations and changes retention, data flow, and the privacy page. | No audio in v1; off by default with explicit enablement and a data-flow note; on by default. | Write the privacy and data-flow note from [ADR 0010](adr/0010-security-and-privacy-posture.md) before any audio field ships; owner: security. |
 | OQ-22 | Does `bitternd` own relays, alarm inputs, and audio, and how do Frigate events reach them? | **Not blocking.** Device I/O needs one privileged boundary; wiring Frigate directly to GPIO or relays would bypass the renderer and the trust model. Hardware choice depends on OQ-09. | `bitternd` owns device I/O; a separate privileged helper; direct Frigate integrations or MQTT. | Decide with OQ-09 and write an ADR; see [extension points](notes/2026-11-14-extension-points.md); owner: runtime. |
 | OQ-23 | How does live video reach the browser? | **Not blocking for the first-boot milestone**, which uses a snapshot. Live view decides whether 8555 is exposed on `lan0`, whether go2rtc needs authentication, and how much video is proxied through `bitternd`. 8555 stays closed on `lan0` until this is answered, matching the current renderer. | Direct WebRTC on 8555 with go2rtc authentication; WebRTC or HLS proxied through `bitternd`; snapshots only in v1. | Spike all three paths, then write the ADR; owner: frontend. |
+| OQ-24 | How does schema v1 represent an appliance with no recording drive? | First boot must not guess or format a disk, but schema v1 requires `storage.recording` and one of `mount_point` or `device_role`. BIT-011 uses `device_role: recording` without a mount point as a provisional schema-valid value and reports recording as unconfigured; that is not a decided media model. | Add an explicit unconfigured media state with a schema migration; make the recording block optional with a migration; refuse first boot until a drive is selected. | Define the field and migration before the wizard offers storage setup; owner: runtime. |
 
 ## Dependencies between questions
 
