@@ -58,6 +58,7 @@ need an ADR. When in doubt, write a short one.
 | 0011 | [Monorepo layout and naming](./0011-monorepo-layout-and-naming.md) | Accepted | 2026-11-14 | One monorepo, directory per component, bittern naming. |
 | 0012 | [Testing and release gates](./0012-testing-and-release-gates.md) | Accepted | 2026-11-14 | Layered tests and objective release gates before shipping. |
 | 0013 | [Branding constraints and MIT license](./0013-branding-and-licensing-constraints.md) | Accepted | 2026-11-14 | MIT for own work; Frigate marks and Frigate+ kept separate. |
+| 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted | 2026-11-14 | Recordings on a dedicated drive; OS and app never write there. |
 
 ## Related documents
 

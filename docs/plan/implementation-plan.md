@@ -8,7 +8,7 @@ exists and is verified, not when directories exist. Language and UI stack are op
 
 - Documentation only: no application code, build system, CI, image build or container bundle. Base commit
   at the time of writing: `10827e0` (`chore: initialize repository`).
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0013; the design session note;
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0014; the design session note;
   research docs; this plan; open questions; component README stubs.
 - Missing: schema, templates, renderer, agent, UI, compose bundle, tests, QEMU harness, signing. Nothing
   has run on hardware; no camera is onboarded; no Frigate version is pinned in a file, only prose.
@@ -63,10 +63,13 @@ exists and is verified, not when directories exist. Language and UI stack are op
 ### BIT-002 Appliance schema v1, example and validator
 **Goal.** A versioned, validated config contract every component reads. **Scope.**
 - Schema v1 for identity, NICs, cameras, storage, updates and privacy.
-- Four-camera example with an SMB target; validator contract; v2 migration stub.
+- Four-camera example with a dedicated recording drive and a retention policy; validator contract; v2
+  migration stub.
 **Acceptance.**
 - The example validates; unknown keys are rejected with a path.
 - A missing `schema_version` fails; overlapping subnets are rejected.
+- The storage block names the recording drive by mount point or device role, plus retention and
+  free-space reserve; an OS-drive path is rejected.
 - Every field is documented. **Depends on.** BIT-001. **Size.** M.
 
 ### BIT-003 Renderer for networkd, nftables, dnsmasq and chrony
@@ -144,7 +147,8 @@ exists and is verified, not when directories exist. Language and UI stack are op
 - Reset levels: network, cameras, factory crypto-erase.
 - Support bundle contents and redaction rules; recovery runbook; no upload path.
 **Acceptance.**
-- Reset regenerates identity and secrets; recordings follow the documented policy.
+- Reset regenerates identity and secrets; recordings and snapshots on the dedicated recording drive
+  survive, per [ADR 0014](../adr/0014-dedicated-recording-drive.md).
 - The bundle contains no passwords, keys or camera credentials.
 - The bundle is reproducible and size-bounded; a second person recovers from the runbook.
 **Depends on.** BIT-006, BIT-009. **Size.** M.

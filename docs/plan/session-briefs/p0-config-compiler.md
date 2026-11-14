@@ -17,8 +17,10 @@ can be tested without hardware.
   and the configuration flow.
 - [ADR 0005](../../adr/0005-dual-nic-isolated-camera-network.md) for the network model,
   [ADR 0006](../../adr/0006-declarative-config-and-renderer.md) for the renderer contract,
-  [ADR 0011](../../adr/0011-monorepo-layout-and-naming.md) for the repository layout, and
-  [ADR 0012](../../adr/0012-testing-and-release-gates.md) for the test layers.
+  [ADR 0011](../../adr/0011-monorepo-layout-and-naming.md) for the repository layout,
+  [ADR 0012](../../adr/0012-testing-and-release-gates.md) for the test layers, and
+  [ADR 0014](../../adr/0014-dedicated-recording-drive.md) for the recording-drive separation and
+  storage block.
 - [Open questions](../../open-questions.md), entries OQ-02 and OQ-03. Both stay open; neither blocks
   this brief.
 - Component boundaries: [schema](../../../schema/README.md),
@@ -29,7 +31,8 @@ can be tested without hardware.
 ## Scope
 
 - Repository skeleton with a `Makefile` and local checks: link check, style check, `make check`.
-- `appliance.yaml` schema v1, a four-camera example with an SMB target, and a validator.
+- `appliance.yaml` schema v1, a four-camera example with a dedicated recording drive and a
+  retention policy, and a validator.
 - Renderer with golden fixtures for the four config families: networkd, nftables, dnsmasq, chrony.
 - Validation hooks (`nft -c`, `dnsmasq --test`) and do-not-edit headers on every generated file.
 
@@ -58,6 +61,9 @@ Each bullet is a test, not a claim.
   boundary. Do not decide OQ-02.
 - Never apply generated configuration to the host. Render into a temporary directory.
 - No secrets in fixtures or golden files.
+- Schema v1 has no network-storage fields. The storage block names the recording drive by mount
+  point or device role, plus retention and free-space reserve; it never contains a path on the OS
+  drive ([ADR 0014](../../adr/0014-dedicated-recording-drive.md)).
 - Every new schema field needs documentation and a failing-case test.
 
 ## Deliverable

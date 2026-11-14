@@ -118,9 +118,18 @@ Frigate's `config.yml` is UI-owned by default. The agent backs it up, mirrors ca
 | `/etc/bittern/secrets.yaml` | Generated secrets, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset, then regenerate |
 | `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
 | `/var/lib/bittern/frigate/config.yml` | Frigate config, UI-owned by default | Included in config backups | Factory reset |
-| `/var/lib/bittern/media/` | Recordings and snapshots | Optional external backup, never automatic | Factory reset |
+| `/var/lib/bittern/media/` | Recordings, snapshots, and the Frigate media database on the dedicated recording drive | No v1 recording backup ([OQ-16](open-questions.md)); media database included in update backups | Survives reflash, OS update, and bundle rollback; reset behaviour is defined with the reset levels in BIT-010 |
 | `/var/lib/bittern/backups/`, `app/` | Update backups and bundle generations | Previous generation kept for rollback | Factory reset |
-| `/var/lib/docker/volumes/` | Frigate database and cache | Database included in update backups | Factory reset |
+| `/var/lib/docker/volumes/` | Docker volumes and the Frigate cache | Not backed up; the cache is rebuildable | Factory reset |
+
+Recordings, snapshots, and the Frigate media database live on a dedicated recording drive, separate
+from the OS and app drive, so reflash, OS updates, and bundle rollback do not touch footage
+([ADR 0014](adr/0014-dedicated-recording-drive.md)). Whether a factory reset wipes recordings is
+defined with the reset levels in BIT-010, under
+[ADR 0008](adr/0008-updates-rollback-and-reset.md). The drive is mounted at
+`/var/lib/bittern/media/` and must be present at boot; a missing or unreadable drive is a hard
+failure, never a fallback to the OS drive. v1 has no network storage and no mirror; backup remains
+open ([OQ-16](open-questions.md)) and redundancy is [OQ-19](open-questions.md).
 
 ## Update flow
 
@@ -169,6 +178,7 @@ The Frigate container is root-equivalent because it runs as root, uses host netw
 | Failed OS update | Boot health check or watchdog deadline | Boot the previous slot |
 | Dead camera | Frigate API and RTSP probe | UI warning, retry, optional per-port PoE power cycle |
 | Full disk | Disk threshold and retention | Prune recordings, alert, refuse updates below the reserve |
+| Missing or unreadable recording drive | Boot mount check and health gate | Frigate does not start; the UI reports the fault; never fall back to the OS drive |
 | Lost admin password | Failed login or operator report | Local console recovery that rotates credentials without erasing recordings |
 | Dead appliance | No heartbeat, no UI | Reflash the signed image, restore config backup, cameras keep reservations |
 
