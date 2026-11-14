@@ -26,10 +26,11 @@ const (
 	frigateComposeOutput = "compose/compose.yaml"
 	frigateUnitOutput    = "systemd/bittern-frigate.service"
 
-	frigateLiveConfig   = "/var/lib/bittern/frigate/config.yml"
-	frigateLiveCompose  = "/var/lib/bittern/compose/compose.yaml"
-	frigateLiveEnv      = FrigateCameraEnvPath
-	frigateDefaultMedia = "/var/lib/bittern/media"
+	frigateLiveConfigDir = "/var/lib/bittern/frigate"
+	frigateLiveConfig    = frigateLiveConfigDir + "/config.yml"
+	frigateLiveCompose   = "/var/lib/bittern/compose/compose.yaml"
+	frigateLiveEnv       = FrigateCameraEnvPath
+	frigateDefaultMedia  = "/var/lib/bittern/media"
 )
 
 var (
@@ -601,7 +602,11 @@ func frigateComposeDocument(cfg *config.Config, defaults *frigateDefaults, detec
 		Devices:       devices,
 		GroupAdd:      groups,
 		Volumes: []any{
-			frigateLiveConfig + ":/config:ro",
+			// Frigate writes model_cache and go2rtc state under /config. The
+			// directory is writable and the managed file is mounted read-only
+			// inside it so Bittern remains the only writer of config.yml.
+			frigateLiveConfigDir + ":/config",
+			frigateLiveConfig + ":/config/config.yml:ro",
 			media + ":/media/frigate",
 			frigateComposeTmpfs{
 				Type:   "tmpfs",

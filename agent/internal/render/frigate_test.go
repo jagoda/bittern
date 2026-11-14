@@ -164,6 +164,26 @@ func TestFrigateDevicesFollowDetectorAndDecode(t *testing.T) {
 	}
 }
 
+func TestFrigateComposeMountsWritableConfigDirectory(t *testing.T) {
+	compose := fileNamed(t, loadRenderFixture(t, "schema/examples/poc-gk41.yaml"), "compose/compose.yaml")
+	for _, want := range []string{
+		"- /var/lib/bittern/frigate:/config\n",
+		"- /var/lib/bittern/frigate/config.yml:/config/config.yml:ro\n",
+	} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("compose file lacks %q:\n%s", want, compose)
+		}
+	}
+	if strings.Contains(compose, "/var/lib/bittern/frigate:/config:ro") {
+		t.Errorf("compose file makes the config directory read-only:\n%s", compose)
+	}
+	directory := strings.Index(compose, "- /var/lib/bittern/frigate:/config\n")
+	file := strings.Index(compose, "- /var/lib/bittern/frigate/config.yml:/config/config.yml:ro\n")
+	if directory < 0 || file < 0 || directory > file {
+		t.Errorf("compose file must mount the config directory before the read-only file:\n%s", compose)
+	}
+}
+
 func TestFrigateUnitStartsAndStopsCompose(t *testing.T) {
 	unit := fileNamed(t, loadRenderFixture(t, "schema/examples/poc-gk41.yaml"), "systemd/bittern-frigate.service")
 	for _, want := range []string{

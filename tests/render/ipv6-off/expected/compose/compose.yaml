@@ -14,7 +14,8 @@ services:
         env_file:
             - /var/lib/bittern/frigate/cameras.env
         volumes:
-            - /var/lib/bittern/frigate/config.yml:/config:ro
+            - /var/lib/bittern/frigate:/config
+            - /var/lib/bittern/frigate/config.yml:/config/config.yml:ro
             - /var/lib/bittern/media:/media/frigate
             - type: tmpfs
               target: /tmp/cache
