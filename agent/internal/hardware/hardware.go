@@ -182,6 +182,10 @@ func detectNICs(roots Roots) []NIC {
 			if pci := filepath.Base(device); looksLikePCIAddress(pci) {
 				nic.PCIAddress = pci
 			}
+		} else if target, err := os.Readlink(devicePath); err == nil {
+			if pci := filepath.Base(filepath.Clean(target)); looksLikePCIAddress(pci) {
+				nic.PCIAddress = pci
+			}
 		}
 		if driver, err := filepath.EvalSymlinks(filepath.Join(devicePath, "driver")); err == nil {
 			nic.Driver = filepath.Base(driver)
@@ -263,6 +267,8 @@ func transportFor(base string) string {
 	resolved := base
 	if target, err := filepath.EvalSymlinks(base); err == nil {
 		resolved = target
+	} else if target, err := os.Readlink(base); err == nil {
+		resolved = filepath.Join(filepath.Dir(base), target)
 	}
 	path := strings.ToLower(filepath.ToSlash(resolved))
 	switch {
