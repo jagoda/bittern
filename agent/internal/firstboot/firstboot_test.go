@@ -1,0 +1,716 @@
+package firstboot
+
+import (
+	"bytes"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/hardware"
+)
+
+var updateGolden = flag.Bool("update", false, "regenerate first-boot expected trees")
+
+type fakeSystem struct {
+	files         map[string][]byte
+	calls         []string
+	failNextProbe int
+}
+
+func newFakeSystem() *fakeSystem {
+	return &fakeSystem{files: make(map[string][]byte)}
+}
+
+func (f *fakeSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {
+	f.calls = append(f.calls, "write:"+path)
+	f.files[path] = append([]byte(nil), data...)
+	return nil
+}
+
+func (f *fakeSystem) RemoveFile(path string) error {
+	f.calls = append(f.calls, "remove:"+path)
+	delete(f.files, path)
+	return nil
+}
+
+func (f *fakeSystem) StartUnit(unit string) error {
+	f.calls = append(f.calls, "start:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) RestartUnit(unit string) error {
+	f.calls = append(f.calls, "restart:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) RunCheck(check apply.Check) apply.CheckResult {
+	return apply.CheckResult{Name: check.Name, Kind: check.Kind, Status: apply.CheckPassed}
+}
+
+func (f *fakeSystem) ProbeHealth(probe apply.Probe) apply.ProbeResult {
+	if f.failNextProbe > 0 {
+		f.failNextProbe--
+		return apply.ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: apply.ProbeFailed, Reason: "injected health failure"}
+	}
+	return apply.ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: apply.ProbePassed}
+}
+
+type roots struct {
+	state  string
+	config string
+	live   string
+}
+
+func testOptions(t *testing.T, system apply.System, inventory hardware.Inventory) (Options, roots, *int) {
+	t.Helper()
+	base := t.TempDir()
+	roots := roots{
+		state:  filepath.Join(base, "state"),
+		config: filepath.Join(base, "etc"),
+		live:   filepath.Join(base, "live"),
+	}
+	detections := 0
+	options := Options{
+		StateRoot:  roots.state,
+		ConfigRoot: roots.config,
+		LiveRoot:   roots.live,
+		System:     system,
+		Detect: func() hardware.Inventory {
+			detections++
+			return inventory
+		},
+		Now: func() time.Time {
+			return time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+		},
+		LANAddress: func() (string, error) { return "192.168.1.44", nil },
+		Health:     []apply.Probe{{Name: "injected", Kind: "test"}},
+	}
+	return options, roots, &detections
+}
+
+func confidentInventory() hardware.Inventory {
+	yes, no := true, false
+	return hardware.Inventory{
+		NICs: []hardware.NIC{
+			{Name: "enp1s0", MAC: "aa:bb:cc:dd:ee:01", Carrier: &yes, Wired: true},
+			{Name: "enp2s0", MAC: "aa:bb:cc:dd:ee:02", Carrier: &no, Wired: true},
+		},
+		Disks: []hardware.Disk{
+			{Name: "sda", ContainsRoot: true},
+			{Name: "sdb", SizeBytes: 1 << 40, ByID: "/dev/disk/by-id/ata-test", ContainsRoot: false},
+		},
+		Proposal: hardware.Proposal{
+			LAN0:                   "enp1s0",
+			CAM0:                   "enp2s0",
+			NICRolesConfident:      true,
+			RecordingDisk:          "sdb",
+			RecordingByID:          "/dev/disk/by-id/ata-test",
+			RecordingDiskConfident: true,
+		},
+	}
+}
+
+func emptyInventory() hardware.Inventory {
+	return hardware.Inventory{}
+}
+
+func readSecrets(t *testing.T, path string) secretsDocument {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var secrets secretsDocument
+	if err := yaml.Unmarshal(data, &secrets); err != nil {
+		t.Fatal(err)
+	}
+	return secrets
+}
+
+func readCert(t *testing.T, path string) *x509.Certificate {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := parseCertificate(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certificate
+}
+
+func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, detections := testOptions(t, system, confidentInventory())
+	result, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != statusComplete || result.Generation != 1 {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if !result.NICRolesConfirmed || !result.RecordingConfigured {
+		t.Fatalf("confident proposal was not used: %+v", result)
+	}
+	if result.CertificateFingerprint == "" {
+		t.Fatal("result has no certificate fingerprint")
+	}
+
+	cfg, validationErrors := config.Load(filepath.Join(roots.config, "appliance.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("first-boot config is invalid: %v", validationErrors)
+	}
+	if len(cfg.Cameras) != 0 || cfg.Storage.Recording.MountPointValue() != mediaMountPoint {
+		t.Fatalf("unexpected minimal config: %+v", cfg)
+	}
+	if _, ok := system.files[filepath.Join(roots.live, "etc/systemd/network/10-lan0.link")]; !ok {
+		t.Fatal("confident NIC proposal did not write a link file")
+	}
+
+	secretInfo, err := os.Stat(filepath.Join(roots.config, "secrets.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secretInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("secrets mode = %o, want 600", secretInfo.Mode().Perm())
+	}
+	secrets := readSecrets(t, filepath.Join(roots.config, "secrets.yaml"))
+	if secrets.AdminPassword == "" || secrets.TLS.PrivateKeyPEM == "" {
+		t.Fatal("secrets file is missing generated values")
+	}
+	if _, err := parsePrivateKey(secrets.TLS.PrivateKeyPEM); err != nil {
+		t.Fatalf("stored TLS key is invalid: %v", err)
+	}
+
+	certificate := readCert(t, filepath.Join(roots.config, "tls", "server.crt"))
+	if len(certificate.DNSNames) == 0 || certificate.DNSNames[0] != "bittern" {
+		t.Fatalf("certificate DNS names = %v", certificate.DNSNames)
+	}
+	if len(certificate.IPAddresses) != 1 || certificate.IPAddresses[0].String() != "192.168.1.44" {
+		t.Fatalf("certificate IP SANs = %v", certificate.IPAddresses)
+	}
+
+	markerData, err := os.ReadFile(filepath.Join(roots.state, "first-boot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker Marker
+	if err := json.Unmarshal(markerData, &marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker.Generation != 1 || marker.CompletedAt == "" || marker.SchemaVersion != apply.SchemaVersion {
+		t.Fatalf("unexpected marker: %+v", marker)
+	}
+
+	configBefore, _ := os.ReadFile(filepath.Join(roots.config, "appliance.yaml"))
+	secretsBefore, _ := os.ReadFile(filepath.Join(roots.config, "secrets.yaml"))
+	certificateBefore, _ := os.ReadFile(filepath.Join(roots.config, "tls", "server.crt"))
+	callsBefore := len(system.calls)
+	detectionsBefore := *detections
+
+	second, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != statusAlreadyComplete || second.Generation != 1 {
+		t.Fatalf("second run was not a no-op: %+v", second)
+	}
+	if second.CertificateFingerprint != result.CertificateFingerprint {
+		t.Fatalf("fingerprint changed across rerun: %q != %q",
+			second.CertificateFingerprint, result.CertificateFingerprint)
+	}
+	if *detections != detectionsBefore {
+		t.Fatal("second run detected hardware again")
+	}
+	if len(system.calls) != callsBefore {
+		t.Fatalf("second run changed live state: %v", system.calls[callsBefore:])
+	}
+	for path, before := range map[string][]byte{
+		filepath.Join(roots.config, "appliance.yaml"):    configBefore,
+		filepath.Join(roots.config, "secrets.yaml"):      secretsBefore,
+		filepath.Join(roots.config, "tls", "server.crt"): certificateBefore,
+	} {
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatalf("%s changed across a completed rerun", path)
+		}
+	}
+}
+
+func TestFirstBootUnconfidentRolesAndRecording(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, emptyInventory())
+	result, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NICRolesConfirmed || result.RecordingConfigured {
+		t.Fatalf("empty inventory was reported as confident: %+v", result)
+	}
+	cfg, validationErrors := config.Load(filepath.Join(roots.config, "appliance.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("unconfigured first-boot config is invalid: %v", validationErrors)
+	}
+	if cfg.Storage.Recording.MountPointValue() != "" || cfg.Storage.Recording.DeviceRoleValue() != "recording" {
+		t.Fatalf("unconfigured recording should use device_role, got %+v", cfg.Storage.Recording)
+	}
+	if _, ok := system.files[filepath.Join(roots.live, "etc/systemd/network/10-lan0.link")]; ok {
+		t.Fatal("unconfident NIC roles wrote a link file")
+	}
+	if len(result.Notes) < 2 {
+		t.Fatalf("owner confirmation notes are missing: %v", result.Notes)
+	}
+	markerData, err := os.ReadFile(filepath.Join(roots.state, "first-boot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker Marker
+	if err := json.Unmarshal(markerData, &marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker.NICRolesConfirmed || marker.RecordingConfigured {
+		t.Fatalf("marker claims confident hardware: %+v", marker)
+	}
+}
+
+func TestFirstBootResumesAfterPowerLoss(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	calls := 0
+	options.BeforeApplyStep = func(step apply.Step) error {
+		calls++
+		if calls == 3 {
+			return apply.ErrPowerLoss
+		}
+		return nil
+	}
+	first, err := Run(options)
+	if !errors.Is(err, apply.ErrPowerLoss) {
+		t.Fatalf("power loss was not surfaced: %v", err)
+	}
+	if first.Apply.Status != apply.StatusInterrupted {
+		t.Fatalf("status = %q, want interrupted", first.Apply.Status)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
+		t.Fatalf("marker exists after interrupted first boot: %v", err)
+	}
+	configBefore, _ := os.ReadFile(filepath.Join(roots.config, "appliance.yaml"))
+	secretsBefore, _ := os.ReadFile(filepath.Join(roots.config, "secrets.yaml"))
+	certificateBefore, _ := os.ReadFile(filepath.Join(roots.config, "tls", "server.crt"))
+
+	options.BeforeApplyStep = nil
+	second, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != statusComplete {
+		t.Fatalf("resumed first boot status = %q", second.Status)
+	}
+	if !bytes.Equal(configBefore, mustRead(t, filepath.Join(roots.config, "appliance.yaml"))) {
+		t.Fatal("resume rewrote appliance.yaml")
+	}
+	if !bytes.Equal(secretsBefore, mustRead(t, filepath.Join(roots.config, "secrets.yaml"))) {
+		t.Fatal("resume rotated secrets")
+	}
+	if !bytes.Equal(certificateBefore, mustRead(t, filepath.Join(roots.config, "tls", "server.crt"))) {
+		t.Fatal("resume regenerated the certificate")
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); err != nil {
+		t.Fatalf("marker missing after resume: %v", err)
+	}
+}
+
+func TestFirstBootRollsBackAndReruns(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	system.failNextProbe = 1
+	first, err := Run(options)
+	if err == nil {
+		t.Fatal("health failure was reported as success")
+	}
+	if first.Apply.Status != apply.StatusRolledBack {
+		t.Fatalf("apply status = %q, want rolled-back", first.Apply.Status)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("rolled-back first apply left live files: %v", system.files)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
+		t.Fatalf("marker exists after failed apply: %v", err)
+	}
+	fingerprint := first.CertificateFingerprint
+	secretsBefore := mustRead(t, filepath.Join(roots.config, "secrets.yaml"))
+
+	second, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != statusComplete {
+		t.Fatalf("rerun status = %q", second.Status)
+	}
+	if second.CertificateFingerprint != fingerprint {
+		t.Fatalf("certificate changed across rollback rerun: %q != %q",
+			second.CertificateFingerprint, fingerprint)
+	}
+	if !bytes.Equal(secretsBefore, mustRead(t, filepath.Join(roots.config, "secrets.yaml"))) {
+		t.Fatal("secrets changed across rollback rerun")
+	}
+}
+
+func TestCertificateRotatesOnlyWithIdentity(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	first, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(roots.config, "tls", "server.crt")
+	if info, err := os.Stat(certPath); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("certificate mode = %v, err = %v", info, err)
+	}
+
+	if err := os.Remove(filepath.Join(roots.state, "first-boot.json")); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.CertificateFingerprint != first.CertificateFingerprint {
+		t.Fatal("certificate rotated without an identity reset")
+	}
+
+	if err := os.Remove(filepath.Join(roots.state, "first-boot.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(roots.state, "identity.json")); err != nil {
+		t.Fatal(err)
+	}
+	third, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.IdentityID == first.IdentityID {
+		t.Fatal("identity was not regenerated")
+	}
+	if third.CertificateFingerprint == first.CertificateFingerprint {
+		t.Fatal("certificate did not rotate with the identity")
+	}
+}
+
+func TestFirstBootLogsNoSecret(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	var log bytes.Buffer
+	options.Logger = &bufferLogger{buffer: &log}
+	result, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets := readSecrets(t, filepath.Join(roots.config, "secrets.yaml"))
+	if strings.Contains(log.String(), secrets.AdminPassword) {
+		t.Fatal("log contains the generated admin password")
+	}
+	if strings.Contains(log.String(), secrets.TLS.PrivateKeyPEM) {
+		t.Fatal("log contains the private key")
+	}
+	if result.IdentityID == "" {
+		t.Fatal("identity id missing from result")
+	}
+}
+
+func TestFirstBootWritesSecretsOnlyToSecretsFile(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	if _, err := Run(options); err != nil {
+		t.Fatal(err)
+	}
+	secrets := readSecrets(t, filepath.Join(roots.config, "secrets.yaml"))
+	secretValues := []string{secrets.AdminPassword, secrets.TLS.PrivateKeyPEM}
+	secretsPath := filepath.Join(roots.config, "secrets.yaml")
+
+	checkFile := func(path string, data []byte) error {
+		if path == secretsPath {
+			return nil
+		}
+		for _, secret := range secretValues {
+			if secret != "" && bytes.Contains(data, []byte(secret)) {
+				return fmt.Errorf("%s contains a secret value", path)
+			}
+		}
+		return nil
+	}
+	for path, data := range system.files {
+		if err := checkFile(path, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := filepath.WalkDir(roots.state, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return checkFile(path, data)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(roots.config, "appliance.yaml"),
+		filepath.Join(roots.config, "tls", "server.crt"),
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkFile(path, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFirstBootInvalidConfigLogsNoSecretValues(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, emptyInventory())
+	if err := os.MkdirAll(roots.config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "LogSecretValue123"
+	invalid := fmt.Sprintf("schema_version: 1\nidentity:\n  hostname: %s\n  timezone: UTC\n", secret)
+	if err := os.WriteFile(filepath.Join(roots.config, "appliance.yaml"), []byte(invalid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	options.Logger = &bufferLogger{buffer: &log}
+	_, err := Run(options)
+	if err == nil {
+		t.Fatal("invalid existing config was accepted")
+	}
+	if strings.Contains(log.String(), secret) || strings.Contains(err.Error(), secret) {
+		t.Fatal("invalid config leaked a secret value")
+	}
+}
+
+func TestFirstBootGoldenMinimal(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	result, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != statusComplete {
+		t.Fatalf("status = %q", result.Status)
+	}
+
+	actual, err := snapshot(roots, system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedDir := filepath.Join(repoRoot(t), "tests", "firstboot", "minimal", "expected")
+	if *updateGolden {
+		if err := writeTree(expectedDir, actual); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expected, err := readTree(expectedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(actual)+len(expected))
+	seen := make(map[string]bool)
+	for name := range actual {
+		names = append(names, name)
+		seen[name] = true
+	}
+	for name := range expected {
+		if !seen[name] {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		want, wantOK := expected[name]
+		got, gotOK := actual[name]
+		switch {
+		case !wantOK:
+			t.Errorf("%s: unexpected file", name)
+		case !gotOK:
+			t.Errorf("%s: missing file", name)
+		case !bytes.Equal(want, got):
+			t.Errorf("%s: content differs\nwant:\n%s\ngot:\n%s", name, want, got)
+		}
+	}
+}
+
+func snapshot(roots roots, system *fakeSystem) (map[string][]byte, error) {
+	files := make(map[string][]byte)
+	for path, data := range rootsFiles(roots, system) {
+		files[path] = data
+	}
+	secrets := readSecretsForSnapshot(filepath.Join(roots.config, "secrets.yaml"))
+	if secrets != nil {
+		secrets.Identity.ID = "IDENTITY-REDACTED"
+		secrets.AdminPassword = "<redacted>"
+		secrets.TLS.PrivateKeyPEM = "<redacted>"
+		data, err := yaml.Marshal(secrets)
+		if err != nil {
+			return nil, err
+		}
+		files["etc/bittern/secrets.yaml"] = data
+	}
+	identityData, err := os.ReadFile(filepath.Join(roots.state, "identity.json"))
+	if err == nil {
+		var identity identityRecord
+		if json.Unmarshal(identityData, &identity) == nil {
+			identity.ID = "IDENTITY-REDACTED"
+			data, err := json.MarshalIndent(identity, "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			files["state/identity.json"] = append(data, '\n')
+		}
+	}
+	if _, err := os.Stat(filepath.Join(roots.config, "tls", "server.crt")); err == nil {
+		files["etc/bittern/tls/server.crt"] = []byte("# certificate body omitted from this golden; SANs and fingerprint are asserted in tests\n")
+	}
+	return files, nil
+}
+
+func rootsFiles(roots roots, system *fakeSystem) map[string][]byte {
+	files := make(map[string][]byte)
+	configPath := filepath.Join(roots.config, "appliance.yaml")
+	if data, err := os.ReadFile(configPath); err == nil {
+		files["etc/bittern/appliance.yaml"] = data
+	}
+	if data, err := os.ReadFile(filepath.Join(roots.state, "first-boot.json")); err == nil {
+		files["state/first-boot.json"] = data
+	}
+	if data, err := os.ReadFile(filepath.Join(roots.state, "current")); err == nil {
+		files["state/current"] = data
+	}
+	for path, data := range liveSnapshot(roots, system) {
+		files[path] = data
+	}
+	return files
+}
+
+func liveSnapshot(roots roots, system *fakeSystem) map[string][]byte {
+	// The tests use a fake system, so the live tree is not on disk.
+	files := make(map[string][]byte)
+	for path, data := range system.files {
+		relative, err := filepath.Rel(roots.live, path)
+		if err != nil || strings.HasPrefix(relative, "..") {
+			continue
+		}
+		files["live/"+filepath.ToSlash(relative)] = data
+	}
+	return files
+}
+
+func readSecretsForSnapshot(path string) *secretsDocument {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var secrets secretsDocument
+	if yaml.Unmarshal(data, &secrets) != nil {
+		return nil
+	}
+	return &secrets
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return filepath.Dir(dir)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("could not find go.mod above the test directory")
+		}
+		dir = parent
+	}
+}
+
+func writeTree(root string, files map[string][]byte) error {
+	if err := os.RemoveAll(root); err != nil {
+		return err
+	}
+	for name, data := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readTree(root string) (map[string][]byte, error) {
+	files := make(map[string][]byte)
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(relative)] = data
+		return nil
+	})
+	return files, err
+}
+
+type bufferLogger struct {
+	buffer *bytes.Buffer
+}
+
+func (l *bufferLogger) Printf(format string, args ...any) {
+	fmt.Fprintf(l.buffer, format, args...)
+}

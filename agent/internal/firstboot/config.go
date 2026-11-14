@@ -1,0 +1,190 @@
+package firstboot
+
+import (
+	"bytes"
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+
+	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/hardware"
+)
+
+const (
+	defaultLANSubnet  = "192.168.1.0/24"
+	defaultCAMAddress = "10.77.0.1/24"
+	mediaMountPoint   = "/var/lib/bittern/media"
+	defaultRetention  = 14
+	defaultReserveGB  = 50
+)
+
+type minimalIdentity struct {
+	Hostname string `yaml:"hostname"`
+	Timezone string `yaml:"timezone"`
+}
+
+type minimalLAN0 struct {
+	Mode   string `yaml:"mode"`
+	Subnet string `yaml:"subnet"`
+}
+
+type minimalCAM0DHCP struct {
+	PoolStart        string `yaml:"pool_start"`
+	PoolEnd          string `yaml:"pool_end"`
+	ReservationStart string `yaml:"reservation_start"`
+	ReservationEnd   string `yaml:"reservation_end"`
+	Gateway          string `yaml:"gateway"`
+	NTPServer        string `yaml:"ntp_server"`
+}
+
+type minimalCAM0 struct {
+	Mode    string          `yaml:"mode"`
+	Address string          `yaml:"address"`
+	DHCP    minimalCAM0DHCP `yaml:"dhcp"`
+}
+
+type minimalNetwork struct {
+	LAN0 minimalLAN0 `yaml:"lan0"`
+	CAM0 minimalCAM0 `yaml:"cam0"`
+}
+
+type minimalCamera struct{}
+
+type minimalRecording struct {
+	MountPoint         *string `yaml:"mount_point,omitempty"`
+	DeviceRole         *string `yaml:"device_role,omitempty"`
+	RetentionDays      int     `yaml:"retention_days"`
+	FreeSpaceReserveGB int     `yaml:"free_space_reserve_gb"`
+}
+
+type minimalStorage struct {
+	Recording minimalRecording `yaml:"recording"`
+}
+
+type minimalUpdates struct {
+	Channel string `yaml:"channel"`
+}
+
+type minimalTailscale struct {
+	Enabled           bool `yaml:"enabled"`
+	CameraSubnetRoute bool `yaml:"camera_subnet_route"`
+}
+
+type minimalPrivacy struct {
+	Tailscale minimalTailscale `yaml:"tailscale"`
+}
+
+type minimalDocument struct {
+	SchemaVersion int             `yaml:"schema_version"`
+	Identity      minimalIdentity `yaml:"identity"`
+	Network       minimalNetwork  `yaml:"network"`
+	Cameras       []minimalCamera `yaml:"cameras"`
+	Storage       minimalStorage  `yaml:"storage"`
+	Updates       minimalUpdates  `yaml:"updates"`
+	Privacy       minimalPrivacy  `yaml:"privacy"`
+}
+
+func minimalConfig(hostname string, recordingConfigured bool) minimalDocument {
+	if hostname == "" {
+		hostname = "bittern"
+	}
+	recording := minimalRecording{
+		RetentionDays:      defaultRetention,
+		FreeSpaceReserveGB: defaultReserveGB,
+	}
+	if recordingConfigured {
+		mountPoint := mediaMountPoint
+		recording.MountPoint = &mountPoint
+	} else {
+		// Schema version 1 requires a selector. device_role names the intent
+		// without pretending that an unverified disk was chosen; the first
+		// boot marker reports recording_configured false.
+		role := "recording"
+		recording.DeviceRole = &role
+	}
+	return minimalDocument{
+		SchemaVersion: 1,
+		Identity: minimalIdentity{
+			Hostname: hostname,
+			Timezone: "UTC",
+		},
+		Network: minimalNetwork{
+			LAN0: minimalLAN0{
+				Mode:   "dhcp",
+				Subnet: defaultLANSubnet,
+			},
+			CAM0: minimalCAM0{
+				Mode:    "static",
+				Address: defaultCAMAddress,
+				DHCP: minimalCAM0DHCP{
+					PoolStart:        "10.77.0.50",
+					PoolEnd:          "10.77.0.199",
+					ReservationStart: "10.77.0.10",
+					ReservationEnd:   "10.77.0.49",
+					Gateway:          "10.77.0.1",
+					NTPServer:        "10.77.0.1",
+				},
+			},
+		},
+		Cameras: []minimalCamera{},
+		Storage: minimalStorage{Recording: recording},
+		Updates: minimalUpdates{Channel: "stable"},
+		Privacy: minimalPrivacy{Tailscale: minimalTailscale{
+			Enabled:           false,
+			CameraSubnetRoute: false,
+		}},
+	}
+}
+
+func (document minimalDocument) Marshal() ([]byte, error) {
+	data, err := yaml.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	var result bytes.Buffer
+	result.WriteString("# Minimal Bittern configuration written by first boot.\n")
+	result.WriteString("# Change it through the wizard or CLI; the appliance re-renders managed files.\n\n")
+	result.Write(data)
+	return result.Bytes(), nil
+}
+
+// linkFiles turns a confident NIC proposal into systemd .link files so the
+// detected physical devices receive the lan0 and cam0 roles before the
+// rendered .network files are applied. An unconfident proposal writes nothing
+// and leaves the owner to confirm the roles in the wizard.
+func linkFiles(inventory hardware.Inventory) []apply.InputFile {
+	if !inventory.Proposal.NICRolesConfident {
+		return nil
+	}
+	byName := make(map[string]hardware.NIC, len(inventory.NICs))
+	for _, nic := range inventory.NICs {
+		byName[nic.Name] = nic
+	}
+	roles := []struct {
+		role string
+		nic  string
+	}{
+		{role: "lan0", nic: inventory.Proposal.LAN0},
+		{role: "cam0", nic: inventory.Proposal.CAM0},
+	}
+	files := make([]apply.InputFile, 0, len(roles))
+	for _, assignment := range roles {
+		nic, ok := byName[assignment.nic]
+		if !ok || nic.MAC == "" {
+			return nil
+		}
+		data := fmt.Sprintf(
+			"# Generated by Bittern first boot from hardware detection; do not edit.\n"+
+				"[Match]\nMACAddress=%s\n\n[Link]\nName=%s\n",
+			nic.MAC, assignment.role,
+		)
+		files = append(files, apply.InputFile{
+			Path:        "hardware/10-" + assignment.role + ".link",
+			Data:        []byte(data),
+			Destination: "etc/systemd/network/10-" + assignment.role + ".link",
+			Unit:        "systemd-networkd.service",
+			Mode:        0o644,
+		})
+	}
+	return files
+}

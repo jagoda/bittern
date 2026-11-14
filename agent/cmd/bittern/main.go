@@ -7,9 +7,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 
+	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/firstboot"
 	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/render"
 )
@@ -17,6 +20,7 @@ import (
 const usage = `usage:
   bittern detect
   bittern render --config PATH --out DIR
+  bittern first-boot [--state-root DIR] [--config-root DIR] [--live-root DIR] [--offline]
 `
 
 func main() {
@@ -38,6 +42,11 @@ func main() {
 	case "render":
 		if err := runRender(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bittern render:", err)
+			os.Exit(1)
+		}
+	case "first-boot":
+		if err := runFirstBoot(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bittern first-boot:", err)
 			os.Exit(1)
 		}
 	default:
@@ -89,6 +98,99 @@ func runRender(args []string) error {
 		fmt.Printf("  %s\n", filepath.FromSlash(file.Path))
 	}
 	return nil
+}
+
+func runFirstBoot(args []string) error {
+	flags := flag.NewFlagSet("first-boot", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	stateRoot := flags.String("state-root", "/var/lib/bittern", "state root for generations, journal and markers")
+	configRoot := flags.String("config-root", "/etc/bittern", "directory for appliance.yaml and secrets.yaml")
+	liveRoot := flags.String("live-root", "", "root for live configuration files (default /, or STATE_ROOT/live with --offline)")
+	offline := flags.Bool("offline", false, "write files but skip systemd units and live network health checks")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+
+	if *liveRoot == "" {
+		if *offline {
+			*liveRoot = filepath.Join(*stateRoot, "live")
+		} else {
+			*liveRoot = "/"
+		}
+	}
+
+	system := apply.NewExecSystem()
+	system.Offline = *offline
+	options := firstboot.Options{
+		StateRoot:  *stateRoot,
+		ConfigRoot: *configRoot,
+		LiveRoot:   *liveRoot,
+		System:     system,
+		Logger:     log.New(os.Stderr, "", 0),
+	}
+	if *offline {
+		options.Health = []apply.Probe{{
+			Name: "offline-simulation",
+			Kind: apply.ProbeOffline,
+		}}
+	}
+
+	result, err := firstboot.Run(options)
+	if err != nil {
+		return err
+	}
+	printFirstBootResult(result, *offline)
+	return nil
+}
+
+func printFirstBootResult(result firstboot.Result, offline bool) {
+	if result.Status == "already-complete" {
+		fmt.Printf("first boot already complete at generation %d (%s)\n", result.Generation, result.CompletedAt)
+		fmt.Printf("  config: %s\n", result.ConfigPath)
+		fmt.Printf("  secrets: %s (values not shown)\n", result.SecretsPath)
+		return
+	}
+
+	fmt.Printf("first boot complete at generation %d\n", result.Generation)
+	fmt.Printf("  config: %s\n", result.ConfigPath)
+	fmt.Printf("  secrets: %s (values not shown)\n", result.SecretsPath)
+	if result.CertificatePath != "" {
+		fmt.Printf("  certificate: %s\n", result.CertificatePath)
+		fmt.Printf("  SHA-256 fingerprint: %s\n", result.CertificateFingerprint)
+	}
+	if result.RecordingConfigured {
+		fmt.Printf("  recording: %s (%s)\n", result.RecordingDisk, result.RecordingByID)
+	} else {
+		fmt.Println("  recording: unconfigured")
+	}
+	if result.NICRolesConfirmed {
+		fmt.Println("  NIC roles: confident")
+	} else {
+		fmt.Println("  NIC roles: unconfirmed")
+	}
+	for _, note := range result.Notes {
+		fmt.Printf("  note: %s\n", note)
+	}
+	for _, check := range result.Apply.Checks {
+		line := fmt.Sprintf("  check %s: %s", check.Name, check.Status)
+		if check.Reason != "" {
+			line += " (" + check.Reason + ")"
+		}
+		fmt.Println(line)
+	}
+	for _, health := range result.Apply.Health {
+		line := fmt.Sprintf("  health %s: %s", health.Name, health.Status)
+		if health.Reason != "" {
+			line += " (" + health.Reason + ")"
+		}
+		fmt.Println(line)
+	}
+	if offline {
+		fmt.Println("  mode: offline simulation; systemd units and live network health were not exercised")
+	}
 }
 
 func printSummary(inventory hardware.Inventory) {
