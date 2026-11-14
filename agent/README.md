@@ -25,15 +25,18 @@ Out of scope:
 
 ## Status
 
-The config loader and the four-file-family renderer from BIT-003 are implemented. There is no
-`bitternd` daemon, HTTP API, `bittern` CLI, discovery, apply pipeline, compose bundle, or UI yet.
-The package boundaries above still describe the intended daemon.
+The config loader, the four-file-family renderer from BIT-003, read-only hardware detection, and
+the minimal `bittern` CLI are implemented. The CLI has only `detect` and `render` in this POC. There
+is no `bitternd` daemon, HTTP API, discovery, apply pipeline, compose bundle, or UI yet. The package
+boundaries above still describe the intended daemon.
 
 | Path | Role |
 | --- | --- |
 | `internal/config/` | YAML loading, JSON Schema validation, semantic rules, typed model |
 | `internal/render/` | Deterministic renderers and the validation-before-write entry point |
+| `internal/hardware/` | Read-only NIC, disk, accelerator, CPU and memory detection |
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
+| `cmd/bittern/` | Minimal operator CLI: `detect` and `render` |
 | `scripts/sync-assets.sh` | Copies root `templates/` and the schema into the module |
 
 ## Toolchain
@@ -77,15 +80,20 @@ build.
 - Every module is vendored in `agent/vendor/` with `go mod vendor`. Builds and tests use
   `GOPROXY=off` and `GOFLAGS=-mod=vendor`; no network access is needed once the clone and toolchain
   are present.
-- There is no `main` package yet, so `go build ./...` compiles the packages but produces no binary.
-  The flags above apply when `bitternd` and `bittern` add their commands.
+- `cmd/bittern` is the only `main` package. `go build ./...` compiles it together with the packages.
+  The flags above apply when `bitternd` is added.
 
 ## Building and testing
 
 ```sh
-make test     # generate the embed assets, then go test ./... offline
-make render   # generate the embed assets, then run the golden render suite
+make test       # generate the embed assets, then go test ./... offline
+make render     # generate the embed assets, then run the golden render suite
+make detect     # print the read-only hardware inventory and proposal
+make render-poc CONFIG=schema/examples/poc-gk41.yaml OUT=build/poc-gk41
 ```
+
+`make detect` and `make render-poc` run `go run ./cmd/bittern` from `agent/`, so they need no
+installed binary. `render-poc` validates the document first and writes only under `OUT`.
 
 `make check` runs the repository checks and then `make test`; a failing Go test fails
 `make check`. `make test` runs this from the repository root:
