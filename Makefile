@@ -93,6 +93,7 @@ poc-payload: assets
 	trap 'rm -rf "$$stage_root"' EXIT; \
 	rm -rf "$$stage_root"; \
 	mkdir -p "$$stage" "$(PAYLOAD_DIR)"; \
+	rm -f "$(PAYLOAD_DIR)"/bittern-poc-*.tar.gz; \
 	(cd $(AGENT_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=off GOFLAGS=-mod=vendor \
 		$(GO) build -trimpath -buildvcs=false -ldflags='-s -w' \
 		-o "$(abspath $(PAYLOAD_STAGE))/bittern" ./cmd/bittern); \
