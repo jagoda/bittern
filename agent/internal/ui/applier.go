@@ -68,7 +68,7 @@ func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
 	if storagePath := strings.TrimSpace(request.StoragePath); storagePath != "" {
 		mountPoint := path.Clean(storagePath)
 		cfg.Storage.Recording.MountPoint = &mountPoint
-		cfg.Storage.Recording.DeviceRole = nil
+		cfg.Storage.Recording.Drives = []config.Drive{}
 	}
 	cfg.Cameras = append([]config.Camera(nil), request.Cameras...)
 

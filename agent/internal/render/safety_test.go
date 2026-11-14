@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +49,7 @@ func TestEveryGeneratedFileHasHeader(t *testing.T) {
 		if !strings.Contains(header, "appliance.yaml") {
 			t.Errorf("%s header does not name appliance.yaml: %q", file.Path, header)
 		}
-		if !strings.Contains(header, "schema version: 1") {
+		if !strings.Contains(header, fmt.Sprintf("schema version: %d", config.SchemaVersion)) {
 			t.Errorf("%s header does not name the schema version: %q", file.Path, header)
 		}
 	}
@@ -213,9 +214,9 @@ func TestRenderRejectsUnsupportedSchemaVersion(t *testing.T) {
 	if len(validationErrors) != 0 {
 		t.Fatalf("example did not validate: %v", validationErrors)
 	}
-	cfg.SchemaVersion = 2
+	cfg.SchemaVersion = config.SchemaVersion + 1
 	if _, err := Render(cfg); err == nil {
-		t.Fatal("Render accepted schema version 2")
+		t.Fatal("Render accepted an unsupported schema version")
 	}
 }
 

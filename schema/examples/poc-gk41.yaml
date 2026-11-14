@@ -1,4 +1,4 @@
-# Bittern POC profile for a Minisforum GK41, schema version 1.
+# Bittern POC profile for a Minisforum GK41, schema version 2.
 #
 # This file is not the reference appliance configuration and is not a BOM
 # decision. It sizes a two-camera hardware-in-the-loop proof on a Celeron J4125
@@ -7,7 +7,7 @@
 #
 # Camera credentials are referenced by key and live in
 # /etc/bittern/secrets.yaml, which is mode 0600 and never committed.
-schema_version: 1
+schema_version: 2
 
 identity:
   hostname: bittern-poc
@@ -18,9 +18,14 @@ network:
     mode: dhcp
     subnet: 192.168.1.0/24
     gateway: 192.168.1.1
+    # Replace these MAC addresses with the GK41 values from bittern detect.
+    match:
+      mac: aa:bb:cc:dd:ee:01
   cam0:
     mode: static
     address: 10.77.0.1/24
+    match:
+      mac: aa:bb:cc:dd:ee:02
     dhcp:
       pool_start: 10.77.0.50
       pool_end: 10.77.0.199
@@ -43,11 +48,13 @@ cameras:
     rtsp_path: /stream1
     credentials_ref: cameras.poc_cam1
 
-# One 1 TB recording drive, mounted by its /dev/disk/by-id path in the POC
-# runbook. The reserve is 10 percent of the nominal drive size.
+# One 1 TB recording drive, named by its /dev/disk/by-id path. The reserve is
+# 10 percent of the nominal drive size.
 storage:
   recording:
     mount_point: /var/lib/bittern/media
+    drives:
+      - by_id: /dev/disk/by-id/usb-USB_SATA_Recording_Disk_USB-GK41-0:0
     retention_days: 3
     free_space_reserve_gb: 100
 
@@ -58,3 +65,10 @@ privacy:
   tailscale:
     enabled: false
     camera_subnet_route: false
+
+hardware:
+  detector:
+    type: coral_usb
+    device: usb
+  video_decode:
+    acceleration: vaapi

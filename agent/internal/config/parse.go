@@ -28,6 +28,8 @@ func Parse(data []byte) (*Config, []Error) {
 		return nil, errors
 	}
 
+	document = migrateDocument(document)
+
 	structural, err := structuralErrors(document)
 	if err != nil {
 		return nil, []Error{{Path: "$", Rule: "schema.compile", Message: err.Error()}}
@@ -37,9 +39,15 @@ func Parse(data []byte) (*Config, []Error) {
 	}
 
 	// Schema validation has already rejected unknown, mistyped and missing
-	// fields, so the typed decode cannot invent or drop document content.
+	// fields, so the typed decode cannot invent or drop document content. The
+	// document is re-encoded after migration so the typed value has the same
+	// shape that was validated.
+	migrated, err := yaml.Marshal(document)
+	if err != nil {
+		return nil, []Error{{Path: "$", Rule: "yaml.encode", Message: err.Error()}}
+	}
 	var parsed Config
-	if err := decodeNode(data, &parsed); err != nil {
+	if err := decodeNode(migrated, &parsed); err != nil {
 		return nil, []Error{{Path: "$", Rule: "yaml.decode", Message: err.Error()}}
 	}
 

@@ -1,7 +1,8 @@
-# Render fixture: cam0 is IPv4-only and Tailscale is enabled. Schema version 1
+# Render fixture: cam0 is IPv4-only and Tailscale is enabled. Schema version 2
 # has no IPv6 toggle because ADR 0005 always disables IPv6 on cam0; this fixture
 # makes that output explicit and verifies Tailscale adds no inbound service rule.
-schema_version: 1
+# It also covers both .link match forms: lan0 by MAC and cam0 by PCI address.
+schema_version: 2
 
 identity:
   hostname: bittern-test
@@ -12,9 +13,13 @@ network:
     mode: dhcp
     subnet: 192.168.50.0/24
     gateway: 192.168.50.1
+    match:
+      mac: aa:bb:cc:dd:ee:01
   cam0:
     mode: static
     address: 10.88.0.1/24
+    match:
+      pci: "0000:02:00.0"
     dhcp:
       pool_start: 10.88.0.50
       pool_end: 10.88.0.199
@@ -31,7 +36,8 @@ cameras:
 
 storage:
   recording:
-    device_role: recording
+    drives:
+      - serial: TEST-DISK-0001
     retention_days: 7
     free_space_reserve_gb: 25
 

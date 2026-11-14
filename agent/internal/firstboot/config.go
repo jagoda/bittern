@@ -2,11 +2,10 @@ package firstboot
 
 import (
 	"bytes"
-	"fmt"
 
 	"gopkg.in/yaml.v3"
 
-	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/hardware"
 )
 
@@ -23,9 +22,15 @@ type minimalIdentity struct {
 	Timezone string `yaml:"timezone"`
 }
 
+type minimalMatch struct {
+	MAC *string `yaml:"mac,omitempty"`
+	PCI *string `yaml:"pci,omitempty"`
+}
+
 type minimalLAN0 struct {
-	Mode   string `yaml:"mode"`
-	Subnet string `yaml:"subnet"`
+	Mode   string        `yaml:"mode"`
+	Subnet string        `yaml:"subnet"`
+	Match  *minimalMatch `yaml:"match,omitempty"`
 }
 
 type minimalCAM0DHCP struct {
@@ -41,6 +46,7 @@ type minimalCAM0 struct {
 	Mode    string          `yaml:"mode"`
 	Address string          `yaml:"address"`
 	DHCP    minimalCAM0DHCP `yaml:"dhcp"`
+	Match   *minimalMatch   `yaml:"match,omitempty"`
 }
 
 type minimalNetwork struct {
@@ -50,11 +56,17 @@ type minimalNetwork struct {
 
 type minimalCamera struct{}
 
+type minimalDrive struct {
+	ByID       *string `yaml:"by_id,omitempty"`
+	Serial     *string `yaml:"serial,omitempty"`
+	DeviceRole *string `yaml:"device_role,omitempty"`
+}
+
 type minimalRecording struct {
-	MountPoint         *string `yaml:"mount_point,omitempty"`
-	DeviceRole         *string `yaml:"device_role,omitempty"`
-	RetentionDays      int     `yaml:"retention_days"`
-	FreeSpaceReserveGB int     `yaml:"free_space_reserve_gb"`
+	MountPoint         *string        `yaml:"mount_point,omitempty"`
+	Drives             []minimalDrive `yaml:"drives"`
+	RetentionDays      int            `yaml:"retention_days"`
+	FreeSpaceReserveGB int            `yaml:"free_space_reserve_gb"`
 }
 
 type minimalStorage struct {
@@ -74,36 +86,53 @@ type minimalPrivacy struct {
 	Tailscale minimalTailscale `yaml:"tailscale"`
 }
 
-type minimalDocument struct {
-	SchemaVersion int             `yaml:"schema_version"`
-	Identity      minimalIdentity `yaml:"identity"`
-	Network       minimalNetwork  `yaml:"network"`
-	Cameras       []minimalCamera `yaml:"cameras"`
-	Storage       minimalStorage  `yaml:"storage"`
-	Updates       minimalUpdates  `yaml:"updates"`
-	Privacy       minimalPrivacy  `yaml:"privacy"`
+type minimalDetector struct {
+	Type   string  `yaml:"type"`
+	Device *string `yaml:"device,omitempty"`
 }
 
-func minimalConfig(hostname string, recordingConfigured bool) minimalDocument {
+type minimalVideoDecode struct {
+	Acceleration string `yaml:"acceleration"`
+}
+
+type minimalHardware struct {
+	Detector    *minimalDetector    `yaml:"detector,omitempty"`
+	VideoDecode *minimalVideoDecode `yaml:"video_decode,omitempty"`
+}
+
+type minimalDocument struct {
+	SchemaVersion int              `yaml:"schema_version"`
+	Identity      minimalIdentity  `yaml:"identity"`
+	Network       minimalNetwork   `yaml:"network"`
+	Cameras       []minimalCamera  `yaml:"cameras"`
+	Storage       minimalStorage   `yaml:"storage"`
+	Updates       minimalUpdates   `yaml:"updates"`
+	Privacy       minimalPrivacy   `yaml:"privacy"`
+	Hardware      *minimalHardware `yaml:"hardware,omitempty"`
+}
+
+func minimalConfig(hostname string, recordingConfigured bool, inventory hardware.Inventory) minimalDocument {
 	if hostname == "" {
 		hostname = "bittern"
 	}
+
+	drives := []minimalDrive{}
 	recording := minimalRecording{
+		Drives:             drives,
 		RetentionDays:      defaultRetention,
 		FreeSpaceReserveGB: defaultReserveGB,
 	}
 	if recordingConfigured {
 		mountPoint := mediaMountPoint
 		recording.MountPoint = &mountPoint
-	} else {
-		// Schema version 1 requires a selector. device_role names the intent
-		// without pretending that an unverified disk was chosen; the first
-		// boot marker reports recording_configured false.
-		role := "recording"
-		recording.DeviceRole = &role
+		if inventory.Proposal.RecordingByID != "" {
+			byID := inventory.Proposal.RecordingByID
+			recording.Drives = append(recording.Drives, minimalDrive{ByID: &byID})
+		}
 	}
+
 	return minimalDocument{
-		SchemaVersion: 1,
+		SchemaVersion: config.SchemaVersion,
 		Identity: minimalIdentity{
 			Hostname: hostname,
 			Timezone: "UTC",
@@ -112,6 +141,7 @@ func minimalConfig(hostname string, recordingConfigured bool) minimalDocument {
 			LAN0: minimalLAN0{
 				Mode:   "dhcp",
 				Subnet: defaultLANSubnet,
+				Match:  nicMatch(inventory, inventory.Proposal.LAN0),
 			},
 			CAM0: minimalCAM0{
 				Mode:    "static",
@@ -124,6 +154,7 @@ func minimalConfig(hostname string, recordingConfigured bool) minimalDocument {
 					Gateway:          "10.77.0.1",
 					NTPServer:        "10.77.0.1",
 				},
+				Match: nicMatch(inventory, inventory.Proposal.CAM0),
 			},
 		},
 		Cameras: []minimalCamera{},
@@ -133,6 +164,7 @@ func minimalConfig(hostname string, recordingConfigured bool) minimalDocument {
 			Enabled:           false,
 			CameraSubnetRoute: false,
 		}},
+		Hardware: detectedHardware(inventory),
 	}
 }
 
@@ -148,43 +180,61 @@ func (document minimalDocument) Marshal() ([]byte, error) {
 	return result.Bytes(), nil
 }
 
-// linkFiles turns a confident NIC proposal into systemd .link files so the
-// detected physical devices receive the lan0 and cam0 roles before the
-// rendered .network files are applied. An unconfident proposal writes nothing
-// and leaves the owner to confirm the roles in the wizard.
-func linkFiles(inventory hardware.Inventory) []apply.InputFile {
-	if !inventory.Proposal.NICRolesConfident {
+// nicMatch writes a MAC match when the NIC has one, falling back to its PCI
+// address. An unconfirmed role proposal writes no match and leaves the logical
+// name as the kernel interface name.
+func nicMatch(inventory hardware.Inventory, name string) *minimalMatch {
+	if !inventory.Proposal.NICRolesConfident || name == "" {
 		return nil
 	}
-	byName := make(map[string]hardware.NIC, len(inventory.NICs))
 	for _, nic := range inventory.NICs {
-		byName[nic.Name] = nic
-	}
-	roles := []struct {
-		role string
-		nic  string
-	}{
-		{role: "lan0", nic: inventory.Proposal.LAN0},
-		{role: "cam0", nic: inventory.Proposal.CAM0},
-	}
-	files := make([]apply.InputFile, 0, len(roles))
-	for _, assignment := range roles {
-		nic, ok := byName[assignment.nic]
-		if !ok || nic.MAC == "" {
-			return nil
+		if nic.Name != name {
+			continue
 		}
-		data := fmt.Sprintf(
-			"# Generated by Bittern first boot from hardware detection; do not edit.\n"+
-				"[Match]\nMACAddress=%s\n\n[Link]\nName=%s\n",
-			nic.MAC, assignment.role,
-		)
-		files = append(files, apply.InputFile{
-			Path:        "hardware/10-" + assignment.role + ".link",
-			Data:        []byte(data),
-			Destination: "etc/systemd/network/10-" + assignment.role + ".link",
-			Unit:        "systemd-networkd.service",
-			Mode:        0o644,
-		})
+		if nic.MAC != "" {
+			value := nic.MAC
+			return &minimalMatch{MAC: &value}
+		}
+		if nic.PCIAddress != "" {
+			value := nic.PCIAddress
+			return &minimalMatch{PCI: &value}
+		}
 	}
-	return files
+	return nil
+}
+
+// detectedHardware turns the accelerator and render-node evidence into the
+// schema's detector and video decode fields. It deliberately does not claim
+// QSV: detection only sees a DRM render node, which is recorded as VAAPI.
+func detectedHardware(inventory hardware.Inventory) *minimalHardware {
+	detectorType := inventory.Accelerators.Detector
+	if detectorType == "" {
+		return nil
+	}
+
+	detector := &minimalDetector{Type: detectorType}
+	switch detectorType {
+	case "coral_usb":
+		value := "usb"
+		detector.Device = &value
+	case "hailo8":
+		if len(inventory.Accelerators.Hailo8) > 0 {
+			value := inventory.Accelerators.Hailo8[0].Address
+			detector.Device = &value
+		}
+	case "openvino":
+		if len(inventory.Accelerators.DRMRenderNodes) > 0 {
+			value := inventory.Accelerators.DRMRenderNodes[0]
+			detector.Device = &value
+		}
+	}
+
+	acceleration := "none"
+	if len(inventory.Accelerators.DRMRenderNodes) > 0 {
+		acceleration = "vaapi"
+	}
+	return &minimalHardware{
+		Detector:    detector,
+		VideoDecode: &minimalVideoDecode{Acceleration: acceleration},
+	}
 }

@@ -176,7 +176,7 @@ func Run(options Options) (result Result, err error) {
 		return Result{}, err
 	}
 
-	cfg, created, err := loadOrCreateConfig(configPath, identity.Hostname, recordingConfigured, logger)
+	cfg, created, err := loadOrCreateConfig(configPath, identity.Hostname, recordingConfigured, inventory, logger)
 	if err != nil {
 		return Result{}, err
 	}
@@ -213,12 +213,10 @@ func Run(options Options) (result Result, err error) {
 		redactor.Add(logValues...)
 	}
 
-	extraFiles := linkFiles(inventory)
 	applyOptions := apply.Options{
 		StateRoot:  options.StateRoot,
 		LiveRoot:   options.LiveRoot,
 		System:     options.System,
-		ExtraFiles: extraFiles,
 		Health:     options.Health,
 		Now:        options.Now,
 		Logger:     logger,
@@ -364,7 +362,7 @@ func loadOrCreateIdentity(options Options, now time.Time, redactor *redact.Redac
 	return identity, nil
 }
 
-func loadOrCreateConfig(path, hostname string, recordingConfigured bool, logger *safeLogger) (*config.Config, bool, error) {
+func loadOrCreateConfig(path, hostname string, recordingConfigured bool, inventory hardware.Inventory, logger *safeLogger) (*config.Config, bool, error) {
 	data, err := os.ReadFile(path)
 	if err == nil {
 		cfg, validationErrors := config.Parse(data)
@@ -380,7 +378,7 @@ func loadOrCreateConfig(path, hostname string, recordingConfigured bool, logger 
 		return nil, false, err
 	}
 
-	document := minimalConfig(hostname, recordingConfigured)
+	document := minimalConfig(hostname, recordingConfigured, inventory)
 	data, err = document.Marshal()
 	if err != nil {
 		return nil, false, err

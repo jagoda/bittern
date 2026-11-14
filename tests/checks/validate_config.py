@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reference validator for Bittern's appliance.yaml schema version 1.
+"""Reference validator for Bittern's appliance.yaml schema version 2.
 
 This is a development check, not the product CLI. It uses a real JSON Schema
 validator for structural rules and a small set of explicit cross-field checks
@@ -16,6 +16,7 @@ The script never reads secrets and never accesses the network.
 from __future__ import annotations
 
 import argparse
+import copy
 import ipaddress
 import json
 import posixpath
@@ -71,6 +72,28 @@ def load_document(path: Path) -> object:
 def load_schema() -> dict:
     with SCHEMA_PATH.open(encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def migrate_document(document: object) -> object:
+    """Apply the same adjacent migrations as the Go product validator."""
+    if not isinstance(document, dict):
+        return document
+    version = document.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        return document
+    result = copy.deepcopy(document)
+    result["schema_version"] = 2
+    storage = result.get("storage")
+    if not isinstance(storage, dict):
+        return result
+    recording = storage.get("recording")
+    if not isinstance(recording, dict):
+        return result
+    drives: list[dict[str, object]] = []
+    if "device_role" in recording:
+        drives.append({"device_role": recording.pop("device_role")})
+    recording["drives"] = drives
+    return result
 
 
 def structural_errors(document: object, schema: dict) -> list[tuple[list[object], str, str]]:
@@ -256,6 +279,7 @@ def semantic_errors(document: dict) -> list[tuple[list[object], str, str]]:
 
 
 def validate_document(document: object, schema: dict) -> list[tuple[list[object], str, str]]:
+    document = migrate_document(document)
     errors = structural_errors(document, schema)
     if errors:
         return errors

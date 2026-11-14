@@ -1,5 +1,6 @@
 // Package render turns a validated appliance.yaml configuration into
-// systemd-networkd, nftables, dnsmasq and chrony files.
+// systemd-networkd, nftables, dnsmasq and chrony files. It also emits a
+// systemd .link file for each interface role that has a physical NIC match.
 //
 // Rendering is deterministic: file order is sorted, templates contain no map
 // iteration, and no output contains a timestamp or a build-host name. Every
@@ -42,7 +43,7 @@ func Render(cfg *config.Config) ([]File, error) {
 		return nil, fmt.Errorf("render: cam0 address: %w", err)
 	}
 
-	files := make([]File, 0, 5)
+	files := make([]File, 0, 7)
 	networkdLAN, err := execute("networkd/lan0.network.tmpl", cfg.SchemaVersion, struct {
 		Subnet  string
 		Gateway string
@@ -66,6 +67,12 @@ func Render(cfg *config.Config) ([]File, error) {
 		return nil, err
 	}
 	files = append(files, File{Path: "networkd/10-cam0.network", Data: networkdCAM})
+
+	links, err := linkFiles(cfg)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, links...)
 
 	nftables, err := execute("nftables/bittern.nft.tmpl", cfg.SchemaVersion, struct {
 		TailscaleEnabled   bool
@@ -186,4 +193,52 @@ func Generate(configPath, outputDir string) ([]File, []config.Error, error) {
 		return nil, nil, err
 	}
 	return files, nil, nil
+}
+
+// linkFiles renders a systemd .link file for each logical interface role that
+// has a match. An absent match means the logical name is already the kernel
+// interface name, so no .link file is generated.
+func linkFiles(cfg *config.Config) ([]File, error) {
+	roles := []struct {
+		name  string
+		match *config.Match
+	}{
+		{name: "lan0", match: cfg.Network.LAN0.Match},
+		{name: "cam0", match: cfg.Network.CAM0.Match},
+	}
+	files := make([]File, 0, len(roles))
+	for _, role := range roles {
+		if role.match == nil {
+			continue
+		}
+		key, value, err := matchSelector(role.name, role.match)
+		if err != nil {
+			return nil, err
+		}
+		data, err := execute("networkd/link.tmpl", cfg.SchemaVersion, struct {
+			Name       string
+			MatchKey   string
+			MatchValue string
+		}{
+			Name:       role.name,
+			MatchKey:   key,
+			MatchValue: value,
+		})
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, File{Path: "networkd/10-" + role.name + ".link", Data: data})
+	}
+	return files, nil
+}
+
+func matchSelector(name string, match *config.Match) (string, string, error) {
+	switch {
+	case match.MAC != nil && match.PCI == nil:
+		return "MACAddress", *match.MAC, nil
+	case match.PCI != nil && match.MAC == nil:
+		return "Path", "pci-" + *match.PCI, nil
+	default:
+		return "", "", fmt.Errorf("render: %s match must set exactly one of mac or pci", name)
+	}
 }

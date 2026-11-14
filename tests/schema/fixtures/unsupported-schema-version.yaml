@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 3
 
 identity:
   hostname: bittern
@@ -23,7 +23,7 @@ cameras: []
 
 storage:
   recording:
-    device_role: recording
+    drives: []
     retention_days: 14
     free_space_reserve_gb: 50
 

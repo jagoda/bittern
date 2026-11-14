@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bittern:schema:appliance:1",
+  "$id": "urn:bittern:schema:appliance:2",
   "title": "Bittern appliance configuration",
-  "description": "Schema version 1 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials are referenced from /etc/bittern/secrets.yaml.",
+  "description": "Schema version 2 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials are referenced from /etc/bittern/secrets.yaml.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,8 +17,8 @@
   "properties": {
     "schema_version": {
       "type": "integer",
-      "const": 1,
-      "description": "Document schema version. Version 1 is the only version this schema accepts."
+      "const": 2,
+      "description": "Document schema version. Version 2 is current; version 1 documents migrate to version 2 before validation."
     },
     "identity": {
       "$ref": "#/$defs/identity"
@@ -42,6 +42,9 @@
     },
     "privacy": {
       "$ref": "#/$defs/privacy"
+    },
+    "hardware": {
+      "$ref": "#/$defs/hardware"
     }
   },
   "$defs": {
@@ -116,6 +119,10 @@
         "gateway": {
           "$ref": "#/$defs/ipv4",
           "description": "Expected LAN gateway. DHCP supplies it at runtime; this value lets the validator check it before apply."
+        },
+        "match": {
+          "$ref": "#/$defs/linkMatch",
+          "description": "Optional physical NIC match. When absent, lan0 is also the kernel interface name."
         }
       }
     },
@@ -139,6 +146,10 @@
         },
         "dhcp": {
           "$ref": "#/$defs/cam0Dhcp"
+        },
+        "match": {
+          "$ref": "#/$defs/linkMatch",
+          "description": "Optional physical NIC match. When absent, cam0 is also the kernel interface name."
         }
       }
     },
@@ -237,7 +248,7 @@
       "required": [
         "recording"
       ],
-      "description": "Storage roles. Version 1 has one local recording drive and no network storage.",
+      "description": "Storage roles. Version 2 has a local recording pool and no network storage.",
       "properties": {
         "recording": {
           "$ref": "#/$defs/recording"
@@ -248,19 +259,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "drives",
         "retention_days",
         "free_space_reserve_gb"
       ],
-      "description": "Dedicated recording drive from ADR 0014. Name it by mount point or by device role.",
+      "description": "Recording pool from ADR 0018. An empty drives list means no recording drive is configured.",
       "properties": {
         "mount_point": {
           "type": "string",
           "pattern": "^/",
-          "description": "Mount point of the dedicated recording drive, for example /var/lib/bittern/media."
+          "description": "Single media path for the recording pool, normally /var/lib/bittern/media."
         },
-        "device_role": {
-          "const": "recording",
-          "description": "Device role to resolve to the recording drive when no mount point is configured."
+        "drives": {
+          "type": "array",
+          "default": [],
+          "description": "Pool members. Each entry names exactly one drive by by_id, serial, or device_role. An empty list means no recording drive is configured.",
+          "items": {
+            "$ref": "#/$defs/driveSelector"
+          }
         },
         "retention_days": {
           "type": "integer",
@@ -274,21 +290,9 @@
           "minimum": 1,
           "maximum": 100000,
           "default": 50,
-          "description": "Free space kept on the recording drive in GiB."
+          "description": "Free space kept on the recording pool in GiB."
         }
-      },
-      "oneOf": [
-        {
-          "required": [
-            "mount_point"
-          ]
-        },
-        {
-          "required": [
-            "device_role"
-          ]
-        }
-      ]
+      }
     },
     "updates": {
       "type": "object",
@@ -339,6 +343,133 @@
           "type": "boolean",
           "default": false,
           "description": "Whether the opt-in 10.77.0.0/24 subnet route is advertised to the tailnet."
+        }
+      }
+    },
+    "linkMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Physical NIC selector. Exactly one of mac or pci is required; absent match means the logical interface name is the kernel interface name.",
+      "properties": {
+        "mac": {
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$",
+          "description": "MAC address of the physical NIC, for example aa:bb:cc:dd:ee:01."
+        },
+        "pci": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\\.[0-7]$",
+          "description": "PCI address of the physical NIC, for example 0000:01:00.0."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "mac"
+          ]
+        },
+        {
+          "required": [
+            "pci"
+          ]
+        }
+      ]
+    },
+    "driveSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One recording pool member. Exactly one selector is required.",
+      "properties": {
+        "by_id": {
+          "type": "string",
+          "pattern": "^/dev/disk/by-id/[^/\\s]+$",
+          "description": "Stable /dev/disk/by-id path of the member drive."
+        },
+        "serial": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Serial number of the member drive."
+        },
+        "device_role": {
+          "const": "recording",
+          "description": "Device role resolved to a member of the recording pool."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "by_id"
+          ]
+        },
+        {
+          "required": [
+            "serial"
+          ]
+        },
+        {
+          "required": [
+            "device_role"
+          ]
+        }
+      ]
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Hardware acceleration choices. These are optional and are filled from detection when confident.",
+      "properties": {
+        "detector": {
+          "$ref": "#/$defs/detector"
+        },
+        "video_decode": {
+          "$ref": "#/$defs/videoDecode"
+        }
+      }
+    },
+    "detector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "description": "Object detector selected for Frigate.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "cpu",
+            "openvino",
+            "coral_usb",
+            "hailo8"
+          ],
+          "description": "Detector implementation."
+        },
+        "device": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Detector device, such as usb or a device path."
+        }
+      }
+    },
+    "videoDecode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "acceleration"
+      ],
+      "description": "Video decode acceleration selected for Frigate.",
+      "properties": {
+        "acceleration": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "none",
+            "vaapi",
+            "qsv"
+          ],
+          "default": "auto",
+          "description": "Decode acceleration mode."
         }
       }
     }

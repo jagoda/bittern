@@ -1,5 +1,5 @@
 // Package config loads, validates and type-checks appliance.yaml schema
-// version 1.
+// version 2. A version 1 document is migrated to version 2 before validation.
 //
 // Validation runs in three stages: YAML parsing with duplicate-key rejection,
 // JSON Schema structural validation, and the cross-field semantic rules from
@@ -8,17 +8,18 @@
 package config
 
 // SchemaVersion is the appliance.yaml schema version this package understands.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // Config is a validated appliance.yaml document.
 type Config struct {
-	SchemaVersion int      `yaml:"schema_version"`
-	Identity      Identity `yaml:"identity"`
-	Network       Network  `yaml:"network"`
-	Cameras       []Camera `yaml:"cameras"`
-	Storage       Storage  `yaml:"storage"`
-	Updates       Updates  `yaml:"updates"`
-	Privacy       Privacy  `yaml:"privacy"`
+	SchemaVersion int       `yaml:"schema_version"`
+	Identity      Identity  `yaml:"identity"`
+	Network       Network   `yaml:"network"`
+	Cameras       []Camera  `yaml:"cameras"`
+	Storage       Storage   `yaml:"storage"`
+	Updates       Updates   `yaml:"updates"`
+	Privacy       Privacy   `yaml:"privacy"`
+	Hardware      *Hardware `yaml:"hardware,omitempty"`
 }
 
 // Identity is the stable device identity.
@@ -38,6 +39,15 @@ type LAN0 struct {
 	Mode    string  `yaml:"mode"`
 	Subnet  string  `yaml:"subnet"`
 	Gateway *string `yaml:"gateway,omitempty"`
+	Match   *Match  `yaml:"match,omitempty"`
+}
+
+// Match selects the physical NIC for a logical interface role. Exactly one of
+// MAC or PCI is set by the schema; an absent match means the logical name is
+// also the kernel interface name.
+type Match struct {
+	MAC *string `yaml:"mac,omitempty"`
+	PCI *string `yaml:"pci,omitempty"`
 }
 
 // CAM0 is the isolated camera interface.
@@ -45,6 +55,7 @@ type CAM0 struct {
 	Mode    string   `yaml:"mode"`
 	Address string   `yaml:"address"`
 	DHCP    CAM0DHCP `yaml:"dhcp"`
+	Match   *Match   `yaml:"match,omitempty"`
 }
 
 // CAM0DHCP is the DHCP and NTP configuration served only on cam0.
@@ -90,22 +101,29 @@ func (c Camera) RTSPPathValue() string {
 	return *c.RTSPPath
 }
 
-// Storage holds the storage roles. Schema version 1 has one local recording
-// drive and no network storage.
+// Storage holds the storage roles. Schema version 2 has one local recording
+// pool and no network storage.
 type Storage struct {
 	Recording Recording `yaml:"recording"`
 }
 
-// Recording is the dedicated recording drive from ADR 0014.
+// Recording is the recording pool from ADR 0018.
 type Recording struct {
 	MountPoint         *string `yaml:"mount_point,omitempty"`
-	DeviceRole         *string `yaml:"device_role,omitempty"`
+	Drives             []Drive `yaml:"drives"`
 	RetentionDays      int     `yaml:"retention_days"`
 	FreeSpaceReserveGB int     `yaml:"free_space_reserve_gb"`
 }
 
+// Drive is one recording pool member selector.
+type Drive struct {
+	ByID       *string `yaml:"by_id,omitempty"`
+	Serial     *string `yaml:"serial,omitempty"`
+	DeviceRole *string `yaml:"device_role,omitempty"`
+}
+
 // MountPointValue returns the configured mount point, or an empty string when
-// the drive is named by device role instead.
+// no single media path is configured.
 func (r Recording) MountPointValue() string {
 	if r.MountPoint == nil {
 		return ""
@@ -113,13 +131,15 @@ func (r Recording) MountPointValue() string {
 	return *r.MountPoint
 }
 
-// DeviceRoleValue returns the configured device role, or an empty string when
-// the drive is named by mount point instead.
+// DeviceRoleValue returns the first configured device role, or an empty string
+// when every member is named by by_id or serial instead.
 func (r Recording) DeviceRoleValue() string {
-	if r.DeviceRole == nil {
-		return ""
+	for _, drive := range r.Drives {
+		if drive.DeviceRole != nil {
+			return *drive.DeviceRole
+		}
 	}
-	return *r.DeviceRole
+	return ""
 }
 
 // Updates records the release channel.
@@ -142,4 +162,21 @@ type Tailscale struct {
 // privacy.tailscale.camera_subnet_route.
 func (t Tailscale) CameraSubnetRouteValue() bool {
 	return t.CameraSubnetRoute != nil && *t.CameraSubnetRoute
+}
+
+// Hardware holds the optional detector and video decode choices.
+type Hardware struct {
+	Detector    *Detector    `yaml:"detector,omitempty"`
+	VideoDecode *VideoDecode `yaml:"video_decode,omitempty"`
+}
+
+// Detector names the object detector selected for Frigate.
+type Detector struct {
+	Type   string  `yaml:"type"`
+	Device *string `yaml:"device,omitempty"`
+}
+
+// VideoDecode names the video decode acceleration selected for Frigate.
+type VideoDecode struct {
+	Acceleration string `yaml:"acceleration"`
 }
