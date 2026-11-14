@@ -1,0 +1,618 @@
+// Package hardware performs read-only detection of the appliance's NICs,
+// block devices, accelerators, CPU and memory.
+//
+// Detection only reads files. It never writes to /sys, /proc, /dev or /etc,
+// never loads a kernel module, and never calls the network. Every missing or
+// malformed file is treated as absent evidence so that an unusual or partial
+// system still produces an inventory instead of an error or a panic.
+package hardware
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	defaultSysRoot  = "/sys"
+	defaultProcRoot = "/proc"
+	defaultDevRoot  = "/dev"
+
+	referenceMemoryBytes uint64 = 32 << 30
+	referenceCPUCores           = 14
+)
+
+// Roots are the filesystem roots detection reads. An empty field uses the
+// real system root, so tests can point any subset at a fixture tree.
+type Roots struct {
+	Sys  string
+	Proc string
+	Dev  string
+}
+
+func (r Roots) withDefaults() Roots {
+	if r.Sys == "" {
+		r.Sys = defaultSysRoot
+	}
+	if r.Proc == "" {
+		r.Proc = defaultProcRoot
+	}
+	if r.Dev == "" {
+		r.Dev = defaultDevRoot
+	}
+	return r
+}
+
+// Inventory is the structured result of one read-only scan.
+type Inventory struct {
+	NICs         []NIC        `json:"nics"`
+	Disks        []Disk       `json:"disks"`
+	Accelerators Accelerators `json:"accelerators"`
+	CPU          CPU          `json:"cpu"`
+	Memory       Memory       `json:"memory"`
+	Proposal     Proposal     `json:"proposal"`
+	Notes        []string     `json:"notes,omitempty"`
+}
+
+// NIC is one physical network interface. Virtual interfaces with no device
+// link and the loopback interface are omitted.
+type NIC struct {
+	Name       string `json:"name"`
+	MAC        string `json:"mac,omitempty"`
+	Driver     string `json:"driver,omitempty"`
+	PCIAddress string `json:"pci_address,omitempty"`
+	Carrier    *bool  `json:"carrier"`
+	OperState  string `json:"operstate,omitempty"`
+	SpeedMbps  int    `json:"speed_mbps,omitempty"`
+	Wired      bool   `json:"wired"`
+}
+
+// Disk is one physical block device. Loop, ram, zram, device-mapper and md
+// devices are omitted.
+type Disk struct {
+	Name         string `json:"name"`
+	SizeBytes    uint64 `json:"size_bytes"`
+	Model        string `json:"model,omitempty"`
+	Serial       string `json:"serial,omitempty"`
+	Transport    string `json:"transport"`
+	Removable    bool   `json:"removable"`
+	ByID         string `json:"by_id,omitempty"`
+	ContainsRoot bool   `json:"contains_root"`
+}
+
+// Accelerators reports the supported detection devices that are present and
+// the detector proposal derived from them.
+type Accelerators struct {
+	DRMRenderNodes []string    `json:"drm_render_nodes"`
+	CoralUSB       []USBDevice `json:"coral_usb"`
+	Hailo8         []PCIDevice `json:"hailo8"`
+	Detector       string      `json:"detector"`
+	DetectorReason string      `json:"detector_reason,omitempty"`
+}
+
+// USBDevice is one matching USB device.
+type USBDevice struct {
+	Address   string `json:"address"`
+	VendorID  string `json:"vendor_id"`
+	ProductID string `json:"product_id"`
+}
+
+// PCIDevice is one matching PCI device.
+type PCIDevice struct {
+	Address  string `json:"address"`
+	VendorID string `json:"vendor_id"`
+	DeviceID string `json:"device_id"`
+}
+
+// CPU is the processor model and core count from /proc/cpuinfo.
+type CPU struct {
+	Model string `json:"model,omitempty"`
+	Cores int    `json:"cores"`
+}
+
+// Memory is the total installed memory from /proc/meminfo.
+type Memory struct {
+	TotalBytes uint64 `json:"total_bytes"`
+}
+
+// Proposal is the evidence-based suggestion for the operator. An unconfirmed
+// NIC proposal leaves LAN0 and CAM0 empty rather than guessing.
+type Proposal struct {
+	LAN0              string `json:"lan0,omitempty"`
+	CAM0              string `json:"cam0,omitempty"`
+	NICRolesConfident bool   `json:"nic_roles_confident"`
+	RecordingDisk     string `json:"recording_disk,omitempty"`
+	RecordingByID     string `json:"recording_by_id,omitempty"`
+	RecordingIsPOC    bool   `json:"recording_is_poc"`
+	Detector          string `json:"detector,omitempty"`
+}
+
+// Detect scans the system and returns an inventory. It never returns an error:
+// absent hardware and unreadable files become empty fields and notes.
+func Detect(roots Roots) Inventory {
+	roots = roots.withDefaults()
+	inventory := Inventory{
+		NICs:         detectNICs(roots),
+		Disks:        detectDisks(roots),
+		Accelerators: detectAccelerators(roots),
+		CPU:          detectCPU(roots),
+		Memory:       detectMemory(roots),
+	}
+	inventory.Proposal = propose(inventory)
+	inventory.Notes = notes(inventory)
+	return inventory
+}
+
+func detectNICs(roots Roots) []NIC {
+	entries, err := os.ReadDir(filepath.Join(roots.Sys, "class", "net"))
+	if err != nil {
+		return []NIC{}
+	}
+
+	nics := make([]NIC, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "lo" {
+			continue
+		}
+		base := filepath.Join(roots.Sys, "class", "net", name)
+		if _, err := os.Lstat(filepath.Join(base, "device")); err != nil {
+			// No device link means a virtual interface, not a physical NIC.
+			continue
+		}
+
+		nic := NIC{
+			Name:      name,
+			MAC:       readTrimmed(base, "address"),
+			Carrier:   readBool(base, "carrier"),
+			OperState: readTrimmed(base, "operstate"),
+			SpeedMbps: readInt(base, "speed"),
+			Wired:     true,
+		}
+		if nic.SpeedMbps < 0 {
+			nic.SpeedMbps = 0
+		}
+		devicePath := filepath.Join(base, "device")
+		if device, err := filepath.EvalSymlinks(devicePath); err == nil {
+			if pci := filepath.Base(device); looksLikePCIAddress(pci) {
+				nic.PCIAddress = pci
+			}
+		}
+		if driver, err := filepath.EvalSymlinks(filepath.Join(devicePath, "driver")); err == nil {
+			nic.Driver = filepath.Base(driver)
+		} else if target, err := os.Readlink(filepath.Join(devicePath, "driver")); err == nil {
+			nic.Driver = filepath.Base(target)
+		}
+		if _, err := os.Lstat(filepath.Join(base, "wireless")); err == nil {
+			nic.Wired = false
+		}
+		if kind := readTrimmed(base, "type"); kind != "" && kind != "1" {
+			nic.Wired = false
+		}
+		nics = append(nics, nic)
+	}
+	sort.Slice(nics, func(i, j int) bool { return nics[i].Name < nics[j].Name })
+	return nics
+}
+
+func looksLikePCIAddress(value string) bool {
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 || len(parts[0]) != 4 || len(parts[1]) != 2 {
+		return false
+	}
+	last := parts[2]
+	if len(last) != 4 || last[2] != '.' {
+		return false
+	}
+	for _, part := range []string{parts[0], parts[1], last[:2], last[3:]} {
+		for _, char := range part {
+			if !strings.ContainsRune("0123456789abcdefABCDEF", char) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func detectDisks(roots Roots) []Disk {
+	entries, err := os.ReadDir(filepath.Join(roots.Sys, "block"))
+	if err != nil {
+		return []Disk{}
+	}
+	root := readRootFilesystems(roots.Proc)
+	byID := readByID(roots.Dev)
+
+	disks := make([]Disk, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if skipBlockDevice(name) {
+			continue
+		}
+		base := filepath.Join(roots.Sys, "block", name)
+		disk := Disk{
+			Name:         name,
+			SizeBytes:    readUint(base, "size") * 512,
+			Model:        readTrimmed(base, "device", "model"),
+			Serial:       readTrimmed(base, "device", "serial"),
+			Transport:    transportFor(base),
+			Removable:    readBoolValue(base, "removable"),
+			ByID:         byID[name],
+			ContainsRoot: containsRoot(base, name, root),
+		}
+		disks = append(disks, disk)
+	}
+	sort.Slice(disks, func(i, j int) bool { return disks[i].Name < disks[j].Name })
+	return disks
+}
+
+func skipBlockDevice(name string) bool {
+	for _, prefix := range []string{"loop", "ram", "zram", "dm-", "md"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func transportFor(base string) string {
+	resolved := base
+	if target, err := filepath.EvalSymlinks(base); err == nil {
+		resolved = target
+	}
+	path := strings.ToLower(filepath.ToSlash(resolved))
+	switch {
+	case strings.Contains(path, "/usb"):
+		return "usb"
+	case strings.Contains(path, "/nvme"):
+		return "nvme"
+	case strings.Contains(path, "/ata"), strings.Contains(path, "/sata"):
+		return "sata"
+	default:
+		return "sata"
+	}
+}
+
+type rootFilesystems struct {
+	devices map[string]bool
+	names   map[string]bool
+}
+
+func readRootFilesystems(proc string) rootFilesystems {
+	result := rootFilesystems{
+		devices: make(map[string]bool),
+		names:   make(map[string]bool),
+	}
+
+	if data, err := os.ReadFile(filepath.Join(proc, "self", "mountinfo")); err == nil {
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) >= 5 && fields[4] == "/" {
+				result.devices[fields[2]] = true
+			}
+		}
+	}
+
+	if data, err := os.ReadFile(filepath.Join(proc, "mounts")); err == nil {
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) < 2 || fields[1] != "/" {
+				continue
+			}
+			source := filepath.Base(fields[0])
+			if source != "" && source != "/" {
+				result.names[source] = true
+			}
+		}
+	}
+	return result
+}
+
+func containsRoot(base, name string, root rootFilesystems) bool {
+	if root.devices[readTrimmed(base, "dev")] {
+		return true
+	}
+	children, err := os.ReadDir(base)
+	if err == nil {
+		for _, child := range children {
+			if root.devices[readTrimmed(base, child.Name(), "dev")] {
+				return true
+			}
+		}
+	}
+	if root.names[name] {
+		return true
+	}
+	for source := range root.names {
+		if belongsToDisk(source, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func belongsToDisk(source, disk string) bool {
+	if source == disk {
+		return true
+	}
+	rest := strings.TrimPrefix(source, disk)
+	if rest == source || rest == "" {
+		return false
+	}
+	rest = strings.TrimPrefix(rest, "p")
+	if rest == "" {
+		return false
+	}
+	for _, char := range rest {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func readByID(dev string) map[string]string {
+	byID := make(map[string]string)
+	entries, err := os.ReadDir(filepath.Join(dev, "disk", "by-id"))
+	if err != nil {
+		return byID
+	}
+	for _, entry := range entries {
+		target, err := os.Readlink(filepath.Join(dev, "disk", "by-id", entry.Name()))
+		if err != nil {
+			continue
+		}
+		disk := filepath.Base(filepath.Clean(target))
+		if disk == "." || disk == string(filepath.Separator) {
+			continue
+		}
+		if _, exists := byID[disk]; !exists {
+			byID[disk] = "/dev/disk/by-id/" + entry.Name()
+		}
+	}
+	return byID
+}
+
+func detectAccelerators(roots Roots) Accelerators {
+	accelerators := Accelerators{
+		DRMRenderNodes: []string{},
+		CoralUSB:       []USBDevice{},
+		Hailo8:         []PCIDevice{},
+	}
+
+	if entries, err := os.ReadDir(filepath.Join(roots.Dev, "dri")); err == nil {
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "renderD") {
+				accelerators.DRMRenderNodes = append(accelerators.DRMRenderNodes, "/dev/dri/"+entry.Name())
+			}
+		}
+	}
+	sort.Strings(accelerators.DRMRenderNodes)
+
+	if entries, err := os.ReadDir(filepath.Join(roots.Sys, "bus", "usb", "devices")); err == nil {
+		for _, entry := range entries {
+			base := filepath.Join(roots.Sys, "bus", "usb", "devices", entry.Name())
+			vendor := normalizeID(readTrimmed(base, "idVendor"))
+			product := normalizeID(readTrimmed(base, "idProduct"))
+			if vendor == "18d1" && (product == "9302" || product == "9303") {
+				accelerators.CoralUSB = append(accelerators.CoralUSB, USBDevice{
+					Address:   entry.Name(),
+					VendorID:  vendor,
+					ProductID: product,
+				})
+			}
+		}
+	}
+	sort.Slice(accelerators.CoralUSB, func(i, j int) bool {
+		return accelerators.CoralUSB[i].Address < accelerators.CoralUSB[j].Address
+	})
+
+	if entries, err := os.ReadDir(filepath.Join(roots.Sys, "bus", "pci", "devices")); err == nil {
+		for _, entry := range entries {
+			base := filepath.Join(roots.Sys, "bus", "pci", "devices", entry.Name())
+			vendor := normalizeID(readTrimmed(base, "vendor"))
+			device := normalizeID(readTrimmed(base, "device"))
+			if vendor == "1e60" && device == "2864" {
+				accelerators.Hailo8 = append(accelerators.Hailo8, PCIDevice{
+					Address:  entry.Name(),
+					VendorID: vendor,
+					DeviceID: device,
+				})
+			}
+		}
+	}
+	sort.Slice(accelerators.Hailo8, func(i, j int) bool {
+		return accelerators.Hailo8[i].Address < accelerators.Hailo8[j].Address
+	})
+
+	switch {
+	case len(accelerators.CoralUSB) > 0:
+		accelerators.Detector = "coral_usb"
+		accelerators.DetectorReason = "USB Coral present (18d1:9302 or 18d1:9303)"
+	case len(accelerators.Hailo8) > 0:
+		accelerators.Detector = "hailo8"
+		accelerators.DetectorReason = "Hailo-8 present (1e60:2864)"
+	case len(accelerators.DRMRenderNodes) > 0:
+		accelerators.Detector = "openvino"
+		accelerators.DetectorReason = "DRM render node present"
+	default:
+		accelerators.Detector = "cpu"
+		accelerators.DetectorReason = "no supported accelerator detected"
+	}
+	return accelerators
+}
+
+func detectCPU(roots Roots) CPU {
+	data, err := os.ReadFile(filepath.Join(roots.Proc, "cpuinfo"))
+	if err != nil {
+		return CPU{}
+	}
+	var cpu CPU
+	processors := 0
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		key, value, ok := strings.Cut(scanner.Text(), ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "model name":
+			if cpu.Model == "" {
+				cpu.Model = strings.TrimSpace(value)
+			}
+		case "cpu cores":
+			if cores, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && cores > cpu.Cores {
+				cpu.Cores = cores
+			}
+		case "processor":
+			processors++
+		}
+	}
+	if cpu.Cores == 0 {
+		cpu.Cores = processors
+	}
+	return cpu
+}
+
+func detectMemory(roots Roots) Memory {
+	data, err := os.ReadFile(filepath.Join(roots.Proc, "meminfo"))
+	if err != nil {
+		return Memory{}
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 || fields[0] != "MemTotal:" {
+			continue
+		}
+		kilobytes, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			return Memory{}
+		}
+		return Memory{TotalBytes: kilobytes * 1024}
+	}
+	return Memory{}
+}
+
+func propose(inventory Inventory) Proposal {
+	proposal := Proposal{Detector: inventory.Accelerators.Detector}
+
+	// A confident role split needs exactly two physical NICs and exactly one
+	// carrying a link. Two live links or two dead links are ambiguous.
+	if len(inventory.NICs) == 2 {
+		carriers := 0
+		var lan NIC
+		for _, nic := range inventory.NICs {
+			if nic.Carrier != nil && *nic.Carrier {
+				carriers++
+				lan = nic
+			}
+		}
+		if carriers == 1 {
+			proposal.LAN0 = lan.Name
+			for _, nic := range inventory.NICs {
+				if nic.Name != lan.Name {
+					proposal.CAM0 = nic.Name
+					break
+				}
+			}
+			proposal.NICRolesConfident = true
+		}
+	} else if len(inventory.NICs) == 1 && inventory.NICs[0].Carrier != nil && *inventory.NICs[0].Carrier {
+		// One NIC can fill lan0, but there is no camera interface to propose.
+		proposal.LAN0 = inventory.NICs[0].Name
+	}
+
+	var recording *Disk
+	for index := range inventory.Disks {
+		disk := &inventory.Disks[index]
+		if disk.ContainsRoot {
+			continue
+		}
+		if recording == nil || disk.SizeBytes > recording.SizeBytes {
+			recording = disk
+		}
+	}
+	if recording != nil {
+		proposal.RecordingDisk = recording.Name
+		proposal.RecordingByID = recording.ByID
+		proposal.RecordingIsPOC = recording.Transport == "usb"
+	}
+	return proposal
+}
+
+func notes(inventory Inventory) []string {
+	var result []string
+	if inventory.Memory.TotalBytes == 0 && inventory.CPU.Cores == 0 {
+		return result
+	}
+	if inventory.Memory.TotalBytes >= referenceMemoryBytes && inventory.CPU.Cores >= referenceCPUCores {
+		return result
+	}
+
+	memory := "unknown memory"
+	if inventory.Memory.TotalBytes > 0 {
+		memory = fmt.Sprintf("%.1f GiB", float64(inventory.Memory.TotalBytes)/(1<<30))
+	}
+	cores := "unknown cores"
+	if inventory.CPU.Cores > 0 {
+		cores = fmt.Sprintf("%d cores", inventory.CPU.Cores)
+	}
+	result = append(result, fmt.Sprintf(
+		"below the reference class for 16 cameras (32 GiB memory, 14 cores): %s, %s; size this installation for fewer cameras",
+		memory, cores,
+	))
+	return result
+}
+
+func readTrimmed(path ...string) string {
+	return strings.TrimSpace(readFile(path...))
+}
+
+func readFile(path ...string) string {
+	data, err := os.ReadFile(filepath.Join(path...))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func readUint(path ...string) uint64 {
+	value, err := strconv.ParseUint(readTrimmed(path...), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func readInt(path ...string) int {
+	value, err := strconv.Atoi(readTrimmed(path...))
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func readBool(path ...string) *bool {
+	value := readTrimmed(path...)
+	if value == "" {
+		return nil
+	}
+	result := value == "1"
+	return &result
+}
+
+func readBoolValue(path ...string) bool {
+	value := readTrimmed(path...)
+	return value == "1"
+}
+
+func normalizeID(value string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "0x")
+}
