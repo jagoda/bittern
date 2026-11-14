@@ -25,6 +25,13 @@ func TestGoldenStatusDocuments(t *testing.T) {
 		return StorageObservation{LastError: "stat /var/lib/bittern/media: no such file or directory"}
 	})
 
+	notConfigured := healthyProbes(t)
+	noCameraConfig := loadFixture(t)
+	noCameraConfig.Cameras = nil
+	notConfigured.Config = ConfigProbeFunc(func(string) ConfigObservation {
+		return ConfigObservation{Present: true, Config: noCameraConfig}
+	})
+
 	cases := []struct {
 		name   string
 		probes Probes
@@ -32,6 +39,7 @@ func TestGoldenStatusDocuments(t *testing.T) {
 	}{
 		{name: "healthy", probes: healthy, golden: "testdata/golden/healthy.json"},
 		{name: "degraded", probes: degraded, golden: "testdata/golden/degraded.json"},
+		{name: "not-configured", probes: notConfigured, golden: "testdata/golden/not-configured.json"},
 	}
 
 	for _, testCase := range cases {

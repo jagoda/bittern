@@ -43,9 +43,10 @@
     },
     "frigate": {
       "state": "degraded",
+      "configured": true,
       "reachable": false,
       "version": null,
-      "camera_count": null,
+      "camera_count": 1,
       "last_error": "dial tcp 127.0.0.1:5000: connect: connection refused"
     },
     "storage": {

@@ -380,6 +380,52 @@ func TestFaultsMapToDocumentedStates(t *testing.T) {
 	}
 }
 
+func TestFrigateNotConfiguredWhenNoCamera(t *testing.T) {
+	cfg := loadFixture(t)
+	cfg.Cameras = nil
+	probes := healthyProbes(t)
+	probed := 0
+	probes.Config = ConfigProbeFunc(func(string) ConfigObservation {
+		return ConfigObservation{Present: true, Config: cfg}
+	})
+	probes.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {
+		probed++
+		return FrigateObservation{LastError: "connection refused"}
+	})
+
+	document := newTestBuilder(t, probes).Build(context.Background())
+	frigate := document.Sections.Frigate
+	if frigate.Configured {
+		t.Fatal("Frigate is configured without a camera")
+	}
+	if frigate.State != SectionUnknown {
+		t.Fatalf("Frigate state = %s, want unknown (not configured, not degraded)", frigate.State)
+	}
+	if frigate.CameraCount == nil || *frigate.CameraCount != 0 {
+		t.Fatalf("camera count = %v, want 0", frigate.CameraCount)
+	}
+	if probed != 0 {
+		t.Fatalf("Frigate was probed with no configured camera (%d probes)", probed)
+	}
+	if document.State != StateReady {
+		t.Fatalf("overall state = %s, want ready (%s)", document.State, document.Reason)
+	}
+}
+
+func TestFrigateCameraCountComesFromRenderedConfig(t *testing.T) {
+	probes := healthyProbes(t)
+	probes.Frigate = FrigateProbeFunc(func(context.Context) FrigateObservation {
+		return FrigateObservation{LastError: "connection refused"}
+	})
+	document := newTestBuilder(t, probes).Build(context.Background())
+	if !document.Sections.Frigate.Configured {
+		t.Fatal("Frigate with one camera is not configured")
+	}
+	if document.Sections.Frigate.CameraCount == nil || *document.Sections.Frigate.CameraCount != 1 {
+		t.Fatalf("camera count = %v, want 1 even when the API is unreachable", document.Sections.Frigate.CameraCount)
+	}
+}
+
 func TestBootingAndUpdatingPhases(t *testing.T) {
 	builder := newTestBuilder(t, healthyProbes(t))
 

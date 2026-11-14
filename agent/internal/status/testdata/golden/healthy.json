@@ -43,6 +43,7 @@
     },
     "frigate": {
       "state": "ok",
+      "configured": true,
       "reachable": true,
       "version": "0.18.2",
       "camera_count": 1,

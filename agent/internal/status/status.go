@@ -117,10 +117,14 @@ type RenderCheck struct {
 	Message string       `json:"message"`
 }
 
-// FrigateSection reports the unauthenticated loopback API. An unreachable
-// Frigate degrades the appliance; it does not make it failed.
+// FrigateSection reports the rendered camera inventory and the
+// unauthenticated loopback API. Configured is false when no camera is enabled,
+// so an empty inventory is reported as not configured instead of degraded. An
+// unreachable Frigate with cameras configured degrades the appliance; it does
+// not make it failed.
 type FrigateSection struct {
 	State       SectionState `json:"state"`
+	Configured  bool         `json:"configured"`
 	Reachable   bool         `json:"reachable"`
 	Version     *string      `json:"version"`
 	CameraCount *int         `json:"camera_count"`

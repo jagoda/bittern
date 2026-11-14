@@ -160,7 +160,21 @@ func (b *Builder) Build(ctx context.Context) Document {
 	}
 
 	document.Sections.Render = b.buildRender(configValid, configObservation.Config, &reasons)
-	document.Sections.Frigate, _ = buildFrigate(b.probes.Frigate.Probe(ctx), &reasons)
+	configuredCameras, frigateConfigured := frigateCameraState(configObservation.Config)
+	var frigateObservation FrigateObservation
+	// A configuration with no enabled camera has no Frigate service to probe.
+	// Keep an invalid or missing configuration on the old path so the probe can
+	// still report what is reachable while the config section explains the fault.
+	if configObservation.Config == nil || frigateConfigured {
+		frigateObservation = b.probes.Frigate.Probe(ctx)
+	}
+	document.Sections.Frigate, _ = buildFrigate(
+		configObservation.Config,
+		configuredCameras,
+		frigateConfigured,
+		frigateObservation,
+		&reasons,
+	)
 	document.Sections.Storage = b.buildStorage(configObservation.Config, ctx, &reasons)
 	document.Sections.Network = b.buildNetwork(ctx, &reasons)
 	document.Sections.Updates = buildUpdates(b.probes.Updates.Probe(ctx))
@@ -308,14 +322,38 @@ func validateRender(files []render.File) []RenderCheck {
 	return checks
 }
 
-func buildFrigate(observation FrigateObservation, reasons *[]string) (FrigateSection, SectionState) {
+func frigateCameraState(cfg *config.Config) (int, bool) {
+	if cfg == nil {
+		return 0, false
+	}
+	count := 0
+	for _, camera := range cfg.Cameras {
+		if camera.IsEnabled() {
+			count++
+		}
+	}
+	return count, count > 0
+}
+
+func buildFrigate(cfg *config.Config, cameraCount int, configured bool, observation FrigateObservation, reasons *[]string) (FrigateSection, SectionState) {
 	section := FrigateSection{
-		State:       SectionOK,
+		State:       SectionUnknown,
+		Configured:  configured,
 		Reachable:   observation.Reachable,
 		Version:     observation.Version,
 		CameraCount: observation.CameraCount,
 		LastError:   observation.LastError,
 	}
+	if cfg != nil {
+		count := cameraCount
+		section.CameraCount = &count
+		if !configured {
+			// An appliance with no camera has no Frigate service. This is not a
+			// degraded state and it does not add an overall reason.
+			return section, section.State
+		}
+	}
+	section.State = SectionOK
 	switch {
 	case !observation.Reachable:
 		section.State = SectionDegraded

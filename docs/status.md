@@ -23,14 +23,17 @@ configured check passed.
 | --- | --- | --- |
 | `booting` | The daemon has not completed its first authoritative build | Startup, before probes settle |
 | `ready` | Configuration and render are valid and every configured runtime check passed | Healthy appliance |
-| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable, media path missing, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
+| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable when a camera is configured, media path missing, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
 | `updating` | An update transaction owns the appliance state | BIT-009 transaction in progress |
 | `failed` | The configuration or render is not trustworthy | Config missing, invalid config, render error, render validation failure |
 
 `booting` and `updating` are transient. `degraded` never hides a failed
 configuration: a config or render failure is always `failed`. An unreachable
-Frigate is deliberately `degraded`, because the appliance still has a valid
-configuration and can recover without operator repair.
+Frigate with at least one enabled camera is deliberately `degraded`, because the
+appliance still has a valid configuration and can recover without operator
+repair. A configuration with no enabled camera has no Frigate service: the
+section reports `configured: false`, `camera_count: 0`, and `state: unknown`,
+and it does not degrade the appliance.
 
 ## Section states
 
@@ -71,7 +74,7 @@ the probe fails.
 | --- | --- | --- |
 | `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
 | `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
-| `frigate` | `reachable`, `version`, `camera_count`, `last_error` | `version` and `camera_count` are null when the endpoint did not supply them |
+| `frigate` | `configured`, `reachable`, `version`, `camera_count`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers |
 | `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `current_slot`, `generation` | Both are null until BIT-009 implements the update transaction and a current-generation record |
@@ -98,6 +101,16 @@ count, sorted and unique relative paths, and the generated file header. The
 native `nft -c`, `dnsmasq --test`, `chronyd -p`, and Frigate config checks are
 apply-time gates, not status-time commands, and appear as an `unknown`
 `native-checkers` result.
+
+The Frigate section is derived from the validated configuration and the
+rendered state. `camera_count` counts enabled cameras, and `configured` is true
+only when at least one is enabled, because that is when the renderer emits the
+Frigate config, compose file, and unit. With no enabled camera the section is
+`unknown` and the probe is not called. The apply transaction uses the same
+loopback `GET /api/version` endpoint as its health gate, but the decisions stay
+separate: a failed apply health gate rolls the transaction back, while the
+status API reports an unreachable configured Frigate as `degraded` without
+changing the applied generation.
 
 Schema version 2 names recording members in `storage.recording.drives` and
 keeps an optional `mount_point` for the single media path. This status document
