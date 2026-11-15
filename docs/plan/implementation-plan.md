@@ -562,6 +562,89 @@ mobile UI or an app.
   README, and a UI change without both widths is not accepted.
 **Depends on.** BIT-007, BIT-019. **Size.** M.
 
+### BIT-021 Camera native UI proxy
+**Goal.** Add the "Open native UI" action to the managed-camera listing from BIT-008 and serve each
+camera's own web UI through a per-camera hostname on the Bittern TLS listener, behind the
+administrator session and a scoped authenticated proxy, without routing the camera network to
+`lan0`. BIT-008 keeps the listing itself and its edit, test, and snapshot actions.
+
+**Scope.**
+- Add only the "Open native UI" action to the existing BIT-008 listing for each camera with a known
+  web endpoint. Do not create, restyle, or change the listing, edit, test, or snapshot actions. The
+  action is a CSRF-protected POST that mints a short-lived, single-use grant and redirects to the
+  camera host, works without JavaScript, and is keyboard reachable. A camera without a web endpoint
+  shows a disabled action with the reason.
+- Implement the proxy in `bitternd` on the existing 443 listener with host-based routing and the
+  standard library `net/http/httputil.ReverseProxy`. The proxy adds no listener, port, process, or
+  firewall rule.
+- Add the per-camera host and certificate. Use a stable host derived from the camera ID in a
+  separate local name space, resolve it on `lan0` through a local name service chosen in this
+  ticket, and cover it with a wildcard SAN in the appliance certificate generated from the
+  appliance identity. Do not use public DNS, a hosts-file step, or a path prefix. If the name
+  service needs a listener or firewall rule, limit it to `lan0` and document it. Document the
+  suffix, SANs, and fingerprint, and record any new package in
+  [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) and the SBOM.
+- Add the upstream allowlist. Map each camera host to exactly one scheme, address, and web port
+  from `appliance.yaml`; add the smallest schema field and migration if the inventory has no web
+  port. Reject `CONNECT`, absolute-form targets, dynamic upstreams, and redirects to another host.
+  Prefer HTTPS with a pinned camera certificate fingerprint; allow HTTP only on the isolated `cam0`
+  segment when the camera has no HTTPS.
+- Preserve the camera's own login. The proxy never stores or injects the camera password, never
+  reads the RTSP `credentials_ref`, and keeps camera cookies in a per-grant in-memory jar that is
+  discarded on close.
+- Authenticate every request, including static assets, XHR, redirects, and WebSocket upgrades.
+  Navigation without a grant gets the administrator login page with a bounded return path; XHR,
+  static, and WebSocket requests get 401. The grant is a single-use ticket bound to the
+  administrator session and camera, exchanged for a host-only `HttpOnly`, `Secure`,
+  `SameSite=Strict` proxy cookie revalidated on every request.
+- Close on 30 minutes idle, logout, administrator session expiry, or revocation, and close active
+  upstream connections including hijacked WebSockets. Rewrite `Location` to the camera host.
+- Set `Cache-Control: no-store` and remove cache validators on every response. Block framing with
+  `X-Frame-Options: DENY` and `frame-ancestors 'none'`, set a restrictive CSP that allows only the
+  camera origin and its WebSocket, and set `nosniff` and `no-referrer`. Do not set HSTS.
+- Audit open and close with timestamp, camera ID, hostname, administrator session reference, client
+  address, and close reason. Never log cookies, `Authorization`, camera credentials, request paths,
+  query strings, or bodies.
+- Keep camera isolation unchanged. The proxy adds no input or forward rule, no DNAT, no port
+  forward, and no route from `lan0` to `cam0`. No camera port is open, and the only browser-facing
+  listener remains 443. A local name service, if needed, may add a rule limited to `lan0` and must
+  not reach `cam0`. Keep the Tailscale subnet route as the support path.
+- Update the UI README, architecture, schema and certificate documentation, and the support
+  runbook for the action and proxy. Camera compatibility rows remain in the camera matrix under
+  OQ-10.
+
+**Acceptance.**
+- The action appears in the BIT-008 listing for each camera with a known web endpoint. The existing
+  edit, test, and snapshot actions are unchanged and their BIT-008 tests still pass.
+- A second LAN client with no administrator session gets the login page or 401 for navigation,
+  static assets, XHR, and WebSocket upgrades, and never receives camera HTML. A client with a valid
+  administrator session but no proxy grant is also refused until it uses the action.
+- An authenticated administrator uses the action, reaches the camera login page, signs in with the
+  camera's own credentials, and reaches the camera UI. The proxy never stores the camera password.
+- Static assets, XHR, redirects, and WebSocket traffic work after login and are authenticated on
+  every request. A camera redirect to its own absolute address is rewritten to the camera host and
+  stays on the proxy.
+- The camera host resolves on `lan0` without public DNS or a hosts-file step, the appliance
+  certificate covers it, and no page or redirect exposes the camera IP or a path prefix.
+- The upstream allowlist refuses a request for another camera, another host, another port,
+  `CONNECT`, and a redirect to an external host.
+- `no-store` is present on HTML, static, XHR, and WebSocket handshake responses. Framing is blocked,
+  the CSP is present, and HSTS is absent.
+- After the idle timeout or logout, proxy requests get 401, active upstream WebSockets are closed,
+  camera cookies are discarded, and the audit records one open and one close event with the reason.
+  The audit, logs, status document, and support bundle contain no camera password, cookie,
+  `Authorization` header, request path, or query string.
+- The nftables golden has no `lan0` to `cam0` forward rule, DNAT, or port forward, no camera port
+  is open, and the only browser-facing listener is 443. Any local name service rule is limited to
+  `lan0` and does not reach `cam0`. A direct request from `lan0` to a camera address fails.
+- The action, the Bittern-owned login redirect, and the proxy error pages pass phone and desktop
+  checks at 390 by 844 and 1280 by 800, with no horizontal overflow and keyboard access. The
+  listing's full responsive acceptance remains BIT-020.
+- `make check` passes. New Go tests cover the grant, allowlist, headers, rewrite, idle and logout,
+  audit redaction, and WebSocket close; the browser test covers the authenticated administrator and
+  the unauthenticated second client at both widths.
+**Depends on.** BIT-008, BIT-020. **Size.** L.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).
