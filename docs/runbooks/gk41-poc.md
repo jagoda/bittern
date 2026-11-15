@@ -202,17 +202,26 @@ sudo docker pull ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42
 
 ## First boot and NIC roles
 
-On stock Debian interface names, such as `enp2s0` and `enp3s0` on the GK41, first boot may fail its
-health gate on the first attempt. First boot writes the rendered `.link` and `.network` files, but
-udev applies an interface rename only on the next boot, so the apply cannot yet find `lan0` and
-`cam0`. A failed first apply now rolls back cleanly to generation zero without probing the absent
-`lan0` and `cam0` interfaces, and the NIC matches remain in `appliance.yaml`. Because that rollback
-removes the generated `.link` files, a plain reboot from an empty `/etc/systemd/network` does not
-rename the links. Use the recovery steps below or reinstall from a payload that contains the fixed
-agent. A failed attempt writes no first-boot marker.
+The apply transaction now activates rendered `.link` changes itself. After the live writes it runs
+`udevadm control --reload`, triggers an add event for network devices, and waits up to 10 seconds for
+the `Name=` values in the rendered `.link` files. Only then does it restart networkd and run the
+health gate. On stock Debian names such as `enp2s0` and `enp3s0`, the rebuilt payload should complete
+first boot in one boot, without a rename-only reboot.
 
-- [ ] Reboot. First boot runs before `bitternd` and should finish without console input. On stock
-      interface names the first attempt may fail the health gate as described above:
+An install that first booted with a payload before this fix can still be in the older failure state.
+On stock Debian names, first boot may have failed its health gate on the first attempt. The failed
+apply rolls back cleanly to generation zero without probing the absent `lan0` and `cam0` interfaces,
+and the NIC matches remain in `appliance.yaml`. Because that rollback removes the generated `.link`
+files, a plain reboot from an empty `/etc/systemd/network` does not rename the links. Use the
+stock-NIC recovery section below or reinstall from a payload that contains both fixes. A failed
+attempt writes no first-boot marker.
+
+Keep the old two-reboot fallback only when testing a payload built before the 2026-11-15 udev
+activation change. That fallback is unreliable on those payloads because a failed apply rolls back
+and removes the live `.link` files, so the next boot may have nothing to rename. Do not treat either
+failure as a product verdict.
+
+- [ ] Reboot. First boot runs before `bitternd` and should finish without console input:
 
 ```sh
 sudo reboot
@@ -229,10 +238,7 @@ sudo journalctl -u bittern-first-boot.service -b --no-pager
 sudo test -e /var/lib/bittern/first-boot.json && echo first-boot-complete || echo first-boot-incomplete
 ```
 
-- [ ] If the marker is absent, check the journal and `/etc/systemd/network`. If the journal is gone
-      and the directory is empty, the apply rolled back as designed. Use the link bootstrap in
-      [Recovering an install with no NIC matches](#recovering-an-install-with-no-nic-matches) before
-      the next reboot:
+- [ ] If the marker is absent, check the journal and `/etc/systemd/network`:
 
 ```sh
 systemctl status bittern-first-boot.service --no-pager
@@ -240,6 +246,12 @@ sudo journalctl -u bittern-first-boot.service -b --no-pager
 ls -l /etc/systemd/network
 ```
 
+- [ ] If the journal names `udev:wait`, the wait timed out on the missing interface. If the journal
+      is gone and the directory is empty, the apply rolled back as designed. Use the link bootstrap
+      in [Recovering an install with no NIC matches](#recovering-an-install-with-no-nic-matches)
+      before the next reboot.
+- [ ] On a payload built before the udev activation change, the older fallback was one more reboot.
+      Use it only for that payload and do not rely on it.
 - [ ] After the names are in place, reboot again. First boot reruns with `lan0` and `cam0` present
       and should write the marker:
 
@@ -247,8 +259,7 @@ ls -l /etc/systemd/network
 sudo reboot
 ```
 
-- [ ] After the second reboot, check first boot again and confirm the marker exists before
-      proceeding:
+- [ ] After the reboot, check first boot again and confirm the marker exists before proceeding:
 
 ```sh
 systemctl status bittern-first-boot.service --no-pager
@@ -344,9 +355,9 @@ sudo reboot
 - [ ] Do not hand-edit files under `/etc/systemd/network`; the renderer owns them. The recovery
       section above only installs `.link` files that the renderer already produced.
 
-### If first boot fails again
+### If first boot fails
 
-If first boot fails again after the second boot, check these before editing anything:
+If first boot fails, check these before editing anything:
 
 ```sh
 ip -br link
@@ -354,10 +365,11 @@ ls -l /etc/systemd/network
 sudo journalctl -u bittern-first-boot.service -b --no-pager
 ```
 
-- [ ] `ip -br link` shows `lan0` and `cam0`. If it still shows the stock names, udev has not applied
-      the rendered `.link` files.
+- [ ] `ip -br link` shows `lan0` and `cam0`. If it still shows the stock names, the journal should
+      name `udev:wait` and the missing interface.
 - [ ] `/etc/systemd/network` contains `10-lan0.link`, `10-cam0.link`, `10-lan0.network` and
-      `10-cam0.network`.
+      `10-cam0.network`. An empty directory after a failed apply means rollback ran and removed the
+      live files; that is not a reason to create them by hand.
 - [ ] The journal names the failing step or health probe. Do not hand-edit `/etc/systemd/network`;
       the renderer owns those files.
 

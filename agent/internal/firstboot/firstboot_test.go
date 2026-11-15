@@ -29,6 +29,7 @@ type fakeSystem struct {
 	calls         []string
 	probes        map[string]apply.ProbeResult
 	failNextProbe int
+	waitErr       error
 }
 
 func newFakeSystem() *fakeSystem {
@@ -67,6 +68,24 @@ func (f *fakeSystem) StopUnit(unit string) error {
 
 func (f *fakeSystem) DaemonReload() error {
 	f.calls = append(f.calls, "daemon-reload")
+	return nil
+}
+
+func (f *fakeSystem) UdevReload() error {
+	f.calls = append(f.calls, "udev-reload")
+	return nil
+}
+
+func (f *fakeSystem) UdevTriggerNetwork() error {
+	f.calls = append(f.calls, "udev-trigger")
+	return nil
+}
+
+func (f *fakeSystem) WaitForInterfaces(names []string, timeout time.Duration) error {
+	f.calls = append(f.calls, "udev-wait:"+strings.Join(names, ","))
+	if f.waitErr != nil {
+		return f.waitErr
+	}
 	return nil
 }
 
@@ -266,6 +285,17 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 		!strings.Contains(string(link), "MACAddress=aa:bb:cc:dd:ee:01") {
 		t.Fatalf("rendered lan0 link file is wrong:\n%s", link)
 	}
+	lastWrite := lastCallIndex(system.calls, "write:")
+	reload := callIndex(system.calls, "udev-reload")
+	trigger := callIndex(system.calls, "udev-trigger")
+	wait := callIndex(system.calls, "udev-wait:cam0,lan0")
+	networkd := callIndex(system.calls, "restart:systemd-networkd.service")
+	if lastWrite == -1 || reload == -1 || trigger == -1 || wait == -1 || networkd == -1 {
+		t.Fatalf("first boot did not run the udev rename path: %v", system.calls)
+	}
+	if !(lastWrite < reload && reload < trigger && trigger < wait && wait < networkd) {
+		t.Fatalf("first boot udev order is wrong: %v", system.calls)
+	}
 
 	secretInfo, err := os.Stat(filepath.Join(roots.config, "secrets.yaml"))
 	if err != nil {
@@ -414,6 +444,11 @@ func TestFirstBootUnconfidentRolesAndRecording(t *testing.T) {
 	}
 	if _, ok := system.files[filepath.Join(roots.live, "etc/systemd/network/10-lan0.link")]; ok {
 		t.Fatal("unconfident NIC roles wrote a link file")
+	}
+	for _, call := range system.calls {
+		if strings.HasPrefix(call, "udev-") {
+			t.Fatalf("a first boot without .link files ran udev: %v", system.calls)
+		}
 	}
 	if len(result.Notes) < 2 {
 		t.Fatalf("owner confirmation notes are missing: %v", result.Notes)
@@ -614,6 +649,43 @@ func TestFirstBootRollsBackAndReruns(t *testing.T) {
 	}
 	if !bytes.Equal(secretsBefore, mustRead(t, filepath.Join(roots.config, "secrets.yaml"))) {
 		t.Fatal("secrets changed across rollback rerun")
+	}
+}
+
+func TestFirstBootMissingRenamedInterfaceTimesOutWithoutMarker(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	system.waitErr = errors.New("interfaces did not appear within 10s: lan0")
+	first, err := Run(options)
+	if err == nil {
+		t.Fatal("a missing renamed interface was reported as success")
+	}
+	if first.Apply.Status != apply.StatusRolledBack {
+		t.Fatalf("apply status = %q, want rolled-back", first.Apply.Status)
+	}
+	if first.Apply.FailingStep != "udev:wait" {
+		t.Fatalf("failing step = %q, want udev:wait", first.Apply.FailingStep)
+	}
+	if !strings.Contains(first.Apply.Failure, "lan0") || !strings.Contains(first.Apply.Failure, "within") {
+		t.Fatalf("failure does not name the missing interface and timeout: %q", first.Apply.Failure)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
+		t.Fatalf("marker exists after a rename timeout: %v", err)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("rename timeout rollback left live files: %v", system.files)
+	}
+
+	system.waitErr = nil
+	second, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != statusComplete {
+		t.Fatalf("rerun status = %q, want complete", second.Status)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); err != nil {
+		t.Fatalf("marker missing after rerun: %v", err)
 	}
 }
 
@@ -885,12 +957,26 @@ func liveFileForTest(t *testing.T, system *fakeSystem, roots roots, relative str
 }
 
 func containsCall(calls []string, want string) bool {
-	for _, call := range calls {
+	return callIndex(calls, want) != -1
+}
+
+func callIndex(calls []string, want string) int {
+	for index, call := range calls {
 		if call == want {
-			return true
+			return index
 		}
 	}
-	return false
+	return -1
+}
+
+func lastCallIndex(calls []string, prefix string) int {
+	last := -1
+	for index, call := range calls {
+		if strings.HasPrefix(call, prefix) {
+			last = index
+		}
+	}
+	return last
 }
 
 func snapshot(roots roots, system *fakeSystem) (map[string][]byte, error) {

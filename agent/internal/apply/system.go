@@ -82,6 +82,61 @@ func (s *ExecSystem) DaemonReload() error {
 	return nil
 }
 
+func (s *ExecSystem) UdevReload() error {
+	if s.Offline {
+		return nil
+	}
+	output, err := s.command("udevadm", "control", "--reload")
+	if err != nil {
+		message := strings.TrimSpace(output)
+		if message == "" {
+			message = err.Error()
+		}
+		return fmt.Errorf("udevadm control --reload: %s", message)
+	}
+	return nil
+}
+
+func (s *ExecSystem) UdevTriggerNetwork() error {
+	if s.Offline {
+		return nil
+	}
+	output, err := s.command("udevadm", "trigger", "--action=add", "--subsystem-match=net")
+	if err != nil {
+		message := strings.TrimSpace(output)
+		if message == "" {
+			message = err.Error()
+		}
+		return fmt.Errorf("udevadm trigger --action=add --subsystem-match=net: %s", message)
+	}
+	return nil
+}
+
+func (s *ExecSystem) WaitForInterfaces(names []string, timeout time.Duration) error {
+	if s.Offline || len(names) == 0 {
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = udevWaitTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		var missing []string
+		for _, name := range names {
+			if _, err := net.InterfaceByName(name); err != nil {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("interfaces did not appear within %s: %s", timeout, strings.Join(missing, ", "))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func (s *ExecSystem) unitCommand(action, unit string) error {
 	timeout := s.timeout()
 	if unit == "bittern-frigate.service" {

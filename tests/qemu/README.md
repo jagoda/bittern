@@ -133,7 +133,12 @@ is in `build/qemu/logs/*-qemu.log`.
 then runs the packaged `install.sh` exactly as written. The installer restores `docker-cli` under
 `--no-install-recommends`, and the scenario checks `/usr/bin/docker` and Debian's
 `/usr/bin/docker-compose` both report versions. It then starts `bittern-first-boot.service` and
-reboots once so udev and systemd-networkd consume the generated `.link` and `.network` files. The
+reboots once to exercise the marker skip and systemd-networkd reading the generated `.network`
+files.
+
+The guest NICs are already named `lan0` and `cam0` by cloud-init, so this scenario does not exercise
+the rename from stock names even though apply now runs the udev reload, trigger and wait. That path
+is hardware-tested on the GK41 until a later task switches the guest to stock interface names. The
 QEMU camera link is taken down before hardware detection and stays down through first boot, the
 apply, the reboot and the first status read. That proves the
 camera segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered

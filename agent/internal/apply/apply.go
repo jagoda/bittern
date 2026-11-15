@@ -23,6 +23,9 @@ const (
 	stepCheck        = "check"
 	stepWrite        = "write"
 	stepRemove       = "remove"
+	stepUdevReload   = "udev-reload"
+	stepUdevTrigger  = "udev-trigger"
+	stepUdevWait     = "udev-wait"
 	stepDaemonReload = "daemon-reload"
 	stepStop         = "stop"
 	stepStart        = "start"
@@ -334,6 +337,12 @@ func (r *runner) executeStep(step Step) error {
 			return err
 		}
 		return r.options.System.RemoveFile(target)
+	case stepUdevReload:
+		return r.options.System.UdevReload()
+	case stepUdevTrigger:
+		return r.options.System.UdevTriggerNetwork()
+	case stepUdevWait:
+		return r.options.System.WaitForInterfaces(step.Interfaces, time.Duration(step.TimeoutSeconds)*time.Second)
 	case stepDaemonReload:
 		if reloader, ok := r.options.System.(interface{ DaemonReload() error }); ok {
 			return reloader.DaemonReload()
@@ -522,7 +531,8 @@ func (r *runner) logf(format string, args ...any) {
 
 func isLiveStep(step Step) bool {
 	switch step.Kind {
-	case stepWrite, stepRemove, stepStop, stepStart, stepRestart, stepHealth:
+	case stepWrite, stepRemove, stepUdevReload, stepUdevTrigger, stepUdevWait,
+		stepStop, stepStart, stepRestart, stepHealth:
 		return true
 	default:
 		return false
@@ -607,6 +617,17 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 			Unit:        target.Unit,
 			Check:       target.Check,
 		})
+	}
+
+	linkNames, err := linkInterfaceNames(records, func(source string) ([]byte, error) {
+		data, ok := files[source]
+		if !ok {
+			return nil, fmt.Errorf("apply: generated file %s is missing", source)
+		}
+		return data, nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
 
 	manifest := &Manifest{
@@ -706,6 +727,19 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	}
 	steps = append(steps, removals...)
 
+	if len(linkNames) > 0 {
+		steps = append(steps,
+			Step{Key: "udev:reload", Kind: stepUdevReload},
+			Step{Key: "udev:trigger", Kind: stepUdevTrigger},
+			Step{
+				Key:            "udev:wait",
+				Kind:           stepUdevWait,
+				Interfaces:     linkNames,
+				TimeoutSeconds: int(udevWaitTimeout / time.Second),
+			},
+		)
+	}
+
 	if len(changedUnits) > 0 || len(stops) > 0 {
 		steps = append(steps, Step{Key: "daemon-reload", Kind: stepDaemonReload})
 	}
@@ -747,6 +781,17 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 
 	previousUnits := manifestUnits(previous)
 	newUnits := manifestUnits(newManifest)
+	previousHasLinks := manifestHasLinkFiles(previous)
+	newHasLinks := manifestHasLinkFiles(newManifest)
+	var previousLinkNames []string
+	if previousHasLinks {
+		previousLinkNames, err = linkInterfaceNames(previous.Files, func(source string) ([]byte, error) {
+			return readGenerationFile(root, previousGeneration, source)
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	var stopUnits []string
 	for unit := range newUnits {
 		if !previousUnits[unit] {
@@ -785,6 +830,21 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 			Unit:        record.Unit,
 		})
 	}
+	if previousHasLinks || newHasLinks {
+		steps = append(steps,
+			Step{Key: "rollback:udev:reload", Kind: stepUdevReload},
+			Step{Key: "rollback:udev:trigger", Kind: stepUdevTrigger},
+		)
+		if len(previousLinkNames) > 0 {
+			steps = append(steps, Step{
+				Key:            "rollback:udev:wait",
+				Kind:           stepUdevWait,
+				Interfaces:     previousLinkNames,
+				TimeoutSeconds: int(udevWaitTimeout / time.Second),
+			})
+		}
+	}
+
 	if len(previousUnits) > 0 || len(newUnits) > 0 {
 		steps = append(steps, Step{Key: "rollback:daemon-reload", Kind: stepDaemonReload})
 	}

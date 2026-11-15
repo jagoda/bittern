@@ -1813,11 +1813,11 @@ class FirstbootScenario:
         )
 
     def reboot_once(self) -> str:
-        # The first apply writes .link and .network files while networkd is
-        # already active. Enable the managed units and reboot once so udev and
-        # networkd consume the generated files and the marker skip is exercised.
-        # Keep cam0 down across the reboot so the generated .network file must
-        # configure the camera address without carrier.
+        # The guest NICs are already named lan0 and cam0 by cloud-init, so this
+        # reboot exercises the marker skip and networkd reading the generated
+        # .network files, not a stock-name .link rename. Keep cam0 down across
+        # the reboot so the generated .network file must configure the camera
+        # address without carrier.
         carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
         if carrier != "0":
             raise HarnessError(f"cam0 carrier is {carrier!r} before reboot, expected 0")

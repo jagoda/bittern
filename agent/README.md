@@ -204,14 +204,19 @@ The apply path is in `internal/apply`. It never edits a live file in place and n
 | Stage | Render into `<state-root>/generations/<n>/files/`, add the mode 0600 camera env file from `secrets.yaml`, and write a manifest |
 | Validate | Run `nft -c`, `dnsmasq --test`, `chronyd -p`, and the pinned Frigate config check with `--env-file` when cameras need URL substitution |
 | Write | Atomically replace only live files whose content, mode or owning unit changed, including the live camera env file |
+| Udev | When the generation has `.link` files, run `udevadm control --reload`, trigger an add event for network devices, and wait up to 10 seconds for every parsed `Name=` |
 | Units | Stop removed units, run `systemctl daemon-reload` when a unit or its config changed, then start or restart in firewall, DHCP, time, network, Frigate order |
 | Health | Probe links, addresses, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
 | Commit | Mark the generation applied and move `<state-root>/current` |
 
 The journal at `<state-root>/journal.json` records the last completed step. A rerun continues from
-that step. On a live failure the previous generation is written back and its units restarted; the
-result names the failing step. `nft -c` netlink permission failures are recorded as skipped with
-the environment reason. A syntax error in the ruleset is still a failure. `internal/apply.Inspect`
+that step. On a live failure the previous generation is written back and its units restarted; when
+either generation has `.link` files, rollback also reloads udev, triggers another add event, and
+waits for the restored names before restarting networkd. A rename is not fully reversible in the
+running kernel without that trigger, and a previous generation with no `.link` files may need a
+reboot to recover the stock names. The result names the failing step. `nft -c` netlink permission
+failures are recorded as skipped with the environment reason. A syntax error in the ruleset is still
+a failure. `internal/apply.Inspect`
 is the read-only state hook used by the status builder. The render section reports the applied
 generation from `<state-root>/current` and the last transaction state from the latest manifest and
 journal, including a failed or rolled-back attempt.

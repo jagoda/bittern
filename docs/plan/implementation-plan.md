@@ -210,13 +210,14 @@ install reach the wizard without console input. **Scope.**
   with boot ordering, member health, and degraded-pool reporting from
   [ADR 0018](../adr/0018-recording-capacity-pool.md). The `drives` list is already valid and must not
   need another schema change for that work.
-- Apply does not yet activate interface `.link` changes. On stock Debian interface names, first
-  boot writes the rendered `.link` and `.network` files but udev renames the interfaces only on the
-  next boot, so the first health gate can fail without writing the marker. Apply should activate the
-  changes itself, for example with a udev reload and trigger when link files are written, and the
-  QEMU `firstboot` scenario should run with stock interface names so this path is tested. Until
-  then, the two-reboot sequence in [the GK41 POC runbook](../runbooks/gk41-poc.md) is the
-  workaround.
+- Apply activates interface `.link` changes itself. After the live writes it reloads udev,
+  triggers an add event for network devices, and waits up to 10 seconds for the `Name=` values from
+  the rendered `.link` files before restarting networkd and running the health gate. Rollback
+  restores the previous link files and re-triggers udev. The QEMU `firstboot` scenario still uses
+  NICs already named `lan0` and `cam0` from cloud-init, so the stock-name rename path is
+  hardware-tested until a later task switches the guest to stock names. See
+  [the apply udev note](../notes/2026-11-15-apply-udev-trigger.md) and the one-boot guidance in
+  [the GK41 POC runbook](../runbooks/gk41-poc.md).
 - First boot writes detector and video decode fields from detection. The renderer consumes them for
   Frigate's detector, decode and compose device policy. The generated camera env file, pinned config
   check, `systemctl daemon-reload`, start, restart and stop lifecycle, and health rollback are wired;

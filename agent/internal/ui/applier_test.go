@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -178,6 +179,18 @@ func (s *applierTestSystem) WriteFile(path string, data []byte, mode fs.FileMode
 func (s *applierTestSystem) RemoveFile(path string) error {
 	delete(s.files, path)
 	delete(s.modes, path)
+	return nil
+}
+
+func (s *applierTestSystem) UdevReload() error {
+	return nil
+}
+
+func (s *applierTestSystem) UdevTriggerNetwork() error {
+	return nil
+}
+
+func (s *applierTestSystem) WaitForInterfaces([]string, time.Duration) error {
 	return nil
 }
 

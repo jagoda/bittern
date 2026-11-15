@@ -17,8 +17,13 @@ the host, installs them in `/usr/bin`, installs `bittern-first-boot.service` and
 and runs `systemctl daemon-reload`. It takes the QEMU camera link down before hardware detection and
 leaves it down through first boot, the apply, the reboot and the first status read. The two virtio
 NICs therefore produce one live house-LAN link for detection, and first boot commits with `cam0`
-unplugged. A single reboot lets udev and systemd-networkd consume the generated `.link` and
-`.network` files while `cam0` is still down. The harness raises the link only after first boot and
+unplugged. A single reboot exercises the marker skip and systemd-networkd reading the generated
+`.network` files while `cam0` is still down.
+
+The guest NICs are already named `lan0` and `cam0` by cloud-init, so this run does not exercise the
+rename from stock Debian names. Apply still runs the udev reload, trigger and wait, and the existing
+names satisfy the wait. The stock-name rename path is hardware-tested on the GK41 until a later task
+switches the guest to stock interface names. The harness raises the link only after first boot and
 after apply, before the wizard adds a camera for the snapshot.
 
 The harness adds one management-only nftables rule on `lan0`, for SSH, through a drop-in on
@@ -34,7 +39,7 @@ restored the baseline snapshot and reused the existing guests.
 | --- | --- |
 | Baseline restore and readiness | Pass, 4.8 s |
 | Static host builds, install and unit reload | Pass, 4.4 s |
-| First boot, marker and rendered tree | Pass, generation 1 with `cam0` carrier 0, NIC roles confirmed, `cam0-address` passed, dnsmasq and chrony active, 19 files, 7.0 s |
+| First boot, marker and rendered tree | Pass, generation 1 with `cam0` carrier 0, NIC roles confirmed, `cam0-address` passed, dnsmasq and chrony active, 19 files, 7.0 s. The udev reload, trigger and wait ran against cloud-init names, so this is not a stock-name rename test. |
 | Reboot and marker skip | Pass with `cam0` still down, marker survived, generated `10.77.0.1/24` present, 132.9 s |
 | Setup token read | Pass, file and secrets mode 0600, token absent from the service journal, 1.1 s |
 | TLS UI | Pass, `/ui/` redirects to `/ui/setup`; plain HTTP gets an HTTP 400 instead of the UI, 0.7 s |

@@ -108,10 +108,14 @@ type ProbeResult struct {
 }
 
 // System is every side effect of apply. Tests replace it; production code is
-// ExecSystem. No other package calls systemctl or a native checker directly.
+// ExecSystem. No other package calls systemctl, udevadm or a native checker
+// directly.
 type System interface {
 	WriteFile(path string, data []byte, mode fs.FileMode) error
 	RemoveFile(path string) error
+	UdevReload() error
+	UdevTriggerNetwork() error
+	WaitForInterfaces(names []string, timeout time.Duration) error
 	StartUnit(unit string) error
 	RestartUnit(unit string) error
 	RunCheck(check Check) CheckResult
@@ -167,15 +171,17 @@ type Manifest struct {
 // Step is one journalled transaction operation. Steps are deterministic for a
 // given generation, so a rerun can resume from LastStep.
 type Step struct {
-	Key         string `json:"key"`
-	Kind        string `json:"kind"`
-	Source      string `json:"source,omitempty"`
-	Generation  int    `json:"generation,omitempty"`
-	Destination string `json:"destination,omitempty"`
-	Unit        string `json:"unit,omitempty"`
-	Mode        uint32 `json:"mode,omitempty"`
-	Check       Check  `json:"check,omitempty"`
-	Probe       Probe  `json:"probe,omitempty"`
+	Key            string   `json:"key"`
+	Kind           string   `json:"kind"`
+	Source         string   `json:"source,omitempty"`
+	Generation     int      `json:"generation,omitempty"`
+	Destination    string   `json:"destination,omitempty"`
+	Unit           string   `json:"unit,omitempty"`
+	Mode           uint32   `json:"mode,omitempty"`
+	Check          Check    `json:"check,omitempty"`
+	Probe          Probe    `json:"probe,omitempty"`
+	Interfaces     []string `json:"interfaces,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 }
 
 // Journal is the resumable transaction marker. It contains no secret value.
