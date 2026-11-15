@@ -712,7 +712,10 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	sortUnits(units)
 	for _, unit := range units {
 		kind := stepStart
-		if previousHasUnit(previous, unit) {
+		// systemd-networkd is already active on a normal boot. Starting it
+		// again is a no-op, so a first-boot apply would leave the generated
+		// .network files unread and the static camera address missing.
+		if previousHasUnit(previous, unit) || unit == "systemd-networkd.service" {
 			kind = stepRestart
 		}
 		steps = append(steps, Step{Key: kind + ":" + unit, Kind: kind, Unit: unit})

@@ -312,7 +312,7 @@ func TestApplySuccess(t *testing.T) {
 		"start:nftables.service",
 		"start:dnsmasq.service",
 		"start:chrony.service",
-		"start:systemd-networkd.service",
+		"restart:systemd-networkd.service",
 	} {
 		if !contains(system.calls, call) {
 			t.Errorf("missing unit call %q in %v", call, system.calls)
@@ -462,6 +462,18 @@ func TestApplyHealthFailureRollsBack(t *testing.T) {
 	if state.CurrentGeneration != 1 || state.LastManifest == nil ||
 		state.LastManifest.Generation != result.Generation || state.LastManifest.Status != StatusRolledBack {
 		t.Fatalf("rolled-back generation missing from inspect state: %+v", state)
+	}
+}
+
+func TestFirstApplyRestartsNetworkd(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	if !contains(system.calls, "restart:systemd-networkd.service") {
+		t.Fatalf("first apply did not restart networkd: %v", system.calls)
+	}
+	if contains(system.calls, "start:systemd-networkd.service") {
+		t.Fatalf("first apply used a no-op start for networkd: %v", system.calls)
 	}
 }
 
@@ -792,7 +804,7 @@ func TestFrigateUnitStartRestartAndStop(t *testing.T) {
 	applySucceeds(t, cfg, options)
 	start := callIndex(system.calls, "start:bittern-frigate.service")
 	reload := callIndex(system.calls, "daemon-reload")
-	networkd := callIndex(system.calls, "start:systemd-networkd.service")
+	networkd := callIndex(system.calls, "restart:systemd-networkd.service")
 	if start == -1 || reload == -1 || networkd == -1 {
 		t.Fatalf("initial apply did not start Frigate in order: %v", system.calls)
 	}
