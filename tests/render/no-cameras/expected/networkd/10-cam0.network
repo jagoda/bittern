@@ -6,6 +6,8 @@
 Name=cam0
 
 [Network]
+# Cameras may be offline at first boot; the address must exist so dnsmasq and chrony can bind.
+ConfigureWithoutCarrier=yes
 Address=10.100.0.1/24
 DHCP=no
 IPv6AcceptRA=no

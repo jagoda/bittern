@@ -3,6 +3,8 @@
 Name=cam0
 
 [Network]
+# Cameras may be offline at first boot; the address must exist so dnsmasq and chrony can bind.
+ConfigureWithoutCarrier=yes
 Address={{ .Address }}
 DHCP=no
 IPv6AcceptRA=no

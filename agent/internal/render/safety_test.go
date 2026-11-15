@@ -182,7 +182,13 @@ func TestTailscaleAddsOnlyUI(t *testing.T) {
 func TestNetworkdCAM0IsGatewaylessAndIPv6Off(t *testing.T) {
 	files := renderExample(t)
 	cam0 := renderedFile(t, files, "networkd/10-cam0.network")
-	for _, want := range []string{"Address=10.77.0.1/24", "DHCP=no", "IPv6AcceptRA=no", "LinkLocalAddressing=no"} {
+	for _, want := range []string{
+		"Address=10.77.0.1/24",
+		"ConfigureWithoutCarrier=yes",
+		"DHCP=no",
+		"IPv6AcceptRA=no",
+		"LinkLocalAddressing=no",
+	} {
 		if !strings.Contains(cam0, want) {
 			t.Errorf("cam0 network file lacks %q:\n%s", want, cam0)
 		}
@@ -199,6 +205,9 @@ func TestNetworkdCAM0IsGatewaylessAndIPv6Off(t *testing.T) {
 	}
 	if strings.Contains(lan0, "Gateway=") {
 		t.Errorf("lan0 has a static gateway; DHCP supplies it:\n%s", lan0)
+	}
+	if strings.Contains(lan0, "ConfigureWithoutCarrier") {
+		t.Errorf("lan0 configures without carrier; the house LAN link must be present:\n%s", lan0)
 	}
 }
 
