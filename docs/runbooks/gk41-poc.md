@@ -67,6 +67,11 @@ sudo systemctl restart ssh
 
 ## Prepare the recording drive
 
+This section is the POC workaround. The product path selects and prepares recording members in the
+wizard and renders the mount units and pool assembly
+([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). Keep these
+commands for the hardware run.
+
 This is destructive. Confirm the serial and the transport before running `mkfs`.
 
 - [ ] List every block device and its stable identifier:
@@ -126,8 +131,9 @@ findmnt -n -o SOURCE /var/lib/bittern/media
 ```
 
 - [ ] If the drive is in the internal 2.5-inch slot, use the SATA by-id path with the same steps.
-- [ ] Pool mount units and mergerfs are deferred ([ADR 0018](../adr/0018-recording-capacity-pool.md)).
-      This single fstab mount is the POC path only.
+- [ ] Pool mount units and mergerfs are product work
+      ([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). This
+      single fstab mount is the POC workaround only.
 
 ## Copy and install the payload
 

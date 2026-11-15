@@ -202,7 +202,8 @@ install reach the wizard without console input. **Scope.**
   `appliance.yaml` from a confident hardware proposal, the renderer emits `10-lan0.link` and
   `10-cam0.link` with the generated header, and first boot no longer supplies extra files. An absent
   match emits no `.link` file.
-- **Deferred recording pool mount units and mergerfs.** The version 2 schema already accepts
+- **Deferred recording pool mount units and mergerfs, tracked as
+  [BIT-012](#bit-012-storage-selection-and-preparation).** The version 2 schema already accepts
   `storage.recording.drives` with `by_id`, `serial`, and `device_role` selectors, including an empty
   list for an unconfigured drive. The renderer does not yet emit member mount units, does not
   assemble the mergerfs pool, and does not enforce the free-space reserve across members. Add those
@@ -214,6 +215,31 @@ install reach the wizard without console input. **Scope.**
   check, `systemctl daemon-reload`, start, restart and stop lifecycle, and health rollback are wired;
   the real container and systemd behavior remains for QEMU, as described in
   [the Frigate apply note](../notes/2026-11-14-frigate-apply.md).
+
+### BIT-012 Storage selection and preparation
+**Goal.** Select and prepare recording disks through the owner-facing flow, then render and mount
+the pool without manual formatting or an fstab entry. Schedule this after M2; it is not part of the
+M2 exit criteria. **Scope.**
+- Use the existing read-only hardware detection to list whole disks with model, serial, size and
+  transport, excluding the root disk and the boot disk, mounted devices, and read-only devices.
+- The wizard storage step presents the candidates and lets the owner choose one or more. Never
+  silently pick a disk.
+- A new disk is formatted as ext4 only after an explicit, typed confirmation that names the device.
+  Existing pool members are never reformatted ([ADR 0018](../adr/0018-recording-capacity-pool.md)).
+- The renderer emits the member mount units and the mergerfs pool assembly. The product path does
+  not use an fstab entry; the POC runbook's fstab mount is explicitly temporary.
+- Health and status: a missing pool is a hard failure for Frigate, a failed member is degraded, and
+  free space and the reserve are reported across members.
+- Adding a disk later uses the same flow without touching existing members.
+**Acceptance.**
+- A QEMU run with a second disk prepares it, mounts the pool and starts Frigate, and a no-disk run
+  reports unconfigured storage without failing first boot.
+- The root disk is never offered, and a mounted or partitioned candidate is refused.
+- A wrong confirmation leaves the disk untouched and writes nothing.
+- Existing members are preserved across an add.
+- The mount units and pool assembly are renderer output, byte-identical and covered by goldens.
+- A missing member and a missing pool map to the documented status states.
+**Depends on.** BIT-011, [ADR 0018](../adr/0018-recording-capacity-pool.md). **Size.** L.
 
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
