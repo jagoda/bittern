@@ -297,10 +297,18 @@ Manual URL entry remains the POC and fallback path. **Scope.**
 **Goal.** Updates that cannot leave the appliance half-configured. **Scope.**
 - Signed manifest with digest, generation and channel.
 - Transaction: preflight, backup, stop, switch, migrate, start, health, commit or roll back.
+
+**Release path.** Build and sign a bundle, publish the bundle and its metadata to a channel, and use
+the camera-variant field fix in
+[the managed update path note](../notes/2026-11-15-managed-update-path.md) as the end-to-end case.
+The transaction scope above is unchanged.
+
 **Acceptance.**
 - An injected start failure restores the previous bundle and config.
 - The database backup restores; unsigned or wrong-generation manifests are rejected.
 - The failing step is reported; a committed update is idempotent.
+- A bundle with the camera-variant fix and its regression test can be published to a channel and
+  installed by an appliance already on that channel.
 **Depends on.** BIT-005, BIT-006. **Size.** L.
 
 ### BIT-010 Factory reset and support bundle skeleton

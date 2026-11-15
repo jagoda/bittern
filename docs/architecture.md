@@ -199,7 +199,9 @@ the OS.
 
 Both loops use an anti-rollback generation counter, so a device cannot be downgraded below a
 generation that has run migrations. Channels are `stable` and `beta`; security updates can apply
-automatically in a maintenance window, and feature updates are explicit.
+automatically in a maintenance window, and feature updates are explicit. The field path for a camera
+compatibility fix, including its UX, security, and simplicity requirements, is in
+[the managed update path note](notes/2026-11-15-managed-update-path.md).
 
 ## Trust boundaries
 
