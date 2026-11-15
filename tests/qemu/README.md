@@ -13,6 +13,10 @@ with the camera link down through first boot and apply: generation 2, Frigate he
 and a JPEG snapshot. The carrierless run and measured phase times are in
 [the first-boot note](../../docs/notes/2026-11-14-qemu-firstboot.md).
 
+The guest lifecycle was exercised on 2026-11-15 with alternate host ports: default stop after a
+successful boot and after a failed `firstboot`, `stop` with both pidfiles deleted, `status` and
+`stop` after `--keep`, an orphan stopped with `stop --all --yes`, and the port-conflict failure.
+
 ## Topology
 
 ```text
@@ -49,23 +53,47 @@ needs a Go toolchain on the host to build the two static binaries.
 
 ```sh
 python3 tests/qemu/run.py prepare   # fetch and verify the image, build overlays and seeds
-python3 tests/qemu/run.py boot      # cold boot once, then savevm baseline
-python3 tests/qemu/run.py test      # loadvm baseline before each test
+python3 tests/qemu/run.py boot      # cold boot once, save baseline, then stop
+python3 tests/qemu/run.py test      # loadvm baseline before each test, then stop
 python3 tests/qemu/run.py reset     # loadvm baseline manually
 python3 tests/qemu/run.py console   # print recent appliance serial output
 python3 tests/qemu/run.py status
 python3 tests/qemu/run.py stop
+python3 tests/qemu/run.py stop --all    # orphaned guests whose worktree is gone
 python3 tests/qemu/run.py firewall  # load the renderer rules and probe the ports
-python3 tests/qemu/run.py firstboot # first boot, TLS wizard, apply and one camera
+python3 tests/qemu/run.py firstboot # first boot, TLS wizard, apply, one camera, then stop
 ```
+
+Add `--keep` to `boot`, `test`, or `firstboot` to leave the guests running after the command.
 
 `prepare --force` recreates the overlays and snapshots. `prepare --refresh-image` fetches the image
 again. The Debian image is cached under `build/qemu/cache/`; all overlays, seeds, sockets, serial logs,
 and test results live under `build/qemu/`, which is gitignored. Never commit a disk image.
 
-Set `BITTERN_QEMU_CONFIG` to an alternate config file when another harness is already using the
-default host forwards. The override changes only the host ports and timeouts; the committed
-`config.json` remains the default.
+## Guest lifecycle and cleanup
+
+`boot`, `test`, and `firstboot` stop both guests when they finish, on success and on failure. Pass
+`--keep` to leave them running for inspection. The harness then prints the exact `stop` command and
+warns that `pi-delegate cleanup` removes the worktree and its pidfiles but cannot stop the guests.
+Always run `stop` before cleanup, or use `make qemu-stop`.
+
+`run.py stop` does not depend on the pidfiles. It also scans `/proc` for `qemu-system` processes whose
+command line names `bittern-appliance` or `bittern-camera` and contains this worktree's `build/qemu`
+path, then stops only those and prints what it stopped. It leaves guests from other worktrees alone.
+
+`run.py stop --all` selects Bittern QEMU processes whose worktree directory is gone, plus guests in
+the current worktree, so an orphan left after cleanup can still be stopped from another checkout. It
+prints the list and asks for confirmation; add `--yes` for an unattended stop. Processes in another
+worktree that still exists are listed but not selected.
+
+`run.py status` lists every Bittern QEMU process with its pid, the worktree parsed from its command
+line, and the host ports it holds. It does not need pidfiles, so it also finds guests after a cleanup.
+
+Before starting a guest, the runner checks every host forward. If a port is already in use it fails
+with the owning pid and command line and points at `stop` and `status`. It never falls back to
+alternate ports. Set `BITTERN_QEMU_CONFIG` to an alternate config file for a deliberate parallel run
+when another harness is already using the default host forwards. The override changes only the host
+ports and timeouts; the committed `config.json` remains the default.
 
 The image URL and sha256 are pinned in [config.json](config.json). The published SHA512 is checked as a
 second, independent value. The cached image is lazily fetched on first `prepare`.
@@ -120,8 +148,10 @@ setup token copies are gone and that no captured journal, serial or harness log 
 administrator password or camera RTSP URL.
 
 Every run writes `build/qemu/logs/firstboot-<timestamp>/summary.json`, the captured harness transcript,
-the service journal, and `failure-guest.txt` with the guest diagnostics when a phase fails. The
-scenario leaves both guests running for inspection; `reset` returns them to the baseline.
+the service journal, and `failure-guest.txt` with the guest diagnostics when a phase fails. By default
+the scenario stops both guests when it finishes, on success and on failure. With `--keep` they stay
+running for inspection; `reset` then returns them to the baseline. Run `stop` before
+`pi-delegate cleanup`, because cleanup removes the worktree and its pidfiles but cannot stop the VMs.
 
 The harness adds one management-only nftables rule on `lan0`, for SSH, through a drop-in on
 `nftables.service`. The Bittern UI on 443 is allowed by the rendered rules. The rendered

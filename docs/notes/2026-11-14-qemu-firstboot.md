@@ -117,8 +117,10 @@ main line is not the only loader: Debian's packaged `/etc/default/dnsmasq` sets
 `/etc/dnsmasq.d/bittern.conf`; the product image packaging must carry the same check.
 
 The baseline snapshot is taken before the first-boot scenario. The scenario always restores it first,
-so a failed run leaves no state in the next run. It leaves the guests running after a failure for
-inspection; `run.py reset` restores the baseline.
+so a failed run leaves no state in the next run. It stops both guests when it finishes, on success and
+on failure. Pass `--keep` to leave them running for inspection; `run.py reset` then restores the
+baseline. Run `run.py stop` before `pi-delegate cleanup`, because cleanup removes the worktree and its
+pidfiles but cannot stop the VMs.
 
 ## What remains
 

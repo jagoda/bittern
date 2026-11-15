@@ -13,6 +13,7 @@ or a Docker socket on the host.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import html
@@ -31,6 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +48,8 @@ SSH_DIR = BUILD / "ssh"
 BIN = BUILD / "bin"
 STATE_FILE = RUN / "state.json"
 QEMU = "qemu-system-x86_64"
+RUN_COMMAND = f"python3 {Path(__file__).resolve().relative_to(ROOT).as_posix()}"
+VM_MARKERS = {"appliance": "bittern-appliance", "camera": "bittern-camera"}
 SNAPSHOT_TAG = "baseline"
 KVM_GET_API_VERSION = 0xAE00
 RENDERED_NFTABLES = ROOT / "tests" / "render" / "four-cameras" / "expected" / "nftables" / "bittern.nft"
@@ -316,6 +320,7 @@ def load_state() -> dict[str, Any]:
 
 
 def save_state(state: dict[str, Any]) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -326,19 +331,222 @@ def read_pid(pidfile: Path) -> int | None:
         return None
 
 
+@dataclass(frozen=True)
+class QemuProcess:
+    pid: int
+    name: str
+    cmdline: str
+    worktree: str
+    ports: tuple[int, ...]
+    qmp_path: str | None
+
+    def describe(self) -> str:
+        worktree = self.worktree or "unknown"
+        ports = ",".join(str(port) for port in self.ports) or "none"
+        return f"{self.name} pid={self.pid} worktree={worktree} ports={ports}"
+
+
+def process_is_alive(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        state = stat.rsplit(") ", 1)[1].split()[0]
+    except IndexError:
+        return False
+    return state != "Z"
+
+
+def read_argv(pid: int) -> list[str]:
+    try:
+        content = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return []
+    return [
+        part.decode("utf-8", "replace")
+        for part in content.split(b"\0")
+        if part
+    ]
+
+
+def read_cmdline(pid: int) -> str:
+    return " ".join(read_argv(pid)).strip()
+
+
+def process_is_qemu(pid: int) -> bool:
+    argv = read_argv(pid)
+    return bool(argv) and "qemu-system" in Path(argv[0]).name
+
+
+def cmdline_worktree(cmdline: str) -> str:
+    marker = "build/qemu"
+    for token in cmdline.split():
+        index = token.rfind(marker)
+        if index < 0:
+            continue
+        prefix = token[:index]
+        cut = max(prefix.rfind(separator) for separator in "=:'\"") + 1
+        worktree = prefix[cut:].rstrip("/")
+        if worktree:
+            return worktree
+    return ""
+
+
+def cmdline_qmp_path(cmdline: str) -> str | None:
+    tokens = cmdline.split()
+    for index, token in enumerate(tokens):
+        spec = ""
+        if token == "-qmp" and index + 1 < len(tokens):
+            spec = tokens[index + 1]
+        elif token.startswith("-qmp="):
+            spec = token.split("=", 1)[1]
+        if spec.startswith("unix:"):
+            return spec[5:].split(",", 1)[0]
+    return None
+
+
+def cmdline_host_ports(cmdline: str) -> tuple[int, ...]:
+    ports = re.findall(r"hostfwd=tcp:[^\s,]+:(\d+)-:", cmdline)
+    return tuple(sorted({int(port) for port in ports}))
+
+
+def scan_qemu_processes() -> list[QemuProcess]:
+    processes: list[QemuProcess] = []
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return processes
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if not process_is_qemu(pid):
+            continue
+        cmdline = read_cmdline(pid)
+        name = next(
+            (candidate for candidate, marker in VM_MARKERS.items() if marker in cmdline),
+            None,
+        )
+        if name is None:
+            continue
+        processes.append(
+            QemuProcess(
+                pid=pid,
+                name=name,
+                cmdline=cmdline,
+                worktree=cmdline_worktree(cmdline),
+                ports=cmdline_host_ports(cmdline),
+                qmp_path=cmdline_qmp_path(cmdline),
+            )
+        )
+    return sorted(processes, key=lambda process: (process.worktree, process.name, process.pid))
+
+
 def process_is_vm(pid: int | None, name: str) -> bool:
-    if pid is None:
+    if pid is None or not process_is_alive(pid) or not process_is_qemu(pid):
         return False
+    cmdline = read_cmdline(pid)
+    return VM_MARKERS[name] in cmdline and str(BUILD) in cmdline
+
+
+def process_in_this_worktree(process: QemuProcess) -> bool:
+    if not process.worktree:
+        return False
+    return Path(process.worktree).resolve() == ROOT
+
+
+def process_worktree_is_gone(process: QemuProcess) -> bool:
+    return not process.worktree or not Path(process.worktree).is_dir()
+
+
+def stop_qemu_process(process: QemuProcess) -> bool:
+    if not process_is_alive(process.pid):
+        return False
+    log(f"stopping {process.name} pid {process.pid} ({process.worktree or 'unknown worktree'})")
+    if process.qmp_path and Path(process.qmp_path).exists():
+        qmp: Qmp | None = None
+        try:
+            qmp = Qmp(Path(process.qmp_path), timeout=2.0)
+            qmp.command("quit")
+        except HarnessError:
+            pass
+        finally:
+            if qmp is not None:
+                qmp.close()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and process_is_alive(process.pid):
+        time.sleep(0.2)
+    if process_is_alive(process.pid):
+        try:
+            os.kill(process.pid, 15)
+        except OSError:
+            pass
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and process_is_alive(process.pid):
+            time.sleep(0.2)
+    if process_is_alive(process.pid):
+        try:
+            os.kill(process.pid, 9)
+        except OSError:
+            pass
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and process_is_alive(process.pid):
+            time.sleep(0.1)
+    if process_is_alive(process.pid):
+        raise HarnessError(
+            f"could not stop {process.name} pid {process.pid} ({process.worktree or 'unknown worktree'})"
+        )
+    log(f"stopped {process.name} pid {process.pid}")
+    return True
+
+
+def listening_socket_inodes(port: int) -> set[str]:
+    inodes: set[str] = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            lines = Path(table).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 10 or fields[3] != "0A":
+                continue
+            try:
+                local_port = int(fields[1].rsplit(":", 1)[1], 16)
+            except (IndexError, ValueError):
+                continue
+            if local_port == port and fields[9] != "0":
+                inodes.add(fields[9])
+    return inodes
+
+
+def port_owners(port: int) -> list[tuple[int, str]]:
+    inodes = listening_socket_inodes(port)
+    if not inodes:
+        return []
+    owners: list[tuple[int, str]] = []
     try:
-        os.kill(pid, 0)
+        entries = list(Path("/proc").iterdir())
     except OSError:
-        return False
-    cmdline = Path(f"/proc/{pid}/cmdline")
-    try:
-        content = cmdline.read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-    except OSError:
-        return False
-    return "qemu-system" in content and f"bittern-{name}" in content
+        return owners
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            fds = list(Path(f"/proc/{pid}/fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in inodes:
+                owners.append((pid, read_cmdline(pid) or "<command line unavailable>"))
+                break
+    return sorted(owners)
 
 
 class Qmp:
@@ -534,8 +742,23 @@ class Vm:
                 try:
                     probe.bind(("127.0.0.1", int(port)))
                 except OSError as exc:
+                    owners = port_owners(int(port))
+                    if owners:
+                        owner_lines = "\n".join(
+                            f"  pid {pid}: {cmdline}" for pid, cmdline in owners
+                        )
+                        detail = f"host port {port} for {self.name} is already in use by:\n{owner_lines}"
+                    else:
+                        detail = (
+                            f"host port {port} for {self.name} is already in use: "
+                            f"{exc.strerror}; the owning process could not be identified"
+                        )
                     raise HarnessError(
-                        f"host port {port} for {self.name} is already in use: {exc.strerror}"
+                        f"{detail}\n"
+                        f"Run '{RUN_COMMAND} stop' to stop this worktree's guests, or "
+                        f"'{RUN_COMMAND} status' to list Bittern QEMU processes. "
+                        "For a deliberate parallel run, set BITTERN_QEMU_CONFIG to a config "
+                        "with different host ports."
                     ) from exc
 
     def start(self, accelerator: str, load_snapshot: bool) -> bool:
@@ -600,35 +823,29 @@ class Vm:
     def load_snapshot(self, tag: str = SNAPSHOT_TAG) -> None:
         self.hmp(f"loadvm {tag}")
 
-    def stop(self) -> None:
-        if not self.running():
-            self.pidfile.unlink(missing_ok=True)
-            return
-        log(f"stopping {self.name}")
-        try:
-            qmp = self.qmp()
-            try:
-                qmp.command("quit")
-            finally:
-                qmp.close()
-        except HarnessError:
-            pid = self.pid()
-            if pid is not None:
-                try:
-                    os.kill(pid, 15)
-                except OSError:
-                    pass
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and self.running():
-            time.sleep(0.2)
-        if self.running():
-            pid = self.pid()
-            if pid is not None:
-                try:
-                    os.kill(pid, 9)
-                except OSError:
-                    pass
+    def stop(self) -> list[QemuProcess]:
+        processes = [
+            process
+            for process in scan_qemu_processes()
+            if process.name == self.name and process_in_this_worktree(process)
+        ]
+        pid = self.pid()
+        if pid is not None and process_is_vm(pid, self.name):
+            if not any(process.pid == pid for process in processes):
+                cmdline = read_cmdline(pid)
+                processes.append(
+                    QemuProcess(
+                        pid=pid,
+                        name=self.name,
+                        cmdline=cmdline,
+                        worktree=str(ROOT),
+                        ports=cmdline_host_ports(cmdline),
+                        qmp_path=cmdline_qmp_path(cmdline),
+                    )
+                )
+        stopped = [process for process in processes if stop_qemu_process(process)]
         self.pidfile.unlink(missing_ok=True)
+        return stopped
 
     def ssh(
         self,
@@ -858,6 +1075,9 @@ def start_all(
     accelerator: str,
     load_snapshot: bool,
 ) -> None:
+    for vm in (appliance, camera):
+        if not vm.running():
+            vm.check_host_ports()
     appliance.start(accelerator, load_snapshot)
     camera.start(accelerator, load_snapshot)
     state = load_state()
@@ -874,13 +1094,57 @@ def start_all(
     save_state(state)
 
 
-def stop_all(appliance: Vm, camera: Vm, config: dict[str, Any]) -> None:
-    camera.stop()
-    appliance.stop()
+def stop_all(appliance: Vm, camera: Vm, config: dict[str, Any]) -> list[QemuProcess]:
+    stopped = camera.stop() + appliance.stop()
     state = load_state()
     state.pop("vms", None)
     state.pop("started_at", None)
     save_state(state)
+    return stopped
+
+
+def finish_guest_lifecycle(
+    args: argparse.Namespace,
+    appliance: Vm,
+    camera: Vm,
+    config: dict[str, Any],
+    *,
+    failed: bool,
+) -> None:
+    if getattr(args, "keep", False):
+        log("guests kept running for inspection (--keep)")
+        log(f"stop them with: {RUN_COMMAND} stop")
+        log("pi-delegate cleanup deletes this worktree and its pidfiles; run stop before cleanup")
+        return
+    if failed:
+        log("stopping both guests after failure (use --keep to leave them for inspection)")
+    else:
+        log("stopping both guests (use --keep to leave them for inspection)")
+    try:
+        stopped = stop_all(appliance, camera, config)
+        if not stopped:
+            log("no running guests to stop")
+    except Exception as exc:
+        if failed:
+            log(f"warning: could not stop the guests: {exc}")
+        else:
+            raise
+
+
+@contextlib.contextmanager
+def guest_lifecycle(
+    args: argparse.Namespace,
+    appliance: Vm,
+    camera: Vm,
+    config: dict[str, Any],
+):
+    try:
+        yield
+    except BaseException:
+        finish_guest_lifecycle(args, appliance, camera, config, failed=True)
+        raise
+    else:
+        finish_guest_lifecycle(args, appliance, camera, config, failed=False)
 
 
 def load_baseline(appliance: Vm, camera: Vm) -> None:
@@ -968,6 +1232,15 @@ def run_tests(args: argparse.Namespace) -> int:
     ensure_directories()
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
+    with guest_lifecycle(args, appliance, camera, config):
+        return run_test_suite(config, appliance, camera)
+
+
+def run_test_suite(
+    config: dict[str, Any],
+    appliance: Vm,
+    camera: Vm,
+) -> int:
     if not all(
         path.exists()
         for path in (appliance.overlay, camera.overlay, appliance.seed, camera.seed)
@@ -2045,6 +2318,15 @@ def firstboot(args: argparse.Namespace) -> int:
     ensure_directories()
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
+    with guest_lifecycle(args, appliance, camera, config):
+        return run_firstboot_scenario(config, appliance, camera)
+
+
+def run_firstboot_scenario(
+    config: dict[str, Any],
+    appliance: Vm,
+    camera: Vm,
+) -> int:
     accelerator, reason = choose_accelerator(config)
     log(f"accelerator: {accelerator} ({reason})")
     scenario = FirstbootScenario(appliance, camera, config, accelerator)
@@ -2101,6 +2383,16 @@ def bootstrap(args: argparse.Namespace) -> int:
     ensure_directories()
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
+    with guest_lifecycle(args, appliance, camera, config):
+        return bootstrap_guests(args, config, appliance, camera)
+
+
+def bootstrap_guests(
+    args: argparse.Namespace,
+    config: dict[str, Any],
+    appliance: Vm,
+    camera: Vm,
+) -> int:
     if not all(
         path.exists()
         for path in (appliance.overlay, camera.overlay, appliance.seed, camera.seed)
@@ -2153,19 +2445,99 @@ def reset(args: argparse.Namespace) -> int:
 
 def stop(args: argparse.Namespace) -> int:
     config = load_config()
-    stop_all(Vm("appliance", config), Vm("camera", config), config)
+    if args.all:
+        processes = scan_qemu_processes()
+        selected = [
+            process
+            for process in processes
+            if process_worktree_is_gone(process) or process_in_this_worktree(process)
+        ]
+        active = [
+            process
+            for process in processes
+            if not process_worktree_is_gone(process) and not process_in_this_worktree(process)
+        ]
+        print("Bittern QEMU processes selected by --all (worktree gone or this worktree):")
+        if selected:
+            for process in selected:
+                print(f"  {process.describe()}")
+        else:
+            print("  none")
+        if active:
+            print("Bittern QEMU processes in other existing worktrees (not selected):")
+            for process in active:
+                print(f"  {process.describe()}")
+        if not selected:
+            log("no guests to stop")
+            return 0
+        if not args.yes:
+            try:
+                answer = input(f"Stop {len(selected)} Bittern QEMU process(es)? [y/N] ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes"):
+                log("not stopped; rerun with --yes to confirm")
+                return 0
+        stopped = 0
+        failed = 0
+        for process in selected:
+            try:
+                if stop_qemu_process(process):
+                    stopped += 1
+            except HarnessError as exc:
+                failed += 1
+                log(f"warning: {exc}")
+        if any(process_in_this_worktree(process) for process in selected):
+            for name in VM_MARKERS:
+                (RUN / f"{name}.pid").unlink(missing_ok=True)
+            state = load_state()
+            state.pop("vms", None)
+            state.pop("started_at", None)
+            save_state(state)
+        log(f"stopped {stopped} guest(s)")
+        return 1 if failed else 0
+
+    appliance = Vm("appliance", config)
+    camera = Vm("camera", config)
+    stopped = stop_all(appliance, camera, config)
+    if stopped:
+        log(f"stopped {len(stopped)} guest(s) in {ROOT}")
+    else:
+        log(f"no running Bittern QEMU processes in {ROOT}")
+    others = [
+        process for process in scan_qemu_processes() if not process_in_this_worktree(process)
+    ]
+    if others:
+        log(
+            f"{len(others)} other Bittern QEMU process(es) are running; "
+            f"run '{RUN_COMMAND} status' to list them"
+        )
     return 0
 
 
 def status(args: argparse.Namespace) -> int:
     config = load_config()
+    print(f"worktree: {ROOT}")
+    processes = scan_qemu_processes()
+    if processes:
+        print("bittern qemu processes:")
+        for process in processes:
+            labels = []
+            if process_in_this_worktree(process):
+                labels.append("this worktree")
+            if process_worktree_is_gone(process):
+                labels.append("orphan, worktree gone")
+            suffix = f" ({', '.join(labels)})" if labels else ""
+            print(f"  {process.describe()}{suffix}")
+    else:
+        print("bittern qemu processes: none")
     state = load_state()
     print(f"accelerator: {state.get('accelerator', 'not started')}")
     print(f"started_at: {state.get('started_at', 'not started')}")
     for name in ("appliance", "camera"):
         vm = Vm(name, config)
         print(
-            f"{name}: pid={vm.pid()} running={vm.running()} "
+            f"{name}: pidfile={vm.pid()} running={vm.running()} "
             f"snapshot={vm.has_snapshot()} serial={vm.serial_log}"
         )
     return 0
@@ -2355,15 +2727,28 @@ def main() -> int:
     prepare_parser.add_argument("--refresh-image", action="store_true", help="fetch the image again")
     prepare_parser.set_defaults(function=prepare)
 
-    boot_parser = subparsers.add_parser("boot", help="boot the guests and save baseline snapshots")
+    boot_parser = subparsers.add_parser(
+        "boot", help="boot the guests, save baseline snapshots, then stop"
+    )
     boot_parser.add_argument("--cold", action="store_true", help="ignore an existing snapshot")
+    boot_parser.add_argument(
+        "--keep", action="store_true", help="leave the guests running for inspection"
+    )
     boot_parser.set_defaults(function=bootstrap)
 
-    test_parser = subparsers.add_parser("test", help="boot if needed and run the harness tests")
+    test_parser = subparsers.add_parser(
+        "test", help="boot if needed, run the harness tests, then stop"
+    )
+    test_parser.add_argument(
+        "--keep", action="store_true", help="leave the guests running for inspection"
+    )
     test_parser.set_defaults(function=run_tests)
     firstboot_parser = subparsers.add_parser(
         "firstboot",
-        help="run first boot, the TLS wizard and one Frigate camera on the appliance VM",
+        help="run first boot, the TLS wizard and one Frigate camera, then stop",
+    )
+    firstboot_parser.add_argument(
+        "--keep", action="store_true", help="leave the guests running for inspection"
     )
     firstboot_parser.set_defaults(function=firstboot)
 
@@ -2371,10 +2756,20 @@ def main() -> int:
     reset_parser = subparsers.add_parser("reset", help="restore the baseline snapshot")
     reset_parser.set_defaults(function=reset)
 
-    stop_parser = subparsers.add_parser("stop", help="stop both guests")
+    stop_parser = subparsers.add_parser("stop", help="stop both guests, including missing pidfiles")
+    stop_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="stop orphaned guests whose worktree directory is gone",
+    )
+    stop_parser.add_argument(
+        "--yes", action="store_true", help="do not ask for confirmation with --all"
+    )
     stop_parser.set_defaults(function=stop)
 
-    status_parser = subparsers.add_parser("status", help="show guest state")
+    status_parser = subparsers.add_parser(
+        "status", help="show guest state and scan /proc for Bittern QEMU processes"
+    )
     status_parser.set_defaults(function=status)
 
     console_parser = subparsers.add_parser("console", help="print recent serial console output")
