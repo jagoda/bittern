@@ -61,8 +61,9 @@ sudo systemctl restart ssh
 ```
 
 - [ ] Plug in the USB Coral before first boot.
-- [ ] Connect the house LAN to one NIC only. Leave the camera NIC unplugged until first boot has
-      proposed the roles.
+- [ ] Connect the house LAN to one NIC only. Leave the camera NIC unplugged through first boot. One
+      live link is what makes the role proposal confident; the camera link may stay down through
+      the apply as well.
 - [ ] Reboot into the installed system.
 
 ## Prepare the recording drive
@@ -184,8 +185,9 @@ sudo reboot
 
 ## First boot and NIC roles
 
-- [ ] Keep the camera NIC unplugged through first boot. One live link is what makes the role
-      proposal confident.
+- [ ] Keep the camera NIC unplugged through first boot and the first boot apply. One live link is
+      what makes the role proposal confident. First boot commits with `cam0` down; the rendered
+      `ConfigureWithoutCarrier=yes` keeps the camera address on the link.
 - [ ] After the reboot, check first boot and the detected hardware:
 
 ```sh
@@ -204,7 +206,15 @@ ip -br address show lan0 cam0
 ```
 
 - [ ] `lan0` has a DHCP lease and the default route. `cam0` has `10.77.0.1/24` and no default
-      route.
+      route, even while its carrier is down.
+- [ ] Check the status API while the camera NIC is still unplugged. `sections.network.cam0.carrier`
+      is `false` and the network section is degraded, while `sections.network.cam0.address` is
+      `10.77.0.1/24`. Connect the camera NIC when you are ready to add the camera; the carrier goes
+      up without a reboot and the network section returns to ok.
+
+```sh
+sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool
+```
 
 If the UI ends up on the wrong port:
 
@@ -311,6 +321,14 @@ sudo nft list chain inet bittern input | grep -q bittern-poc-ssh && echo ssh-rul
 The wizard currently manages one camera and rewrites the camera list on apply. Use one camera for
 the first hardware run. The network and storage values on the review page still come from sample
 checks; check them before applying.
+
+- [ ] Connect the camera NIC to the PoE switch and the camera before the camera step. Confirm the
+      carrier is up and the status network section is ok:
+
+```sh
+networkctl status cam0
+sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool
+```
 
 - [ ] In the wizard, enter the camera name, address on `10.77.0.0/24`, RTSP port, and RTSP path.
 - [ ] Leave the credential key blank for a camera without authentication. The wizard generates
