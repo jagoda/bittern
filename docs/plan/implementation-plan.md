@@ -301,7 +301,8 @@ Manual URL entry remains the POC and fallback path. **Scope.**
 **Release path.** Build and sign a bundle, publish the bundle and its metadata to a channel, and use
 the camera-variant field fix in
 [the managed update path note](../notes/2026-11-15-managed-update-path.md) as the end-to-end case.
-The transaction scope above is unchanged.
+The proposed security-release policy and release automation are in
+[ADR 0021](../adr/0021-security-updates.md). The transaction scope above is unchanged.
 
 **Acceptance.**
 - An injected start failure restores the previous bundle and config.

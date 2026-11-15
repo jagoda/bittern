@@ -55,13 +55,17 @@ an optional beta. Keep the OS loop rare. Do not add a second delivery path for i
 
 ## Decided and open
 
+[ADR 0021](../adr/0021-security-updates.md) is Proposed. It proposes the device and release policy:
+devices run only tested signed releases, and the build and test side is automated up to a
+maintainer-held signing gate.
+
 [ADR 0008](../adr/0008-updates-rollback-and-reset.md) and
 [BIT-009](../plan/implementation-plan.md#bit-009-app-bundle-update-transaction-with-rollback) own the
 transaction and rollback. This note does not change them.
 
-Still open: [OQ-12](../open-questions.md) for update-check and telemetry defaults; signing tool and
-key custody, an ADR 0008 follow-up; where channel metadata is hosted; release cadence; and whether
-the customer or the maintainer initiates a support update. Do not decide these here.
+Still open: [OQ-12](../open-questions.md) for update-check and telemetry defaults; the signing tool
+and key custody, an ADR 0008 follow-up; where channel metadata is hosted; release cadence details;
+and whether the customer or the maintainer initiates a support update. Do not decide these here.
 
 ## Follow-up
 

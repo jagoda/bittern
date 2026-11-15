@@ -198,10 +198,11 @@ the OS.
    check or watchdog deadline.
 
 Both loops use an anti-rollback generation counter, so a device cannot be downgraded below a
-generation that has run migrations. Channels are `stable` and `beta`; security updates can apply
-automatically in a maintenance window, and feature updates are explicit. The field path for a camera
-compatibility fix, including its UX, security, and simplicity requirements, is in
-[the managed update path note](notes/2026-11-15-managed-update-path.md).
+generation that has run migrations. Channels are `stable`, `beta`, and a security channel for
+security-only releases; security updates can apply automatically in a maintenance window when the
+owner opts in, and feature updates are explicit ([ADR 0021](adr/0021-security-updates.md)). The
+field path for a camera compatibility fix, including its UX, security, and simplicity requirements,
+is in [the managed update path note](notes/2026-11-15-managed-update-path.md).
 
 ## Trust boundaries
 
