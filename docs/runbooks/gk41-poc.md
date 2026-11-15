@@ -388,8 +388,8 @@ sudo nft list chain inet bittern input | grep -q bittern-poc-ssh && echo ssh-rul
 ## Add a camera
 
 The wizard currently manages one camera and rewrites the camera list on apply. Use one camera for
-the first hardware run. The network and storage values on the review page still come from sample
-checks; check them before applying.
+the first hardware run. The network and storage values on the review page come from the same live
+status builder as the status page; check them before applying.
 
 - [ ] Connect the camera NIC to the PoE switch and the camera before the camera step. Confirm the
       carrier is up and the status network section is ok:

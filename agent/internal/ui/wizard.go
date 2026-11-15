@@ -42,13 +42,14 @@ type StorageCheck struct {
 }
 
 // ChecksProvider supplies the network and storage evidence shown in setup.
-// The skeleton uses mock evidence; BIT-011 replaces it with appliance probes.
+// AgentChecks reads the live status document; MockChecks is for previews and
+// tests.
 type ChecksProvider interface {
 	Network(context.Context) NetworkCheck
 	Storage(context.Context) StorageCheck
 }
 
-// MockChecks returns stable sample data for the owner-visible skeleton.
+// MockChecks returns stable sample data for --ui-mock, previews, and tests.
 type MockChecks struct{}
 
 // Network returns the sample link state.

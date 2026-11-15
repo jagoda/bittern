@@ -145,7 +145,8 @@ mode 0600 and absent from the service journal, starts `bitternd` on TLS, and rea
 with `cam0` still down. It asserts `network.cam0.carrier` is false, the `10.77.0.1/24` address is
 present, and the network section is degraded for the unplugged camera. Only then does it raise the
 QEMU link and wait for the network section to return to ok. It drives the full wizard over HTTPS with
-cookies and CSRF tokens, fetches the status API again, checks the applied render and one enabled
+cookies and CSRF tokens, asserts that the network and storage steps show the live status values
+instead of sample data, fetches the status API again, checks the applied render and one enabled
 camera, fetches a JPEG from Frigate's loopback API, and asserts the generated network, firewall,
 Frigate, compose, env, unit, certificate and secrets files. Before finishing it checks that both
 setup token copies are gone and that no captured journal, serial or harness log contains the token,

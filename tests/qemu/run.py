@@ -1952,10 +1952,22 @@ class FirstbootScenario:
         body = client.get_page("/ui/wizard/network")
         if "Network check" not in body:
             raise HarnessError("wizard network page is missing")
+        self.capture("wizard-network.html", body)
+        if "192.168.1.50/24" in body:
+            raise HarnessError("wizard network check still shows sample data")
+        if self.config["network"]["cam"]["appliance_address"] not in body:
+            raise HarnessError("wizard network check does not show the live cam0 address")
+        if "carrier up" not in body:
+            raise HarnessError("wizard network check does not show the live carrier state")
         client.post("/ui/wizard/storage")
         body = client.get_page("/ui/wizard/storage")
         if "Storage check" not in body:
             raise HarnessError("wizard storage page is missing")
+        self.capture("wizard-storage.html", body)
+        if "The recording drive is present" not in body and "The recording drive at" not in body:
+            raise HarnessError("wizard storage check does not show the live recording drive")
+        if "The recording drive is separate from the operating system" in body:
+            raise HarnessError("wizard storage check still shows sample data")
         client.post("/ui/wizard/camera/continue")
         body = client.get_page("/ui/wizard/camera")
         if "Add a camera" not in body:

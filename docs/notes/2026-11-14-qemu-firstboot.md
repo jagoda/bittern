@@ -73,6 +73,13 @@ They were fixed in the product rather than masked in the harness:
   a no-op and the generated `.network` files were never read. Apply now restarts networkd on the
   first generation; later generations already used `restart:` for changed units.
 
+## Live setup checks
+
+The 2026-11-15 rerun also asserts that the wizard network step shows the live `lan0` address
+`10.0.2.15/24`, the `cam0` address `10.77.0.1/24`, and carrier up on both links. The storage step
+shows `/var/lib/bittern/media` present with 17.2 GiB free against a 50 GiB reserve, so the real
+below-reserve warning is visible before the camera step. The sample values no longer appear.
+
 ## Frigate mount shape
 
 The rendered compose file mounts:

@@ -43,7 +43,7 @@
 
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRFToken}}" />{{end}}
 
-{{define "preview-notice"}}{{if .Preview}}<p class="notice" role="status">Preview build: setup checks use sample data and no system files are written. BIT-011 will connect these steps to the appliance.</p>{{end}}{{end}}
+{{define "preview-notice"}}{{if .Preview}}<p class="notice" role="status">Preview build: setup checks use sample data and no system files are written. Run without --ui-mock for live checks.</p>{{end}}{{end}}
 
 {{define "wizard-progress"}}
 <nav class="steps" aria-label="Setup progress">

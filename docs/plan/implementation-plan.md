@@ -25,12 +25,12 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v2, its validator and
   migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
-  and first-boot provisioning; the status contract and daemon; the wizard and status page skeleton
-  with vendored HTMX and mock setup data; the TLS UI listener, first-run setup token, sessions, CSRF
+  and first-boot provisioning; the status contract and daemon; the wizard and status page with
+  vendored HTMX and live setup checks; the TLS UI listener, first-run setup token, sessions, CSRF
   and login rate limiting; the `bittern` CLI; render, status and first-boot goldens.
 - Missing: camera discovery, updates, reset, signing, the image, live verification of the wired
-  Frigate env file and unit lifecycle in QEMU, and live network and storage checks in the UI wizard.
-  The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
+  Frigate env file and unit lifecycle in QEMU. The setup network and storage checks now read the live
+  status builder. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
   a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
   hardware, and no camera is onboarded.

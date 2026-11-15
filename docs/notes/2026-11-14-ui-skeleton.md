@@ -22,7 +22,6 @@ nothing. Tests complete the whole flow with a fake applier.
 
 ## What is unfinished
 
-- `ui.MockChecks` supplies sample network and storage data. Nothing reads the live appliance yet.
 - `ui.StubApplier` is not connected to the apply transaction from BIT-011.
 - `bitternd` still serves the UI over loopback HTTP. TLS on 443, the certificate fingerprint, and
   authentication, CSRF protection, and rate limiting at the browser boundary are BIT-011 work.
@@ -31,9 +30,9 @@ nothing. Tests complete the whole flow with a fake applier.
 
 ## Next concrete step
 
-In BIT-011, replace the stub applier with the apply transaction, replace `MockChecks` with first-boot
-and status evidence, generate and serve the certificate, and mount the UI on the TLS listener. Keep
-the no-JavaScript path, the status contract, and the accessibility tests intact.
+In BIT-011, replace the stub applier with the apply transaction, generate and serve the certificate,
+and mount the UI on the TLS listener. Keep the no-JavaScript path, the status contract, and the
+accessibility tests intact.
 
 ## Update
 
@@ -42,3 +41,8 @@ limiting described as unfinished above are implemented in
 [the TLS UI auth note](2026-11-14-ui-tls-auth.md). The no-JavaScript wizard and status paths are
 unchanged. Live view, playback and detection review are out of scope for this skeleton and stay
 deferred as described in [the media surfaces note](2026-11-14-media-surfaces.md).
+
+Update 2026-11-15: the setup network and storage checks now use `ui.AgentChecks`, which maps the
+live status document onto the wizard. `--ui-mock` still selects `ui.MockChecks` for previews and
+tests. The network step shows the real lan0 and cam0 addresses and carriers, and the storage step
+shows the real path, presence, free space, reserve, and pool member state.

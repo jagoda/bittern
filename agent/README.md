@@ -32,10 +32,11 @@ implemented. The `bittern` CLI
 has `detect`, `render`, `first-boot` and `setup-token`; it is still a local command, not a client of a
 daemon API.
 `bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the authenticated
-UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The UI still uses mock setup data,
-but without `--ui-mock` its applier persists `appliance.yaml` and calls the BIT-011 apply
-transaction; `--ui-mock` keeps the stub. First boot generates a one-time setup token, the owner sets
-the administrator password on the first visit, and later visits use the login page. There is no full
+UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The setup network and storage
+checks read the live status builder; `--ui-mock` selects mock status states and sample checks, while
+without `--ui-mock` the applier persists `appliance.yaml` and calls the BIT-011 apply transaction.
+`--ui-mock` keeps the stub. First boot generates a one-time setup token, the owner sets the
+administrator password on the first visit, and later visits use the login page. There is no full
 CLI, discovery, update, or reset yet. The package boundaries above still describe the intended
 daemon.
 
@@ -224,10 +225,11 @@ from the camera address, port and path, and writes it to `secrets.yaml` atomical
 writing the config. Existing keys are preserved. A camera that names a `credentials_ref` whose key is
 missing fails before `appliance.yaml` is written, because credential entry is not part of this wizard
 yet. It is selected when the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI
-tests keep `ui.StubApplier`, which writes nothing. Setup network and storage checks are still sample
-data. The UI listener is TLS by default; `--ui-listen` overrides the address for tests, and
-`--ui-insecure-http` is a loopback-only development mode. The status API remains on its separate
-loopback listener and is not mounted on the UI listener.
+tests keep `ui.StubApplier`, which writes nothing. The non-mock setup checks use `ui.AgentChecks`,
+which reads the status builder shared with the status page; `--ui-mock` keeps the sample
+`ui.MockChecks` data. The UI listener is TLS by default; `--ui-listen` overrides the address for
+tests, and `--ui-insecure-http` is a loopback-only development mode. The status API remains on its
+separate loopback listener and is not mounted on the UI listener.
 
 ## First boot
 

@@ -36,4 +36,5 @@ ruleset remains the network boundary for the LAN listener.
 - The GK41 runbook now uses `sudo bittern setup-token`; the image and support bundle still need the
   same operator instruction.
 - Password recovery and certificate rotation outside an identity reset are not implemented.
-- `ui.MockChecks` still supplies sample network and storage data.
+- Setup network and storage checks read the same status builder as the status page. `--ui-mock`
+  still selects the sample `ui.MockChecks` data.

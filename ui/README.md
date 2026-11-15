@@ -40,8 +40,8 @@ JavaScript.
 | `/ui/login` | Administrator sign-in after setup |
 | `/ui/logout` | Ends the server-side session |
 | `/ui/wizard` | Welcome and the first-run path |
-| `/ui/wizard/network` | Network check against sample setup data |
-| `/ui/wizard/storage` | Storage check against sample setup data |
+| `/ui/wizard/network` | Network check against the live status document |
+| `/ui/wizard/storage` | Storage check against the live status document |
 | `/ui/wizard/camera` | Camera name, IPv4 address, RTSP port, RTSP path, and optional credential key |
 | `/ui/wizard/review` | Readable list of the configuration the apply step would receive |
 | `/ui/wizard/done` | Completion page after a successful apply call |
@@ -51,10 +51,10 @@ JavaScript.
 
 `--ui-mock` selects the mock status provider, which makes every documented overall state
 (`booting`, `ready`, `degraded`, `updating`, and `failed`) selectable from the status page. Without
-that flag the status page uses the real BIT-006 builder. Setup network and storage checks remain
-sample data in this skeleton. The apply boundary is an `Applier` interface: `AgentApplier` writes the
-validated config and calls the apply transaction, `StubApplier` returns `apply is not implemented`,
-and tests use a fake.
+that flag the status page uses the real BIT-006 builder, and the setup network and storage checks
+read the same builder through `ui.AgentChecks`. `--ui-mock` keeps the sample `ui.MockChecks` data.
+The apply boundary is an `Applier` interface: `AgentApplier` writes the validated config and calls
+the apply transaction, `StubApplier` returns `apply is not implemented`, and tests use a fake.
 
 A camera without a credential key is no-auth. `AgentApplier` generates `cameras.<id>.rtsp_url`, derives
 the URL from the camera address, port and path, and writes it to `secrets.yaml` atomically at mode 0600
@@ -86,9 +86,9 @@ network. Record the version and checksum in the app bundle manifest when that ma
 
 ## Still missing
 
-Real network and storage probes are still sample data. Camera discovery is BIT-008. Certificate
-rotation outside an identity reset, password recovery beyond a console reset, and a support bundle
-are not part of this change.
+Real network and storage checks are wired to the status builder. Camera discovery is BIT-008.
+Certificate rotation outside an identity reset, password recovery beyond a console reset, and a
+support bundle are not part of this change.
 
 Related: [UI skeleton note](../docs/notes/2026-11-14-ui-skeleton.md),
 [status contract](../docs/status.md), [implementation plan](../docs/plan/implementation-plan.md),
