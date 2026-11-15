@@ -465,6 +465,54 @@ func TestApplyHealthFailureRollsBack(t *testing.T) {
 	}
 }
 
+func TestFirstApplyRollbackToGenerationZeroSkipsHealthProbes(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Health = []Probe{{Name: "lan0-link", Kind: ProbeLink, Target: "lan0"}}
+	system.probes["lan0-link"] = ProbeResult{
+		Name:   "lan0-link",
+		Kind:   ProbeLink,
+		Status: ProbeFailed,
+		Reason: "route ip+net: no such network interface",
+	}
+
+	result, err := Apply(testConfig(t, "10.77.0.1/24"), options)
+	if err == nil {
+		t.Fatal("health failure was reported as success")
+	}
+	if result.Status != StatusRolledBack {
+		t.Fatalf("status = %q, want rolled-back: %+v", result.Status, result)
+	}
+	if result.FailingStep != "health:lan0-link" {
+		t.Fatalf("failing step = %q, want health:lan0-link", result.FailingStep)
+	}
+	if result.RollbackFailedStep != "" || result.RollbackFailure != "" {
+		t.Fatalf("generation-zero rollback failed on an absent interface: %+v", result)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("rolled-back first apply left live files: %v", system.files)
+	}
+	if _, statErr := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("journal left after rollback: %v", statErr)
+	}
+	healthCalls := 0
+	for _, call := range system.calls {
+		if call == "health:lan0-link" {
+			healthCalls++
+		}
+	}
+	if healthCalls != 1 {
+		t.Fatalf("rollback probed the absent interface: health calls = %d, want 1", healthCalls)
+	}
+
+	// The cleared journal must let the next apply start cleanly.
+	delete(system.probes, "lan0-link")
+	result = applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	if result.Generation != 2 {
+		t.Fatalf("rerun generation = %d, want 2", result.Generation)
+	}
+}
+
 func TestFirstApplyRestartsNetworkd(t *testing.T) {
 	system := newFakeSystem()
 	options := testOptions(t, system)

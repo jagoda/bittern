@@ -237,22 +237,60 @@ func TestDualRealtekNICProposal(t *testing.T) {
 	}
 }
 
-func TestAmbiguousNICCarrierHasNoProposal(t *testing.T) {
+func TestAmbiguousNICCarrierUsesDeterministicRoles(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		carrierOne int
+		carrierTwo int
+	}{
+		{name: "both live", carrierOne: 1, carrierTwo: 1},
+		{name: "neither live", carrierOne: 0, carrierTwo: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.addNIC("enp1s0", "aa:bb:cc:dd:ee:01", "r8169", "0000:01:00.0", tc.carrierOne, "up", 1000)
+			f.addNIC("enp2s0", "aa:bb:cc:dd:ee:02", "r8169", "0000:02:00.0", tc.carrierTwo, "up", 1000)
+
+			inventory := Detect(f.roots)
+			if inventory.Proposal.NICRolesConfident {
+				t.Fatalf("ambiguous carrier state must not produce a confident proposal: %+v", inventory.Proposal)
+			}
+			if inventory.Proposal.LAN0 != "enp1s0" || inventory.Proposal.CAM0 != "enp2s0" {
+				t.Fatalf("ambiguous carrier state did not choose deterministically: %+v", inventory.Proposal)
+			}
+			if len(inventory.Notes) == 0 || !strings.Contains(inventory.Notes[0], "confirm or swap") {
+				t.Fatalf("ambiguous carrier state did not record an owner note: %v", inventory.Notes)
+			}
+		})
+	}
+}
+
+func TestNICRolesPreferPCIAddressOrder(t *testing.T) {
 	f := newFixture(t)
-	f.addNIC("enp1s0", "aa:bb:cc:dd:ee:01", "r8169", "0000:01:00.0", 1, "up", 1000)
-	f.addNIC("enp2s0", "aa:bb:cc:dd:ee:02", "r8169", "0000:02:00.0", 1, "up", 1000)
+	f.addNIC("enp9s0", "aa:bb:cc:dd:ee:09", "r8169", "0000:09:00.0", 1, "up", 1000)
+	f.addNIC("enp3s0", "aa:bb:cc:dd:ee:03", "r8169", "0000:03:00.0", 1, "up", 1000)
 
 	inventory := Detect(f.roots)
-	if inventory.Proposal.NICRolesConfident || inventory.Proposal.LAN0 != "" || inventory.Proposal.CAM0 != "" {
-		t.Fatalf("two live links must not produce a confident proposal: %+v", inventory.Proposal)
+	if inventory.Proposal.NICRolesConfident ||
+		inventory.Proposal.LAN0 != "enp3s0" || inventory.Proposal.CAM0 != "enp9s0" {
+		t.Fatalf("roles were not chosen by PCI address: %+v", inventory.Proposal)
 	}
+}
 
-	f2 := newFixture(t)
-	f2.addNIC("enp1s0", "aa:bb:cc:dd:ee:01", "r8169", "0000:01:00.0", 0, "down", 1000)
-	f2.addNIC("enp2s0", "aa:bb:cc:dd:ee:02", "r8169", "0000:02:00.0", 0, "down", 1000)
-	inventory = Detect(f2.roots)
-	if inventory.Proposal.NICRolesConfident || inventory.Proposal.LAN0 != "" || inventory.Proposal.CAM0 != "" {
-		t.Fatalf("two dead links must not produce a confident proposal: %+v", inventory.Proposal)
+func TestWirelessNICDoesNotAmbiguateTwoWiredRoles(t *testing.T) {
+	f := newFixture(t)
+	f.addNIC("enp2s0", "aa:bb:cc:dd:ee:02", "r8169", "0000:02:00.0", 1, "up", 1000)
+	f.addNIC("enp3s0", "aa:bb:cc:dd:ee:03", "r8169", "0000:03:00.0", 0, "down", 100)
+	f.addNIC("wlp1s0", "aa:bb:cc:dd:ee:04", "iwlwifi", "0000:04:00.0", 1, "up", 0)
+	f.mkdir("sys/class/net/wlp1s0/wireless")
+
+	inventory := Detect(f.roots)
+	if len(inventory.NICs) != 3 {
+		t.Fatalf("want two wired and one wireless NIC, got %v", inventory.NICs)
+	}
+	if !inventory.Proposal.NICRolesConfident ||
+		inventory.Proposal.LAN0 != "enp2s0" || inventory.Proposal.CAM0 != "enp3s0" {
+		t.Fatalf("wireless NIC changed the two wired roles: %+v", inventory.Proposal)
 	}
 }
 
@@ -464,6 +502,8 @@ func TestMissingRootsDegradesWithoutPanic(t *testing.T) {
 	}
 	if inventory.Proposal.Detector != "cpu" ||
 		inventory.Proposal.NICRolesConfident ||
+		inventory.Proposal.LAN0 != "" ||
+		inventory.Proposal.CAM0 != "" ||
 		inventory.Proposal.RecordingDisk != "" ||
 		inventory.Proposal.RecordingDiskConfident ||
 		inventory.Proposal.RecordingDiskReason == "" {

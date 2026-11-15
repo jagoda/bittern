@@ -27,11 +27,15 @@ var updateGolden = flag.Bool("update", false, "regenerate first-boot expected tr
 type fakeSystem struct {
 	files         map[string][]byte
 	calls         []string
+	probes        map[string]apply.ProbeResult
 	failNextProbe int
 }
 
 func newFakeSystem() *fakeSystem {
-	return &fakeSystem{files: make(map[string][]byte)}
+	return &fakeSystem{
+		files:  make(map[string][]byte),
+		probes: make(map[string]apply.ProbeResult),
+	}
 }
 
 func (f *fakeSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {
@@ -71,9 +75,13 @@ func (f *fakeSystem) RunCheck(check apply.Check) apply.CheckResult {
 }
 
 func (f *fakeSystem) ProbeHealth(probe apply.Probe) apply.ProbeResult {
+	f.calls = append(f.calls, "health:"+probe.Name)
 	if f.failNextProbe > 0 {
 		f.failNextProbe--
 		return apply.ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: apply.ProbeFailed, Reason: "injected health failure"}
+	}
+	if result, ok := f.probes[probe.Name]; ok {
+		return result
 	}
 	return apply.ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: apply.ProbePassed}
 }
@@ -142,6 +150,21 @@ func confidentInventory() hardware.Inventory {
 
 func emptyInventory() hardware.Inventory {
 	return hardware.Inventory{}
+}
+
+func ambiguousNICInventory() hardware.Inventory {
+	yes := true
+	return hardware.Inventory{
+		NICs: []hardware.NIC{
+			{Name: "enp2s0", MAC: "aa:bb:cc:dd:ee:02", PCIAddress: "0000:02:00.0", Carrier: &yes, Wired: true},
+			{Name: "enp3s0", MAC: "aa:bb:cc:dd:ee:03", PCIAddress: "0000:03:00.0", Carrier: &yes, Wired: true},
+		},
+		Proposal: hardware.Proposal{
+			LAN0:              "enp2s0",
+			CAM0:              "enp3s0",
+			NICRolesConfident: false,
+		},
+	}
 }
 
 // preInitializationCoralInventory detects a Coral through a fixture tree in the
@@ -405,6 +428,109 @@ func TestFirstBootUnconfidentRolesAndRecording(t *testing.T) {
 	}
 	if marker.NICRolesConfirmed || marker.RecordingConfigured {
 		t.Fatalf("marker claims confident hardware: %+v", marker)
+	}
+}
+
+func TestFirstBootAmbiguousRolesWriteBothMatches(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, ambiguousNICInventory())
+	result, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NICRolesConfirmed {
+		t.Fatalf("ambiguous NIC roles were reported as confirmed: %+v", result)
+	}
+
+	cfg, validationErrors := config.Load(filepath.Join(roots.config, "appliance.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("ambiguous first-boot config is invalid: %v", validationErrors)
+	}
+	if cfg.Network.LAN0.Match == nil || cfg.Network.LAN0.Match.MAC == nil ||
+		*cfg.Network.LAN0.Match.MAC != "aa:bb:cc:dd:ee:02" {
+		t.Fatalf("lan0 match was not written: %+v", cfg.Network.LAN0.Match)
+	}
+	if cfg.Network.CAM0.Match == nil || cfg.Network.CAM0.Match.MAC == nil ||
+		*cfg.Network.CAM0.Match.MAC != "aa:bb:cc:dd:ee:03" {
+		t.Fatalf("cam0 match was not written: %+v", cfg.Network.CAM0.Match)
+	}
+	for _, role := range []string{"lan0", "cam0"} {
+		path := filepath.Join(roots.live, "etc/systemd/network/10-"+role+".link")
+		if _, ok := system.files[path]; !ok {
+			t.Fatalf("ambiguous NIC roles did not render %s", path)
+		}
+	}
+	noteFound := false
+	for _, note := range result.Notes {
+		if strings.Contains(note, "confirm lan0 and cam0") &&
+			strings.Contains(note, "enp2s0") && strings.Contains(note, "enp3s0") {
+			noteFound = true
+		}
+	}
+	if !noteFound {
+		t.Fatalf("ambiguous role note is missing or does not name the detected NICs: %v", result.Notes)
+	}
+
+	markerData, err := os.ReadFile(filepath.Join(roots.state, "first-boot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker Marker
+	if err := json.Unmarshal(markerData, &marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker.NICRolesConfirmed {
+		t.Fatalf("marker claims confirmed NIC roles: %+v", marker)
+	}
+}
+
+func TestFirstBootRollbackToGenerationZeroSkipsInterfaceHealth(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	options.Health = []apply.Probe{{Name: "lan0-link", Kind: apply.ProbeLink, Target: "lan0"}}
+	system.probes["lan0-link"] = apply.ProbeResult{
+		Name:   "lan0-link",
+		Kind:   apply.ProbeLink,
+		Status: apply.ProbeFailed,
+		Reason: "route ip+net: no such network interface",
+	}
+
+	first, err := Run(options)
+	if err == nil {
+		t.Fatal("health failure was reported as success")
+	}
+	if first.Apply.Status != apply.StatusRolledBack {
+		t.Fatalf("apply status = %q, want rolled-back: %+v", first.Apply.Status, first.Apply)
+	}
+	if first.Apply.RollbackFailedStep != "" || first.Apply.RollbackFailure != "" {
+		t.Fatalf("rollback to generation zero failed on an interface probe: %+v", first.Apply)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("rolled-back first apply left live files: %v", system.files)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "journal.json")); !os.IsNotExist(err) {
+		t.Fatalf("rollback journal was not cleared: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
+		t.Fatalf("marker exists after rolled-back first boot: %v", err)
+	}
+	healthCalls := 0
+	for _, call := range system.calls {
+		if call == "health:lan0-link" {
+			healthCalls++
+		}
+	}
+	if healthCalls != 1 {
+		t.Fatalf("rollback ran the absent-interface probe: health calls = %d, want only the forward failure", healthCalls)
+	}
+
+	delete(system.probes, "lan0-link")
+	second, err := Run(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Status != statusComplete {
+		t.Fatalf("rerun after rollback status = %q", second.Status)
 	}
 }
 

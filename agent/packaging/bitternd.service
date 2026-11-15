@@ -39,6 +39,7 @@ UMask=0077
 # CAP_NET_ADMIN covers nft -c and the firewall health probe.
 StateDirectory=bittern
 ConfigurationDirectory=bittern
+ConfigurationDirectoryMode=0750
 ReadWritePaths=/etc /var/lib/bittern
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 

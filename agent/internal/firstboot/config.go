@@ -181,10 +181,11 @@ func (document minimalDocument) Marshal() ([]byte, error) {
 }
 
 // nicMatch writes a MAC match when the NIC has one, falling back to its PCI
-// address. An unconfirmed role proposal writes no match and leaves the logical
-// name as the kernel interface name.
+// address. A named role always gets a match, including an unconfirmed
+// deterministic assignment, so the logical name can be mapped back to the
+// physical NIC even when the owner still has to confirm or swap the roles.
 func nicMatch(inventory hardware.Inventory, name string) *minimalMatch {
-	if !inventory.Proposal.NICRolesConfident || name == "" {
+	if name == "" {
 		return nil
 	}
 	for _, nic := range inventory.NICs {

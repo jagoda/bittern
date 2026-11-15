@@ -349,6 +349,13 @@ func (r *runner) executeStep(step Step) error {
 	case stepRestart:
 		return r.options.System.RestartUnit(step.Unit)
 	case stepHealth:
+		// A rollback to generation zero has no previous interfaces to probe.
+		// Old journals can still contain these steps, so skip them as well as
+		// omitting them from a newly built rollback plan.
+		if r.journal.Phase == phaseRollback && r.journal.PreviousGeneration == 0 {
+			r.logf("apply: skip health check %s during rollback to generation zero", step.Probe.Name)
+			return nil
+		}
 		result := r.options.System.ProbeHealth(step.Probe)
 		result = normalizeProbeResult(step.Probe, result)
 		result.Reason = r.redactor.String(result.Reason)
@@ -792,6 +799,12 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	}
 
 	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"]) {
+		if previousGeneration == 0 {
+			// Generation zero restores an empty live tree. Link and address
+			// probes would fail on the interface names that the failed first
+			// apply has just removed, so report the rollback without them.
+			continue
+		}
 		steps = append(steps, Step{Key: "rollback:health:" + probe.Name, Kind: stepHealth, Probe: probe})
 	}
 	steps = append(steps, Step{Key: "rollback:commit", Kind: stepRollbackEnd})

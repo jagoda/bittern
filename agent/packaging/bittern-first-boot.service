@@ -18,6 +18,7 @@ Group=root
 UMask=0077
 StateDirectory=bittern
 ConfigurationDirectory=bittern
+ConfigurationDirectoryMode=0750
 
 # Apply writes the config and TLS certificate under /etc/bittern, its journal
 # and generations under /var/lib/bittern, and live service files under /etc.

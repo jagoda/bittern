@@ -125,7 +125,9 @@ type Memory struct {
 }
 
 // Proposal is the evidence-based suggestion for the operator. An unconfirmed
-// NIC proposal leaves LAN0 and CAM0 empty rather than guessing.
+// NIC proposal still names LAN0 and CAM0 when two wired NICs are present, so
+// their logical names always have a persistent match, but marks the roles as
+// needing owner confirmation.
 type Proposal struct {
 	LAN0                   string `json:"lan0,omitempty"`
 	CAM0                   string `json:"cam0,omitempty"`
@@ -530,32 +532,7 @@ func detectMemory(roots Roots) Memory {
 
 func propose(inventory Inventory) Proposal {
 	proposal := Proposal{Detector: inventory.Accelerators.Detector}
-
-	// A confident role split needs exactly two physical NICs and exactly one
-	// carrying a link. Two live links or two dead links are ambiguous.
-	if len(inventory.NICs) == 2 {
-		carriers := 0
-		var lan NIC
-		for _, nic := range inventory.NICs {
-			if nic.Carrier != nil && *nic.Carrier {
-				carriers++
-				lan = nic
-			}
-		}
-		if carriers == 1 {
-			proposal.LAN0 = lan.Name
-			for _, nic := range inventory.NICs {
-				if nic.Name != lan.Name {
-					proposal.CAM0 = nic.Name
-					break
-				}
-			}
-			proposal.NICRolesConfident = true
-		}
-	} else if len(inventory.NICs) == 1 && inventory.NICs[0].Carrier != nil && *inventory.NICs[0].Carrier {
-		// One NIC can fill lan0, but there is no camera interface to propose.
-		proposal.LAN0 = inventory.NICs[0].Name
-	}
+	proposeNICRoles(&proposal, inventory.NICs)
 
 	var recording *Disk
 	rootDiskFound := false
@@ -584,6 +561,20 @@ func propose(inventory Inventory) Proposal {
 
 func notes(inventory Inventory) []string {
 	var result []string
+	proposal := inventory.Proposal
+	if !proposal.NICRolesConfident && proposal.LAN0 != "" {
+		if proposal.CAM0 != "" {
+			result = append(result, fmt.Sprintf(
+				"NIC roles are unconfirmed: lan0=%s and cam0=%s were chosen by PCI address and MAC; confirm or swap them in the wizard",
+				proposal.LAN0, proposal.CAM0,
+			))
+		} else {
+			result = append(result, fmt.Sprintf(
+				"NIC roles are unconfirmed: only lan0=%s was found; connect the camera NIC and confirm the roles in the wizard",
+				proposal.LAN0,
+			))
+		}
+	}
 	if inventory.Memory.TotalBytes == 0 && inventory.CPU.Cores == 0 {
 		return result
 	}
@@ -604,6 +595,59 @@ func notes(inventory Inventory) []string {
 		memory, cores,
 	))
 	return result
+}
+
+func proposeNICRoles(proposal *Proposal, nics []NIC) {
+	wired := make([]NIC, 0, len(nics))
+	for _, nic := range nics {
+		if nic.Wired {
+			wired = append(wired, nic)
+		}
+	}
+	if len(wired) == 0 {
+		return
+	}
+
+	// The order is stable across boots and independent of kernel enumeration.
+	sort.Slice(wired, func(i, j int) bool {
+		if wired[i].PCIAddress != wired[j].PCIAddress {
+			return wired[i].PCIAddress < wired[j].PCIAddress
+		}
+		if wired[i].MAC != wired[j].MAC {
+			return wired[i].MAC < wired[j].MAC
+		}
+		return wired[i].Name < wired[j].Name
+	})
+
+	if len(wired) == 1 {
+		proposal.LAN0 = wired[0].Name
+		return
+	}
+
+	carriers := make([]NIC, 0, len(wired))
+	for _, nic := range wired {
+		if nic.Carrier != nil && *nic.Carrier {
+			carriers = append(carriers, nic)
+		}
+	}
+
+	// Exactly one live link is the confident house-LAN path. With two wired
+	// NICs and zero or two live links, choose deterministically and leave the
+	// proposal unconfirmed for the owner to accept or swap in the wizard.
+	if len(carriers) == 1 {
+		proposal.LAN0 = carriers[0].Name
+		for _, nic := range wired {
+			if nic.Name != carriers[0].Name {
+				proposal.CAM0 = nic.Name
+				break
+			}
+		}
+		proposal.NICRolesConfident = len(wired) == 2
+		return
+	}
+
+	proposal.LAN0 = wired[0].Name
+	proposal.CAM0 = wired[1].Name
 }
 
 func readTrimmed(path ...string) string {

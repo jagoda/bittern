@@ -205,8 +205,11 @@ sudo docker pull ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42
 On stock Debian interface names, such as `enp2s0` and `enp3s0` on the GK41, first boot may fail its
 health gate on the first attempt. First boot writes the rendered `.link` and `.network` files, but
 udev applies an interface rename only on the next boot, so the apply cannot yet find `lan0` and
-`cam0`. A failed attempt writes no first-boot marker. This is expected and is not a product verdict:
-the second boot applies the names, and the first-boot rerun should succeed.
+`cam0`. A failed first apply now rolls back cleanly to generation zero without probing the absent
+`lan0` and `cam0` interfaces, and the NIC matches remain in `appliance.yaml`. Because that rollback
+removes the generated `.link` files, a plain reboot from an empty `/etc/systemd/network` does not
+rename the links. Use the recovery steps below or reinstall from a payload that contains the fixed
+agent. A failed attempt writes no first-boot marker.
 
 - [ ] Reboot. First boot runs before `bitternd` and should finish without console input. On stock
       interface names the first attempt may fail the health gate as described above:
@@ -226,8 +229,19 @@ sudo journalctl -u bittern-first-boot.service -b --no-pager
 sudo test -e /var/lib/bittern/first-boot.json && echo first-boot-complete || echo first-boot-incomplete
 ```
 
-- [ ] If the marker is absent, reboot again. This second boot applies the `lan0` and `cam0` names,
-      and first boot reruns. Do not treat the first failure as a product verdict:
+- [ ] If the marker is absent, check the journal and `/etc/systemd/network`. If the journal is gone
+      and the directory is empty, the apply rolled back as designed. Use the link bootstrap in
+      [Recovering an install with no NIC matches](#recovering-an-install-with-no-nic-matches) before
+      the next reboot:
+
+```sh
+systemctl status bittern-first-boot.service --no-pager
+sudo journalctl -u bittern-first-boot.service -b --no-pager
+ls -l /etc/systemd/network
+```
+
+- [ ] After the names are in place, reboot again. First boot reruns with `lan0` and `cam0` present
+      and should write the marker:
 
 ```sh
 sudo reboot
@@ -268,13 +282,55 @@ ip -br address show lan0 cam0
 sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool
 ```
 
+### Recovering an install with no NIC matches
+
+An install that first booted before this fix has `network.lan0` and `network.cam0` in
+`/etc/bittern/appliance.yaml` but no `match` blocks. Replacing the agent does not update an existing
+`appliance.yaml`. On a fresh POC install, back it up and remove it so the fixed first boot can
+regenerate both matches from the detected wired NICs. If the file has edits you need, keep it and add
+`network.lan0.match.mac` and `network.cam0.match.mac` from `bittern detect` instead.
+
+```sh
+sudo bittern detect
+sudo cp /etc/bittern/appliance.yaml /root/appliance.yaml.before-nic-match
+sudo rm /etc/bittern/appliance.yaml
+```
+
+If the old transaction is stuck in rollback, start first boot once with the fixed binary to finish
+that rollback. The rewrite to generation zero skips the absent-interface health probes and removes
+the journal. Then start it again to write the new config and generation. On stock interface names
+that second apply can still fail the forward health gate; it now rolls back cleanly and leaves the
+rendered generation on disk.
+
+```sh
+sudo systemctl reset-failed bittern-first-boot.service 2>/dev/null || true
+sudo systemctl start bittern-first-boot.service || true
+sudo test -e /var/lib/bittern/journal.json && echo rollback-still-stuck || echo journal-clear
+sudo systemctl start bittern-first-boot.service || true
+```
+
+Install the generated `.link` files from the newest generation, then reboot so udev applies the
+names. Do not edit the files. After the reboot, first boot reruns with `lan0` and `cam0` present and
+should write the marker.
+
+```sh
+gen=$(sudo sh -c 'ls -d /var/lib/bittern/generations/* 2>/dev/null | sort -V | tail -1')
+sudo install -m 0644 "$gen/files/etc/systemd/network/10-lan0.link" /etc/systemd/network/
+sudo install -m 0644 "$gen/files/etc/systemd/network/10-cam0.link" /etc/systemd/network/
+sudo reboot
+```
+
+If the newest generation has no `.link` files, `appliance.yaml` still has no matches. Recheck
+`bittern detect` and the two `match.mac` values before repeating the recovery. If the install has no
+configuration worth keeping, reinstall Debian from the fixed payload instead.
+
 ### If the UI ends up on the wrong port
 
 - [ ] First try swapping the house LAN and camera cables, then reboot. The roles are matched by
       MAC, so a cable swap is enough when first boot was confident.
-- [ ] If both NICs had carrier during first boot, the proposal is unconfirmed and no `.link` files
-      were written. Use the console to correct the MAC matches, then re-run first boot as a POC
-      reapply:
+- [ ] If both NICs had carrier during first boot, the proposal is unconfirmed but both matches and
+      both `.link` files are still written. Check the detected roles, correct the MAC matches if
+      they are wrong, then re-run first boot as a POC reapply:
 
 ```sh
 sudo bittern detect
@@ -285,7 +341,8 @@ sudo systemctl restart bittern-first-boot.service
 sudo reboot
 ```
 
-- [ ] Do not hand-edit files under `/etc/systemd/network`; the renderer owns them.
+- [ ] Do not hand-edit files under `/etc/systemd/network`; the renderer owns them. The recovery
+      section above only installs `.link` files that the renderer already produced.
 
 ### If first boot fails again
 

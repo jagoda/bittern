@@ -154,7 +154,14 @@ func Run(options Options) (result Result, err error) {
 	nicRolesConfirmed := inventory.Proposal.NICRolesConfident &&
 		inventory.Proposal.LAN0 != "" && inventory.Proposal.CAM0 != ""
 	if !nicRolesConfirmed {
-		notes = append(notes, "NIC roles are unconfirmed; confirm lan0 and cam0 in the wizard")
+		note := "NIC roles are unconfirmed; confirm lan0 and cam0 in the wizard"
+		if inventory.Proposal.LAN0 != "" && inventory.Proposal.CAM0 != "" {
+			note += fmt.Sprintf(
+				" (detected lan0=%s and cam0=%s by PCI address and MAC; swap them if the cabling says otherwise)",
+				inventory.Proposal.LAN0, inventory.Proposal.CAM0,
+			)
+		}
+		notes = append(notes, note)
 	}
 	recordingConfigured := inventory.Proposal.RecordingDiskConfident &&
 		inventory.Proposal.RecordingDisk != ""

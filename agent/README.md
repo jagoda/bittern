@@ -244,13 +244,18 @@ successful setup removes both copies. The certificate SANs contain the configure
 current `lan0` address when one exists; a rerun keeps the fingerprint, and an identity reset
 regenerates it and the setup token.
 
-A confident NIC proposal writes `network.lan0.match` and `network.cam0.match` into the generated
-`appliance.yaml`, using `mac` and falling back to `pci`. The renderer then emits `10-lan0.link` and
-`10-cam0.link` through the same apply transaction, with the generated header. An unconfident
-proposal writes no match, no link file, and records the owner confirmation in the marker. First boot
-never formats a disk. A confident recording candidate sets the media mount point and names the
-detected drive by `by_id`; otherwise the config has an empty `storage.recording.drives` list and
-reports recording as unconfigured. The empty list is the version 2 form of
+First boot writes `network.lan0.match` and `network.cam0.match` into the generated
+`appliance.yaml` whenever it can name both roles from wired NICs, using `mac` and falling back to
+`pci`. Two wired NICs always get both matches. Exactly one live link makes the roles confident; two
+live links or two dead links choose deterministically by PCI address and MAC, leave the roles
+unconfirmed, and record an owner note to confirm or swap them in the wizard. Wireless and virtual
+NICs are excluded from the two-role proposal. The renderer then emits `10-lan0.link` and
+`10-cam0.link` through the same apply transaction, with the generated header. An unconfirmed
+proposal still writes both matches and both link files, and records the owner confirmation in the
+marker. Only an inventory with no usable wired NIC leaves a match absent. First boot never formats a
+disk. A confident recording candidate sets the media mount point and names the detected drive by
+`by_id`; otherwise the config has an empty `storage.recording.drives` list and reports recording as
+unconfigured. The empty list is the version 2 form of
 [OQ-24](../docs/open-questions.md), which is resolved. First boot also writes
 `hardware.detector` and `hardware.video_decode.acceleration` from the detected accelerator and
 render node.

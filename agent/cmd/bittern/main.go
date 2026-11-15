@@ -308,12 +308,17 @@ func printNICSummary(inventory hardware.Inventory) {
 			inventory.Proposal.LAN0, inventory.Proposal.CAM0)
 		return
 	}
+	if inventory.Proposal.LAN0 != "" && inventory.Proposal.CAM0 != "" {
+		fmt.Printf("  NIC roles: unconfirmed lan0=%s cam0=%s (chosen deterministically; confirm or swap in the wizard)\n",
+			inventory.Proposal.LAN0, inventory.Proposal.CAM0)
+		return
+	}
 	if inventory.Proposal.LAN0 != "" {
 		fmt.Printf("  NIC roles: unconfirmed lan0=%s cam0=none (one physical NIC)\n",
 			inventory.Proposal.LAN0)
 		return
 	}
-	fmt.Println("  NIC roles: unconfirmed (need exactly two physical NICs with one link up)")
+	fmt.Println("  NIC roles: unconfirmed (no wired NIC found)")
 }
 
 func printDiskSummary(inventory hardware.Inventory) {

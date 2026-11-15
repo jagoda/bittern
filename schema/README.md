@@ -112,8 +112,11 @@ required. The renderer emits a systemd `.link` file only when a match is present
 | `pci` | string, PCI address | one of `mac` or `pci` | none | PCI address, for example `0000:01:00.0`; renders `Path=pci-...` |
 
 An absent match is the development and POC fallback: the logical role name must already be the kernel
-interface name. First boot writes `mac` from a confident NIC proposal, falling back to `pci` when the
-NIC has no usable MAC.
+interface name. First boot writes `mac` whenever it has named a role from a wired NIC, falling back
+to `pci` when the NIC has no usable MAC. Two wired NICs always get both matches, including when
+both or neither have carrier; that ambiguous case is marked unconfirmed and records an owner note
+to confirm or swap the roles in the wizard. Wireless and virtual NICs are not part of the two-role
+proposal.
 
 ### network.cam0
 
