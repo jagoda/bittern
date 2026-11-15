@@ -45,5 +45,9 @@ hardware-tested on the GK41 until a later task switches the guest to stock inter
 
 ## Payload
 
-The rebuilt POC payload includes this change. Build it with `make poc-payload`; the target prints the
-archive SHA-256, and the value for this change is reported with the review.
+The rebuilt POC payload from commit `f2d9395` includes this change:
+
+```text
+build/payload/bittern-poc-0.0.0-poc-f2d939563e65.tar.gz
+sha256: eacb2beaf84a01095a7d159373a068bf458f871fe2e85927a9aa31b01821c110
+```
