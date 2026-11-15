@@ -1,6 +1,7 @@
 # DHCP service for cameras on cam0. No DNS service and no forwarding.
 port=0
-bind-interfaces
+# Start before cam0 has carrier or an address, then bind when networkd configures it.
+bind-dynamic
 interface=cam0
 dhcp-authoritative
 

@@ -211,6 +211,16 @@ func TestNetworkdCAM0IsGatewaylessAndIPv6Off(t *testing.T) {
 	}
 }
 
+func TestDnsmasqBindsBeforeCarrier(t *testing.T) {
+	dnsmasq := renderedFile(t, renderExample(t), "dnsmasq/dnsmasq.conf")
+	if !strings.Contains(dnsmasq, "\nbind-dynamic\n") {
+		t.Errorf("dnsmasq does not use bind-dynamic:\n%s", dnsmasq)
+	}
+	if strings.Contains(dnsmasq, "bind-interfaces") {
+		t.Errorf("dnsmasq uses bind-interfaces, which fails before cam0 has an address:\n%s", dnsmasq)
+	}
+}
+
 func TestNoBuildHostOrTimestampInOutput(t *testing.T) {
 	hostname, err := os.Hostname()
 	if err != nil {
