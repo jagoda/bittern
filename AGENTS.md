@@ -67,6 +67,24 @@ around a decision.
 - Do not add CI, dependencies, or release machinery that the implementation plan does not call for.
   A new significant choice needs an ADR, not a drive-by commit.
 
+## Automation first
+
+- A procedure that will run more than once ships as a checked-in idempotent script, not as a
+  sequence of commands in a runbook. The runbook states preconditions, invokes the script, and
+  verifies the result.
+- Every script supports a plan or dry run, is safe to run twice, refuses mounts, symlinks and files
+  whose ownership it cannot establish, verifies the end state, and fails instead of claiming
+  success. Destructive actions need explicit confirmation.
+- Manual steps are exceptions. Each one is named in the runbook with why it cannot be automated and
+  the ticket that owns it. Do not hide a manual step in prose. The camera's own static address and
+  the storage preparation gap are current examples.
+- The [POC cleanup script](packaging/cleanup.sh) and the
+  [clean-install runbook](docs/runbooks/gk41-clean-install.md) are the model: the runbook calls the
+  script, and the script carries the removal, the stock conffile restore, the safety checks, and
+  the clean-state verification.
+- A new multi-step feature includes its automation and a test in the same change, not a runbook
+  first and a script later.
+
 ## Decision records
 
 The process is defined in [docs/adr/README.md](docs/adr/README.md). In short: copy
