@@ -487,6 +487,78 @@ rename and networkd restart, and keep the failed transaction's journal for suppo
   payload cannot pass Level 1 without this fix.
 **Depends on.** BIT-011, BIT-016. **Size.** M.
 
+### BIT-019 Setup token QR exchange
+**Goal.** Remove the manual copy of the one-time setup token between the appliance console and the
+phone or laptop that opens the wizard. The console shows a QR for the setup URL with the token in
+the fragment, the same token in readable groups, and a short one-time code fallback.
+**Scope.**
+- Add the Debian `qrencode` package to the image package set and the POC payload package list, and
+  record its license in `THIRD_PARTY_NOTICES.md`. Generate the code from standard input, never from
+  the command line or a temporary file, so the token does not appear in the process list or on disk.
+- Extend `bittern setup-token` with `--qr`. The command keeps the plain token output for scripts and
+  adds a terminal block with the QR, the grouped token, and the short code. First boot prints the
+  same block to the local console only; it never writes the token to stdout, stderr, the journal, or
+  a service log. If no local terminal is available, first boot prints the existing instruction and
+  leaves `sudo bittern setup-token --qr` as the console path.
+- Encode `https://<lan0-address>/ui/setup#token=<token>` so the fragment never reaches the server in
+  an HTTP request, access log, or `Referer`. The setup page reads the fragment locally, removes it
+  with `history.replaceState` before submitting, and posts the token once in the form body. The
+  grouped token and short code remain the no-JavaScript and no-camera fallback.
+- Generate a separate short code, not a prefix or truncation of the setup token, with a short
+  expiry and the existing per-address and global setup rate limit. It is valid once, is invalidated
+  when setup completes, and is stored only as a root-only value or hash.
+- Keep the authoritative token in `/etc/bittern/secrets.yaml` and the mode 0600 convenience copy
+  until setup consumes both. Do not put the token in status, support output, the UI session, or a
+  URL that is sent to the server.
+- Remove the USB copy workaround and any instruction that asks the operator to carry the token
+  between devices from the setup runbooks.
+**Acceptance.**
+- A decoded QR equals the setup URL with the exact root-only token in the fragment, and the grouped
+  token decodes to the same value.
+- The fragment is consumed once: the wizard sets the administrator password, clears the fragment,
+  and a reload, back navigation, or second submission cannot reuse it.
+- The short code works within its lifetime, fails after expiry, is rate limited per address and
+  globally, and fails after setup completes.
+- `bittern setup-token --qr` and the first-boot console block contain the token only on a local
+  terminal. The first-boot journal, daemon logs, HTTP access logs, status document, and support
+  bundle contain no token, fragment, or short code.
+- The setup page still works with JavaScript disabled through the grouped token or short code.
+- The QEMU firstboot scenario decodes the QR, completes setup from the fragment, asserts the token
+  and short code are gone, and scans the journal and status for either value.
+- The clean-install and POC setup steps no longer mention a USB copy or manual transfer.
+**Depends on.** BIT-007, BIT-011. **Size.** M.
+
+### BIT-020 Responsive and mobile-friendly web UI
+**Goal.** Make every browser surface usable at phone and desktop widths with the same templates,
+so the wizard, status, update, log, support, reset, camera, and QR screens do not need a separate
+mobile UI or an app.
+**Scope.**
+- Keep the viewport declaration and add a fluid layout that works from a 360 CSS pixel phone to a
+  wide desktop: wrapping navigation, flexible cards and facts lists, full-width forms, readable line
+  lengths, and no fixed pixel widths that force horizontal scrolling.
+- Keep tables readable at narrow widths through the existing scroll container, or stack the row
+  labels when a table cannot fit. Do not clip cells, hide error text, or make a form field depend on
+  hover.
+- Give links, buttons, inputs, and other controls a touch-friendly size and spacing, and keep the
+  visible focus styles and keyboard order.
+- Cover the setup token QR and short code, login, wizard welcome, network, storage, camera, review
+  and done, status and every status state, updates, logs, support, reset, and error pages. The
+  future kiosk reuses these pages rather than forking the templates.
+- Add a repeatable browser check that loads every route at phone width, around 390 by 844, and at
+  desktop width, at least 1280 by 800, fails on horizontal page overflow or a control outside the
+  viewport, and saves a screenshot for each screen.
+**Acceptance.**
+- Every screen has a phone-width screenshot and a desktop check, with no page-level horizontal
+  scrolling, clipped text, overlapping controls, or unreachable form action. Tables may scroll
+  inside their own container.
+- The QR remains scannable at phone width and the grouped token and short code remain readable
+  without zoom.
+- The camera, status, update, log, support, and reset screens pass the same checks, and the existing
+  no-JavaScript, keyboard, label, and WCAG 2.2 AA palette tests stay green.
+- The screenshots and the route list are checked in with the browser test or linked from the UI
+  README, and a UI change without both widths is not accepted.
+**Depends on.** BIT-007, BIT-019. **Size.** M.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).

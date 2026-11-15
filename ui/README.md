@@ -26,7 +26,9 @@ on the appliance terminal or over SSH with `sudo bittern setup-token`. The first
 redirects to `/ui/setup`, which requires that token and asks the owner to set the administrator
 password. The password is stored as a salted PBKDF2-HMAC-SHA256 hash with 600,000 iterations in
 `/var/lib/bittern/auth.json`; both token copies are removed and the token cannot be reused. Later
-visits use `/ui/login`.
+visits use `/ui/login`. The current console read is temporary; BIT-019 adds a QR exchange so the
+token does not have to be copied between devices, and the setup page will accept the fragment token
+once.
 
 Sessions are server-side, expire after 12 hours, and use a `Secure`, `HttpOnly`,
 `SameSite=Strict` cookie scoped to `/ui`. Every mutating form carries a per-session CSRF token. Login
@@ -73,6 +75,24 @@ The pages provide labels for every input, fieldsets and legends for grouped fiel
 keyboard order from the document order, visible `:focus-visible` styles, and a palette checked
 against WCAG 2.2 AA contrast. The rendered HTML is parsed in tests, which fail on an input without a
 label.
+
+## Responsive and mobile requirement
+
+Every web interface is responsive and mobile friendly. The same templates serve phones, desktops,
+and the future kiosk view; there is no separate mobile UI. The base layout keeps the viewport
+declaration, uses fluid widths, keeps tables readable at narrow widths, keeps forms usable without
+zoom, and gives controls touch-friendly targets.
+
+Every UI change is checked at phone width, around 360 to 390 CSS pixels, and at desktop width, at
+least 1280 CSS pixels, before merge. The setup token QR and short code, login, wizard, status,
+updates, logs, support, reset, camera, and error screens all count. A setup or control flow that
+requires copying a secret between devices is a defect unless no reasonable alternative exists; the
+setup token QR exchange in
+[BIT-019](../docs/plan/implementation-plan.md#bit-019-setup-token-qr-exchange) is the model; the QR
+and fragment design is in
+[the setup token QR note](../docs/notes/2026-11-15-setup-token-qr.md). The screen-by-screen acceptance
+and screenshot requirement are in
+[BIT-020](../docs/plan/implementation-plan.md#bit-020-responsive-and-mobile-friendly-web-ui).
 
 ## Vendored assets
 

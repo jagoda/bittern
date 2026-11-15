@@ -64,6 +64,9 @@ around a decision.
   constraints are in ADR 0013 and `TRADEMARK.md`.
 - Documentation is part of the deliverable. Update the affected docs, ADRs, and open questions in the
   same change as the behavior change.
+- All web interfaces are responsive and mobile friendly. Every UI change is checked at phone and
+  desktop widths. A setup or control flow that requires copying a secret between devices is a
+  defect unless no reasonable alternative exists.
 - Do not add CI, dependencies, or release machinery that the implementation plan does not call for.
   A new significant choice needs an ADR, not a drive-by commit.
 

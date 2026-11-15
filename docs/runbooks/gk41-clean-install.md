@@ -37,7 +37,7 @@ Network and DNS are not runbook steps. The network and DNS steps are removed by
 and configures the resolver from that lease. The checks below verify the result, not an operator
 procedure.
 
-Two temporary exceptions are named below. They are not the normal procedure, they are allowed only
+Three temporary exceptions are named below. They are not the normal procedure, they are allowed only
 while their ticket is open, and each result must record them.
 
 - Setting the Amcrest camera to a static `10.77.0.20` in its own web UI. This is camera setup rather
@@ -48,6 +48,10 @@ while their ticket is open, and each result must record them.
   [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation), which removes
   it with storage selection and preparation. The smallest input is an already formatted drive
   mounted at `/var/lib/bittern/media`.
+- Copying the setup token from the appliance console to the phone or laptop that opens the wizard,
+  including the USB copy workaround. This is a temporary setup exception owned by
+  [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange), which removes it with a
+  console QR that carries the token in the URL fragment.
 
 A manual camera DHCP reservation is an appliance bridge. If the camera stays DHCP and the appliance
 has to serve a reservation written by hand, the run does not test a clean install. The reservation
@@ -499,6 +503,13 @@ that or the operator does.
 ### Setup token, TLS, and administrator password
 
 Read the token on the console. Do not redirect it into a file, a log, or a support bundle.
+
+The current console token is temporary. Today it has to be carried from the appliance console to
+the phone or laptop that opens the wizard, including the USB copy workaround, and that manual copy
+is not the product path. [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange)
+replaces it with a console QR that opens the setup URL with the token in the fragment, plus the
+grouped token and a short one-time code fallback. Keep using the console read below until that
+ticket lands.
 
 ```sh
 sudo bittern setup-token
