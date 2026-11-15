@@ -5,11 +5,12 @@ without hardware: an appliance guest with two virtio NICs and a camera guest tha
 RTSP stream. The camera segment is a userspace datagram socket between the two QEMU processes, so the
 harness needs no TAP device, bridge, root network setup, or Docker socket on the host.
 
-Status: executed on a KVM-enabled container on 2026-11-14. All four harness tests, the Frigate fixture
-smoke test, and the firewall probe pass. The measured cold-boot, snapshot, and restore times are in
-[the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario also passes:
-generation 2, Frigate healthy, one camera, and a JPEG snapshot. The mount-shape assertions and
-measured phase times are in
+Status: executed on a KVM-enabled container on 2026-11-14 and repeated on 2026-11-15. All four
+harness tests, the Frigate fixture smoke test, and the firewall probe pass. The measured cold-boot,
+snapshot, and restore times are in
+[the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario also passes
+with the camera link down through first boot and apply: generation 2, Frigate healthy, one camera,
+and a JPEG snapshot. The carrierless run and measured phase times are in
 [the first-boot note](../../docs/notes/2026-11-14-qemu-firstboot.md).
 
 ## Topology
@@ -101,16 +102,21 @@ is in `build/qemu/logs/*-qemu.log`.
 `run.py firstboot` proves the M2 path on the existing two guests. It restores the baseline, builds
 `bittern` and `bitternd` statically on the host, installs both binaries and the packaging units,
 starts `bittern-first-boot.service`, and reboots once so udev and systemd-networkd consume the
-generated `.link` and `.network` files. The QEMU camera link is taken down only during hardware
-detection so the two virtio NICs produce one live house-LAN link; it is restored before apply starts
-dnsmasq and chrony.
+generated `.link` and `.network` files. The QEMU camera link is taken down before hardware detection
+and stays down through first boot, the apply, the reboot and the first status read. That proves the
+camera segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered
+`10.77.0.1/24` address still exists, and dnsmasq and chrony stay active. The harness raises the link
+only after that status check, before the wizard adds a camera for the snapshot.
 
 The scenario then reads the setup token with `sudo bittern setup-token`, asserts the token file is
-mode 0600 and absent from the service journal, starts `bitternd` on TLS, and drives the full wizard
-over HTTPS with cookies and CSRF tokens. It fetches the status API, checks the applied render and one
-enabled camera, fetches a JPEG from Frigate's loopback API, and asserts the generated network, firewall,
-Frigate, compose, env, unit, certificate and secrets files. Before finishing it checks that both setup
-token copies are gone and that no captured journal, serial or harness log contains the token,
+mode 0600 and absent from the service journal, starts `bitternd` on TLS, and reads the status API
+with `cam0` still down. It asserts `network.cam0.carrier` is false, the `10.77.0.1/24` address is
+present, and the network section is degraded for the unplugged camera. Only then does it raise the
+QEMU link and wait for the network section to return to ok. It drives the full wizard over HTTPS with
+cookies and CSRF tokens, fetches the status API again, checks the applied render and one enabled
+camera, fetches a JPEG from Frigate's loopback API, and asserts the generated network, firewall,
+Frigate, compose, env, unit, certificate and secrets files. Before finishing it checks that both
+setup token copies are gone and that no captured journal, serial or harness log contains the token,
 administrator password or camera RTSP URL.
 
 Every run writes `build/qemu/logs/firstboot-<timestamp>/summary.json`, the captured harness transcript,

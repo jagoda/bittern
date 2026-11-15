@@ -1265,6 +1265,7 @@ class FirstbootScenario:
         self.run_phase("reboot", self.reboot_once)
         self.run_phase("setup-token", self.read_setup_token)
         self.run_phase("daemon", self.start_daemon)
+        self.run_phase("cam0-down", self.assert_cam0_down_status)
         self.run_phase("wizard", self.drive_wizard)
         self.run_phase("assertions", self.assert_applied)
         self.run_phase("cleanup", self.assert_cleanup)
@@ -1351,8 +1352,10 @@ class FirstbootScenario:
     def run_first_boot(self) -> str:
         self.appliance.ssh(f"sudo -n test ! -e {FIRSTBOOT_MARKER}")
         # QEMU reports both virtio links as carrying. Take the isolated camera
-        # link down once so detection sees one live house-LAN link and proposes
+        # link down so detection sees one live house-LAN link and proposes
         # lan0/cam0, exactly as an idle camera segment would on the appliance.
+        # The link stays down through apply: first boot must commit with cam0
+        # unplugged, and networkd must configure the address without carrier.
         try:
             self.appliance.set_link("bittern-cam0", False)
         except HarnessError as exc:
@@ -1364,10 +1367,9 @@ class FirstbootScenario:
         carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
         if carrier != "0":
             raise HarnessError(f"cam0 carrier is {carrier!r} after set_link down, expected 0")
-        # Detection needs the camera link down, but dnsmasq and chrony need the
-        # interface back before apply starts them. Start the oneshot without
-        # blocking, wait for first boot to write appliance.yaml (detection is
-        # complete at that point), then restore the QEMU link.
+        # Start the oneshot without blocking and wait for first boot to write
+        # appliance.yaml. Detection is complete at that point; do not restore
+        # the QEMU link, because the apply still has to run with cam0 down.
         self.appliance.ssh(
             "sudo -n systemctl reset-failed bittern-first-boot.service 2>/dev/null || true; "
             "sudo -n systemctl start --no-block bittern-first-boot.service",
@@ -1386,7 +1388,6 @@ class FirstbootScenario:
                 "first boot did not write appliance.yaml during detection\n"
                 f"{detected.stdout}{detected.stderr}\n{detail}"
             )
-        self.appliance.set_link("bittern-cam0", True)
         deadline = time.monotonic() + 600
         marker_error = "marker not written"
         while time.monotonic() < deadline:
@@ -1416,6 +1417,56 @@ class FirstbootScenario:
             raise HarnessError(f"first-boot marker has no applied generation: {raw}")
         if not self.marker.get("nic_roles_confirmed"):
             raise HarnessError(f"first boot did not confirm NIC roles: {raw}")
+
+        # The marker exists only after apply commits. Prove the camera link was
+        # still down at that point, the rendered address exists, the services
+        # that bind it are active, and the cam0 address health probe passed.
+        carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier", timeout=15).stdout.strip()
+        if carrier != "0":
+            raise HarnessError(
+                f"cam0 carrier is {carrier!r} after first boot committed, expected 0"
+            )
+        address = self.appliance.ssh("ip -4 -o addr show dev cam0", timeout=15).stdout
+        if "10.77.0.1/24" not in address:
+            raise HarnessError(
+                "first boot committed with cam0 down but the camera address is missing:\n"
+                f"$ ip -4 -o addr show dev cam0\n{address}"
+            )
+        units = self.appliance.ssh(
+            "systemctl is-active dnsmasq.service chrony.service", timeout=15, check=False
+        )
+        if units.returncode != 0 or units.stdout.split() != ["active", "active"]:
+            raise HarnessError(
+                "dnsmasq or chrony did not stay active with cam0 down:\n"
+                f"$ systemctl is-active dnsmasq.service chrony.service\n"
+                f"{units.stdout}{units.stderr}"
+            )
+        generation = self.marker["generation"]
+        manifest_raw = self.appliance.ssh(
+            f"sudo -n cat /var/lib/bittern/generations/{generation}/manifest.json", timeout=15
+        ).stdout
+        try:
+            manifest = json.loads(manifest_raw)
+        except json.JSONDecodeError as exc:
+            raise HarnessError(
+                f"cannot read the applied generation {generation} manifest: {manifest_raw!r}"
+            ) from exc
+        health = {
+            item.get("name"): item.get("status")
+            for item in manifest.get("health", [])
+            if isinstance(item, dict)
+        }
+        if health.get("cam0-address") != "passed":
+            raise HarnessError(
+                f"cam0-address did not pass with cam0 down: {json.dumps(health, sort_keys=True)}"
+            )
+        down_evidence = (
+            f"carrier={carrier}\n{address}"
+            f"$ systemctl is-active dnsmasq.service chrony.service\n{units.stdout}"
+            f"health={json.dumps(health, sort_keys=True)}\n"
+        )
+        self.capture("firstboot-cam0-down.txt", down_evidence)
+
         self.rendered_tree = self.appliance.ssh(
             "sudo -n sh -c 'find /etc/bittern /etc/systemd/network /etc/nftables.conf "
             "/etc/dnsmasq.d /etc/chrony /var/lib/bittern -maxdepth 4 -type f | sort'",
@@ -1424,20 +1475,20 @@ class FirstbootScenario:
         self.capture("marker.json", raw)
         self.capture("rendered-tree.txt", "\n".join(self.rendered_tree) + "\n")
         return (
-            f"marker generation {self.marker['generation']}, "
+            f"marker generation {self.marker['generation']} with cam0 carrier down, "
             f"nic_roles_confirmed={self.marker['nic_roles_confirmed']}, "
-            f"{len(self.rendered_tree)} rendered files"
+            f"cam0 address and services active, {len(self.rendered_tree)} rendered files"
         )
 
     def reboot_once(self) -> str:
         # The first apply writes .link and .network files while networkd is
         # already active. Enable the managed units and reboot once so udev and
         # networkd consume the generated files and the marker skip is exercised.
-        self.appliance.set_link("bittern-cam0", True)
-        time.sleep(1)
+        # Keep cam0 down across the reboot so the generated .network file must
+        # configure the camera address without carrier.
         carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
-        if carrier != "1":
-            raise HarnessError(f"cam0 carrier is {carrier!r} after set_link up, expected 1")
+        if carrier != "0":
+            raise HarnessError(f"cam0 carrier is {carrier!r} before reboot, expected 0")
         self.appliance.ssh(
             "sudo -n systemctl enable nftables.service dnsmasq.service chrony.service "
             "systemd-networkd.service bittern-first-boot.service bitternd.service",
@@ -1448,13 +1499,17 @@ class FirstbootScenario:
         self.wait_for_ssh(self.appliance, self.limits["boot"])
         self.appliance.ssh(
             "sudo -n sh -c 'test -s /var/lib/bittern/first-boot.json; "
+            "test \"$(cat /sys/class/net/cam0/carrier)\" = 0; "
             "ip -4 addr show dev cam0 | grep -q 10.77.0.1/24; "
             "ip route show default | grep -q \"dev lan0\"; "
             "systemctl is-enabled nftables.service dnsmasq.service chrony.service "
             "systemd-networkd.service bitternd.service >/dev/null'",
             timeout=60,
         )
-        return "rebooted once; marker survived and the generated network files are active"
+        return (
+            "rebooted once with cam0 still down; marker survived and the generated "
+            "cam0 address is present"
+        )
 
     def wait_for_ssh(self, vm: Vm, timeout: float) -> None:
         deadline = time.monotonic() + timeout
@@ -1594,14 +1649,72 @@ class FirstbootScenario:
         self.capture("wizard-done.html", body)
         return "setup token, password, network, storage, camera, review and apply completed"
 
-    def status_document(self) -> dict[str, Any]:
+    def status_payload(self) -> dict[str, Any]:
         raw = self.appliance.ssh(
             "curl -fsS --max-time 20 http://127.0.0.1:8080/api/status", timeout=30
         ).stdout
-        document = json.loads(raw)
+        return json.loads(raw)
+
+    def status_document(self, capture_name: str = "status.json") -> dict[str, Any]:
+        document = self.status_payload()
         self.status = document
-        self.capture("status.json", json.dumps(document, indent=2, sort_keys=True) + "\n")
+        self.capture(capture_name, json.dumps(document, indent=2, sort_keys=True) + "\n")
         return document
+
+    def assert_cam0_down_status(self) -> str:
+        # The daemon is up after the carrierless first boot and reboot. Check
+        # that status shows the camera link as down while the address exists,
+        # then raise the QEMU link for the wizard, Frigate and the snapshot.
+        document = self.status_document("status-cam0-down.json")
+        network = document.get("sections", {}).get("network", {})
+        lan0 = network.get("lan0", {})
+        cam0 = network.get("cam0", {})
+        if network.get("state") != "degraded":
+            raise HarnessError(
+                f"network status with cam0 down is not degraded: {json.dumps(network, sort_keys=True)}"
+            )
+        if cam0.get("carrier") is not False:
+            raise HarnessError(
+                f"status does not show cam0 carrier down: {json.dumps(cam0, sort_keys=True)}"
+            )
+        if not str(cam0.get("address") or "").startswith("10.77.0.1/"):
+            raise HarnessError(
+                f"status does not show the cam0 address with the link down: "
+                f"{json.dumps(cam0, sort_keys=True)}"
+            )
+        if lan0.get("carrier") is not True or not lan0.get("address"):
+            raise HarnessError(
+                f"lan0 is not healthy while cam0 is down: {json.dumps(lan0, sort_keys=True)}"
+            )
+        self.appliance.ssh(
+            "sudo -n systemctl is-active --quiet dnsmasq.service chrony.service", timeout=30
+        )
+        self.appliance.set_link("bittern-cam0", True)
+        deadline = time.monotonic() + 60
+        last = "cam0 carrier not seen"
+        while time.monotonic() < deadline:
+            try:
+                carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier", timeout=15).stdout.strip()
+                if carrier != "1":
+                    last = f"carrier={carrier}"
+                    time.sleep(1)
+                    continue
+                current = self.status_payload()
+                current_network = current.get("sections", {}).get("network", {})
+                if current_network.get("state") == "ok":
+                    return (
+                        "status reported cam0 carrier down with 10.77.0.1/24, dnsmasq and "
+                        "chrony active; cam0 link raised after first boot and the status "
+                        "network section returned to ok"
+                    )
+                last = json.dumps(current_network, sort_keys=True)
+            except (HarnessError, json.JSONDecodeError) as exc:
+                last = str(exc)
+            time.sleep(1)
+        raise HarnessError(
+            "cam0 did not return to carrier up with an ok network section after the link "
+            f"was raised: {last}"
+        )
 
     def assert_applied(self) -> str:
         document = self.status_document()
@@ -1876,9 +1989,11 @@ rm -f /tmp/bittern-frigate.cookies
         parts: list[str] = []
         commands = (
             "sudo -n systemctl status bittern-first-boot.service bitternd.service "
-            "bittern-frigate.service --no-pager -l",
+            "bittern-frigate.service systemd-networkd.service dnsmasq.service "
+            "chrony.service --no-pager -l",
             "sudo -n journalctl -u bittern-first-boot.service -u bitternd.service "
-            "-u bittern-frigate.service --no-pager -o cat -n 400",
+            "-u bittern-frigate.service -u systemd-networkd.service -u dnsmasq.service "
+            "-u chrony.service --no-pager -o cat -n 400",
             "sudo -n docker ps -a --format '{{.Names}} {{.Status}}'",
             "sudo -n sh -c 'for f in /var/lib/bittern/generations/*/manifest.json; do "
             "echo ===$f===; python3 -c \"import json,sys; d=json.load(open(sys.argv[1])); "
