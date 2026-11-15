@@ -367,10 +367,18 @@ systemctl status bittern-frigate.service --no-pager
 
 ## Coral and VAAPI
 
+A Coral that Frigate has not used yet shows `1a6e:089a Global Unichip Corp.`; after Frigate first
+uses it, it re-enumerates as `18d1:9302 Google Inc.`. Both are the same Coral, so do not chase the
+changing ID. Detection accepts all of these IDs, so first boot can propose `coral_usb` before Frigate
+has ever run an inference. The udev rules and `dfu-util` recipes found online are for USB passthrough
+to a VM, not for a bare-metal container with `/dev/bus/usb`, and they are not needed here. If the
+Coral drops under load while sharing the USB 3 bus with the SATA adapter, a powered hub is the usual
+fix.
+
 - [ ] Confirm the host sees the Coral and the render node before first boot:
 
 ```sh
-lsusb | grep -E '18d1:9302|18d1:9303'
+lsusb | grep -E '1a6e:089a|18d1:9302|18d1:9303'
 ls -l /dev/dri/renderD128
 ```
 

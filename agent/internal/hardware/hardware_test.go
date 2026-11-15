@@ -324,6 +324,27 @@ func TestUSBCoralAccelerator(t *testing.T) {
 	}
 }
 
+func TestUSBCoralBeforeFrigateInitialization(t *testing.T) {
+	f := newFixture(t)
+	f.addUSBDevice("1-1", "1a6e", "089a")
+
+	inventory := Detect(f.roots)
+	if len(inventory.Accelerators.CoralUSB) != 1 {
+		t.Fatalf("want one USB Coral, got %+v", inventory.Accelerators.CoralUSB)
+	}
+	coral := inventory.Accelerators.CoralUSB[0]
+	if coral.Address != "1-1" || coral.VendorID != "1a6e" || coral.ProductID != "089a" {
+		t.Fatalf("unexpected Coral device: %+v", coral)
+	}
+	if inventory.Accelerators.Detector != "coral_usb" ||
+		inventory.Proposal.Detector != "coral_usb" {
+		t.Fatalf("pre-initialization Coral must propose coral_usb: %+v", inventory.Proposal)
+	}
+	if !strings.Contains(inventory.Accelerators.DetectorReason, "1a6e:089a") {
+		t.Fatalf("detector reason does not name the recognized ID: %q", inventory.Accelerators.DetectorReason)
+	}
+}
+
 func TestHailo8Accelerator(t *testing.T) {
 	f := newFixture(t)
 	f.addPCIDevice("0000:02:00.0", "0x1e60", "0x2864")

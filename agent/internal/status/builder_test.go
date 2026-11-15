@@ -14,6 +14,7 @@ import (
 
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
@@ -464,6 +465,35 @@ func TestHardwareSectionIsOmittedOnlyOnProbeFailure(t *testing.T) {
 	document = newTestBuilder(t, probes).Build(context.Background())
 	if document.Sections.Hardware != nil {
 		t.Fatalf("failed hardware probe should omit the section: %+v", document.Sections.Hardware)
+	}
+}
+
+func TestHardwareSectionListsPreInitializationCoral(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "sys", "bus", "usb", "devices", "1-1")
+	if err := os.MkdirAll(device, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(device, "idVendor"), []byte("1a6e\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(device, "idProduct"), []byte("089a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	probes := healthyProbes(t)
+	probes.Hardware = DetectionHardwareProbe{Roots: hardware.Roots{
+		Sys:  filepath.Join(root, "sys"),
+		Proc: filepath.Join(root, "proc"),
+		Dev:  filepath.Join(root, "dev"),
+	}}
+	document := newTestBuilder(t, probes).Build(context.Background())
+	if document.Sections.Hardware == nil {
+		t.Fatal("hardware section is missing")
+	}
+	accelerators := document.Sections.Hardware.Accelerators
+	if len(accelerators) != 1 || accelerators[0] != "coral_usb" {
+		t.Fatalf("accelerators = %v, want [coral_usb]", accelerators)
 	}
 }
 

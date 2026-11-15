@@ -144,6 +144,28 @@ func emptyInventory() hardware.Inventory {
 	return hardware.Inventory{}
 }
 
+// preInitializationCoralInventory detects a Coral through a fixture tree in the
+// state it reports before Frigate first initializes it: 1a6e:089a.
+func preInitializationCoralInventory(t *testing.T) hardware.Inventory {
+	t.Helper()
+	root := t.TempDir()
+	device := filepath.Join(root, "sys", "bus", "usb", "devices", "1-1")
+	if err := os.MkdirAll(device, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(device, "idVendor"), []byte("1a6e\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(device, "idProduct"), []byte("089a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return hardware.Detect(hardware.Roots{
+		Sys:  filepath.Join(root, "sys"),
+		Proc: filepath.Join(root, "proc"),
+		Dev:  filepath.Join(root, "dev"),
+	})
+}
+
 func readSecrets(t *testing.T, path string) secretsDocument {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -317,6 +339,33 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 		if !bytes.Equal(before, after) {
 			t.Fatalf("%s changed across a completed rerun", path)
 		}
+	}
+}
+
+func TestFirstBootWritesPreInitializationCoral(t *testing.T) {
+	inventory := preInitializationCoralInventory(t)
+	if inventory.Proposal.Detector != "coral_usb" {
+		t.Fatalf("detection did not propose coral_usb: %+v", inventory.Proposal)
+	}
+
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, inventory)
+	if _, err := Run(options); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, validationErrors := config.Load(filepath.Join(roots.config, "appliance.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("first-boot config is invalid: %v", validationErrors)
+	}
+	if cfg.Hardware == nil || cfg.Hardware.Detector == nil {
+		t.Fatalf("first boot did not write a detector: %+v", cfg.Hardware)
+	}
+	if cfg.Hardware.Detector.Type != "coral_usb" {
+		t.Fatalf("detector type = %q, want coral_usb", cfg.Hardware.Detector.Type)
+	}
+	if cfg.Hardware.Detector.Device == nil || *cfg.Hardware.Detector.Device != "usb" {
+		t.Fatalf("detector device = %v, want usb", cfg.Hardware.Detector.Device)
 	}
 }
 

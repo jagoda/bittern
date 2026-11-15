@@ -425,7 +425,10 @@ func detectAccelerators(roots Roots) Accelerators {
 			base := filepath.Join(roots.Sys, "bus", "usb", "devices", entry.Name())
 			vendor := normalizeID(readTrimmed(base, "idVendor"))
 			product := normalizeID(readTrimmed(base, "idProduct"))
-			if vendor == "18d1" && (product == "9302" || product == "9303") {
+			// A USB Coral enumerates as Global Unichip 1a6e:089a until Frigate
+			// first initializes it, then re-enumerates as Google 18d1:9302 or
+			// 18d1:9303. Both states are the same detector.
+			if isUSBCoral(vendor, product) {
 				accelerators.CoralUSB = append(accelerators.CoralUSB, USBDevice{
 					Address:   entry.Name(),
 					VendorID:  vendor,
@@ -459,7 +462,7 @@ func detectAccelerators(roots Roots) Accelerators {
 	switch {
 	case len(accelerators.CoralUSB) > 0:
 		accelerators.Detector = "coral_usb"
-		accelerators.DetectorReason = "USB Coral present (18d1:9302 or 18d1:9303)"
+		accelerators.DetectorReason = "USB Coral present (18d1:9302, 18d1:9303, or 1a6e:089a)"
 	case len(accelerators.Hailo8) > 0:
 		accelerators.Detector = "hailo8"
 		accelerators.DetectorReason = "Hailo-8 present (1e60:2864)"
@@ -647,4 +650,15 @@ func readBoolValue(path ...string) bool {
 
 func normalizeID(value string) string {
 	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "0x")
+}
+
+// isUSBCoral reports whether a USB vendor and product pair identifies a Coral.
+// The Global Unichip ID is the normal pre-initialization state; the Google IDs
+// appear after Frigate first uses the device.
+func isUSBCoral(vendor, product string) bool {
+	switch vendor + ":" + product {
+	case "18d1:9302", "18d1:9303", "1a6e:089a":
+		return true
+	}
+	return false
 }
