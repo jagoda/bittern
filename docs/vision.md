@@ -64,9 +64,9 @@ In scope:
   git with mkosi.
 - A browser UI for first run, camera onboarding, health, updates, logs, support bundle, and reset.
 - Frigate as the NVR engine, pinned by digest, in Docker with host networking and hardware decode.
-- Guided onboarding for at least four ONVIF/RTSP cameras, using unicast subnet scanning and RTSP
-  probes because ONVIF LAN discovery is not part of Frigate's wizard (upstream issue #21914,
-  verified 2026-11-14).
+- Guided onboarding for at least four ONVIF/RTSP cameras, using ONVIF WS-Discovery where it works,
+  plus unicast subnet scanning and RTSP probes, because ONVIF LAN discovery is not part of Frigate's
+  wizard (upstream issue #21914, verified 2026-11-14).
 - A versioned `appliance.yaml` with a renderer, validation, atomic apply, and rollback for network,
   firewall, DHCP, NTP, compose, and managed Frigate fragments.
 - Two update loops, A/B OS and application bundle, with health checks, rollback, and anti-rollback.

@@ -34,8 +34,8 @@ a redesign. It is not a decision on hardware, a bus, or an audio path.
 
 - Discovery returns read-only evidence: address, probe result, and model data. It never writes
   config.
-- Adoption is one atomic write of the camera entry and its DHCP reservation. Abandoning the wizard
-  changes nothing.
+- Adoption is one atomic write of the camera entry, its DHCP reservation, and its secret. Abandoning
+  the wizard changes nothing.
 - The wizard is resumable. Partial discovery is not partial config.
 
 ## Camera identity is stable

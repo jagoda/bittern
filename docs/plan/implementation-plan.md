@@ -58,7 +58,7 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 | --- | --- | --- | --- |
 | P0 docs and repo skeleton | Legible, mechanically checkable repository so parallel work can start. | Docs reviewed and linked; README stubs; `make check` offline; schema v1 example validates; open questions reviewed once. | Over-specifying before evidence; link rot as other workers land files. |
 | P1 single-camera vertical slice | One camera from `appliance.yaml` to a live view on a developer box. | Renderer emits networkd, nftables and compose; pinned Frigate starts one camera and survives restart; 8971 live while 5000 and 1984 are unreachable; config check before apply; broken config rolls back. | Driver variance; dev box drifts from the appliance; time lost in config the wizard will generate. |
-| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU finds a camera at a fallback and at a DHCP address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
+| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU discovers an ONVIF camera at a DHCP address on `cam0` and adopts it without a URL; a camera with ONVIF disabled is added by manual URL at a fallback address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
 | P3 update, rollback, reset, support | Lifecycle operations an owner can invoke and a supporter can rely on. | Signed bundle applies after health checks; injected failure rolls back; power cut leaves a bootable system; reset regenerates identity; support bundle reproducible and free of secrets. | Bricking; irreversible database migrations; reset scope; a bundle that leaks the admin password. |
 | P4 hardening, image, handoff | Signed, flashable image handed to a non-technical person. | Boots on reference hardware with both NICs; LAN scan shows only intended ports; four cameras in under 30 minutes; no unsolicited egress; update, rollback, reset and recovery pass; ADR 0012 gates green. | N100 versus N305, Coral USB, NIC firmware; support load; scope creep into a platform. |
 
@@ -252,14 +252,45 @@ M2 exit criteria. **Scope.**
 - Every documented state is visible on the status page.
 **Depends on.** BIT-006. **Size.** M.
 
-### BIT-008 Camera discovery and RTSP probe on cam0
-**Goal.** Find cameras without knowing their addresses or vendors. **Scope.**
-- Unicast ONVIF probing of the `cam0` subnet and a vendor fallback list.
-- RTSP `OPTIONS`/`DESCRIBE` probe; result model; rate limits; never probe off `cam0`.
+### BIT-008 Camera discovery and adoption on cam0
+**Goal.** Make standard-protocol discovery, primarily ONVIF, the primary camera onboarding path: find
+cameras on `cam0`, show the owner the evidence, and adopt the chosen camera without typing a URL.
+Manual URL entry remains the POC and fallback path. **Scope.**
+- Discover on `cam0` only. Use ONVIF WS-Discovery where the camera answers it, plus unicast ONVIF
+  probing across the camera subnet as the reliable path when multicast is filtered or disabled.
+  Multicast stays confined to the camera segment, and no discovery traffic goes to `lan0`, the WAN,
+  or the tailnet.
+- For each candidate, record the address and MAC, ONVIF device information, supported profiles,
+  media and RTSP URIs where the camera exposes them without credentials, whether authentication is
+  required, and the ONVIF and RTSP `OPTIONS`/`DESCRIBE` probe results. An auth-enabled camera is
+  still listed; the wizard asks for credentials at adoption. Discovery is read-only and never writes
+  config, reservations, or secrets.
+- Bound every probe with a timeout, rate limit repeated discovery, and never run an unbounded subnet
+  sweep that can stall the wizard.
+- The wizard lists candidates with that evidence. The owner chooses one, enters credentials when
+  required, and the wizard re-probes the selected camera if needed to complete the evidence. Adoption
+  is one atomic write of the camera entry, its DHCP reservation, and its secret. A failed or
+  abandoned adoption changes nothing.
+- The wizard collects the camera username and password when authentication is required, stores the
+  complete RTSP URL under the camera's `credentials_ref` in `/etc/bittern/secrets.yaml` at mode
+  0600, and never writes it to the rendered config. This closes the credential-entry gap recorded in
+  the [ui README](../../ui/README.md).
+- Manual URL entry remains for cameras with ONVIF disabled, a non-standard stream, or an address
+  discovery cannot reach on `cam0`, including the POC path in the
+  [GK41 POC runbook](../runbooks/gk41-poc.md). It uses the same validation, RTSP probe, and adoption
+  transaction, and is not removed.
+- Discovery evidence feeds the camera matrix in [OQ-10](../open-questions.md); this ticket does not
+  decide which cameras are supported.
 **Acceptance.**
-- A camera at a vendor fallback address is found.
-- A packet capture shows no probe to LAN or WAN.
-- Results carry evidence; timeouts are bounded; auth-enabled cameras are reported.
+- An ONVIF camera on `cam0` is found and adopted without typing a URL.
+- A camera with ONVIF disabled is still addable by manual URL.
+- An auth-enabled camera is listed, and adoption asks for credentials; the secret lands under
+  `credentials_ref` in `secrets.yaml` and never in the rendered config.
+- A packet capture shows no discovery or probe traffic outside `cam0`.
+- Failed adoption leaves the config, reservations, and secrets untouched.
+- A bounded sweep finishes within its timeout without blocking the wizard, and repeated discovery is
+  rate limited.
+- Results carry the evidence listed above, or the reason a field is unavailable, for every candidate.
 **Depends on.** BIT-003, BIT-004. **Size.** L.
 
 ### BIT-009 App bundle update transaction with rollback

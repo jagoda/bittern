@@ -69,7 +69,8 @@ filtering it.
 
 A second reason is discovery noise. Multicast ONVIF discovery across two NICs is unreliable, and cameras
 on a flat LAN answer from addresses Bittern did not expect. A dedicated `cam0` with a known subnet makes
-scanning deterministic: unicast probes to `10.77.0.0/24` plus a short list of vendor fallback addresses.
+scanning deterministic: WS-Discovery stays on that segment, and unicast probes to `10.77.0.0/24` are
+the reliable path. A camera at a static vendor fallback address uses the manual URL fallback.
 
 VLANs on a single NIC are technically better than a second NIC in some deployments, but they require a
 managed switch, VLAN tagging on the host and a mental model the non-technical owner does not have. The

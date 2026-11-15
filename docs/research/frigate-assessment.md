@@ -40,9 +40,10 @@ Bittern release on upstream advisories and on config-migration tests for the pin
   restart. `config.yml` remains the source of truth, and config validation exists as a CLI and an HTTP
   endpoint so Bittern can check a rendered or UI-edited config before restarting the container.
 - Onboarding gap: the wizard does no ONVIF LAN discovery (upstream issue #21914). The user must
-  already know the camera's address. Bittern therefore owns discovery: unicast ONVIF and RTSP probing
-  from `cam0`, including vendor static fallback addresses such as `192.168.1.64`, then DHCP
-  reservations after adoption.
+  already know the camera's address. Bittern therefore owns discovery: ONVIF WS-Discovery where the
+  camera answers it and unicast ONVIF and RTSP probing from `cam0` as the reliable path, then DHCP
+  reservations after adoption. A camera at a static vendor fallback address such as `192.168.1.64`
+  uses the manual URL fallback.
 
 ## Security posture
 
@@ -137,7 +138,8 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
 7. Back up `config.yml` before UI writes, mirror camera inventory, and detect drift rather than
    overwriting either side.
 8. Maintain a camera compatibility matrix covering gateway requirements, NTP option 42 and ONVIF auth.
-9. Implement unicast ONVIF and RTSP discovery on `cam0` (BIT-008), because upstream does not.
+9. Implement ONVIF discovery on `cam0` (BIT-008), with WS-Discovery where it works and unicast ONVIF
+   and RTSP probing as the reliable path, because upstream does not.
 10. Test config and database migration for every Frigate minor in QEMU before shipping a bundle.
 11. Keep Frigate+ out of the default image and out of hardware bundles without a commercial license.
 12. Redact the admin password from logs and support bundles, and rotate it at first boot.

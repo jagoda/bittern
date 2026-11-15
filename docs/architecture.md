@@ -234,7 +234,7 @@ The Frigate container is root-equivalent because it runs as root, uses host netw
 | --- | --- |
 | Frigate | The upstream open-source NVR engine, used unmodified in a pinned container |
 | go2rtc | The streaming component inside Frigate for restreaming and WebRTC |
-| ONVIF | Camera discovery and control standard; used for unicast probing, not multicast discovery |
+| ONVIF | Camera discovery and control standard; WS-Discovery stays on the camera segment, and unicast probing is the reliable path |
 | RTSP | Video streaming protocol used by most cameras and by Frigate |
 | PoE | Power over Ethernet, used to power cameras from the switch |
 | `appliance.yaml` | The declarative, schema-versioned device configuration file |
