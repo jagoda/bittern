@@ -51,8 +51,12 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   [OQ-23](../open-questions.md).
 - Generated files are never hand-edited: if the renderer cannot express a setting, fix the schema. Every
   risky change is reversible, and risky features ship off by default.
-- A feature that needs a multi-step procedure is not complete with a runbook alone: the idempotent
-  script and its test ship in the same change, and the runbook invokes the script.
+- Default to automatic detection and configuration: management and camera NICs by carrier and role,
+  DHCP, DNS, recording disks, cameras and containers. A feature that needs a multi-step procedure is
+  not complete with a runbook alone: the idempotent script and its test ship in the same change, the
+  runbook invokes the script, and a manual step is allowed only when no reasonable automatic path
+  exists, named with why, the smallest possible input, and the ticket that removes it. Do not present
+  a manual step as the normal procedure.
 
 ## Phases
 

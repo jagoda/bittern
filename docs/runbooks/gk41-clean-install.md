@@ -28,15 +28,26 @@ whether a run counts.
 A clean install is a run in which the payload creates every Bittern-managed file, unit, container,
 firewall table, network file, and service policy from an empty Bittern state. No manual bridge from
 an earlier run remains, and no acceptance check is satisfied by a command the operator ran by hand.
+Automatic detection and configuration is the default: management and camera NICs by carrier and
+role, DHCP, DNS, recording disks, cameras and containers. Do not ask the operator for a value the
+payload can discover.
 
-Two things are not appliance bridges:
+Network and DNS are not runbook steps. The network and DNS steps are removed by
+`install-network-bootstrap`: the payload detects the NIC roles, takes the management DHCP lease,
+and configures the resolver from that lease. The checks below verify the result, not an operator
+procedure.
 
-- Setting the Amcrest camera to a static `10.77.0.20` in its own web UI. That is camera setup, not an
-  appliance bridge. It is allowed at both levels.
-- Preparing the dedicated recording drive before first boot. That is still a manual step today
-  because [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) has
-  not landed. It is allowed only because the runbook states it plainly, and it limits the claim in
-  the storage section below.
+Two temporary exceptions are named below. They are not the normal procedure, they are allowed only
+while their ticket is open, and each result must record them.
+
+- Setting the Amcrest camera to a static `10.77.0.20` in its own web UI. This is camera setup rather
+  than an appliance bridge, but it is still a temporary exception owned by
+  [BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0), which
+  removes it with discovery and adoption.
+- Preparing the dedicated recording drive before first boot. This is a temporary exception owned by
+  [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation), which removes
+  it with storage selection and preparation. The smallest input is an already formatted drive
+  mounted at `/var/lib/bittern/media`.
 
 A manual camera DHCP reservation is an appliance bridge. If the camera stays DHCP and the appliance
 has to serve a reservation written by hand, the run does not test a clean install. The reservation
@@ -53,9 +64,9 @@ gap.
 Level 1 can pass while Level 2 still fails. Level 1 inherits Debian packages, an installed Docker
 image, a prepared dnsmasq include, and a mounted recording drive from the previous run. Level 2
 starts with none of that. The payload must install the package set, write the daemon policy, create
-the dnsmasq include from stock Debian, rename stock interfaces, initialize an empty state tree, and
-pull the pinned Frigate image cold. A cached image or a leftover package can hide a failure that a
-fresh install exposes.
+the dnsmasq include from stock Debian, detect and configure the stock interfaces, initialize an
+empty state tree, and pull the pinned Frigate image cold. A cached image or a leftover package can
+hide a failure that a fresh install exposes.
 
 The mkosi image in [ADR 0007](../adr/0007-mkosi-os-image-and-releases.md) will make Level 2 routine
 later. The image will carry Debian, the package set, the units, and first boot, so the release gate
@@ -70,9 +81,25 @@ decision, after any change to the installer package list or the first-boot netwo
 Level 1 cannot show an empty baseline because a manual change cannot be identified or removed. A
 device that only passes Level 1 is not a release pass.
 
+## Network and DNS
+
+Network and DNS are automatic and are not runbook steps. The steps that used to configure them are
+removed by `install-network-bootstrap`: the installer detects the management NIC by carrier,
+excludes `cam0` and known camera MACs, obtains DHCP, seeds DNS from the DHCP lease or the default
+gateway, and stops before apt if any of that fails. Keep the camera NIC unplugged until first boot
+so the management link is unambiguous. The cleanup keeps the live generated network files by
+default; `--purge-network` is the explicit final removal. First boot writes the rendered network
+files and resolver configuration.
+
+The checks below verify the bootstrap result through cleanup, install, first boot, and reboot.
+
 ## Scope limits today
 
-### Storage
+### Storage (temporary exception, BIT-012)
+
+This is a temporary named exception, not the normal procedure.
+[BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) owns storage
+selection and preparation and removes it.
 
 The apply transaction does not format, mount, or create mount units for the recording drive. It
 renders Frigate `config.yml`, compose, and the Frigate unit, all of which reference
@@ -84,15 +111,19 @@ apply, and Frigate.
 
 The single ext4 mount and fstab line are still the POC workaround described in the
 [POC runbook](gk41-poc.md#prepare-the-recording-drive). [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)
-owns the product path. Therefore the clean-install claim in this runbook covers the appliance
-software path, not storage preparation. A Level 2 run today still needs the documented manual
-storage step, and that exception must be recorded with the result. A literal no-manual-steps Level 2
-is not achievable until BIT-012 lands.
+owns the product path and removes this exception. Therefore the clean-install claim in this runbook
+covers the appliance software path, not storage preparation. A Level 2 run today still needs the
+named BIT-012 storage exception, and the result must record it. A literal no-manual-steps Level 2 is
+not achievable until BIT-012 lands.
 
-### Camera
+### Camera (temporary exception, BIT-008)
 
 Set the Amcrest to a static `10.77.0.20` in its own UI before the run. Use `10.77.0.1` as its
-gateway and NTP server if the UI asks. That is camera setup and does not count against either level.
+gateway and NTP server if the UI asks. This is the named BIT-008 temporary exception, not the normal
+procedure. It is allowed only while
+[BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0) is open and
+must be recorded with the result. BIT-008 removes it by discovering and adopting the camera on
+`cam0`.
 
 If the camera stays DHCP, the appliance needs a manual `dhcp-host` reservation for `10.77.0.20`.
 That is a manual appliance bridge and the run is not a clean install. Remove any such reservation
@@ -130,8 +161,8 @@ run.
 | `/etc/bittern/` | installer directory, first-boot config, secrets, TLS | remove the whole tree |
 | `/var/lib/bittern/` | state root, Frigate config, compose, camera env, generations, marker | remove every entry except the media path; keep the media mount and recordings by default. `--purge-media` requires an unmount, a second confirmation, and removes only the media directory |
 | `/etc/docker/daemon.json` | written by `install.sh` | back up under `/var/backups/bittern/` and remove only the exact Bittern policy; leave a different file for manual review |
-| `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | remove both |
-| `/etc/systemd/network/10-lan0.network`, `/etc/systemd/network/10-cam0.network` | renderer networkd output | remove both |
+| `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | keep by default so the next install has DHCP; `--purge-network` removes both |
+| `/etc/systemd/network/10-lan0.network`, `/etc/systemd/network/10-cam0.network` | renderer networkd output | keep by default so the next install has DHCP and DNS; `--purge-network` removes both |
 | `/etc/resolv.conf` | systemd-resolved stub symlink, enabled by `install.sh` | leave; the package manages it |
 | `/etc/resolv.conf.bittern-poc.bak` | installer backup of a pre-existing regular file | inspect; leave the resolved symlink in place |
 | `/etc/nftables.conf` | renderer `nftables/bittern.nft`; overwrites the Debian conffile | remove the rendered file and restore the `nftables` package conffile |
@@ -156,22 +187,21 @@ identity, or wipe the recording filesystem.
 
 - The payload is built, copied, its SHA-256 is recorded, and the extracted payload contains
   `cleanup.sh`.
-- The camera is static at `10.77.0.20` in its own UI, or the run is declared not clean.
-- The recording drive is formatted, present in `/etc/fstab`, and mounted at
-  `/var/lib/bittern/media`. BIT-012 has not made this automatic. The default cleanup keeps that
-  mount and its recordings.
+- The camera static address is the named BIT-008 temporary exception, or the run is declared not
+  clean.
+- The recording drive is the named BIT-012 temporary exception: formatted, present in `/etc/fstab`,
+  and mounted at `/var/lib/bittern/media`. BIT-012 has not made this automatic. The default cleanup
+  keeps that mount and its recordings.
 - Debian package access or a package cache is available because the script restores the stock
   `chrony` and `nftables` conffiles with `apt-get install --reinstall`. It keeps the rendered file as
   a temporary fallback. If either restore fails, it puts the rendered file back so the conffile is
-  not missing, then fails the cleanup and does not claim a clean state. The restore is planned and
-  executed before any `.network` or dnsmasq removal, so the DHCP-provided resolver is still present
-  while apt runs. Do not remove `10-lan0.network` or edit `/etc/resolv.conf` by hand before the
-  cleanup.
-- `resolvconf` and `openresolv` are not installed. Both conflict with the `systemd-resolved`
-  package the payload installs. Check with `dpkg-query -W resolvconf openresolv`; remove either
-  package before the install and record why it was present.
-- No other network manager owns the two appliance NICs. First boot owns `lan0` and `cam0` through
-  systemd-networkd.
+  not missing, then fails the cleanup and does not claim a clean state. The restore is planned
+  before any dnsmasq removal and before the optional network purge, so the DHCP-provided resolver is
+  still present while apt runs. Do not remove `10-lan0.network` or edit `/etc/resolv.conf` by hand
+  before the cleanup.
+- The network and DNS preconditions are removed by `install-network-bootstrap`. Do not prepare
+  `lan0`, `cam0`, or `/etc/resolv.conf` by hand. The installer detects the management link by
+  carrier and fails before apt with the exact missing fact if it cannot reach DHCP or DNS.
 
 Confirm the recording mount before changing anything:
 
@@ -201,9 +231,11 @@ Expected in the plan:
 - `/etc/bittern` and every `/var/lib/bittern` entry except `media` are removed.
 - The rendered `/etc/chrony/chrony.conf` and `/etc/nftables.conf` are removed and the stock package
   conffiles are restored. The `nftables` unit is disabled after the restore. These restores are
-  planned before any network or dnsmasq removal, so apt still has the DHCP-provided resolver when
-  it runs. A failed restore leaves the rendered conffile and the network files in place, fails the
-  cleanup, and does not claim a clean state.
+  planned before any dnsmasq removal and before the optional network purge, so apt still has the
+  DHCP-provided resolver when it runs. A failed restore leaves the rendered conffile and the network
+  files in place, fails the cleanup, and does not claim a clean state.
+- The live generated `.link` and `.network` files are kept by default so the next install still has
+  DHCP and DNS. `--purge-network` plans their removal and makes them part of the clean-state check.
 - The Bittern dnsmasq drop-in is removed, the installer dnsmasq backup or single-line file is
   resolved, and the `inet bittern` table and Frigate container are removed.
 - The Docker daemon policy is backed up under `/var/backups/bittern/` before removal.
@@ -231,6 +263,10 @@ sudo ./cleanup.sh --yes --purge-images
 # Also remove the media directory. Unmount the recording drive first.
 # The script asks for the exact phrase DELETE MEDIA.
 sudo ./cleanup.sh --yes --purge-media
+
+# Also remove the live generated .link and .network files. Use this only for a
+# final teardown; the default keeps them so the next install still has DHCP.
+sudo ./cleanup.sh --yes --purge-network
 ```
 
 `--purge-media` refuses a mountpoint and refuses a path with a filesystem mounted below it. It
@@ -273,7 +309,8 @@ first, then remove or reconcile it by hand.
 ## Install and verify the payload
 
 Run this section unchanged at Level 1 and Level 2. At Level 2 it follows a fresh Debian install and
-the manual recording-drive preparation. At Level 1 it follows the cleanup above.
+the named BIT-012 recording-drive exception. At Level 1 it follows the cleanup above. Network and
+DNS are configured by `install-network-bootstrap`, not by an operator step.
 
 ### Build the payload and verify the copy
 
@@ -305,6 +342,8 @@ Expected installer output includes:
 
 ```text
 verifying bundled SHA256SUMS
+network: management interface <name> has carrier
+network: install network bootstrap ready
 installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved
 docker: Docker version ...
 docker-compose: Docker Compose version ...
@@ -312,10 +351,13 @@ resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the 
 install complete: reboot, then read the setup token with sudo bittern setup-token
 ```
 
-A dry run prints the planned package, Docker, resolver, dnsmasq, binary, and unit actions and
-changes nothing. The installer stops a package-started dnsmasq before it starts the resolver, so
-port 53 is not held by the stock DHCP server while first boot prepares the rendered `port=0`
-config. First boot starts dnsmasq again.
+A dry run prints the planned package, network, Docker, resolver, dnsmasq, binary, and unit actions
+and changes nothing. Before apt, the installer chooses the management NIC by carrier, obtains DHCP,
+and seeds DNS from the lease or default gateway. It stops before apt if any of that fails. Keep the
+camera NIC unplugged until first boot so two live links cannot make the choice ambiguous. The
+installer stops a package-started dnsmasq before it starts the resolver, so port 53 is not held by
+the stock DHCP server while first boot prepares the rendered `port=0` config. First boot starts
+dnsmasq again.
 
 Check the installed policy and unit enablement:
 
@@ -567,31 +609,37 @@ is the setup, not part of the Bittern acceptance path.
    container stack, and no unattended upgrades. Use UTC, a local administrator with `sudo`, the
    OpenSSH server, and a key. Keep the console usable because the rendered firewall has no SSH
    accept rule ([ADR 0009](../adr/0009-remote-access-via-tailscale.md)).
-3. Put the root filesystem on the OS drive, not on the recording drive. Do not configure the two
-   appliance NICs in NetworkManager, ifupdown, or a desktop applet.
+3. Put the root filesystem on the OS drive, not on the recording drive. Leave the two appliance NICs
+   unconfigured in NetworkManager, ifupdown, or a desktop applet; `install-network-bootstrap`
+   detects and configures them.
 4. Install no Bittern unit, binary, container, package, daemon policy, firewall table, network file,
    or DHCP reservation. The payload owns all of those.
 5. Prepare the recording drive exactly as the POC runbook describes, including the fstab line, and
-   mount it at `/var/lib/bittern/media`. This is the known manual exception from BIT-012. Record it
-   with the result.
-6. Set the camera static at `10.77.0.20` in its own UI. Do not create an appliance reservation.
+   mount it at `/var/lib/bittern/media`. This is the named BIT-012 temporary exception, not the
+   normal procedure. Record it with the result.
+6. Set the camera static at `10.77.0.20` in its own UI. This is the named BIT-008 temporary
+   exception. Do not create an appliance reservation.
 7. Run the install and verification section above without changes, then run the reboot checks.
 
-Level 2 passes only when every check passes and the only manual steps were the Debian install, the
-camera static address, and the documented recording-drive preparation. If the run needs a manual
-`systemctl enable`, `.link`, `.network`, nftables load, dnsmasq reservation, compose override, or
-Docker policy, it is not a Level 2 pass.
+Level 2 passes only when every check passes and the only non-automatic inputs were the Debian
+install and the two named temporary exceptions: the camera static address
+([BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0)) and the
+recording-drive preparation
+([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). Network and
+DNS are automatic; no operator step configures them. If the run needs a manual `systemctl enable`,
+`.link`, `.network`, nftables load, dnsmasq reservation, compose override, or Docker policy, it is
+not a Level 2 pass.
 
 Common ways Level 1 can pass while Level 2 fails:
 
 | Difference | Level 1 | Level 2 |
 | --- | --- | --- |
 | Package state | Docker, dnsmasq, chrony, and nftables are already installed | `install.sh` must install them from stock Debian, including `systemd-resolved` |
-| Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | A minimal Debian install may have no resolver; the payload must install systemd-resolved and let it take the DHCP DNS before the reboot |
+| Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | `install-network-bootstrap` installs systemd-resolved and takes DNS from the management DHCP lease; there is no operator resolver step |
 | Docker image | The pinned Frigate image may be cached | The first apply pulls it cold unless BIT-013 lands |
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
-| Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager; first boot must still make networkd own the links |
-| Interface names | Prior `.link` files were removed but the kernel and udev state are warm | Stock names must survive the first-boot rename |
+| Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | `install-network-bootstrap` detects the NIC roles and makes networkd own the links; there is no operator network step |
+| Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename still must complete |
 | Service enablement | Prior enablement can persist | Package defaults and apply must produce the enabled state |
 | Firewall | The old table is deleted during cleanup | The payload must create and enable the table from empty state |
 | Storage | The existing fstab mount is retained | The mount and fstab line must be recreated manually until BIT-012 |

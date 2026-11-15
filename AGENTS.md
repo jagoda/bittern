@@ -69,15 +69,23 @@ around a decision.
 
 ## Automation first
 
+- Default to automatic detection and configuration: management and camera NICs by carrier and role,
+  DHCP, DNS, recording disks, cameras and containers. Do not ask the operator for a value the script
+  can discover.
 - A procedure that will run more than once ships as a checked-in idempotent script, not as a
   sequence of commands in a runbook. The runbook states preconditions, invokes the script, and
   verifies the result.
 - Every script supports a plan or dry run, is safe to run twice, refuses mounts, symlinks and files
   whose ownership it cannot establish, verifies the end state, and fails instead of claiming
   success. Destructive actions need explicit confirmation.
-- Manual steps are exceptions. Each one is named in the runbook with why it cannot be automated and
-  the ticket that owns it. Do not hide a manual step in prose. The camera's own static address and
-  the storage preparation gap are current examples.
+- A manual step or human input is not an acceptable design. It is allowed only when no reasonable
+  automatic path exists, and then it is named in the runbook with why, the smallest possible input,
+  and the ticket that removes it. Do not present a manual step as the normal procedure.
+- Keep the automation clean and simple: the smallest script or flow that meets the requirement, no
+  clever generality, the detection path tested end to end, and one script rather than a sequence of
+  operator commands.
+- If a script cannot make progress automatically, it fails with a specific message and the exact
+  missing fact, instead of telling the operator to configure it by hand.
 - The [POC cleanup script](packaging/cleanup.sh) and the
   [clean-install runbook](docs/runbooks/gk41-clean-install.md) are the model: the runbook calls the
   script, and the script carries the removal, the stock conffile restore, the safety checks, and
