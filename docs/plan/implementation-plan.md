@@ -210,6 +210,13 @@ install reach the wizard without console input. **Scope.**
   with boot ordering, member health, and degraded-pool reporting from
   [ADR 0018](../adr/0018-recording-capacity-pool.md). The `drives` list is already valid and must not
   need another schema change for that work.
+- Apply does not yet activate interface `.link` changes. On stock Debian interface names, first
+  boot writes the rendered `.link` and `.network` files but udev renames the interfaces only on the
+  next boot, so the first health gate can fail without writing the marker. Apply should activate the
+  changes itself, for example with a udev reload and trigger when link files are written, and the
+  QEMU `firstboot` scenario should run with stock interface names so this path is tested. Until
+  then, the two-reboot sequence in [the GK41 POC runbook](../runbooks/gk41-poc.md) is the
+  workaround.
 - First boot writes detector and video decode fields from detection. The renderer consumes them for
   Frigate's detector, decode and compose device policy. The generated camera env file, pinned config
   check, `systemctl daemon-reload`, start, restart and stop lifecycle, and health rollback are wired;

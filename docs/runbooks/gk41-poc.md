@@ -201,7 +201,14 @@ sudo docker pull ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42
 
 ## First boot and NIC roles
 
-- [ ] Reboot. First boot runs before `bitternd` and should finish without console input:
+On stock Debian interface names, such as `enp2s0` and `enp3s0` on the GK41, first boot may fail its
+health gate on the first attempt. First boot writes the rendered `.link` and `.network` files, but
+udev applies an interface rename only on the next boot, so the apply cannot yet find `lan0` and
+`cam0`. A failed attempt writes no first-boot marker. This is expected and is not a product verdict:
+the second boot applies the names, and the first-boot rerun should succeed.
+
+- [ ] Reboot. First boot runs before `bitternd` and should finish without console input. On stock
+      interface names the first attempt may fail the health gate as described above:
 
 ```sh
 sudo reboot
@@ -210,11 +217,33 @@ sudo reboot
 - [ ] Keep the camera NIC unplugged through first boot and the first boot apply. One live link is
       what makes the role proposal confident. First boot commits with `cam0` down; the rendered
       `ConfigureWithoutCarrier=yes` keeps the camera address on the link.
-- [ ] After the reboot, check first boot and the detected hardware:
+- [ ] After the reboot, check first boot and whether the completion marker exists:
 
 ```sh
 systemctl status bittern-first-boot.service --no-pager
 sudo journalctl -u bittern-first-boot.service -b --no-pager
+sudo test -e /var/lib/bittern/first-boot.json && echo first-boot-complete || echo first-boot-incomplete
+```
+
+- [ ] If the marker is absent, reboot again. This second boot applies the `lan0` and `cam0` names,
+      and first boot reruns. Do not treat the first failure as a product verdict:
+
+```sh
+sudo reboot
+```
+
+- [ ] After the second reboot, check first boot again and confirm the marker exists before
+      proceeding:
+
+```sh
+systemctl status bittern-first-boot.service --no-pager
+sudo journalctl -u bittern-first-boot.service -b --no-pager
+sudo test -e /var/lib/bittern/first-boot.json && echo first-boot-complete || echo first-boot-incomplete
+```
+
+- [ ] Check the detected hardware:
+
+```sh
 sudo bittern detect
 ```
 
@@ -238,7 +267,7 @@ ip -br address show lan0 cam0
 sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool
 ```
 
-If the UI ends up on the wrong port:
+### If the UI ends up on the wrong port
 
 - [ ] First try swapping the house LAN and camera cables, then reboot. The roles are matched by
       MAC, so a cable swap is enough when first boot was confident.
@@ -256,6 +285,23 @@ sudo reboot
 ```
 
 - [ ] Do not hand-edit files under `/etc/systemd/network`; the renderer owns them.
+
+### If first boot fails again
+
+If first boot fails again after the second boot, check these before editing anything:
+
+```sh
+ip -br link
+ls -l /etc/systemd/network
+sudo journalctl -u bittern-first-boot.service -b --no-pager
+```
+
+- [ ] `ip -br link` shows `lan0` and `cam0`. If it still shows the stock names, udev has not applied
+      the rendered `.link` files.
+- [ ] `/etc/systemd/network` contains `10-lan0.link`, `10-cam0.link`, `10-lan0.network` and
+      `10-cam0.network`.
+- [ ] The journal names the failing step or health probe. Do not hand-edit `/etc/systemd/network`;
+      the renderer owns those files.
 
 ## Temporary SSH rule
 
