@@ -11,11 +11,14 @@
   [ADR 0018](../adr/0018-recording-capacity-pool.md),
   [QEMU first boot](../notes/2026-11-14-qemu-firstboot.md),
   [Docker after the firewall](../notes/2026-11-15-docker-firewall.md),
-  [earlier manual POC note](../notes/2026-11-14-poc-gk41.md)
+  [earlier manual POC note](../notes/2026-11-14-poc-gk41.md),
+  [clean install levels](gk41-clean-install.md)
 
 This is a checklist, not prose. Work from the console and tick each box. The payload is a POC
 bridge: it installs the same binaries and units the QEMU scenario used, but it is not a product
-image, has no update path, and has no reset path.
+image, has no update path, and has no reset path. The
+[GK41 clean install runbook](gk41-clean-install.md) defines what "clean install" means, the Level 1
+cleanup on this machine, and the Level 2 release gate on a fresh Debian install.
 
 ## Before starting
 
