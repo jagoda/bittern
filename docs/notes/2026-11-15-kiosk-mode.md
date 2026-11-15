@@ -74,8 +74,8 @@ session restart. The existing headless QEMU path must stay green.
 
 HIL on the reference unit with a real monitor and touch: overscan and scaling, touch targets and the
 on-screen keyboard, video decode while recording, power cut and update rollback, and the documented
-kiosk escape. A wedged kiosk must leave the network UI, SSH or Tailscale support and the recovery
-path working.
+kiosk escape. A wedged kiosk must leave the network UI, Tailscale support, or the physical console
+and the recovery path working.
 
 ## Next step
 
