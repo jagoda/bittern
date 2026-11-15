@@ -331,6 +331,25 @@ because a silent multi-minute apply is a real UX defect. **Scope.**
   remains the independent image state from BIT-013.
 **Depends on.** BIT-006, BIT-011, BIT-013. **Size.** M.
 
+### BIT-015 Frigate administrator password reconciliation
+**Goal.** Make the generated Frigate administrator password usable on the loopback 8971 support path.
+First boot stores the password but never applies it to Frigate's user table, so the support path has
+no usable credential even though the secret exists. **Scope.**
+- After Frigate starts, reconcile the stored administrator password with Frigate's user table through
+  a documented Frigate API or setup path. Do not edit the upstream image, its database, or its files.
+- Keep the password only in `/etc/bittern/secrets.yaml`; never render it, log it, or expose it in
+  status or a support bundle.
+- Make reconciliation idempotent across reapply and identity rotation, and report a clear failure in
+  the apply result and status when the loopback 8971 login cannot be established.
+**Acceptance.**
+- On a clean first boot with one camera, the loopback 8971 login accepts the stored administrator
+  password and rejects a wrong password.
+- A reapply does not duplicate the user or change the password unexpectedly; an identity reset
+  rotates it.
+- The QEMU firstboot scenario asserts the 8971 login, and the logs, status document, and support
+  bundle stay secret-free.
+**Depends on.** BIT-005, BIT-006. **Size.** S.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).
