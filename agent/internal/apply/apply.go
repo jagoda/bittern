@@ -468,6 +468,12 @@ func (r *runner) finishRollback() error {
 	if err := writeManifest(r.options.StateRoot, r.manifest); err != nil {
 		return err
 	}
+	// Keep the completed rollback journal as evidence. A first-boot failure
+	// otherwise leaves no record of the failing step once the active journal is
+	// cleared. The active journal is removed only after the archive is durable.
+	if _, err := archiveJournal(r.options.StateRoot, r.journal, r.options.Now()); err != nil {
+		return fmt.Errorf("apply: retain rollback journal: %w", err)
+	}
 	return removeJournal(r.options.StateRoot)
 }
 

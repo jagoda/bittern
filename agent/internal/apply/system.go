@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+const (
+	addressProbeTimeout  = 60 * time.Second
+	addressProbeInterval = time.Second
+)
+
 // ExecSystem is the production System implementation. It is the only place
 // that runs systemctl, nft, dnsmasq, chronyd or docker.
 type ExecSystem struct {
@@ -24,6 +29,14 @@ type ExecSystem struct {
 	Offline bool
 	// CheckTimeout bounds each native checker. Zero means 30 seconds.
 	CheckTimeout time.Duration
+	// AddressProbeTimeout bounds the wait for a DHCP address after a rename
+	// and networkd restart. Zero means 60 seconds.
+	AddressProbeTimeout time.Duration
+	// AddressProbeInterval is the pause between address reads. Zero means one
+	// second. It is separate so a test can exercise the retry quickly.
+	AddressProbeInterval time.Duration
+	// addressLookup is a test seam for interface addresses.
+	addressLookup func(string) ([]net.Addr, error)
 	// HTTPClient is used by HTTP health probes. Nil uses a short-timeout
 	// client that accepts the appliance's self-signed certificate.
 	HTTPClient *http.Client
@@ -413,27 +426,7 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 		result.Status = ProbePassed
 		return result
 	case ProbeAddress:
-		iface, err := net.InterfaceByName(probe.Target)
-		if err != nil {
-			result.Status = ProbeFailed
-			result.Reason = err.Error()
-			return result
-		}
-		addresses, err := iface.Addrs()
-		if err != nil {
-			result.Status = ProbeFailed
-			result.Reason = err.Error()
-			return result
-		}
-		for _, address := range addresses {
-			if strings.Contains(address.String(), ".") {
-				result.Status = ProbePassed
-				return result
-			}
-		}
-		result.Status = ProbeFailed
-		result.Reason = "interface has no IPv4 address"
-		return result
+		return s.probeAddress(probe)
 	case ProbeDHCP:
 		return s.probeDHCP(probe)
 	case ProbeChrony:
@@ -509,6 +502,58 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 		result.Reason = "no health probe for kind " + probe.Kind
 		return result
 	}
+}
+
+// probeAddress waits a bounded time for an IPv4 address. After a .link rename
+// and a networkd restart, the interface exists before its DHCP lease returns.
+// A single immediate read would roll back a healthy first boot. The probe still
+// fails when no address appears; it never weakens the address gate.
+func (s *ExecSystem) probeAddress(probe Probe) ProbeResult {
+	result := ProbeResult{Name: probe.Name, Kind: probe.Kind}
+	if result.Name == "" {
+		result.Name = probe.Kind
+	}
+	timeout := s.AddressProbeTimeout
+	if timeout <= 0 {
+		timeout = addressProbeTimeout
+	}
+	interval := s.AddressProbeInterval
+	if interval <= 0 {
+		interval = addressProbeInterval
+	}
+	deadline := time.Now().Add(timeout)
+	lastReason := "interface has no IPv4 address"
+	for {
+		addresses, err := s.interfaceAddresses(probe.Target)
+		if err != nil {
+			lastReason = err.Error()
+		} else {
+			for _, address := range addresses {
+				if strings.Contains(address.String(), ".") {
+					result.Status = ProbePassed
+					return result
+				}
+			}
+			lastReason = "interface has no IPv4 address"
+		}
+		if time.Now().After(deadline) {
+			result.Status = ProbeFailed
+			result.Reason = lastReason
+			return result
+		}
+		time.Sleep(interval)
+	}
+}
+
+func (s *ExecSystem) interfaceAddresses(name string) ([]net.Addr, error) {
+	if s.addressLookup != nil {
+		return s.addressLookup(name)
+	}
+	iface, err := net.InterfaceByName(name)
+	if err != nil {
+		return nil, err
+	}
+	return iface.Addrs()
 }
 
 // probeDHCP checks that dnsmasq is active and has a UDP socket on port 67

@@ -2,6 +2,11 @@
 
 - Date: 2026-11-15
 - Status: test and development tool. Not the product factory reset.
+- Updates after the note: 2026-11-15. The plan now restores the stock chrony and nftables
+  conffiles before any network or dnsmasq removal. On a host without `systemd-resolved` and with
+  external DNS blocked, removing `10-lan0.network` could empty `/etc/resolv.conf` before the apt
+  restore ran. The order and the failed-restore test are in
+  [BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script).
 - Related: [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md),
   [BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script),
   [BIT-010](../plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton),
@@ -54,6 +59,25 @@ files, the `inet bittern` table, the compose override, the Frigate container and
 compose project, and the Bittern Docker daemon policy. The daemon policy is
 copied to `/var/backups/bittern/daemon.json.<timestamp>` before removal.
 
+## Plan order
+
+The plan restores the stock `chrony` and `nftables` conffiles before it removes
+any `.network` file or dnsmasq file. The restore uses `apt-get`, which needs a
+resolver. Removing `10-lan0.network` can take away the DHCP-provided resolver
+when `systemd-resolved` is not installed, so the restore must run while that
+resolver is still present. The plan order is:
+
+1. Units, binaries, configuration, container, state, and media.
+2. Stock `chrony` and `nftables` conffile restores through apt.
+3. Network files, dnsmasq files, the `inet bittern` table, and the nftables
+   unit.
+4. The Docker daemon policy.
+
+If a conffile restore fails, the script puts the rendered conffile back and
+stops before the network and dnsmasq removals. The rendered file is still in
+place and the DHCP resolver is untouched; the cleanup does not claim a clean
+state.
+
 Bittern overwrites Debian's stock `/etc/chrony/chrony.conf` and
 `/etc/nftables.conf`. When either file carries the Bittern generated header,
 the script removes the rendered file and restores the package conffile with
@@ -74,7 +98,10 @@ A second run reports already clean and changes nothing.
 
 ## What it leaves
 
-- The installed Debian packages.
+- The installed Debian packages, including `systemd-resolved`.
+- `/etc/resolv.conf`, which the package manages, and
+  `/etc/resolv.conf.bittern-poc.bak` when the installer preserved a pre-existing
+  regular file.
 - Docker images, unless `--purge-images` is used.
 - The media directory and recordings, unless `--purge-media` is used.
 - The backup under `/var/backups/bittern/`.

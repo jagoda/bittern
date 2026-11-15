@@ -1,10 +1,12 @@
 package apply
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestUDPSocketTableParsing(t *testing.T) {
@@ -58,5 +60,41 @@ func TestDefaultHealthProbesCoverLoadedConfig(t *testing.T) {
 		if probe.Kind != kind {
 			t.Errorf("%s kind = %s, want %s", name, probe.Kind, kind)
 		}
+	}
+}
+
+func TestProbeAddressRetriesUntilDHCPLeaseArrives(t *testing.T) {
+	calls := 0
+	system := &ExecSystem{
+		AddressProbeTimeout:  500 * time.Millisecond,
+		AddressProbeInterval: 5 * time.Millisecond,
+		addressLookup: func(string) ([]net.Addr, error) {
+			calls++
+			if calls < 3 {
+				return nil, nil
+			}
+			return []net.Addr{&net.IPNet{IP: net.ParseIP("10.0.2.15"), Mask: net.CIDRMask(24, 32)}}, nil
+		},
+	}
+	result := system.ProbeHealth(Probe{Name: "lan0-address", Kind: ProbeAddress, Target: "lan0"})
+	if result.Status != ProbePassed {
+		t.Fatalf("address probe = %+v, want passed after the lease arrives", result)
+	}
+	if calls < 3 {
+		t.Fatalf("address probe read the interface %d times, want at least 3", calls)
+	}
+}
+
+func TestProbeAddressStillFailsWithoutLease(t *testing.T) {
+	system := &ExecSystem{
+		AddressProbeTimeout:  20 * time.Millisecond,
+		AddressProbeInterval: 5 * time.Millisecond,
+		addressLookup: func(string) ([]net.Addr, error) {
+			return nil, fmt.Errorf("no address")
+		},
+	}
+	result := system.ProbeHealth(Probe{Name: "lan0-address", Kind: ProbeAddress, Target: "lan0"})
+	if result.Status != ProbeFailed || result.Reason != "no address" {
+		t.Fatalf("address probe = %+v, want a bounded failure", result)
 	}
 }

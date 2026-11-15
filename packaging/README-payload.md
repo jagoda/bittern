@@ -30,7 +30,7 @@ sudo reboot
 ```
 
 `install.sh` installs `docker.io`, `docker-cli`, `docker-compose`, `nftables`,
-`dnsmasq`, `chrony`, `curl`, and `ca-certificates` with
+`dnsmasq`, `chrony`, `curl`, `ca-certificates`, and `systemd-resolved` with
 `--no-install-recommends`. Debian 13 splits the Docker CLI (`/usr/bin/docker`)
 into `docker-cli`, which `docker.io` only recommends, so `docker-cli` is
 listed explicitly. The installer checks both `/usr/bin/docker` and
@@ -54,13 +54,27 @@ firewall rules. Docker therefore does not create `docker0`. If a different
 overwriting it; merge the three keys or move the file aside, then rerun. A
 rerun with the same file leaves it unchanged and starts Docker normally.
 
+The installer enables `systemd-resolved.service` and points `/etc/resolv.conf`
+at `/run/systemd/resolve/stub-resolv.conf`. Debian's systemd-networkd does not
+write the resolver file without systemd-resolved, so this is what keeps DNS
+after the first boot and reboot. The DNS servers come from the `lan0` DHCP
+lease; the payload never writes a public resolver. A pre-existing regular
+`/etc/resolv.conf` is preserved at `/etc/resolv.conf.bittern-poc.bak`. The
+installer refuses to run while `resolvconf` or `openresolv` is installed,
+because both conflict with systemd-resolved. A package-started dnsmasq is
+stopped before the resolver starts if it still owns port 53; first boot starts
+it again with the rendered DHCP-only config.
+
 `cleanup.sh` is a test and development tool, not the product factory reset. It
 removes the POC units and binaries, generated live config, `/etc/bittern`, state
 except the media recordings, the Bittern firewall table, and the Frigate
-container. It restores the Debian stock chrony and nftables conffiles. Run it
-without arguments for a plan, then with `--yes` to execute. It is the Level 1
-procedure in the clean-install runbook. Docker images and media recordings stay
-unless `--purge-images` or the guarded `--purge-media` is used.
+container. It restores the Debian stock chrony and nftables conffiles before it
+removes any network or dnsmasq file, so the apt restore still has the DHCP
+resolver. Run it without arguments for a plan, then with `--yes` to execute. It
+is the Level 1 procedure in the clean-install runbook. Docker images and media
+recordings stay unless `--purge-images` or the guarded `--purge-media` is used.
+The installed packages, including systemd-resolved, and its `/etc/resolv.conf`
+stay in place.
 
 `install.sh --dry-run --os-release PATH` verifies the payload and prints the
 planned changes without installing anything. The os-release override exists for

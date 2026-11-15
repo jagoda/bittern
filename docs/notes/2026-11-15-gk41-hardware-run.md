@@ -6,7 +6,13 @@
   `firewall-table` health probes; the QEMU firstboot covers the InvocationID change and the
   post-reboot nftables check. `frigate-group-add` merged at dd74fb4. `packaging/cleanup.sh` and
   [BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script) merged at
-  ec2a90a. The clean install is still pending.
+  ec2a90a. The DNS cleanup order fix and the `systemd-resolved` install are on `dns-cleanup-fix`
+  ([BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script) and
+  [BIT-017](../plan/implementation-plan.md#bit-017-resolver-installation-and-first-boot-dns));
+  the QEMU firstboot asserts the DHCP resolver after reboot. The stock-name DHCP race and rollback
+  journal fix is also on `dns-cleanup-fix`
+  ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)),
+  with a QEMU `firstboot --stock-names` scenario. The clean install is still pending.
 - Status: first hardware run. M2 passed on hardware with the manual bridges below.
 - Hardware: Minisforum GK41, Celeron J4125, 7.6 GiB RAM, dual Realtek GbE, UHD 600, USB Coral
   (`1a6e:089a` before initialization, `18d1:9302` after), 1 TB WD Purple on a USB SATA adapter,
@@ -66,9 +72,13 @@ that still owns it.
 | `nftables` not restarted or enabled at boot | The rendered table did not survive a reboot until `systemctl enable nftables`; the installer enable and changed-unit restart landed after this note was first written. | `apply-unit-restart` (main at b2f2975; [note](2026-11-15-apply-unit-restart.md)) | merged |
 | `group_add` names resolved inside the Frigate image | Compose failed before start because the image has no `render` group; the override used host GIDs 44 and 992. | `frigate-group-add` (main at dd74fb4; [note](2026-11-15-frigate-group-gids.md)) | merged |
 | Stock chrony and nftables conffile restore and clean-state cleanup were manual | A repeat POC install required ad hoc removal, and the rendered conffiles had replaced the Debian stock chrony and nftables files. | `packaging/cleanup.sh` and [BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script) (main at ec2a90a; [note](2026-11-15-poc-cleanup.md)) | merged |
+| Cleanup removed `10-lan0.network` before the apt conffile restore | External DNS was blocked and `systemd-resolved` was not installed, so the DHCP-provided resolver was gone when apt tried to restore the stock conffiles. The restore failed after the network file was already removed. | `dns-cleanup-fix` ([BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script); [cleanup note](2026-11-15-poc-cleanup.md)) | fix branch |
+| `/etc/resolv.conf` empty after reboot and DNS lost | Debian 13 has no `systemd-resolved`, and networkd does not write `/etc/resolv.conf` without it. The installer did not install a resolver, so the post-reboot appliance could not resolve the Debian mirror or the Frigate registry. | `dns-cleanup-fix` ([BIT-017](../plan/implementation-plan.md#bit-017-resolver-installation-and-first-boot-dns)) | fix branch |
+| Stock-name rename plus networkd restart races the DHCP health gate | The first boot apply reached `apply:health:lan0-address` with no IPv4 address on `lan0`; the DHCP lease returned after the address probe. The rollback removed the generated network files, so `/etc/systemd/network/` was empty afterwards. The renderer files were correct. The current payload cannot pass Level 1. | `dns-cleanup-fix` ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)) | fix branch |
+| Apply journal absent after a rollback | `/var/lib/bittern/apply` was absent after the failed first boot. The active journal was `<state-root>/journal.json` and was deleted when rollback completed, so the failing step was lost. | `dns-cleanup-fix` ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)) | fix branch |
 | Apply progress invisible | Review and apply held the browser request with no current step or elapsed time through generation 4. | [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) | open ticket |
 | Frigate administrator password not reconciled with the image user table | The stored password was never applied to Frigate, so the loopback 8971 support login has no usable credential. | [BIT-015](../plan/implementation-plan.md#bit-015-frigate-administrator-password-reconciliation) | open ticket |
-| Stock-name rename not exercised by the QEMU scenario | The GK41 needed the stock-name rename and recovery; QEMU guests start as `lan0` and `cam0` from cloud-init. | [BIT-011 follow-up](../plan/implementation-plan.md#bit-011-follow-ups), not a product bug | open ticket |
+| Stock-name rename not exercised by the QEMU scenario | The GK41 needed the stock-name rename and recovery; QEMU guests start as `lan0` and `cam0` from cloud-init. | `firstboot --stock-names` ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)) | fix branch |
 | Camera reservation is manual because adoption does not exist | Added the `10.77.0.20` reservation by hand; no discovery or adoption path wrote it. The [clean-install runbook](../runbooks/gk41-clean-install.md) requires a static camera instead. | [BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0) | open ticket |
 | SSH on `lan0` is absent | Console used; the temporary nft rule only, removed after setup. | [ADR 0009](../adr/0009-remote-access-via-tailscale.md) support path, temporary rule only | by design |
 | Redactor masks the nft table name; networkd logs `Could not set hostname: Access denied` | Apply log redacted `inet bittern`; networkd journal repeated the hostname error. | No ticket (cosmetic) | cosmetic |

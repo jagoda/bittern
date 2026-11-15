@@ -162,11 +162,17 @@ sudo ./install.sh
 
 ```text
 verifying bundled SHA256SUMS
-installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved
 docker: Docker version ...
 docker-compose: Docker Compose version ...
+resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
 install complete
 ```
+
+- [ ] Confirm the resolver. `systemctl is-enabled systemd-resolved.service` prints `enabled`,
+      `readlink /etc/resolv.conf` prints `../run/systemd/resolve/stub-resolv.conf`, and the
+      installer did not accept a public resolver. It refuses to run while `resolvconf` or
+      `openresolv` is installed because both conflict with `systemd-resolved`.
 
 - [ ] Confirm the dnsmasq line. The installer accepts either an active `conf-dir` in
       `/etc/dnsmasq.conf` or Debian's packaged `CONFIG_DIR` wrapper in `/etc/default/dnsmasq`. It
@@ -254,6 +260,24 @@ sudo nft list table inet bittern
       `chronyc tracking` answers, and `nft list table inet bittern` prints the rendered table. The
       applied generation manifest records the same evidence as `dnsmasq-dhcp`, `chrony-config` and
       `firewall-table` health entries.
+- [ ] On stock Debian names, the journal must show the rename and DHCP wait before the address
+      health gate passes. The current payload retries `lan0-address` for a bounded time after the
+      networkd restart; a payload built before
+      [BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)
+      can fail at `apply:health:lan0-address`.
+
+- [ ] Confirm name resolution comes from the `lan0` DHCP lease, not a public resolver:
+
+```sh
+readlink -f /etc/resolv.conf
+sudo resolvectl status
+sudo getent hosts deb.debian.org
+```
+
+- [ ] `/etc/resolv.conf` resolves to `/run/systemd/resolve/stub-resolv.conf`, `resolvectl status`
+      names the DHCP-provided DNS server on `lan0`, and `getent hosts deb.debian.org` returns an
+      address. If this fails, collect `resolvectl status` and
+      `journalctl -u systemd-resolved.service -b` before changing anything.
 
 - [ ] Reboot. First boot runs before `bitternd` and should finish without console input:
 
@@ -342,15 +366,18 @@ sudo rm /etc/bittern/appliance.yaml
 ```
 
 If the old transaction is stuck in rollback, start first boot once with the fixed binary to finish
-that rollback. The rewrite to generation zero skips the absent-interface health probes and removes
-the journal. Then start it again to write the new config and generation. On stock interface names
-that second apply can still fail the forward health gate; it now rolls back cleanly and leaves the
-rendered generation on disk.
+that rollback. The rewrite to generation zero skips the absent-interface health probes, removes the
+active journal, and retains the completed rollback at
+`/var/lib/bittern/apply/rollback-<timestamp>-g<generation>.json`. Then start it again to write the
+new config and generation. On stock interface names that second apply can still fail the forward
+health gate; it rolls back cleanly, leaves the rendered generation on disk, and retains the rollback
+journal for inspection.
 
 ```sh
 sudo systemctl reset-failed bittern-first-boot.service 2>/dev/null || true
 sudo systemctl start bittern-first-boot.service || true
 sudo test -e /var/lib/bittern/journal.json && echo rollback-still-stuck || echo journal-clear
+sudo ls -1 /var/lib/bittern/apply/ 2>/dev/null || true
 sudo systemctl start bittern-first-boot.service || true
 ```
 

@@ -132,6 +132,8 @@ run.
 | `/etc/docker/daemon.json` | written by `install.sh` | back up under `/var/backups/bittern/` and remove only the exact Bittern policy; leave a different file for manual review |
 | `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | remove both |
 | `/etc/systemd/network/10-lan0.network`, `/etc/systemd/network/10-cam0.network` | renderer networkd output | remove both |
+| `/etc/resolv.conf` | systemd-resolved stub symlink, enabled by `install.sh` | leave; the package manages it |
+| `/etc/resolv.conf.bittern-poc.bak` | installer backup of a pre-existing regular file | inspect; leave the resolved symlink in place |
 | `/etc/nftables.conf` | renderer `nftables/bittern.nft`; overwrites the Debian conffile | remove the rendered file and restore the `nftables` package conffile |
 | `/etc/dnsmasq.d/bittern.conf` | renderer `dnsmasq/dnsmasq.conf`; stock `/etc/dnsmasq.conf` is not the render target | remove the drop-in |
 | `/etc/dnsmasq.conf` | Debian stock; `install.sh` may append one `conf-dir` block | restore `.bittern-poc.bak`; remove only the installer-created single-line file when no stock file existed |
@@ -161,7 +163,13 @@ identity, or wipe the recording filesystem.
 - Debian package access or a package cache is available because the script restores the stock
   `chrony` and `nftables` conffiles with `apt-get install --reinstall`. It keeps the rendered file as
   a temporary fallback. If either restore fails, it puts the rendered file back so the conffile is
-  not missing, then fails the cleanup and does not claim a clean state.
+  not missing, then fails the cleanup and does not claim a clean state. The restore is planned and
+  executed before any `.network` or dnsmasq removal, so the DHCP-provided resolver is still present
+  while apt runs. Do not remove `10-lan0.network` or edit `/etc/resolv.conf` by hand before the
+  cleanup.
+- `resolvconf` and `openresolv` are not installed. Both conflict with the `systemd-resolved`
+  package the payload installs. Check with `dpkg-query -W resolvconf openresolv`; remove either
+  package before the install and record why it was present.
 - No other network manager owns the two appliance NICs. First boot owns `lan0` and `cam0` through
   systemd-networkd.
 
@@ -192,7 +200,10 @@ Expected in the plan:
 - `/usr/bin/bittern` and `/usr/bin/bitternd` are removed.
 - `/etc/bittern` and every `/var/lib/bittern` entry except `media` are removed.
 - The rendered `/etc/chrony/chrony.conf` and `/etc/nftables.conf` are removed and the stock package
-  conffiles are restored. The `nftables` unit is disabled after the restore.
+  conffiles are restored. The `nftables` unit is disabled after the restore. These restores are
+  planned before any network or dnsmasq removal, so apt still has the DHCP-provided resolver when
+  it runs. A failed restore leaves the rendered conffile and the network files in place, fails the
+  cleanup, and does not claim a clean state.
 - The Bittern dnsmasq drop-in is removed, the installer dnsmasq backup or single-line file is
   resolved, and the `inet bittern` table and Frigate container are removed.
 - The Docker daemon policy is backed up under `/var/backups/bittern/` before removal.
@@ -294,29 +305,37 @@ Expected installer output includes:
 
 ```text
 verifying bundled SHA256SUMS
-installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved
 docker: Docker version ...
 docker-compose: Docker Compose version ...
+resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
 install complete: reboot, then read the setup token with sudo bittern setup-token
 ```
 
-A dry run prints the planned package, Docker, dnsmasq, binary, and unit actions and changes nothing.
+A dry run prints the planned package, Docker, resolver, dnsmasq, binary, and unit actions and
+changes nothing. The installer stops a package-started dnsmasq before it starts the resolver, so
+port 53 is not held by the stock DHCP server while first boot prepares the rendered `port=0`
+config. First boot starts dnsmasq again.
 
 Check the installed policy and unit enablement:
 
 ```sh
 sudo cat /etc/docker/daemon.json
-systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service
+systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service systemd-resolved.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
-systemctl is-active docker
+systemctl is-active docker systemd-resolved
+readlink /etc/resolv.conf
+test -s /etc/resolv.conf && echo resolv-conf-present
 test ! -e /sys/class/net/docker0 && echo no-docker0
 ```
 
 Expected: `/etc/docker/daemon.json` is exactly
-`{"iptables": false, "ip-forward": false, "bridge": "none"}`, `nftables.service` and both Bittern
-units are `enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, Docker is `active`,
-and `no-docker0` prints. The installer enables nftables before first boot and fails clearly if it
-cannot.
+`{"iptables": false, "ip-forward": false, "bridge": "none"}`, `nftables.service`, both Bittern
+units, and `systemd-resolved.service` are `enabled`, `/etc/bittern` and `/var/lib/bittern` are
+`750 root:root`, Docker and systemd-resolved are `active`, `readlink` prints
+`../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present` and `no-docker0` print. The
+installer enables nftables before first boot and fails clearly if it cannot. It fails before the
+package step if `resolvconf` or `openresolv` is installed.
 
 ### First boot
 
@@ -340,6 +359,25 @@ sudo cat /var/lib/bittern/first-boot.json
 Expected: first boot is `active (exited)`, the journal has no failed step, `first-boot-complete`
 prints, and the marker has `generation: 1`, `nic_roles_confirmed: true`, and
 `recording_configured: true` because the media path was mounted.
+
+On a stock Debian install the NICs may start as `enp0s2`/`enp0s3` rather than `lan0`/`cam0`. Check
+that the apply waited for the rename and the DHCP lease:
+
+```sh
+sudo journalctl -u bittern-first-boot.service -b --no-pager |
+  grep -E 'udev:(reload|trigger|wait)|restart:systemd-networkd|health lan0-(link|address)'
+ip -br link
+ip -4 -br address show lan0
+```
+
+Expected: the journal shows `udev:wait`, `restart:systemd-networkd.service`, and
+`health lan0-link: passed` and `health lan0-address: passed`; `ip -br link` shows `lan0` and `cam0`,
+not the stock names; and `lan0` has an IPv4 address from DHCP. If the journal fails at
+`apply:health:lan0-address` before the address appears, collect the networkd journal and the retained
+rollback journal described in [Failure handling](#failure-handling). The current payload's bounded
+address retry is the fix for that race; a payload built before
+[BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)
+can still fail it.
 
 Check the interfaces and the first generation:
 
@@ -476,8 +514,12 @@ systemctl is-active nftables.service
 sudo nft list table inet bittern
 systemctl is-enabled bittern-first-boot.service bitternd.service
 systemctl is-active bitternd.service
-systemctl is-enabled dnsmasq.service chrony.service systemd-networkd.service
-systemctl is-active dnsmasq.service chrony.service systemd-networkd.service
+systemctl is-enabled dnsmasq.service chrony.service systemd-networkd.service systemd-resolved.service
+systemctl is-active dnsmasq.service chrony.service systemd-networkd.service systemd-resolved
+test -s /etc/resolv.conf && echo resolv-conf-present
+readlink -f /etc/resolv.conf
+sudo resolvectl status
+sudo getent hosts deb.debian.org
 sudo test -s /var/lib/bittern/first-boot.json && echo first-boot-marker-present
 sudo cat /var/lib/bittern/current
 ip -br address show lan0 cam0
@@ -503,7 +545,12 @@ Expected:
 - `nftables.service` is `active` and `nft list table inet bittern` shows the table. No manual load
   is allowed.
 - `bittern-first-boot.service` and `bitternd.service` are `enabled`, and `bitternd` is `active`.
-- dnsmasq, chrony, and systemd-networkd are `enabled` and `active`.
+- dnsmasq, chrony, systemd-networkd, and systemd-resolved are `enabled` and `active`.
+- `resolv-conf-present` prints, `readlink -f /etc/resolv.conf` prints
+  `/run/systemd/resolve/stub-resolv.conf`, `resolvectl status` shows the `lan0` DHCP-provided DNS
+  server, and `getent hosts deb.debian.org` returns at least one address. Do not substitute
+  `1.1.1.1`, `9.9.9.9`, or another public resolver; the acceptance evidence is the DNS server from
+  the DHCP lease.
 - The first-boot marker is present and `current` still contains `2`.
 - `lan0` keeps its DHCP address and `cam0` keeps `10.77.0.1/24`.
 - The status assertion prints `status-ready-after-reboot`, and the new snapshot is JPEG data.
@@ -539,7 +586,8 @@ Common ways Level 1 can pass while Level 2 fails:
 
 | Difference | Level 1 | Level 2 |
 | --- | --- | --- |
-| Package state | Docker, dnsmasq, chrony, and nftables are already installed | `install.sh` must install them from stock Debian |
+| Package state | Docker, dnsmasq, chrony, and nftables are already installed | `install.sh` must install them from stock Debian, including `systemd-resolved` |
+| Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | A minimal Debian install may have no resolver; the payload must install systemd-resolved and let it take the DHCP DNS before the reboot |
 | Docker image | The pinned Frigate image may be cached | The first apply pulls it cold unless BIT-013 lands |
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
 | Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager; first boot must still make networkd own the links |
@@ -556,8 +604,9 @@ run passed. A workaround turns a clean-install failure into an untested manual b
 Collect these files before changing anything:
 
 ```sh
-sudo journalctl -u bitternd.service -u bittern-first-boot.service -b --no-pager > /tmp/bittern-units.log
+sudo journalctl -u bitternd.service -u bittern-first-boot.service -u systemd-networkd.service -b --no-pager > /tmp/bittern-units.log
 sudo cat /var/lib/bittern/journal.json > /tmp/bittern-apply-journal.json 2>/dev/null || true
+sudo sh -c 'for f in /var/lib/bittern/apply/rollback-*.json; do [ -e "$f" ] || continue; printf "== %s ==\n" "$f"; cat "$f"; done' > /tmp/bittern-rollback-journal.log
 sudo sh -c 'for f in /var/lib/bittern/generations/*/manifest.json; do printf "== %s ==\n" "$f"; cat "$f"; done' > /tmp/bittern-manifests.log
 sudo curl -fsS http://127.0.0.1:8080/api/status > /tmp/bittern-status.json
 sudo journalctl -u bittern-frigate.service -b --no-pager > /tmp/bittern-frigate.log
@@ -565,10 +614,14 @@ sudo docker logs --tail 500 frigate > /tmp/bittern-frigate-container.log 2>&1 ||
 sudo dmesg --ctime | grep -Ei 'usb|reset|sd[a-z]|nvme|error' > /tmp/bittern-dmesg.txt
 ```
 
-The apply journal is `/var/lib/bittern/journal.json`. The per-generation manifests carry the check
-and health results. The status document is already redacted. The Frigate log may contain an operator
-typed camera URL, so read it before sharing. Never include `/etc/bittern/secrets.yaml`, the setup
-token, the administrator password, or a camera URL with credentials.
+The active apply journal is `/var/lib/bittern/journal.json`. A completed rollback retains its journal
+as `/var/lib/bittern/apply/rollback-<timestamp>-g<generation>.json` and removes only the active file,
+so the next first-boot run can start a new transaction. If the failure is
+`apply:health:lan0-address`, collect the networkd journal and both journal paths. The per-generation
+manifests carry the check and health results. The status document is already redacted. The Frigate
+log may contain an operator typed camera URL, so read it before sharing. Never include
+`/etc/bittern/secrets.yaml`, the setup token, the administrator password, or a camera URL with
+credentials.
 
 Add the new symptom to the Bug ledger in the
 [GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md#bug-ledger) before trying a different

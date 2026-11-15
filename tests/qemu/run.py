@@ -1351,6 +1351,9 @@ FIRSTBOOT_TOKEN_PATH = "/var/lib/bittern/setup-token"
 FIRSTBOOT_SECRETS = "/etc/bittern/secrets.yaml"
 FIRSTBOOT_DOCKER_DAEMON = "/etc/docker/daemon.json"
 FIRSTBOOT_DOCKER_POLICY = '{"iptables": false, "ip-forward": false, "bridge": "none"}'
+FIRSTBOOT_RESOLV_CONF = "/etc/resolv.conf"
+FIRSTBOOT_RESOLVED_UNIT = "systemd-resolved.service"
+FIRSTBOOT_RESOLVED_STUB = "/run/systemd/resolve/stub-resolv.conf"
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
 HARNESS_DNSMASQ_DROPIN = "/etc/dnsmasq.d/00-bittern-harness-port0.conf"
@@ -1657,14 +1660,22 @@ def build_installer_payload(bittern: Path, bitternd: Path) -> Path:
 
 
 class FirstbootScenario:
-    def __init__(self, appliance: Vm, camera: Vm, config: dict[str, Any], accelerator: str) -> None:
+    def __init__(
+        self,
+        appliance: Vm,
+        camera: Vm,
+        config: dict[str, Any],
+        accelerator: str,
+        *,
+        scenario_name: str = "firstboot",
+    ) -> None:
         self.appliance = appliance
         self.camera = camera
         self.config = config
         self.accelerator = accelerator
         self.limits = budgets(config, accelerator)
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        self.log_dir = LOGS / f"firstboot-{stamp}"
+        self.log_dir = LOGS / f"{scenario_name}-{stamp}"
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.phases: list[dict[str, Any]] = []
         self.captured: list[str] = []
@@ -1681,6 +1692,9 @@ class FirstbootScenario:
         self.asserted_files: list[str] = []
         self.installer_path = ""
         self.installer_archive = ""
+        self.resolver_dns = ""
+        self.house_iface = "lan0"
+        self.camera_iface = "cam0"
         self.failed_phase = ""
 
     def redact(self, text: str) -> str:
@@ -1723,6 +1737,7 @@ class FirstbootScenario:
         self.run_phase("first-boot", self.run_first_boot)
         self.run_phase("installer-rerun", self.reinstall_after_firewall)
         self.run_phase("reboot", self.reboot_once)
+        self.run_phase("resolver", self.assert_resolver_after_reboot)
         self.run_phase("setup-token", self.read_setup_token)
         self.run_phase("daemon", self.start_daemon)
         self.run_phase("cam0-down", self.assert_cam0_down_status)
@@ -1809,6 +1824,34 @@ class FirstbootScenario:
             check=False,
         )
         self.appliance.ssh("test ! -e /usr/bin/docker", timeout=30)
+        # Reproduce a Debian 13 install without systemd-resolved. Debian's
+        # networkd no longer writes /etc/resolv.conf when the resolver is
+        # absent, which is the GK41 failure. Keep the DHCP-provided DNS in a
+        # harness-only static file for the installer's apt run; the installer
+        # must replace it with the package-managed resolver path.
+        if not self.resolver_dns:
+            resolver = self.appliance.ssh(
+                f"resolvectl dns {self.house_iface}", timeout=30, check=False
+            )
+            address = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", resolver.stdout)
+            if not address:
+                raise HarnessError(
+                    "cannot read the DHCP-provided DNS before removing the resolver:\n"
+                    f"$ resolvectl dns {self.house_iface}\n{resolver.stdout}{resolver.stderr}"
+                )
+            self.resolver_dns = address.group(0)
+        self.appliance.ssh(
+            "sudo -n apt-get remove --yes systemd-resolved",
+            timeout=300,
+            check=False,
+        )
+        self.appliance.ssh("test ! -e /usr/bin/resolvectl", timeout=30)
+        self.appliance.ssh(
+            "sudo -n sh -c 'rm -f /etc/resolv.conf; "
+            f"printf \"nameserver {self.resolver_dns}\\n\" > /etc/resolv.conf; "
+            "chmod 0644 /etc/resolv.conf'",
+            timeout=30,
+        )
         remote = f"/tmp/{payload.name}"
         self.appliance.scp_to(payload, remote, timeout=180)
         result = self.appliance.ssh(
@@ -1824,6 +1867,16 @@ class FirstbootScenario:
         self.capture("installer-output.txt", output)
         if "installing Debian packages: docker.io docker-cli docker-compose" not in output:
             raise HarnessError("installer package list does not name docker-cli")
+        if "systemd-resolved" not in output:
+            raise HarnessError("installer package list does not name systemd-resolved")
+        self.appliance.ssh("test -x /usr/bin/resolvectl", timeout=30)
+        self.appliance.ssh(
+            f'test "$(readlink {FIRSTBOOT_RESOLV_CONF})" = ../run/systemd/resolve/stub-resolv.conf',
+            timeout=30,
+        )
+        self.appliance.ssh(
+            f"systemctl is-enabled --quiet {FIRSTBOOT_RESOLVED_UNIT}", timeout=30
+        )
         self.installer_path = self.appliance.ssh(
             "cd /tmp/bittern-poc/*; pwd", timeout=30
         ).stdout.strip().splitlines()[-1]
@@ -1863,8 +1916,9 @@ class FirstbootScenario:
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
         self.appliance.ssh(f"rm -f {shlex.quote(remote)}", timeout=30)
         return (
-            "clean guest without docker-cli; installer restored "
-            f"{docker_version}; {compose_version}; Docker policy disables iptables and docker0"
+            "clean guest without docker-cli or systemd-resolved; installer restored "
+            f"{docker_version}; {compose_version}; resolver uses the DHCP DNS "
+            f"{self.resolver_dns}; Docker policy disables iptables and docker0"
         )
 
     def run_first_boot(self) -> str:
@@ -1908,9 +1962,13 @@ class FirstbootScenario:
                 f"guest was not started with the harness device id ({exc})"
             ) from exc
         time.sleep(2)
-        carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
+        carrier = self.appliance.ssh(
+            f"cat /sys/class/net/{self.camera_iface}/carrier"
+        ).stdout.strip()
         if carrier != "0":
-            raise HarnessError(f"cam0 carrier is {carrier!r} after set_link down, expected 0")
+            raise HarnessError(
+                f"{self.camera_iface} carrier is {carrier!r} after set_link down, expected 0"
+            )
         # Start the oneshot without blocking and wait for first boot to write
         # appliance.yaml. Detection is complete at that point; do not restore
         # the QEMU link, because the apply still has to run with cam0 down.
@@ -2018,7 +2076,14 @@ class FirstbootScenario:
             for item in manifest.get("health", [])
             if isinstance(item, dict)
         }
-        for name in ("cam0-address", "dnsmasq-dhcp", "chrony-config", "firewall-table"):
+        for name in (
+            "lan0-link",
+            "lan0-address",
+            "cam0-address",
+            "dnsmasq-dhcp",
+            "chrony-config",
+            "firewall-table",
+        ):
             if health.get(name) != "passed":
                 raise HarnessError(
                     f"{name} did not pass with cam0 down: {json.dumps(health, sort_keys=True)}"
@@ -2126,6 +2191,12 @@ class FirstbootScenario:
         carrier = self.appliance.ssh("cat /sys/class/net/cam0/carrier").stdout.strip()
         if carrier != "0":
             raise HarnessError(f"cam0 carrier is {carrier!r} before reboot, expected 0")
+        # The GK41 came up after reboot with an empty /etc/resolv.conf once
+        # networkd owned lan0 and no resolver was installed. Remove the file so
+        # this reboot must recreate it from the package tmpfiles rule and
+        # systemd-resolved's DHCP data. The installer's resolver configuration
+        # is what makes that possible.
+        self.appliance.ssh(f"sudo -n rm -f {FIRSTBOOT_RESOLV_CONF}", timeout=30)
         self.appliance.ssh(
             "sudo -n systemctl enable dnsmasq.service chrony.service "
             "systemd-networkd.service bittern-first-boot.service bitternd.service",
@@ -2161,6 +2232,76 @@ class FirstbootScenario:
         return (
             "rebooted once with cam0 still down; marker survived, the generated cam0 "
             "address is present, nftables is enabled and inet bittern is loaded"
+        )
+
+    def assert_resolver_after_reboot(self) -> str:
+        deadline = time.monotonic() + 60
+        resolv = status = hosts = None
+        last = "no attempt"
+        while time.monotonic() < deadline:
+            resolv = self.appliance.ssh(
+                f"test -s {FIRSTBOOT_RESOLV_CONF} && cat {FIRSTBOOT_RESOLV_CONF}",
+                timeout=30,
+                check=False,
+            )
+            status = self.appliance.ssh(
+                "sudo -n resolvectl status", timeout=30, check=False
+            )
+            hosts = self.appliance.ssh(
+                "getent hosts deb.debian.org", timeout=30, check=False
+            )
+            if (
+                resolv.returncode == 0
+                and resolv.stdout.strip()
+                and status.returncode == 0
+                and self.resolver_dns in status.stdout
+                and hosts.returncode == 0
+                and hosts.stdout.strip()
+            ):
+                break
+            last = (
+                f"$ cat {FIRSTBOOT_RESOLV_CONF}\n{resolv.stdout}{resolv.stderr}"
+                f"$ resolvectl status\n{status.stdout}{status.stderr}"
+                f"$ getent hosts deb.debian.org\n{hosts.stdout}{hosts.stderr}"
+            )
+            time.sleep(2)
+        else:
+            raise HarnessError(
+                "DNS did not recover after reboot with the DHCP-provided resolver:\n" + last
+            )
+        assert resolv is not None and status is not None and hosts is not None
+        target = self.appliance.ssh(
+            f"readlink -f {FIRSTBOOT_RESOLV_CONF}", timeout=30
+        ).stdout.strip()
+        if target != FIRSTBOOT_RESOLVED_STUB:
+            raise HarnessError(
+                f"{FIRSTBOOT_RESOLV_CONF} resolves to {target!r}, expected {FIRSTBOOT_RESOLVED_STUB}"
+            )
+        enabled = self.appliance.ssh(
+            f"systemctl is-enabled {FIRSTBOOT_RESOLVED_UNIT}", timeout=30, check=False
+        ).stdout.strip()
+        active = self.appliance.ssh(
+            f"systemctl is-active {FIRSTBOOT_RESOLVED_UNIT}", timeout=30, check=False
+        ).stdout.strip()
+        if enabled != "enabled" or active != "active":
+            raise HarnessError(
+                f"{FIRSTBOOT_RESOLVED_UNIT} is {enabled!r}/{active!r}, expected enabled/active"
+            )
+        evidence = (
+            f"$ readlink -f {FIRSTBOOT_RESOLV_CONF}\n{target}\n"
+            f"$ cat {FIRSTBOOT_RESOLV_CONF}\n{resolv.stdout}"
+            f"$ resolvectl status\n{status.stdout}"
+            f"$ getent hosts deb.debian.org\n{hosts.stdout}"
+            f"$ systemctl is-enabled {FIRSTBOOT_RESOLVED_UNIT}\n{enabled}\n"
+            f"$ systemctl is-active {FIRSTBOOT_RESOLVED_UNIT}\n{active}\n"
+        )
+        (self.log_dir / "resolver-after-reboot.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("resolver-after-reboot.txt", evidence)
+        return (
+            f"{FIRSTBOOT_RESOLV_CONF} is {target}, resolvectl shows the DHCP DNS "
+            f"{self.resolver_dns}, and getent hosts deb.debian.org resolves"
         )
 
     def wait_for_ssh(self, vm: Vm, timeout: float) -> None:
@@ -2769,6 +2910,8 @@ rm -f /tmp/bittern-frigate.cookies
             "sudo -n journalctl -u bittern-first-boot.service -u bitternd.service "
             "-u bittern-frigate.service -u systemd-networkd.service -u dnsmasq.service "
             "-u chrony.service --no-pager -o cat -n 400",
+            "sudo -n sh -c 'test -s /etc/resolv.conf && cat /etc/resolv.conf; "
+            "resolvectl status; getent hosts deb.debian.org'",
             "sudo -n docker ps -a --format '{{.Names}} {{.Status}}'",
             "sudo -n sh -c 'for f in /var/lib/bittern/generations/*/manifest.json; do "
             "echo ===$f===; python3 -c \"import json,sys; d=json.load(open(sys.argv[1])); "
@@ -2814,6 +2957,254 @@ rm -f /tmp/bittern-frigate.cookies
             json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
 
+class StockNameScenario(FirstbootScenario):
+    """First boot on stock interface names, proving the .link rename path."""
+
+    def __init__(
+        self, appliance: Vm, camera: Vm, config: dict[str, Any], accelerator: str
+    ) -> None:
+        super().__init__(
+            appliance, camera, config, accelerator, scenario_name="firstboot-stock"
+        )
+        self.lan_stock = ""
+        self.cam_stock = ""
+
+    def run(self) -> int:
+        self.run_phase("guests", self.ensure_guests)
+        self.run_phase("stock-names", self.rename_to_stock_names)
+        self.run_phase("install", self.install_components)
+        self.run_phase("first-boot", self.run_first_boot)
+        self.run_phase("stock-name-checks", self.assert_stock_name_result)
+        self.run_phase("logs", self.assert_logs_clean)
+        self.write_summary("pass", "")
+        self.note(f"stock-name firstboot scenario passed; logs: {self.log_dir}")
+        return 0
+
+    def link_names(self) -> set[str]:
+        output = self.appliance.ssh("ip -br link", timeout=30).stdout
+        return {line.split()[0] for line in output.splitlines() if line.strip()}
+
+    def predictable_name(self, role: str) -> str:
+        result = self.appliance.ssh(
+            f"udevadm test-builtin net_id /sys/class/net/{role} 2>/dev/null",
+            timeout=30,
+        )
+        names = re.findall(r"^ID_NET_NAME_PATH=(\S+)$", result.stdout, re.MULTILINE)
+        if len(names) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", names[0]):
+            raise HarnessError(
+                f"cannot derive the stock name for {role} from udev:\n{result.stdout}"
+            )
+        return names[0]
+
+    def rename_to_stock_names(self) -> str:
+        self.lan_stock = self.predictable_name("lan0")
+        self.cam_stock = self.predictable_name("cam0")
+        if self.lan_stock in ("lan0", "cam0") or self.cam_stock in ("lan0", "cam0"):
+            raise HarnessError(
+                f"udev returned role names instead of stock names: "
+                f"{self.lan_stock}, {self.cam_stock}"
+            )
+        if self.lan_stock == self.cam_stock:
+            raise HarnessError(f"both NICs predict the same stock name: {self.lan_stock}")
+        script = f"""set -eu
+rm -f /etc/netplan/50-cloud-init.yaml
+rm -f /run/systemd/network/10-netplan-*.link /run/systemd/network/10-netplan-*.network
+rm -f /etc/systemd/network/90-bittern-harness-stock-*.network
+cat > /etc/systemd/network/90-bittern-harness-stock-lan.network <<'EOF'
+[Match]
+Name={self.lan_stock}
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+EOF
+cat > /etc/systemd/network/90-bittern-harness-stock-cam.network <<'EOF'
+[Match]
+Name={self.cam_stock}
+
+[Network]
+ConfigureWithoutCarrier=yes
+Address=10.77.0.1/24
+DHCP=no
+IPv6AcceptRA=no
+LinkLocalAddressing=no
+EOF
+ip link set lan0 down
+ip link set lan0 name {self.lan_stock}
+ip link set {self.lan_stock} up
+ip link set cam0 down
+ip link set cam0 name {self.cam_stock}
+ip link set {self.cam_stock} up
+systemctl restart systemd-networkd.service
+systemctl restart systemd-resolved.service || true
+"""
+        self.appliance.ssh("sudo -n sh -s", input_text=script, timeout=180)
+        self.house_iface = self.lan_stock
+        self.camera_iface = self.cam_stock
+
+        deadline = time.monotonic() + 60
+        last = "no attempt"
+        while time.monotonic() < deadline:
+            result = self.appliance.ssh(
+                f"ip -4 -o addr show dev {self.lan_stock}; ip route show default",
+                timeout=30,
+                check=False,
+            )
+            output = result.stdout + result.stderr
+            if (
+                result.returncode == 0
+                and "inet " in result.stdout
+                and f"dev {self.lan_stock}" in result.stdout
+            ):
+                break
+            last = output
+            time.sleep(1)
+        else:
+            raise HarnessError(
+                f"stock LAN interface {self.lan_stock} did not get a DHCP address:\n{last}"
+            )
+
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            result = self.appliance.ssh(
+                f"resolvectl dns {self.lan_stock}", timeout=30, check=False
+            )
+            address = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", result.stdout)
+            if address:
+                self.resolver_dns = address.group(0)
+                break
+            time.sleep(1)
+        if not self.resolver_dns:
+            raise HarnessError(
+                f"no DHCP DNS on {self.lan_stock} after the networkd restart"
+            )
+
+        names = self.link_names()
+        if "lan0" in names or "cam0" in names:
+            raise HarnessError(f"role names still present before first boot: {sorted(names)}")
+        if self.lan_stock not in names or self.cam_stock not in names:
+            raise HarnessError(
+                f"stock interface names {self.lan_stock}/{self.cam_stock} are missing: "
+                f"{sorted(names)}"
+            )
+        try:
+            self.appliance.set_link("bittern-cam0", False)
+        except HarnessError as exc:
+            raise HarnessError(
+                "cannot take the camera link down for the stock-name proposal: "
+                f"guest was not started with the harness device id ({exc})"
+            ) from exc
+        time.sleep(2)
+        carrier = self.appliance.ssh(
+            f"cat /sys/class/net/{self.cam_stock}/carrier", timeout=30
+        ).stdout.strip()
+        if carrier != "0":
+            raise HarnessError(
+                f"{self.cam_stock} carrier is {carrier!r} before first boot, expected 0"
+            )
+        # The generated .network files must be the only configuration networkd
+        # reads after the rename. The temporary harness files have done their job.
+        self.appliance.ssh(
+            "sudo -n rm -f /etc/systemd/network/90-bittern-harness-stock-*.network",
+            timeout=30,
+        )
+        evidence = self.appliance.ssh(
+            f"ip -br link; ip -4 -o addr show; ip route show default; "
+            f"resolvectl dns {self.lan_stock}; "
+            f"ls -1 /etc/systemd/network /etc/netplan 2>/dev/null || true",
+            timeout=30,
+        ).stdout
+        (self.log_dir / "stockname-before.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("stockname-before.txt", evidence)
+        return (
+            f"renamed lan0/cam0 to stock names {self.lan_stock}/{self.cam_stock}; "
+            f"networkd restarted, {self.lan_stock} has DHCP and DNS "
+            f"{self.resolver_dns}, {self.cam_stock} carrier is down"
+        )
+
+    def assert_stock_name_result(self) -> str:
+        names = self.link_names()
+        if "lan0" not in names or "cam0" not in names:
+            raise HarnessError(
+                f"first boot did not rename the stock NICs to lan0/cam0: {sorted(names)}"
+            )
+        if self.lan_stock in names or self.cam_stock in names:
+            raise HarnessError(
+                f"stock names {self.lan_stock}/{self.cam_stock} survived first boot: "
+                f"{sorted(names)}"
+            )
+        lan = self.appliance.ssh("ip -4 -o addr show dev lan0", timeout=30).stdout
+        cam = self.appliance.ssh("ip -4 -o addr show dev cam0", timeout=30).stdout
+        route = self.appliance.ssh("ip route show default", timeout=30).stdout
+        carrier = self.appliance.ssh(
+            "cat /sys/class/net/cam0/carrier", timeout=30
+        ).stdout.strip()
+        network = (
+            f"$ ip -4 -o addr show dev lan0\n{lan}"
+            f"$ ip -4 -o addr show dev cam0\n{cam}"
+            f"$ ip route show default\n{route}"
+            f"$ cam0 carrier\n{carrier}\n"
+        )
+        if "inet " not in lan:
+            raise HarnessError(f"lan0 has no IPv4 address after first boot:\n{network}")
+        if "10.77.0.1/24" not in cam:
+            raise HarnessError(f"cam0 is missing 10.77.0.1/24 after first boot:\n{network}")
+        if "dev lan0" not in route:
+            raise HarnessError(f"the default route is not on lan0 after first boot:\n{network}")
+        if carrier != "0":
+            raise HarnessError(f"cam0 carrier is not down after first boot:\n{network}")
+        journal = self.appliance.ssh(
+            "sudo -n journalctl -u bittern-first-boot.service -b --no-pager "
+            "-o cat -n 500",
+            timeout=60,
+        ).stdout
+        for line in (
+            "apply: apply udev:wait",
+            "apply: apply restart:systemd-networkd.service",
+            "health lan0-address: passed",
+        ):
+            if line not in journal:
+                raise HarnessError(
+                    f"first-boot journal is missing {line!r}:\n{journal[-4000:]}"
+                )
+        self.appliance.ssh("sudo -n test ! -e /var/lib/bittern/journal.json", timeout=30)
+        generation = self.marker.get("generation", 0)
+        manifest_raw = self.appliance.ssh(
+            f"sudo -n cat /var/lib/bittern/generations/{generation}/manifest.json",
+            timeout=30,
+        ).stdout
+        manifest = json.loads(manifest_raw)
+        health = {
+            item.get("name"): item.get("status")
+            for item in manifest.get("health", [])
+            if isinstance(item, dict)
+        }
+        for name in ("lan0-link", "lan0-address", "cam0-address"):
+            if health.get(name) != "passed":
+                raise HarnessError(
+                    f"{name} did not pass after the stock-name rename: "
+                    f"{json.dumps(health, sort_keys=True)}"
+                )
+        evidence = (
+            "$ ip -br link\n"
+            + self.appliance.ssh("ip -br link", timeout=30).stdout
+            + f"$ addresses and route\n{network}\n"
+            + f"$ journal (rename and health)\n{journal[-4000:]}\n"
+            + f"health={json.dumps(health, sort_keys=True)}\n"
+        )
+        (self.log_dir / "stockname-after.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("stockname-after.txt", evidence)
+        return (
+            f"renamed {self.lan_stock}/{self.cam_stock} to lan0/cam0, networkd "
+            f"restarted, lan0 has DHCP and cam0 has 10.77.0.1/24; "
+            f"health lan0-link, lan0-address and cam0-address passed"
+        )
+
+
 def firstboot(args: argparse.Namespace) -> int:
     config = load_config()
     require_tools()
@@ -2821,17 +3212,26 @@ def firstboot(args: argparse.Namespace) -> int:
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
     with guest_lifecycle(args, appliance, camera, config):
-        return run_firstboot_scenario(config, appliance, camera)
+        return run_firstboot_scenario(
+            config, appliance, camera, stock_names=getattr(args, "stock_names", False)
+        )
 
 
 def run_firstboot_scenario(
     config: dict[str, Any],
     appliance: Vm,
     camera: Vm,
+    *,
+    stock_names: bool = False,
 ) -> int:
     accelerator, reason = choose_accelerator(config)
     log(f"accelerator: {accelerator} ({reason})")
-    scenario = FirstbootScenario(appliance, camera, config, accelerator)
+    if stock_names:
+        scenario: FirstbootScenario = StockNameScenario(
+            appliance, camera, config, accelerator
+        )
+    else:
+        scenario = FirstbootScenario(appliance, camera, config, accelerator)
     try:
         return scenario.run()
     except Exception as exc:
@@ -3251,6 +3651,11 @@ def main() -> int:
     )
     firstboot_parser.add_argument(
         "--keep", action="store_true", help="leave the guests running for inspection"
+    )
+    firstboot_parser.add_argument(
+        "--stock-names",
+        action="store_true",
+        help="start from stock NIC names and exercise the .link rename path",
     )
     firstboot_parser.set_defaults(function=firstboot)
 

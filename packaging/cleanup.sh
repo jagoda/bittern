@@ -29,6 +29,7 @@ PURGE_IMAGES=0
 PURGE_MEDIA=0
 PLAN_FILE=
 DAEMON_BACKUP=
+NFTABLES_CONFFILE_RESTORED=0
 TAB=$(printf '\t')
 
 usage() {
@@ -592,22 +593,26 @@ collect_conffile() {
     return 1
 }
 
-collect_nftables() {
+collect_conffiles() {
+    # apt needs a working resolver. Restore the stock chrony and nftables
+    # conffiles before any .network or dnsmasq removal can take away the DHCP
+    # resolver that the restore depends on.
     _chrony_conf=$(root_path /etc/chrony/chrony.conf)
     collect_conffile "$_chrony_conf" chrony || true
 
     _nft_conf=$(root_path /etc/nftables.conf)
-    _nftables_restored=0
     if collect_conffile "$_nft_conf" nftables; then
-        _nftables_restored=1
+        NFTABLES_CONFFILE_RESTORED=1
     fi
+}
 
+collect_nftables() {
     if command -v nft >/dev/null 2>&1 && nft list table inet bittern >/dev/null 2>&1; then
         plan_line "delete nftables table inet bittern"
         plan nft-table ""
     fi
 
-    if [ "$_nftables_restored" -eq 1 ] && unit_present nftables.service; then
+    if [ "$NFTABLES_CONFFILE_RESTORED" -eq 1 ] && unit_present nftables.service; then
         plan_line "disable nftables.service after restoring the stock nftables conffile"
         plan nftables-unit ""
     fi
@@ -650,6 +655,10 @@ collect_plan() {
     collect_config
     collect_media
     collect_state
+    # Restore the stock conffiles before any network or dnsmasq removal. A
+    # failed restore then leaves the rendered conffile in place while the DHCP
+    # resolver is still configured.
+    collect_conffiles
     collect_network
     collect_dnsmasq
     collect_dnsmasq_stock

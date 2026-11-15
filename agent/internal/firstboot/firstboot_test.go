@@ -519,6 +519,26 @@ func TestFirstBootAmbiguousRolesWriteBothMatches(t *testing.T) {
 	}
 }
 
+func readRetainedRollbackJournal(t *testing.T, stateRoot string) *apply.Journal {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(stateRoot, "apply", "rollback-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("rollback journals = %v, want exactly one under %s/apply", paths, stateRoot)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journal apply.Journal
+	if err := json.Unmarshal(data, &journal); err != nil {
+		t.Fatal(err)
+	}
+	return &journal
+}
+
 func TestFirstBootRollbackToGenerationZeroSkipsInterfaceHealth(t *testing.T) {
 	system := newFakeSystem()
 	options, roots, _ := testOptions(t, system, confidentInventory())
@@ -545,6 +565,9 @@ func TestFirstBootRollbackToGenerationZeroSkipsInterfaceHealth(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(roots.state, "journal.json")); !os.IsNotExist(err) {
 		t.Fatalf("rollback journal was not cleared: %v", err)
+	}
+	if archived := readRetainedRollbackJournal(t, roots.state); archived.Phase != "rollback" {
+		t.Fatalf("rollback journal was not retained: %+v", archived)
 	}
 	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
 		t.Fatalf("marker exists after rolled-back first boot: %v", err)
@@ -629,6 +652,9 @@ func TestFirstBootRollsBackAndReruns(t *testing.T) {
 	}
 	if len(system.files) != 0 {
 		t.Fatalf("rolled-back first apply left live files: %v", system.files)
+	}
+	if archived := readRetainedRollbackJournal(t, roots.state); archived.Phase != "rollback" {
+		t.Fatalf("rollback journal was not retained: %+v", archived)
 	}
 	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
 		t.Fatalf("marker exists after failed apply: %v", err)

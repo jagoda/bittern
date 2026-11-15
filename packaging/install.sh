@@ -10,7 +10,16 @@ set -eu
 # Debian 13 splits the Docker CLI out of docker.io into docker-cli. docker.io
 # only Recommends docker-cli, so --no-install-recommends skips it and leaves
 # /usr/bin/docker absent. Keep docker-cli explicit.
-PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates'
+#
+# Debian's systemd-networkd no longer writes /etc/resolv.conf when
+# systemd-resolved is absent. The POC payload must install the resolver and let
+# it take its DNS servers from the lan0 DHCP lease; do not hard-code a public
+# resolver.
+PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved'
+RESOLV_CONF=/etc/resolv.conf
+RESOLV_CONF_BACKUP=/etc/resolv.conf.bittern-poc.bak
+RESOLVED_STUB_RESOLV_CONF='../run/systemd/resolve/stub-resolv.conf'
+RESOLVED_UNIT=systemd-resolved.service
 
 # The appliance never uses Docker's bridge or NAT: Frigate uses host networking
 # and the Frigate config check uses --network none. Disable both so Docker does
@@ -161,13 +170,30 @@ verify_payload() {
 install_packages() {
     command -v apt-get >/dev/null 2>&1 || die "apt-get is not available; this payload expects Debian"
 
+    check_resolver_conflicts
+
     log "installing Debian packages: $PACKAGES"
     run env DEBIAN_FRONTEND=noninteractive apt-get update ||
         die "apt-get update failed; check the Debian mirror and network"
+    # shellcheck disable=SC2086
     run env DEBIAN_FRONTEND=noninteractive apt-get install \
-        --yes --no-install-recommends \
-        docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates ||
+        --yes --no-install-recommends $PACKAGES ||
         die "package installation failed. On Debian 13 the compose package is docker-compose; docker-compose-v2 does not exist."
+}
+
+package_installed() {
+    [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)" = "install ok installed" ]
+}
+
+check_resolver_conflicts() {
+    # systemd-resolved Provides and Conflicts with resolvconf. openresolv also
+    # provides resolvconf and owns the same file, even though dpkg does not
+    # treat it as a hard conflict. Fail before apt can remove a manager silently.
+    for _conflict in resolvconf openresolv; do
+        if package_installed "$_conflict"; then
+            die "$_conflict is installed and conflicts with systemd-resolved; remove it with 'sudo apt-get remove $_conflict' and rerun"
+        fi
+    done
 }
 
 configure_docker() {
@@ -253,6 +279,67 @@ enable_nftables() {
             ;;
     esac
     log "nftables: nftables.service is enabled for the next boot"
+}
+
+configure_resolver() {
+    # A stock dnsmasq starts on port 53 beside the resolver and can win the
+    # bind before the rendered config sets port=0. First boot restarts dnsmasq
+    # with the rendered DHCP-only config, so stop the package copy first unless
+    # that config is already in place.
+    if systemctl is-active --quiet dnsmasq.service 2>/dev/null &&
+        ! grep -qs '^[[:space:]]*port=0' /etc/dnsmasq.d/bittern.conf; then
+        run systemctl stop dnsmasq.service || true
+        log "dnsmasq: stopped until first boot writes the rendered DHCP-only config"
+    fi
+
+    # The package postinst may already have enabled and started the unit. Repeat
+    # both so a rerun after a failed first attempt converges.
+    run systemctl reset-failed "$RESOLVED_UNIT" || true
+    run systemctl enable "$RESOLVED_UNIT" ||
+        die "could not enable $RESOLVED_UNIT; DNS would not survive a reboot"
+    run systemctl restart "$RESOLVED_UNIT" ||
+        die "could not start $RESOLVED_UNIT; DNS would not work after installation"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "would point $RESOLV_CONF at the systemd-resolved stub resolver if needed"
+        log "would verify: systemctl is-enabled $RESOLVED_UNIT"
+        log "would verify: systemctl is-active $RESOLVED_UNIT"
+        return 0
+    fi
+
+    _enabled=$(systemctl is-enabled "$RESOLVED_UNIT" 2>/dev/null || true)
+    case "$_enabled" in
+        enabled|enabled-runtime)
+            ;;
+        *)
+            die "$RESOLVED_UNIT is not enabled after installation ($_enabled). DNS would not survive a reboot."
+            ;;
+    esac
+    systemctl is-active --quiet "$RESOLVED_UNIT" ||
+        die "$RESOLVED_UNIT is not active after installation. DNS would be lost until the next boot."
+
+    _resolv_target=$(readlink "$RESOLV_CONF" 2>/dev/null || true)
+    case "$_resolv_target" in
+        "$RESOLVED_STUB_RESOLV_CONF"|/run/systemd/resolve/stub-resolv.conf)
+            ;;
+        *)
+            if [ -e "$RESOLV_CONF" ] && [ ! -L "$RESOLV_CONF" ] && [ ! -f "$RESOLV_CONF" ]; then
+                die "$RESOLV_CONF exists but is not a regular file or symlink; refusing to replace it"
+            fi
+            if [ -f "$RESOLV_CONF" ] && [ ! -L "$RESOLV_CONF" ]; then
+                log "resolver: preserving the existing $RESOLV_CONF at $RESOLV_CONF_BACKUP"
+                cp -a "$RESOLV_CONF" "$RESOLV_CONF_BACKUP" ||
+                    die "could not preserve the existing $RESOLV_CONF"
+            fi
+            log "+ ln -sfn $RESOLVED_STUB_RESOLV_CONF $RESOLV_CONF"
+            ln -sfn "$RESOLVED_STUB_RESOLV_CONF" "$RESOLV_CONF" ||
+                die "could not point $RESOLV_CONF at systemd-resolved"
+            ;;
+    esac
+
+    [ -s /run/systemd/resolve/stub-resolv.conf ] ||
+        die "systemd-resolved did not create /run/systemd/resolve/stub-resolv.conf; $RESOLV_CONF would be empty after reboot"
+    log "resolver: $RESOLVED_UNIT owns $RESOLV_CONF and takes DNS from the lan0 DHCP lease"
 }
 
 enable_docker() {
@@ -418,6 +505,10 @@ the temporary SSH path:
   sudo bittern setup-token
 
 The token is single use. Never redirect it into a file, log, or support bundle.
+
+RESOLVER
+The installer makes systemd-resolved own /etc/resolv.conf. DNS comes from the
+lan0 DHCP lease. Do not add a public resolver by hand.
 EOF
 }
 
@@ -435,6 +526,7 @@ install_packages
 enable_nftables
 configure_docker
 enable_docker
+configure_resolver
 ensure_dnsmasq_include
 install_files
 

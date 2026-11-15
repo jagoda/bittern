@@ -215,11 +215,11 @@ install reach the wizard without console input. **Scope.**
 - Apply activates interface `.link` changes itself. After the live writes it reloads udev,
   triggers an add event for network devices, and waits up to 10 seconds for the `Name=` values from
   the rendered `.link` files before restarting networkd and running the health gate. Rollback
-  restores the previous link files and re-triggers udev. The QEMU `firstboot` scenario still uses
-  NICs already named `lan0` and `cam0` from cloud-init, so the stock-name rename path is
-  hardware-tested until a later task switches the guest to stock names. See
-  [the apply udev note](../notes/2026-11-15-apply-udev-trigger.md) and the one-boot guidance in
-  [the GK41 POC runbook](../runbooks/gk41-poc.md).
+  restores the previous link files and re-triggers udev. The QEMU `firstboot --stock-names` scenario
+  starts from udev stock names and exercises the rename, networkd restart, DHCP lease and health
+  gate; [BIT-018](#bit-018-first-boot-rename-address-gate-and-rollback-journal) owns the address
+  retry and journal retention. See [the apply udev note](../notes/2026-11-15-apply-udev-trigger.md)
+  and the one-boot guidance in [the GK41 POC runbook](../runbooks/gk41-poc.md).
 - Apply restarts every changed unit when it is active and starts it when it is not, including
   dnsmasq, chrony, nftables, networkd and Frigate on the first generation. The health gate checks the
   DHCP listener on `cam0`, chrony with the rendered config, and the firewall table. See
@@ -372,8 +372,9 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
 - Restore the Debian stock `/etc/chrony/chrony.conf` and `/etc/nftables.conf` with
   `apt-get install --reinstall -o Dpkg::Options::=--force-confmiss` when the Bittern generated
   header is present. Preserve the rendered file as a temporary fallback so a failed restore does not
-  leave the conffile missing, then fail the cleanup. A test root plans the restore and uses a fake
-  apt-get; it never runs apt on the host.
+  leave the conffile missing, then fail the cleanup. Plan the restores before any `.network` or
+  dnsmasq removal, because removing `10-lan0.network` can take away the DHCP-provided resolver that
+  apt needs. A test root plans the restore and uses a fake apt-get; it never runs apt on the host.
 - Keep Docker images and media by default. `--purge-images` is opt-in. `--purge-media` requires an
   unmounted media path and a second typed confirmation. Use `findmnt` and refuse to cross a
   mountpoint.
@@ -390,6 +391,9 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
 - The restored `/etc/chrony/chrony.conf` and `/etc/nftables.conf` exist, are not rendered Bittern
   files, and the nftables file does not contain `table inet bittern`.
 - A failed conffile restore fails the cleanup instead of reporting success with a missing stock conffile; the rendered file is kept in place as the fallback.
+- The plan restores the stock conffiles before any network or dnsmasq removal. The test asserts that
+  order and that a failed restore leaves the rendered conffile, the `.network` files, and the
+  dnsmasq drop-in in place.
 - A second `--yes` run reports already clean and changes nothing.
 - A fake media mount is kept by default and `--purge-media` refuses it until it is unmounted.
 - The test in [tests/cleanup/test_cleanup.py](../../tests/cleanup/test_cleanup.py) passes in
@@ -400,6 +404,62 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
   [the cleanup note](../notes/2026-11-15-poc-cleanup.md).
 - The POC payload contains the script and verifies it in `SHA256SUMS`.
 **Depends on.** BIT-011. **Size.** S.
+
+### BIT-017 Resolver installation and first-boot DNS
+**Goal.** Keep DNS working after the first boot and reboot on a Debian 13 install that does not have
+`systemd-resolved` preinstalled. Debian's systemd-networkd no longer writes `/etc/resolv.conf`
+without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
+**Scope.**
+- Add `systemd-resolved` to the `install.sh` package list with `--no-install-recommends`. Check for
+  `resolvconf` and `openresolv` before apt runs and fail with the package to remove; both conflict
+  with the resolver package or own the same file.
+- Enable and start `systemd-resolved.service`, point `/etc/resolv.conf` at
+  `/run/systemd/resolve/stub-resolv.conf`, and preserve a pre-existing regular file at
+  `/etc/resolv.conf.bittern-poc.bak`. Stop a package-started dnsmasq if it still holds port 53; first
+  boot restarts it with the rendered `port=0` config.
+- Take the DNS servers from the `lan0` DHCP lease through networkd and systemd-resolved. Do not
+  hard-code `1.1.1.1`, `9.9.9.9`, or another public resolver.
+- Extend the QEMU firstboot scenario: remove `systemd-resolved` and the resolver file before the
+  installer runs, then after the reboot assert that `/etc/resolv.conf` is non-empty, `resolvectl
+  status` shows the DHCP-provided DNS, and `getent hosts deb.debian.org` resolves.
+**Acceptance.**
+- `install.sh --dry-run` prints the resolver package and the resolver configuration actions without
+  changing the host. A real install leaves `systemd-resolved.service` enabled and active and
+  `/etc/resolv.conf` a symlink to the resolved stub file.
+- A host with `resolvconf` or `openresolv` installed fails before the package step with a clear
+  message naming the package to remove.
+- After the QEMU firstboot reboot, `/etc/resolv.conf` is non-empty, `resolvectl status` names the DNS
+  server learned from the `lan0` DHCP lease, and `getent hosts deb.debian.org` returns an address.
+  The evidence is captured in the scenario log.
+- The clean-install runbook lists the resolver preconditions and post-reboot checks, and the GK41
+  hardware note ledger records the failure and its owner.
+**Depends on.** BIT-004, BIT-011, BIT-016. **Size.** S.
+
+### BIT-018 First-boot rename address gate and rollback journal
+**Goal.** Make first boot on stock Debian interface names wait for the DHCP lease after the `.link`
+rename and networkd restart, and keep the failed transaction's journal for support.
+**Scope.**
+- After the udev trigger and networkd restart, let the `lan0` address probe retry for a bounded 60
+  seconds instead of failing on the first read. Keep the probe failing when no IPv4 address appears;
+  do not skip or weaken the address gate.
+- Retain the completed rollback journal under `<state-root>/apply/rollback-<timestamp>-g<generation>.json`
+  and remove only the active `<state-root>/journal.json`, so a retry can start a new transaction while
+  the failed apply stays inspectable.
+- Add a QEMU firstboot mode with stock interface names. It removes the cloud-init name mapping,
+  renames the NICs to their udev stock names, restarts networkd, verifies DHCP and DNS, then runs the
+  installer and first boot. Assert the rename to `lan0`/`cam0`, the networkd restart, a DHCP address,
+  `10.77.0.1/24` on `cam0`, and passed `lan0-link`, `lan0-address` and `cam0-address` health results.
+- Document the active and retained journal paths in the runbooks and the agent README.
+**Acceptance.**
+- A Go test proves the address probe retries and still fails without a lease.
+- First boot on the stock-name QEMU guest reaches generation 1 with the three interface health probes
+  passed and no active journal. The scenario log records the stock names, rename, networkd restart,
+  DHCP address and journal evidence.
+- A live rollback writes exactly one retained journal and leaves the active journal absent, so the
+  next first-boot run can retry. A failed archive write leaves the active journal in place.
+- The hardware ledger records the GK41 failure and the clean-install runbook states that the current
+  payload cannot pass Level 1 without this fix.
+**Depends on.** BIT-011, BIT-016. **Size.** M.
 
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**

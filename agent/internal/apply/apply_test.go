@@ -2,6 +2,7 @@ package apply
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,26 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/render"
 )
+
+func readRollbackJournal(t *testing.T, stateRoot string) *Journal {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(stateRoot, "apply", "rollback-*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("rollback journals = %v, want exactly one under %s/apply", paths, stateRoot)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journal Journal
+	if err := json.Unmarshal(data, &journal); err != nil {
+		t.Fatal(err)
+	}
+	return &journal
+}
 
 type fakeSystem struct {
 	files         map[string][]byte
@@ -580,6 +601,11 @@ func TestApplyHealthFailureRollsBack(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(err) {
 		t.Fatalf("journal left after rollback: %v", err)
 	}
+	archived := readRollbackJournal(t, options.StateRoot)
+	if archived.Phase != phaseRollback || archived.FailedStep != "health:injected" ||
+		archived.LastStep != "rollback:commit" || archived.Generation != result.Generation {
+		t.Fatalf("rollback journal was not retained correctly: %+v", archived)
+	}
 	manifest, readErr := readManifest(options.StateRoot, result.Generation)
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -594,6 +620,30 @@ func TestApplyHealthFailureRollsBack(t *testing.T) {
 	if state.CurrentGeneration != 1 || state.LastManifest == nil ||
 		state.LastManifest.Generation != result.Generation || state.LastManifest.Status != StatusRolledBack {
 		t.Fatalf("rolled-back generation missing from inspect state: %+v", state)
+	}
+}
+
+func TestRollbackJournalArchiveFailureKeepsActiveJournal(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	if err := os.WriteFile(filepath.Join(options.StateRoot, "apply"), []byte("not a directory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	system.failNextProbe = 1
+	result, err := Apply(testConfig(t, "10.77.0.2/24"), options)
+	if err == nil || !strings.Contains(err.Error(), "retain rollback journal") {
+		t.Fatalf("archive failure did not fail the rollback: %v", err)
+	}
+	if result.Status != StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	journal, readErr := readJournal(options.StateRoot)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if journal == nil || journal.Phase != phaseRollback || journal.LastStep != "rollback:commit" {
+		t.Fatalf("active journal was not retained after the archive failure: %+v", journal)
 	}
 }
 
@@ -880,6 +930,9 @@ func TestApplyPowerLossDuringRollbackResumesRollback(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(options.StateRoot, "journal.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("journal left after resumed rollback: %v", statErr)
+	}
+	if archived := readRollbackJournal(t, options.StateRoot); archived.LastStep != "rollback:commit" {
+		t.Fatalf("resumed rollback journal was not retained: %+v", archived)
 	}
 }
 

@@ -20,11 +20,15 @@ NICs therefore produce one live house-LAN link for detection, and first boot com
 unplugged. A single reboot exercises the marker skip and systemd-networkd reading the generated
 `.network` files while `cam0` is still down.
 
-The guest NICs are already named `lan0` and `cam0` by cloud-init, so this run does not exercise the
-rename from stock Debian names. Apply still runs the udev reload, trigger and wait, and the existing
-names satisfy the wait. The stock-name rename path is hardware-tested on the GK41 until a later task
-switches the guest to stock interface names. The harness raises the link only after first boot and
-after apply, before the wizard adds a camera for the snapshot.
+The default guest NICs are already named `lan0` and `cam0` by cloud-init, so this run does not
+exercise the rename from stock Debian names. Apply still runs the udev reload, trigger and wait, and
+the existing names satisfy the wait. The separate `firstboot --stock-names` mode now covers the
+stock-name path; it renames the NICs to their udev-predicted names before the installer runs and
+asserts the rename back to `lan0`/`cam0`, the networkd restart, a DHCP address, and passed interface
+health probes. See
+[BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal).
+The harness raises the link only after first boot and after apply, before the wizard adds a camera
+for the snapshot.
 
 The harness adds one management-only nftables rule on `lan0`, for SSH, through a drop-in on
 `nftables.service`. The Bittern UI on 443 is allowed by the rendered rules. The rendered

@@ -298,6 +298,19 @@ class CleanupTest(unittest.TestCase):
         self.assertIn("restore stock", result.stdout)
         self.assertIn("dnsmasq.conf", result.stdout)
 
+    def test_plan_restores_conffiles_before_network_and_dnsmasq_removal(self) -> None:
+        result = self.run_cleanup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = result.stdout
+        chrony = output.index("restore the stock chrony conffile with apt-get")
+        nftables = output.index("restore the stock nftables conffile with apt-get")
+        network = output.index("remove generated network file")
+        dnsmasq = output.index("remove Bittern dnsmasq file")
+        self.assertLess(chrony, network)
+        self.assertLess(chrony, dnsmasq)
+        self.assertLess(nftables, network)
+        self.assertLess(nftables, dnsmasq)
+
     def test_cleanup_keeps_media_and_second_run_is_noop(self) -> None:
         media = self.path("/var/lib/bittern/media")
         result = self.run_cleanup("--yes", mounts=[media])
@@ -420,6 +433,26 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(restored.exists())
         self.assertTrue(restored.read_text(encoding="utf-8").startswith(HEADER))
         self.assertFalse(self.path("/var/backups/bittern/chrony-chrony.conf.rendered").exists())
+
+    def test_failed_restore_keeps_rendered_conffile_and_dhcp_resolver(self) -> None:
+        result = self.run_cleanup(
+            "--yes",
+            env_extra={"FAKE_APT_FAIL": "nftables"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not restore the nftables conffile", result.stderr)
+        rendered = self.path("/etc/nftables.conf")
+        self.assertTrue(rendered.exists())
+        self.assertTrue(rendered.read_text(encoding="utf-8").startswith(HEADER))
+        self.assertFalse(
+            self.path("/var/backups/bittern/nftables-nftables.conf.rendered").exists()
+        )
+        # The network files carry the DHCP-supplied resolver. They must still be
+        # present when the restore fails, or apt loses DNS and the appliance
+        # loses its local resolver.
+        self.assertTrue(self.path("/etc/systemd/network/10-lan0.network").exists())
+        self.assertTrue(self.path("/etc/systemd/network/10-lan0.link").exists())
+        self.assertTrue(self.path("/etc/dnsmasq.d/bittern.conf").exists())
 
     def test_unowned_daemon_config_is_reported_and_left(self) -> None:
         custom = self.write("/etc/docker/daemon.json", '{"live-restore": true}\n')

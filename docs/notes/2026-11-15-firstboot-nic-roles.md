@@ -42,9 +42,11 @@ reboot so udev applies the names. The exact commands are in the
 
 ## What remains unverified
 
-This change was verified with unit tests and the first-boot goldens only. The stock-name rename,
-reboot recovery, and the GK41 hardware path still need a QEMU or hardware run. Apply now reloads and
+This change was verified with unit tests and the first-boot goldens at the time. The QEMU
+`firstboot --stock-names` scenario now covers the stock-name rename, networkd restart, DHCP lease
+and interface health gate; see
+[BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal).
+The reboot recovery and the GK41 hardware path still need a hardware run. Apply still reloads and
 triggers udev before the forward health gate, so a fixed payload should complete first boot in one
-boot on stock names without the manual bootstrap. That path is hardware-tested until the QEMU guest
-switches from its cloud-init `lan0` and `cam0` names. The manual recovery remains necessary for an
+boot on stock names without the manual bootstrap. The manual recovery remains necessary for an
 install that already failed under the older payload.

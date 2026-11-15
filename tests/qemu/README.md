@@ -63,6 +63,7 @@ python3 tests/qemu/run.py stop
 python3 tests/qemu/run.py stop --all    # orphaned guests whose worktree is gone
 python3 tests/qemu/run.py firewall  # load the renderer rules and probe the ports
 python3 tests/qemu/run.py firstboot # first boot, TLS wizard, apply, one camera, then stop
+python3 tests/qemu/run.py firstboot --stock-names  # first boot from udev stock NIC names
 ```
 
 Add `--keep` to `boot`, `test`, or `firstboot` to leave the guests running after the command.
@@ -130,22 +131,38 @@ is in `build/qemu/logs/*-qemu.log`.
 
 `run.py firstboot` proves the M2 path on the existing two guests. It restores the baseline, builds
 `bittern` and `bitternd` statically on the host, removes `docker-cli` so `/usr/bin/docker` is absent,
-then runs the packaged `install.sh` exactly as written. The test payload includes `cleanup.sh` because
-the installer now verifies it in `SHA256SUMS`. The installer restores `docker-cli` under
-`--no-install-recommends`, and the scenario checks `/usr/bin/docker` and Debian's
-`/usr/bin/docker-compose` both report versions. It asserts the installer wrote the Docker daemon
-policy that disables iptables and the default bridge, and that it enabled `nftables.service`. After
-first boot has loaded the firewall, the scenario reruns `install.sh`, restarts Docker, and asserts
-the daemon is active with no `docker0`. It then starts `bittern-first-boot.service` and reboots once
-to exercise the marker skip and systemd-networkd reading the generated `.network` files. The reboot
-phase does not enable nftables by hand and asserts that the unit is still enabled and
-`inet bittern` is loaded.
+and removes `systemd-resolved` so the guest starts without a resolver, as a stock Debian 13 install
+can. It keeps the DHCP-provided DNS in a harness-only static `/etc/resolv.conf` for the installer's
+apt run, then runs the packaged `install.sh` exactly as written. The test payload includes
+`cleanup.sh` because the installer now verifies it in `SHA256SUMS`. The installer restores
+`docker-cli` and `systemd-resolved` under `--no-install-recommends`, and the scenario checks that
+`/usr/bin/docker` and Debian's `/usr/bin/docker-compose` report versions and that `/etc/resolv.conf`
+points at the systemd-resolved stub. It asserts the installer wrote the Docker daemon policy that
+disables iptables and the default bridge, and that it enabled `nftables.service`. After first boot
+has loaded the firewall, the scenario reruns `install.sh`, restarts Docker, and asserts the daemon
+is active with no `docker0`. It then starts `bittern-first-boot.service` and reboots once to exercise the marker skip
+and systemd-networkd reading the generated `.network` files. The resolver file is removed before
+that reboot; after it, the scenario asserts that `/etc/resolv.conf` is non-empty and resolves to the
+systemd-resolved stub, `resolvectl status` names the DHCP-provided DNS, and
+`getent hosts deb.debian.org` resolves. The evidence is in `resolver-after-reboot.txt` in the
+scenario log. The reboot phase does not enable nftables by hand and asserts that the unit is still
+enabled and `inet bittern` is loaded.
 
-The guest NICs are already named `lan0` and `cam0` by cloud-init, so this scenario does not
-exercise the rename from stock names even though apply now runs the udev reload, trigger and
-wait. That path is hardware-tested on the GK41 until a later task switches the guest to stock
-interface names. The QEMU camera link is taken down before hardware detection and stays down
-through first boot, the apply, the reboot and the first status read. That proves the camera
+The default guest NICs are already named `lan0` and `cam0` by cloud-init, so `firstboot` alone does
+not exercise the rename from stock names. Run `run.py firstboot --stock-names` for that path. It
+restores the same baseline, removes the cloud-init netplan mapping, renames the NICs to their
+udev-predicted stock names (`enp0s2`/`enp0s3` on the current QEMU machine), and restarts networkd
+with temporary harness configs. It asserts the stock names have DHCP and DNS, removes the temporary
+configs, and takes the camera link down. It then runs the installer and first boot unchanged. The
+phase asserts that `lan0`/`cam0` replace the stock names, `lan0` has the DHCP address and default
+route, `cam0` has `10.77.0.1/24`, and the first-boot journal shows `udev:wait`, the networkd restart,
+and passed `lan0-link`, `lan0-address` and `cam0-address` health probes. Evidence is written to
+`stockname-before.txt` and `stockname-after.txt` in the scenario log. A payload without the bounded
+address retry can fail at `apply:health:lan0-address`; the stock-name scenario is the regression
+test for that race.
+
+The QEMU camera link is taken down before hardware detection and stays down through first boot, the
+apply, the reboot and the first status read. That proves the camera
 segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered
 `10.77.0.1/24` address still exists, and dnsmasq and chrony stay active. The harness raises the link
 only after that status check, before the wizard adds a camera for the snapshot.

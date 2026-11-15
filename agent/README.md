@@ -206,17 +206,19 @@ The apply path is in `internal/apply`. It never edits a live file in place and n
 | Write | Atomically replace only live files whose content, mode or owning unit changed, including the live camera env file |
 | Udev | When the generation has `.link` files, run `udevadm control --reload`, trigger an add event for network devices, and wait up to 10 seconds for every parsed `Name=` |
 | Units | Stop units whose files disappear, run `systemctl daemon-reload` when a unit or its config changed, then restart an active changed unit or start an inactive one in firewall, DHCP, time, network, Frigate order |
-| Health | Probe links, addresses, the DHCP listener on `cam0`, chrony with the rendered config, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
+| Health | Probe links, addresses with a bounded wait for the DHCP lease after a rename, the DHCP listener on `cam0`, chrony with the rendered config, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
 | Commit | Mark the generation applied and move `<state-root>/current` |
 
-The journal at `<state-root>/journal.json` records the last completed step. A rerun continues from
-that step. On a live failure the previous generation is written back and its units restarted; when
-either generation has `.link` files, rollback also reloads udev, triggers another add event, and
-waits for the restored names before restarting networkd. A rename is not fully reversible in the
+The active journal at `<state-root>/journal.json` records the last completed step. A rerun continues
+from that step. On a live failure the previous generation is written back and its units restarted;
+when either generation has `.link` files, rollback also reloads udev, triggers another add event,
+and waits for the restored names before restarting networkd. A rename is not fully reversible in the
 running kernel without that trigger, and a previous generation with no `.link` files may need a
-reboot to recover the stock names. The result names the failing step. `nft -c` netlink permission
-failures are recorded as skipped with the environment reason. A syntax error in the ruleset is still
-a failure. `internal/apply.Inspect`
+reboot to recover the stock names. A completed rollback is retained as
+`<state-root>/apply/rollback-<timestamp>-g<generation>.json`; only the active journal is removed, so
+the next run can start a new transaction while the failure stays inspectable. The result names the
+failing step. `nft -c` netlink permission failures are recorded as skipped with the environment
+reason. A syntax error in the ruleset is still a failure. `internal/apply.Inspect`
 is the read-only state hook used by the status builder. The render section reports the applied
 generation from `<state-root>/current` and the last transaction state from the latest manifest and
 journal, including a failed or rolled-back attempt.

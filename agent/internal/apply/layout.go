@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"bittern.invalid/agent/internal/render"
 )
@@ -158,6 +159,39 @@ func removeJournal(root string) error {
 		return nil
 	}
 	return err
+}
+
+// rollbackJournalPaths returns the directory and file that retain a completed
+// rollback journal. The active journal at <state-root>/journal.json is removed
+// so a retry can start a new transaction, while the failed transaction stays
+// available for support under <state-root>/apply/.
+func rollbackJournalPaths(root string, journal *Journal, now time.Time) (string, string) {
+	directory := filepath.Join(root, "apply")
+	stamp := now.UTC().Format("20060102T150405Z")
+	name := fmt.Sprintf("rollback-%s-g%d.json", stamp, journal.Generation)
+	return directory, filepath.Join(directory, name)
+}
+
+func archiveJournal(root string, journal *Journal, now time.Time) (string, error) {
+	directory, base := rollbackJournalPaths(root, journal, now)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return "", err
+	}
+	path := base
+	for suffix := 1; ; suffix++ {
+		_, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		path = strings.TrimSuffix(base, ".json") + fmt.Sprintf("-%d.json", suffix)
+	}
+	if err := writeJSON(path, journal, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
