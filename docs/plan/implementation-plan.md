@@ -69,7 +69,7 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 | --- | --- | --- | --- |
 | P0 docs and repo skeleton | Legible, mechanically checkable repository so parallel work can start. | Docs reviewed and linked; README stubs; `make check` offline; schema v1 example validates; open questions reviewed once. | Over-specifying before evidence; link rot as other workers land files. |
 | P1 single-camera vertical slice | One camera from `appliance.yaml` to a live view on a developer box. | Renderer emits networkd, nftables and compose; pinned Frigate starts one camera and survives restart; 8971 live while 5000 and 1984 are unreachable; config check before apply; broken config rolls back. | Driver variance; dev box drifts from the appliance; time lost in config the wizard will generate. |
-| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU discovers an ONVIF camera at a DHCP address on `cam0` and adopts it without a URL; a camera with ONVIF disabled is added by manual URL at a fallback address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing; the owner can use live view and event review in the Bittern UI on phone and desktop, not only through the interim Frigate path. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
+| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU discovers an ONVIF camera at a DHCP address on `cam0` and adopts it without a URL; the manual address plus RTSP path works with every probe disabled; a camera with ONVIF disabled is added by manual URL at a fallback address; each result names its discovery layer and evidence; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing; the tested matrix under OQ-10 records the evidence; the owner can use live view and event review in the Bittern UI on phone and desktop, not only through the interim Frigate path. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
 | P3 update, rollback, reset, support | Lifecycle operations an owner can invoke and a supporter can rely on. | Signed bundle applies after health checks; injected failure rolls back; power cut leaves a bootable system; reset regenerates identity; support bundle reproducible and free of secrets; Tailscale support access is opt-in, UI-managed, auditable, tailnet-only, and leaves boot, recording, local UI and updates working when disabled or offline. | Bricking; irreversible database migrations; reset scope; a bundle that leaks the admin password. |
 | P4 hardening, image, handoff | Signed, flashable image handed to a non-technical person. | Boots on reference hardware with both NICs; LAN scan shows only intended ports; four cameras in under 30 minutes; no unsolicited egress; update, rollback, reset and recovery pass; live view, event review, playback and camera and detector configuration pass the phone and desktop checks; Tailscale adds no Funnel, public host, LAN port forward or camera subnet route; ADR 0012 gates green. | N100 versus N305, Coral USB, NIC firmware; support load; scope creep into a platform. |
 
@@ -898,7 +898,15 @@ administrator session and a scoped authenticated proxy, without routing the came
 ### BIT-008 Camera discovery and adoption on cam0
 **Goal.** Make standard-protocol discovery, primarily ONVIF, the primary camera onboarding path: find
 cameras on `cam0`, show the owner the evidence, and adopt the chosen camera without typing a URL.
-Manual URL entry remains the POC and fallback path. **Scope.**
+Manual URL entry remains the POC and fallback path. ONVIF is an optimization, never a requirement, and
+manual address plus RTSP credentials must work when every discovery and probe layer fails
+([ADR 0024](../adr/0024-onvif-discovery-levels.md)).
+**Scope.**
+- Treat discovery as ordered evidence layers that degrade to the next: the dnsmasq lease and ARP,
+  ONVIF WS-Discovery, ONVIF Device and Media services where they work, and an RTSP probe. A failed
+  layer is shown in the wizard as evidence and falls through to the next; the manual form is always
+  available. Each result names the layer that produced it, and no ONVIF-derived value is adopted
+  unless the owner sees it.
 - Discover on `cam0` only. Use ONVIF WS-Discovery where the camera answers it, plus unicast ONVIF
   probing across the camera subnet as the reliable path when multicast is filtered or disabled.
   Multicast stays confined to the camera segment, and no discovery traffic goes to `lan0`, the WAN,
@@ -908,8 +916,9 @@ Manual URL entry remains the POC and fallback path. **Scope.**
   required, and the ONVIF and RTSP `OPTIONS`/`DESCRIBE` probe results. An auth-enabled camera is
   still listed; the wizard asks for credentials at adoption. Discovery is read-only and never writes
   config, reservations, or secrets.
-- Bound every probe with a timeout, rate limit repeated discovery, and never run an unbounded subnet
-  sweep that can stall the wizard.
+- Bound every probe with a timeout and an overall wizard budget, cap concurrency per device, rate
+  limit repeated discovery, and never run an unbounded subnet sweep that can stall the wizard. A
+  slow or partial camera cannot block the flow.
 - The wizard lists candidates with that evidence. The owner chooses one, enters credentials when
   required, and the wizard re-probes the selected camera if needed to complete the evidence. Adoption
   is one atomic write of the camera entry, its DHCP reservation, and its secret. A failed or
@@ -918,12 +927,15 @@ Manual URL entry remains the POC and fallback path. **Scope.**
   complete RTSP URL under the camera's `credentials_ref` in `/etc/bittern/secrets.yaml` at mode
   0600, and never writes it to the rendered config. This closes the credential-entry gap recorded in
   the [ui README](../../ui/README.md).
-- Manual URL entry remains for cameras with ONVIF disabled, a non-standard stream, or an address
-  discovery cannot reach on `cam0`, including the POC path in the
-  [GK41 POC runbook](../runbooks/gk41-poc.md). It uses the same validation, RTSP probe, and adoption
-  transaction, and is not removed.
-- Discovery evidence feeds the camera matrix in [OQ-10](../open-questions.md); this ticket does not
-  decide which cameras are supported.
+- The manual address plus RTSP credentials path is the baseline and remains available for cameras
+  with ONVIF disabled, a non-standard stream, or an address discovery cannot reach on `cam0`,
+  including the POC path in the [GK41 POC runbook](../runbooks/gk41-poc.md). It must work when every
+  discovery and probe layer fails, uses the same validation, RTSP probe, and adoption transaction,
+  and is not removed.
+- Discovery evidence feeds the [camera matrix](../notes/camera-matrix.md) under
+  [OQ-10](../open-questions.md). Record model, firmware, discovery method, auth, profile, RTSP path
+  and the evidence for each tested camera, and turn each field quirk into a row and a test. This
+  ticket does not decide which cameras are supported or certify a model.
 **Acceptance.**
 - An ONVIF camera on `cam0` is found and adopted without typing a URL.
 - A camera with ONVIF disabled is still addable by manual URL.
@@ -934,6 +946,14 @@ Manual URL entry remains the POC and fallback path. **Scope.**
 - A bounded sweep finishes within its timeout without blocking the wizard, and repeated discovery is
   rate limited.
 - Results carry the evidence listed above, or the reason a field is unavailable, for every candidate.
+- The manual address plus RTSP credentials path completes with every discovery and probe layer
+  disabled.
+- Each candidate names the layer that found it and its evidence, and no ONVIF-derived value is
+  adopted without the owner seeing it.
+- A discovered endpoint or redirect outside `cam0` is rejected, and no credential appears in
+  discovery records, status, or logs.
+- The tested camera matrix under OQ-10 has a row for each tested model, and each quirk has a test or
+  a named follow-up.
 **Depends on.** BIT-003, BIT-004. **Size.** L.
 
 ### BIT-009 App bundle update transaction with rollback

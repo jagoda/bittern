@@ -70,6 +70,7 @@ need an ADR. When in doubt, write a short one.
 | 0021 | [Managed security updates and release automation](./0021-security-updates.md) | Proposed | 2026-11-15 | Signed security releases with automated builds and maintainer-gated signing. |
 | 0022 | [Community functionality, UX wins](./0022-community-functionality-ux-wins.md) | Accepted | 2026-11-15 | Prefer community components; fix UX gaps in the smallest product layer. |
 | 0023 | [Camera native UI through an authenticated proxy](./0023-camera-native-ui-proxy.md) | Accepted | 2026-11-15 | Authenticated per-camera hostname proxy for camera native UIs. |
+| 0024 | [ONVIF discovery levels and field interoperability](./0024-onvif-discovery-levels.md) | Accepted | 2026-11-15 | ONVIF is optional; layered discovery always falls back to manual RTSP. |
 
 ## Related documents
 

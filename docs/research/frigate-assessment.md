@@ -138,9 +138,12 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
    data-flow note.
 7. Back up `config.yml` before UI writes, mirror camera inventory, and detect drift rather than
    overwriting either side.
-8. Maintain a camera compatibility matrix covering gateway requirements, NTP option 42 and ONVIF auth.
-9. Implement ONVIF discovery on `cam0` (BIT-008), with WS-Discovery where it works and unicast ONVIF
-   and RTSP probing as the reliable path, because upstream does not.
+8. Maintain a camera compatibility matrix covering gateway requirements, NTP option 42, ONVIF auth,
+   discovery layer and RTSP path under OQ-10 and the evidence rules in
+   [ADR 0024](../adr/0024-onvif-discovery-levels.md) and [the camera matrix](../notes/camera-matrix.md).
+9. Implement layered ONVIF discovery on `cam0` (BIT-008), with WS-Discovery where it works, unicast
+   ONVIF and RTSP probing as the reliable path, and manual address plus RTSP credentials as the
+   always-available baseline, because upstream does not.
 10. Test config and database migration for every Frigate minor in QEMU before shipping a bundle.
 11. Keep Frigate+ out of the default image and out of hardware bundles without a commercial license.
 12. Redact the admin password from logs and support bundles, and rotate it at first boot.
