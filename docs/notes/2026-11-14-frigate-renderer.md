@@ -20,8 +20,9 @@ asset copy step with the templates and schema.
   the anonymous GHCR OCI registry API on 2026-11-14. The fixture manifest carries the same pin.
 - The compose file uses host networking, a writable `/config` directory with the managed
   `config.yml` mounted read-only inside it, the configured media mount, a cache tmpfs,
-  `no-new-privileges`, bounded json-file logs, and only the devices and groups selected by the
-  detector and video decode policy.
+  `no-new-privileges`, bounded json-file logs, and only the devices and numeric group IDs selected
+  by the detector and video decode policy. The group IDs are numeric because Docker resolves a
+  `group_add` name in the image; see [the group ID note](2026-11-15-frigate-group-gids.md).
 - The unit is a oneshot. `ExecStart` runs `docker compose --file ... up --detach`, `ExecStop` runs
   `down`, and `ConditionPathExists` covers the config, compose file, and media path.
 - `config.yml` carries the do-not-edit header, loopback listeners from ADR 0016, the database at

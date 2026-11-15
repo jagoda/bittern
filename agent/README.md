@@ -180,7 +180,7 @@ The renderer writes a slash-separated tree, sorted by path:
 | `dnsmasq/dnsmasq.conf` | dnsmasq | DHCP only on `cam0`; DNS disabled with `port=0` |
 | `chrony/chrony.conf` | chrony | Client on `lan0`, NTP server for the camera subnet |
 | `frigate/config.yml` | Frigate | Cameras, RTSP URLs or env placeholders, detector, decode, retention and loopback listeners; only when at least one camera is enabled |
-| `compose/compose.yaml` | Docker Compose | Pinned image, host networking, selected devices and groups, read-only config, media and cache mounts; only with the Frigate config |
+| `compose/compose.yaml` | Docker Compose | Pinned image, host networking, selected devices and numeric group IDs, read-only config, media and cache mounts; only with the Frigate config |
 | `systemd/bittern-frigate.service` | systemd | Oneshot `docker-compose up -d` and `down` wrapper with media and config conditions; only with the Frigate config |
 
 Every file starts with:

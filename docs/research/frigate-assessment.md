@@ -113,7 +113,8 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
   behaviour, and it removes Docker NAT from the picture. The host firewall, not Docker, is therefore
   the boundary, and Docker address pools must avoid LAN, camera and Tailscale ranges.
 - Hardware: `/dev/dri` for VAAPI/QSV decode and detect, `/dev/bus/usb` for a Coral USB, `group_add`
-  for `video` and `render`, `shm_size` sized for camera count and resolution.
+  with the numeric Debian `video` (44) and `render` (992) GIDs, `shm_size` sized for camera count
+  and resolution.
 - Storage: recordings and snapshots on the data disk, SQLite state on fast local storage, config in a
   small backed-up directory. Retention belongs in the UI, because disk exhaustion is the likeliest
   field failure.

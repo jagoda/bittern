@@ -137,14 +137,14 @@ func TestFrigateDevicesFollowDetectorAndDecode(t *testing.T) {
 		{
 			name:       "coral-vaapi",
 			configPath: "schema/examples/poc-gk41.yaml",
-			want:       []string{"/dev/bus/usb:/dev/bus/usb", "/dev/dri:/dev/dri", "video", "render"},
-			forbidden:  []string{"/dev/hailo0"},
+			want:       []string{"/dev/bus/usb:/dev/bus/usb", "/dev/dri:/dev/dri", "- \"44\"", "- \"992\""},
+			forbidden:  []string{"/dev/hailo0", "- video", "- render"},
 		},
 		{
 			name:       "hailo-qsv",
 			configPath: "tests/render/hailo-qsv/appliance.yaml",
-			want:       []string{"/dev/hailo0", "/dev/dri:/dev/dri", "video", "render"},
-			forbidden:  []string{"/dev/bus/usb"},
+			want:       []string{"/dev/hailo0", "/dev/dri:/dev/dri", "- \"44\"", "- \"992\""},
+			forbidden:  []string{"/dev/bus/usb", "- video", "- render"},
 		},
 	}
 	for _, testCase := range cases {
@@ -158,6 +158,30 @@ func TestFrigateDevicesFollowDetectorAndDecode(t *testing.T) {
 			for _, forbidden := range testCase.forbidden {
 				if strings.Contains(compose, forbidden) {
 					t.Errorf("compose file contains %q:\n%s", forbidden, compose)
+				}
+			}
+		})
+	}
+}
+
+func TestFrigateComposeUsesNumericGroupIDs(t *testing.T) {
+	for _, configPath := range []string{
+		"schema/examples/poc-gk41.yaml",
+		"tests/render/hailo-qsv/appliance.yaml",
+	} {
+		t.Run(filepath.Base(configPath), func(t *testing.T) {
+			compose := fileNamed(t, loadRenderFixture(t, configPath), "compose/compose.yaml")
+			if !strings.Contains(compose, "group_add:\n") {
+				t.Fatalf("compose file has no group_add block:\n%s", compose)
+			}
+			for _, want := range []string{"- \"44\"", "- \"992\""} {
+				if !strings.Contains(compose, want) {
+					t.Errorf("compose file lacks numeric group %q:\n%s", want, compose)
+				}
+			}
+			for _, forbidden := range []string{"video", "render"} {
+				if strings.Contains(compose, forbidden) {
+					t.Errorf("compose file still contains group name %q:\n%s", forbidden, compose)
 				}
 			}
 		})

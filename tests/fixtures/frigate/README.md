@@ -16,7 +16,7 @@ independent QEMU check until a separate change switches the harness to renderer 
 
 | Path | Purpose |
 | --- | --- |
-| `compose.yaml` | Hardware-oriented fixture: host networking, `/dev/dri`, `/dev/bus/usb`, `group_add`, `shm_size`, restart policy, log rotation. |
+| `compose.yaml` | Hardware-oriented fixture: host networking, `/dev/dri`, `/dev/bus/usb`, numeric `group_add` GIDs, `shm_size`, restart policy, log rotation. |
 | `compose.qemu.yaml` | QEMU fixture: same image and runtime policy without GPU or USB devices, because the harness guest has no passthrough devices. |
 | `config/config.yml` | Hand-written one-camera Frigate config. Deliberately not rendered. |
 | `manifest.json` | Tag plus digest, resolution command, config-check command, smoke status, and SBOM source. |

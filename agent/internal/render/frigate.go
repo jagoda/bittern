@@ -35,6 +35,7 @@ const (
 
 var (
 	frigateDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	frigateGroupPattern  = regexp.MustCompile(`^[0-9]+$`)
 	loadFrigateDefaults  = sync.OnceValues(func() (*frigateDefaults, error) {
 		data, err := assets.Defaults.ReadFile(frigateDefaultsPath)
 		if err != nil {
@@ -181,6 +182,9 @@ func (d frigateDefaults) validate() error {
 		if err := validateDeviceList("detector "+name, detector.Devices); err != nil {
 			return err
 		}
+		if err := validateGroupList("detector "+name, detector.Groups); err != nil {
+			return err
+		}
 	}
 	for _, name := range []string{"auto", "none", "vaapi", "qsv"} {
 		decode, ok := d.VideoDecode[name]
@@ -188,6 +192,9 @@ func (d frigateDefaults) validate() error {
 			return fmt.Errorf("video decode %q is not defined", name)
 		}
 		if err := validateDeviceList("video decode "+name, decode.Devices); err != nil {
+			return err
+		}
+		if err := validateGroupList("video decode "+name, decode.Groups); err != nil {
 			return err
 		}
 	}
@@ -207,6 +214,17 @@ func validateDeviceList(name string, devices []string) error {
 	for _, device := range devices {
 		if device == "" {
 			return fmt.Errorf("%s has an empty device entry", name)
+		}
+	}
+	return nil
+}
+
+// validateGroupList keeps group_add numeric. Docker resolves a group name in
+// the container image, and the upstream Frigate image has no render entry.
+func validateGroupList(name string, groups []string) error {
+	for _, group := range groups {
+		if !frigateGroupPattern.MatchString(group) {
+			return fmt.Errorf("%s group %q is not a numeric GID", name, group)
 		}
 	}
 	return nil

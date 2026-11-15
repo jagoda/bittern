@@ -49,8 +49,10 @@ mount point, and `storage.recording.retention_days` stay in `appliance.yaml`.
 
 The detector and decode device lists are unioned and deduplicated. A CPU build with no decode
 passes no devices. `/dev/dri` appears only for OpenVINO, VAAPI, or QSV. `/dev/bus/usb` appears only
-for a Coral USB. `/dev/hailo0` appears only for a Hailo-8. `video` and `render` groups appear only
-when `/dev/dri` is passed.
+for a Coral USB. `/dev/hailo0` appears only for a Hailo-8. The numeric `video` (44) and `render` (992)
+GIDs appear only when `/dev/dri` is passed. They are numeric because Docker resolves a `group_add`
+name in the container image, and the upstream Frigate image has no `render` entry. The reference
+Debian GIDs match the DRM device nodes and need no lookup.
 
 The compose file mounts `/var/lib/bittern/frigate` read-write at `/config` and mounts the managed
 `config.yml` read-only at `/config/config.yml`. Frigate needs to write its model cache, JWT secret,

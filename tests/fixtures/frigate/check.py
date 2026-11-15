@@ -78,8 +78,10 @@ def validate(base: Path = BASE) -> list[str]:
             require(required in text, f"{compose_name} is missing {required}")
 
     hardware = read(base / "compose.yaml")
-    for required in ("/dev/dri", "/dev/bus/usb", "group_add:", "- video", "- render"):
+    for required in ("/dev/dri", "/dev/bus/usb", "group_add:", '- "44"', '- "992"'):
         require(required in hardware, f"compose.yaml is missing hardware setting {required}")
+    for forbidden in ("- video", "- render"):
+        require(forbidden not in hardware, f"compose.yaml still uses group name {forbidden}")
 
     qemu = read(base / "compose.qemu.yaml")
     require("devices:" not in qemu, "compose.qemu.yaml must omit hardware devices")

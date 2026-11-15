@@ -8,7 +8,7 @@ temporary directory and compares the tree byte for byte.
 | --- | --- | --- | --- |
 | `four-cameras` | `schema/examples/four-cameras.yaml` | `four-cameras/expected/` | The dual-NIC example with four cameras, a recording mount point, CPU detection, no video decode, and no NIC match, so no `.link` file is emitted |
 | `ipv6-off` | `ipv6-off/appliance.yaml` | `ipv6-off/expected/` | `cam0` is IPv4-only; Tailscale adds no inbound tailnet service rule; `lan0` matches by MAC and `cam0` by PCI path in the `.link` files |
-| `poc-gk41` | `schema/examples/poc-gk41.yaml` | `poc-gk41/expected/` | Coral USB detection plus VAAPI decode: `/dev/bus/usb`, `/dev/dri`, and the `video` and `render` groups |
+| `poc-gk41` | `schema/examples/poc-gk41.yaml` | `poc-gk41/expected/` | Coral USB detection plus VAAPI decode: `/dev/bus/usb`, `/dev/dri`, and the numeric `video` (44) and `render` (992) GIDs |
 | `hailo-qsv` | `hailo-qsv/appliance.yaml` | `hailo-qsv/expected/` | Hailo-8 detection plus QSV decode: `/dev/hailo0` and `/dev/dri`, with no `/dev/bus/usb`; direct RTSP URLs and no env file |
 | `no-cameras` | `no-cameras/appliance.yaml` | `no-cameras/expected/` | No Frigate config, compose file, or unit, because Frigate with zero cameras is not a valid service |
 | `overlap` | `overlap/appliance.yaml` | none | `lan0` and `cam0` overlap; validation fails at `$.network.lan0.subnet` with `network.subnet-overlap` and no file is written |
@@ -25,7 +25,7 @@ A case with at least one enabled camera also has:
 | Path | Contract |
 | --- | --- |
 | `frigate/config.yml` | Cameras, direct RTSP URLs or `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholders, detector, decode, continuous and motion recording plus event retention from `retention_days`, snapshots, database path, and loopback listeners |
-| `compose/compose.yaml` | Pinned tag and digest, host networking, selected devices and groups, writable config directory with the managed config file mounted read-only inside it, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
+| `compose/compose.yaml` | Pinned tag and digest, host networking, selected devices and numeric group IDs, writable config directory with the managed config file mounted read-only inside it, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
 | `systemd/bittern-frigate.service` | Oneshot `/usr/bin/docker-compose --file ... up --detach` on start and `down` on stop, with config, compose and media conditions |
 
 The POC and four-camera goldens use `credentials_ref`, so their configs contain env placeholders and

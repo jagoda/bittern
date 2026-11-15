@@ -13,8 +13,8 @@ services:
             - /dev/bus/usb:/dev/bus/usb
             - /dev/dri:/dev/dri
         group_add:
-            - video
-            - render
+            - "44"
+            - "992"
         security_opt:
             - no-new-privileges:true
         env_file:

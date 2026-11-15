@@ -67,6 +67,12 @@ config:
 # Detector policy per hardware.detector.type. The config key and Frigate type
 # are product choices. devices and groups are passed to compose only for the
 # selected detector.
+#
+# The groups are numeric GIDs for the DRM device nodes: Debian's reference
+# video group is 44 and render is 992. Docker resolves a group_add name against
+# the container image's group file, and the upstream Frigate image has no
+# render entry, so a name fails before the container starts. The image is not
+# ours to change. Numeric GIDs match the device nodes and need no lookup.
 detectors:
   cpu:
     name: cpu
@@ -80,8 +86,8 @@ detectors:
     devices:
       - /dev/dri:/dev/dri
     groups:
-      - video
-      - render
+      - "44"   # video
+      - "992"  # render
   coral_usb:
     name: coral
     type: edgetpu
@@ -115,8 +121,8 @@ video_decode:
     devices:
       - /dev/dri:/dev/dri
     groups:
-      - video
-      - render
+      - "44"   # video
+      - "992"  # render
   qsv:
     # VAAPI is the portable Intel path; QSV is chosen only when the owner or
     # detection says so. H.264 is the common camera stream for v1.
@@ -124,5 +130,5 @@ video_decode:
     devices:
       - /dev/dri:/dev/dri
     groups:
-      - video
-      - render
+      - "44"   # video
+      - "992"  # render
