@@ -46,3 +46,5 @@ Update 2026-11-15: the setup network and storage checks now use `ui.AgentChecks`
 live status document onto the wizard. `--ui-mock` still selects `ui.MockChecks` for previews and
 tests. The network step shows the real lan0 and cam0 addresses and carriers, and the storage step
 shows the real path, presence, free space, reserve, and pool member state.
+
+Long-running apply progress is tracked as [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress).

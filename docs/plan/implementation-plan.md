@@ -287,6 +287,50 @@ appliance. **Scope.**
 - Status and UI tests cover `present`, `pulling`, and `missing` with the pinned digest.
 **Depends on.** BIT-005, BIT-009. **Size.** M.
 
+### BIT-014 Long-running operation progress
+**Goal.** Make a multi-second or multi-minute apply, update, reset or image prewarm observable from the
+browser without a blocking request, and land this before BIT-007's owner flow is called complete,
+because a silent multi-minute apply is a real UX defect. **Scope.**
+- Add an `operation` section to the status contract with `kind` (`apply`, `update`, `reset`,
+  `prewarm`), `state` (`idle`, `running`, `succeeded`, `failed`, `rolled-back`), `current_step`,
+  `started_at`, `updated_at`, a redacted human `message`, and a `log_ref`. The section carries no
+  secret value, no rendered file contents, and no camera URL; `log_ref` names the redacted operation
+  log without embedding its contents.
+- The apply, update and reset transactions write the same operation record as they move through
+  their existing journal steps. This ticket wires apply now and leaves the shared writer ready for
+  the update and reset transactions in BIT-009 and BIT-010. The journal remains the source of truth,
+  so a daemon restart, a new browser session, or a closed tab resumes from the recorded step and
+  result instead of losing the view.
+- Replace the blocking review action with one that starts the operation and returns a progress page
+  immediately. The page polls the status endpoint using HTMX when available and a plain meta refresh
+  when not, so it also works with JavaScript disabled, and shows the current step, elapsed time, and
+  the failure or rollback reason.
+- Allow one operation at a time. A second start request returns a clear busy response naming the
+  running operation; it does not queue a second transaction or touch live state.
+- Closing the browser does not cancel the operation. Reopening the status or progress page shows the
+  running operation or the last result.
+- Image prewarm and other downloads report through `operation` as their own kind. They do not run
+  inside an apply, and the apply never embeds download progress in its own step list.
+- First boot remains a systemd oneshot with console output. This ticket does not add a UI progress
+  path for a boot phase where the UI does not exist yet; the first operation view begins after the
+  daemon is reachable.
+**Acceptance.**
+- A slow fake operation returns the progress page immediately and updates its step and elapsed time
+  until it succeeds.
+- A failed operation shows the failing step, the redacted reason, and `rolled-back` when the previous
+  generation is restored; the status page shows the same result after a reload.
+- A browser refresh during an operation reconnects to the running operation and continues from its
+  current step; a closed browser does not cancel it.
+- A second start request while an operation is running returns a clear busy response and leaves the
+  running operation unchanged.
+- Every progress and result page works with JavaScript disabled through the meta refresh path, and
+  remains keyboard readable.
+- The status document exposes no secret, rendered file content, or camera URL in the operation
+  section or its log reference.
+- A prewarm operation reports through `operation` while image `present`, `pulling`, or `missing`
+  remains the independent image state from BIT-013.
+**Depends on.** BIT-006, BIT-011, BIT-013. **Size.** M.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).
