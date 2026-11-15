@@ -45,9 +45,5 @@ hardware-tested on the GK41 until a later task switches the guest to stock inter
 
 ## Payload
 
-The rebuilt POC payload from commit `f2d9395` includes this change:
-
-```text
-build/payload/bittern-poc-0.0.0-poc-f2d939563e65.tar.gz
-sha256: eacb2beaf84a01095a7d159373a068bf458f871fe2e85927a9aa31b01821c110
-```
+The POC payload is rebuilt after the rebase with `make poc-payload`. The review reports the archive
+name and SHA-256 for the final branch.

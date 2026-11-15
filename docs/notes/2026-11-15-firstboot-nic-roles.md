@@ -4,7 +4,8 @@
 - Status: implemented in `agent`
 - Related: [ADR 0005](../adr/0005-dual-nic-isolated-camera-network.md),
   [GK41 POC runbook](../runbooks/gk41-poc.md),
-  [BIT-011 apply note](2026-11-14-bit-011-apply.md)
+  [BIT-011 apply note](2026-11-14-bit-011-apply.md),
+  [apply udev note](2026-11-15-apply-udev-trigger.md)
 
 ## What changed
 
@@ -42,7 +43,8 @@ reboot so udev applies the names. The exact commands are in the
 ## What remains unverified
 
 This change was verified with unit tests and the first-boot goldens only. The stock-name rename,
-reboot recovery, and the GK41 hardware path still need a QEMU or hardware run. The forward
-first-boot health gate still expects `lan0` to exist during the first apply, so a stock-name install
-continues to need the recovery/bootstrap step before first boot can commit. Making that bootstrap
-automatic is separate work.
+reboot recovery, and the GK41 hardware path still need a QEMU or hardware run. Apply now reloads and
+triggers udev before the forward health gate, so a fixed payload should complete first boot in one
+boot on stock names without the manual bootstrap. That path is hardware-tested until the QEMU guest
+switches from its cloud-init `lan0` and `cam0` names. The manual recovery remains necessary for an
+install that already failed under the older payload.
