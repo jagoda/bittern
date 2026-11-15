@@ -220,6 +220,10 @@ install reach the wizard without console input. **Scope.**
   hardware-tested until a later task switches the guest to stock names. See
   [the apply udev note](../notes/2026-11-15-apply-udev-trigger.md) and the one-boot guidance in
   [the GK41 POC runbook](../runbooks/gk41-poc.md).
+- Apply restarts every changed unit when it is active and starts it when it is not, including
+  dnsmasq, chrony, nftables, networkd and Frigate on the first generation. The health gate checks the
+  DHCP listener on `cam0`, chrony with the rendered config, and the firewall table. See
+  [the apply unit lifecycle note](../notes/2026-11-15-apply-unit-restart.md).
 - First boot writes detector and video decode fields from detection. The renderer consumes them for
   Frigate's detector, decode and compose device policy. The generated camera env file, pinned config
   check, `systemctl daemon-reload`, start, restart and stop lifecycle, and health rollback are wired;

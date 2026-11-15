@@ -38,6 +38,8 @@ const (
 const (
 	ProbeLink     = "link"
 	ProbeAddress  = "address"
+	ProbeDHCP     = "dhcp-listener"
+	ProbeChrony   = "chrony-config"
 	ProbeNftTable = "nft-table"
 	ProbeHTTP     = "http"
 	ProbeUnit     = "unit"
@@ -110,6 +112,11 @@ type ProbeResult struct {
 // System is every side effect of apply. Tests replace it; production code is
 // ExecSystem. No other package calls systemctl, udevadm or a native checker
 // directly.
+//
+// UnitActive is deliberately optional. A System that implements it lets apply
+// restart a changed unit only when it is already active and start it when it
+// is not. When it is absent, apply uses restart, which also starts an inactive
+// unit and never leaves a changed config unread behind a no-op start.
 type System interface {
 	WriteFile(path string, data []byte, mode fs.FileMode) error
 	RemoveFile(path string) error
@@ -120,6 +127,11 @@ type System interface {
 	RestartUnit(unit string) error
 	RunCheck(check Check) CheckResult
 	ProbeHealth(probe Probe) ProbeResult
+}
+
+// UnitState is the optional active-state query used by the changed-unit rule.
+type UnitState interface {
+	UnitActive(unit string) (bool, error)
 }
 
 // Target maps a rendered file to its live path and owning unit.

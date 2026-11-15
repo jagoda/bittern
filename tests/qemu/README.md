@@ -130,13 +130,16 @@ is in `build/qemu/logs/*-qemu.log`.
 
 `run.py firstboot` proves the M2 path on the existing two guests. It restores the baseline, builds
 `bittern` and `bitternd` statically on the host, removes `docker-cli` so `/usr/bin/docker` is absent,
-then runs the packaged `install.sh` exactly as written. The installer restores `docker-cli` under
+then runs the packaged `install.sh` exactly as written. The test payload includes `cleanup.sh` because
+the installer now verifies it in `SHA256SUMS`. The installer restores `docker-cli` under
 `--no-install-recommends`, and the scenario checks `/usr/bin/docker` and Debian's
 `/usr/bin/docker-compose` both report versions. It asserts the installer wrote the Docker daemon
-policy that disables iptables and the default bridge. After first boot has loaded the firewall,
-the scenario reruns `install.sh`, restarts Docker, and asserts the daemon is active with no
-`docker0`. It then starts `bittern-first-boot.service` and reboots once to exercise the marker
-skip and systemd-networkd reading the generated `.network` files.
+policy that disables iptables and the default bridge, and that it enabled `nftables.service`. After
+first boot has loaded the firewall, the scenario reruns `install.sh`, restarts Docker, and asserts
+the daemon is active with no `docker0`. It then starts `bittern-first-boot.service` and reboots once
+to exercise the marker skip and systemd-networkd reading the generated `.network` files. The reboot
+phase does not enable nftables by hand and asserts that the unit is still enabled and
+`inet bittern` is loaded.
 
 The guest NICs are already named `lan0` and `cam0` by cloud-init, so this scenario does not
 exercise the rename from stock names even though apply now runs the udev reload, trigger and
@@ -146,6 +149,15 @@ through first boot, the apply, the reboot and the first status read. That proves
 segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered
 `10.77.0.1/24` address still exists, and dnsmasq and chrony stay active. The harness raises the link
 only after that status check, before the wizard adds a camera for the snapshot.
+
+Before first boot the scenario starts `dnsmasq.service` and `chrony.service`, reproducing the GK41
+where the installer had already started them. It records their systemd `InvocationID` values, runs the
+apply with `cam0` down, and requires both IDs to change, both units to stay active, and the manifest
+health entries `dnsmasq-dhcp`, `chrony-config` and `firewall-table` to pass. The first boot also
+asserts `nftables.service` is active. After the status check raises the camera link, a small Python
+DHCP client on the camera's `cam0` sends DISCOVER and REQUEST, receives an address, and the scenario
+asserts the appliance's dnsmasq lease file records that MAC and address. This is the fallback path for
+a camera guest without `dhclient`: assert port 67 and a lease entry after a synthetic request.
 
 The scenario then reads the setup token with `sudo bittern setup-token`, asserts the token file is
 mode 0600 and absent from the service journal, starts `bitternd` on TLS, and reads the status API

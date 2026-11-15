@@ -36,6 +36,15 @@ into `docker-cli`, which `docker.io` only recommends, so `docker-cli` is
 listed explicitly. The installer checks both `/usr/bin/docker` and
 `/usr/bin/docker-compose` after the package step.
 
+The installer enables `nftables.service` after installing the packages, so a
+reboot cannot come up with the firewall unit disabled. It verifies
+`systemctl is-enabled nftables.service` and stops with a clear error if the
+unit is missing or cannot be enabled. If a Debian unit has no `[Install]`
+section, the installer adds a
+`/etc/systemd/system/nftables.service.d/10-bittern-enable.conf` drop-in with
+`WantedBy=multi-user.target`, runs `systemctl daemon-reload`, and enables the
+unit again. It says so in its output.
+
 Before starting Docker, the installer writes `/etc/docker/daemon.json` with
 `iptables` disabled, `ip-forward` disabled, and the default bridge set to
 `none`. Frigate uses host networking and the Frigate config check uses

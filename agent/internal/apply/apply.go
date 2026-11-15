@@ -45,6 +45,8 @@ func DefaultHealthProbes() []Probe {
 		{Name: "lan0-link", Kind: ProbeLink, Target: "lan0"},
 		{Name: "lan0-address", Kind: ProbeAddress, Target: "lan0"},
 		{Name: "cam0-address", Kind: ProbeAddress, Target: "cam0"},
+		{Name: "dnsmasq-dhcp", Kind: ProbeDHCP, Target: "cam0"},
+		{Name: "chrony-config", Kind: ProbeChrony, Target: "/etc/chrony/chrony.conf"},
 		{Name: "firewall-table", Kind: ProbeNftTable, Target: "inet bittern"},
 	}
 }
@@ -356,7 +358,7 @@ func (r *runner) executeStep(step Step) error {
 	case stepStart:
 		return r.options.System.StartUnit(step.Unit)
 	case stepRestart:
-		return r.options.System.RestartUnit(step.Unit)
+		return r.restartOrStart(step.Unit)
 	case stepHealth:
 		// A rollback to generation zero has no previous interfaces to probe.
 		// Old journals can still contain these steps, so skip them as well as
@@ -392,6 +394,25 @@ func (r *runner) executeStep(step Step) error {
 	default:
 		return fmt.Errorf("apply: unknown step kind %q", step.Kind)
 	}
+}
+
+// restartOrStart applies the changed-unit rule. A changed config must never
+// meet a no-op start on an already-active unit: active units restart, inactive
+// units start. If the System cannot report state, restart is the safe fallback
+// because it also starts an inactive unit.
+func (r *runner) restartOrStart(unit string) error {
+	if state, ok := r.options.System.(UnitState); ok {
+		active, err := state.UnitActive(unit)
+		if err != nil {
+			r.logf("apply: unit %s state unknown: %v; restarting", unit, err)
+			return r.options.System.RestartUnit(unit)
+		}
+		if !active {
+			r.logf("apply: unit %s is inactive; starting", unit)
+			return r.options.System.StartUnit(unit)
+		}
+	}
+	return r.options.System.RestartUnit(unit)
 }
 
 func (r *runner) applyFailure(step Step, cause error) (Result, error) {
@@ -752,14 +773,11 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	}
 	sortUnits(units)
 	for _, unit := range units {
-		kind := stepStart
-		// systemd-networkd is already active on a normal boot. Starting it
-		// again is a no-op, so a first-boot apply would leave the generated
-		// .network files unread and the static camera address missing.
-		if previousHasUnit(previous, unit) || unit == "systemd-networkd.service" {
-			kind = stepRestart
-		}
-		steps = append(steps, Step{Key: kind + ":" + unit, Kind: kind, Unit: unit})
+		// A changed config is never applied with a plain start. The restart
+		// step asks the System whether the unit is active, then restarts it or
+		// starts an inactive one. This covers a unit that the installer already
+		// started before the first apply, including dnsmasq and chrony.
+		steps = append(steps, Step{Key: "restart:" + unit, Kind: stepRestart, Unit: unit})
 	}
 
 	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service")) {
@@ -869,10 +887,6 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	}
 	steps = append(steps, Step{Key: "rollback:commit", Kind: stepRollbackEnd})
 	return steps, nil
-}
-
-func previousHasUnit(manifest *Manifest, unit string) bool {
-	return manifestUnits(manifest)[unit]
 }
 
 func manifestUnits(manifest *Manifest) map[string]bool {

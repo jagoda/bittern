@@ -1353,6 +1353,11 @@ FIRSTBOOT_DOCKER_DAEMON = "/etc/docker/daemon.json"
 FIRSTBOOT_DOCKER_POLICY = '{"iptables": false, "ip-forward": false, "bridge": "none"}'
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
+HARNESS_DNSMASQ_DROPIN = "/etc/dnsmasq.d/00-bittern-harness-port0.conf"
+HARNESS_DNSMASQ_CONFIG = """# QEMU harness only: the genericcloud image runs systemd-resolved on port 53.
+# The rendered config sets port=0, but this lets dnsmasq start before apply.
+port=0
+"""
 HARNESS_FIREWALL_SCRIPT = """#!/bin/sh
 # QEMU harness management only. The rendered product table has no SSH accept
 # rule; this script adds one after nftables loads so the harness can keep
@@ -1368,6 +1373,151 @@ nft list chain inet bittern input 2>/dev/null | grep -q 'bittern-harness-ssh' ||
 HARNESS_FIREWALL_DROPIN = """[Service]
 # QEMU harness management only; see /usr/local/sbin/bittern-harness-firewall.
 ExecStartPost=/usr/local/sbin/bittern-harness-firewall
+"""
+SYNTHETIC_DHCP_CLIENT = r"""#!/usr/bin/env python3
+# Minimal DHCP client for the QEMU camera segment. It sends DISCOVER and
+# REQUEST from the camera's cam0 MAC and prints the ACK as one JSON line.
+import fcntl
+import json
+import random
+import socket
+import struct
+import sys
+import time
+
+IFACE = "cam0"
+COOKIE = b"\x63\x82\x53\x63"
+CLIENT_PORT = 68
+SERVER_PORT = 67
+
+
+def checksum(data):
+    if len(data) % 2:
+        data += b"\x00"
+    total = sum(struct.unpack("!%dH" % (len(data) // 2), data))
+    total = (total >> 16) + (total & 0xFFFF)
+    total += total >> 16
+    return (~total) & 0xFFFF
+
+
+def interface_mac(name):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        info = fcntl.ioctl(sock.fileno(), 0x8927, struct.pack("256s", name.encode()[:15]))
+    return info[18:24]
+
+
+def dhcp_packet(xid, mac, message_type, requested=None, server=None):
+    options = bytearray([53, 1, message_type])
+    if requested:
+        options += bytes([50, 4]) + socket.inet_aton(requested)
+    if server:
+        options += bytes([54, 4]) + socket.inet_aton(server)
+    options += bytes([61, 7, 1]) + mac
+    options += bytes([12, 13]) + b"bittern-qemu\x00"[:13]
+    options += bytes([55, 6, 1, 3, 6, 15, 28, 42])
+    options += b"\xff"
+    dhcp = struct.pack(
+        "!BBBBIHHIIII16s64s128s",
+        1, 1, 6, 0, xid, 0, 0x8000, 0, 0, 0, 0,
+        mac.ljust(16, b"\x00"), b"\x00" * 64, b"\x00" * 128,
+    ) + COOKIE + bytes(options)
+    udp = struct.pack("!HHHH", CLIENT_PORT, SERVER_PORT, 8 + len(dhcp), 0) + dhcp
+    ip = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0,
+        socket.inet_aton("0.0.0.0"), socket.inet_aton("255.255.255.255"),
+    )
+    ip = ip[:10] + struct.pack("!H", checksum(ip)) + ip[12:]
+    return b"\xff" * 6 + mac + b"\x08\x00" + ip + udp
+
+
+def parse_options(dhcp):
+    if dhcp[236:240] != COOKIE:
+        return {}
+    options = {}
+    index = 240
+    while index < len(dhcp):
+        code = dhcp[index]
+        index += 1
+        if code == 0:
+            continue
+        if code == 255 or index >= len(dhcp):
+            break
+        length = dhcp[index]
+        index += 1
+        options[code] = dhcp[index:index + length]
+        index += length
+    return options
+
+
+def parse_reply(frame):
+    if len(frame) < 42 or frame[12:14] != b"\x08\x00":
+        return None
+    ip = frame[14:]
+    if len(ip) < 20 or ip[9] != 17:
+        return None
+    header_length = (ip[0] & 0x0F) * 4
+    udp = ip[header_length:]
+    if len(udp) < 8:
+        return None
+    source, destination, length, _ = struct.unpack("!HHHH", udp[:8])
+    if source != SERVER_PORT or destination != CLIENT_PORT:
+        return None
+    dhcp = udp[8:length]
+    if len(dhcp) < 240:
+        return None
+    xid = struct.unpack("!I", dhcp[4:8])[0]
+    return xid, socket.inet_ntoa(dhcp[16:20]), parse_options(dhcp)
+
+
+def wait_for(message_type, xid, sock):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            frame = sock.recv(4096)
+        except socket.timeout:
+            continue
+        parsed = parse_reply(frame)
+        if parsed is None:
+            continue
+        reply_xid, address, options = parsed
+        if reply_xid != xid or options.get(53) != bytes([message_type]):
+            continue
+        server = socket.inet_ntoa(options[54]) if 54 in options else ""
+        lease = struct.unpack("!I", options[51])[0] if 51 in options and len(options[51]) == 4 else 0
+        return address, server, lease
+    return None
+
+
+def main():
+    mac = interface_mac(IFACE)
+    sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800))
+    sock.bind((IFACE, 0))
+    sock.settimeout(1)
+    xid = random.randrange(1, 0xFFFFFFFF)
+    sock.send(dhcp_packet(xid, mac, 1))
+    offer = wait_for(2, xid, sock)
+    if offer is None:
+        print(json.dumps({"error": "no DHCP offer"}))
+        return 1
+    address, server, _ = offer
+    sock.send(dhcp_packet(xid, mac, 3, requested=address, server=server))
+    ack = wait_for(5, xid, sock)
+    if ack is None:
+        print(json.dumps({"error": "no DHCP acknowledgement", "offer": address}))
+        return 1
+    address, server, lease = ack
+    print(json.dumps({
+        "address": address,
+        "server": server,
+        "lease_seconds": lease,
+        "mac": ":".join("%02x" % byte for byte in mac),
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 """
 
 
@@ -1576,6 +1726,7 @@ class FirstbootScenario:
         self.run_phase("setup-token", self.read_setup_token)
         self.run_phase("daemon", self.start_daemon)
         self.run_phase("cam0-down", self.assert_cam0_down_status)
+        self.run_phase("dhcp-lease", self.assert_dhcp_lease)
         self.run_phase("wizard", self.drive_wizard)
         self.run_phase("docker-frigate", self.restart_docker_with_frigate)
         self.run_phase("assertions", self.assert_applied)
@@ -1584,6 +1735,20 @@ class FirstbootScenario:
         self.write_summary("pass", "")
         self.note(f"firstboot scenario passed; logs: {self.log_dir}")
         return 0
+
+    def service_invocations(self, units: tuple[str, ...]) -> dict[str, str]:
+        command = (
+            "for unit in "
+            + " ".join(units)
+            + '; do printf "%s=" "$unit"; systemctl show -p InvocationID --value "$unit"; done'
+        )
+        output = self.appliance.ssh(command, timeout=30).stdout
+        values: dict[str, str] = {}
+        for line in output.splitlines():
+            name, separator, value = line.partition("=")
+            if separator:
+                values[name.strip()] = value.strip()
+        return values
 
     def ensure_guests(self) -> str:
         if not all(
@@ -1704,6 +1869,32 @@ class FirstbootScenario:
 
     def run_first_boot(self) -> str:
         self.appliance.ssh(f"sudo -n test ! -e {FIRSTBOOT_MARKER}")
+        # Reproduce a Debian install where the package units are already active
+        # before the first apply writes their rendered configuration. A plain
+        # start in apply would be a no-op and leave the old config loaded. The
+        # genericcloud image runs systemd-resolved on port 53, so a harness-only
+        # drop-in lets the pre-apply dnsmasq start without a DNS listener.
+        self.appliance.write_remote_file(HARNESS_DNSMASQ_DROPIN, HARNESS_DNSMASQ_CONFIG, mode="0644")
+        self.appliance.ssh(
+            "sudo -n systemctl reset-failed dnsmasq.service chrony.service 2>/dev/null || true; "
+            "sudo -n systemctl enable --now dnsmasq.service chrony.service",
+            timeout=120,
+        )
+        before_units = self.appliance.ssh(
+            "systemctl is-active dnsmasq.service chrony.service", timeout=30, check=False
+        )
+        if before_units.returncode != 0 or before_units.stdout.split() != ["active", "active"]:
+            raise HarnessError(
+                "dnsmasq or chrony was not active before the first boot apply:\n"
+                f"$ systemctl is-active dnsmasq.service chrony.service\n"
+                f"{before_units.stdout}{before_units.stderr}"
+            )
+        before_invocations = self.service_invocations(("dnsmasq.service", "chrony.service"))
+        # The pre-apply drop-in only exists to start dnsmasq beside
+        # systemd-resolved. Remove it before apply writes bittern.conf so the
+        # restart does not load a duplicate port=0 keyword. The running daemon
+        # keeps the config it already loaded until that restart.
+        self.appliance.ssh(f"sudo -n rm -f {HARNESS_DNSMASQ_DROPIN}", timeout=30)
         # QEMU reports both virtio links as carrying. Take the isolated camera
         # link down so detection sees one live house-LAN link and proposes
         # lan0/cam0, exactly as an idle camera segment would on the appliance.
@@ -1786,14 +1977,32 @@ class FirstbootScenario:
                 f"$ ip -4 -o addr show dev cam0\n{address}"
             )
         units = self.appliance.ssh(
-            "systemctl is-active dnsmasq.service chrony.service", timeout=15, check=False
+            "systemctl is-active nftables.service dnsmasq.service chrony.service",
+            timeout=15,
+            check=False,
         )
-        if units.returncode != 0 or units.stdout.split() != ["active", "active"]:
+        if units.returncode != 0 or units.stdout.split() != ["active", "active", "active"]:
             raise HarnessError(
-                "dnsmasq or chrony did not stay active with cam0 down:\n"
-                f"$ systemctl is-active dnsmasq.service chrony.service\n"
+                "nftables, dnsmasq or chrony did not stay active with cam0 down:\n"
+                f"$ systemctl is-active nftables.service dnsmasq.service chrony.service\n"
                 f"{units.stdout}{units.stderr}"
             )
+        nft_enabled = self.appliance.ssh(
+            "systemctl is-enabled nftables.service", timeout=15, check=False
+        ).stdout.strip()
+        if nft_enabled != "enabled":
+            raise HarnessError(
+                f"nftables.service is not enabled after first boot: {nft_enabled!r}"
+            )
+        after_invocations = self.service_invocations(("dnsmasq.service", "chrony.service"))
+        for unit in ("dnsmasq.service", "chrony.service"):
+            before = before_invocations.get(unit, "")
+            after = after_invocations.get(unit, "")
+            if not before or not after or before == after:
+                raise HarnessError(
+                    f"{unit} was not restarted by the first boot apply: "
+                    f"InvocationID before={before!r} after={after!r}"
+                )
         generation = self.marker["generation"]
         manifest_raw = self.appliance.ssh(
             f"sudo -n cat /var/lib/bittern/generations/{generation}/manifest.json", timeout=15
@@ -1809,13 +2018,22 @@ class FirstbootScenario:
             for item in manifest.get("health", [])
             if isinstance(item, dict)
         }
-        if health.get("cam0-address") != "passed":
-            raise HarnessError(
-                f"cam0-address did not pass with cam0 down: {json.dumps(health, sort_keys=True)}"
-            )
+        for name in ("cam0-address", "dnsmasq-dhcp", "chrony-config", "firewall-table"):
+            if health.get(name) != "passed":
+                raise HarnessError(
+                    f"{name} did not pass with cam0 down: {json.dumps(health, sort_keys=True)}"
+                )
+        invocations = (
+            f"$ systemctl is-enabled nftables.service\n{nft_enabled}\n"
+            f"$ systemctl show -p InvocationID --value dnsmasq.service chrony.service\n"
+            f"before: {json.dumps(before_invocations, sort_keys=True)}\n"
+            f"after: {json.dumps(after_invocations, sort_keys=True)}\n"
+        )
         down_evidence = (
             f"carrier={carrier}\n{address}"
-            f"$ systemctl is-active dnsmasq.service chrony.service\n{units.stdout}"
+            f"$ systemctl is-active nftables.service dnsmasq.service chrony.service\n"
+            f"{units.stdout}"
+            f"{invocations}"
             f"health={json.dumps(health, sort_keys=True)}\n"
         )
         self.capture("firstboot-cam0-down.txt", down_evidence)
@@ -1830,7 +2048,8 @@ class FirstbootScenario:
         return (
             f"marker generation {self.marker['generation']} with cam0 carrier down, "
             f"nic_roles_confirmed={self.marker['nic_roles_confirmed']}, "
-            f"cam0 address and services active, {len(self.rendered_tree)} rendered files"
+            f"dnsmasq and chrony restarted, DHCP/NTP/firewall health passed, "
+            f"{len(self.rendered_tree)} rendered files"
         )
 
     def reinstall_after_firewall(self) -> str:
@@ -1908,13 +2127,27 @@ class FirstbootScenario:
         if carrier != "0":
             raise HarnessError(f"cam0 carrier is {carrier!r} before reboot, expected 0")
         self.appliance.ssh(
-            "sudo -n systemctl enable nftables.service dnsmasq.service chrony.service "
+            "sudo -n systemctl enable dnsmasq.service chrony.service "
             "systemd-networkd.service bittern-first-boot.service bitternd.service",
             timeout=120,
         )
         self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
         time.sleep(5)
         self.wait_for_ssh(self.appliance, self.limits["boot"])
+        nft_enabled = self.appliance.ssh(
+            "systemctl is-enabled nftables.service", timeout=15, check=False
+        ).stdout.strip()
+        if nft_enabled != "enabled":
+            raise HarnessError(
+                f"nftables.service is not enabled after reboot: {nft_enabled!r}"
+            )
+        nft_table = self.appliance.ssh(
+            "sudo -n nft list table inet bittern", timeout=30
+        ).stdout
+        if "table inet bittern" not in nft_table:
+            raise HarnessError(
+                "the rendered inet bittern table is not loaded after reboot:\n" + nft_table
+            )
         self.appliance.ssh(
             "sudo -n sh -c 'test -s /var/lib/bittern/first-boot.json; "
             "test \"$(cat /sys/class/net/cam0/carrier)\" = 0; "
@@ -1924,9 +2157,10 @@ class FirstbootScenario:
             "systemd-networkd.service bitternd.service >/dev/null'",
             timeout=60,
         )
+        self.capture("nftables-after-reboot.txt", f"$ systemctl is-enabled nftables.service\n{nft_enabled}\n$ nft list table inet bittern\n{nft_table}")
         return (
-            "rebooted once with cam0 still down; marker survived and the generated "
-            "cam0 address is present"
+            "rebooted once with cam0 still down; marker survived, the generated cam0 "
+            "address is present, nftables is enabled and inet bittern is loaded"
         )
 
     def wait_for_ssh(self, vm: Vm, timeout: float) -> None:
@@ -2196,6 +2430,62 @@ class FirstbootScenario:
         raise HarnessError(
             "cam0 did not return to carrier up with an ok network section after the link "
             f"was raised: {last}"
+        )
+
+    def assert_dhcp_lease(self) -> str:
+        # The cam0-down phase raised the QEMU camera link. Prove the rendered
+        # dnsmasq config is serving DHCP on that segment, not merely active.
+        listener = self.appliance.ssh(
+            "sudo -n ss -H -lun 'sport = :67'", timeout=30
+        ).stdout
+        if ":67" not in listener:
+            raise HarnessError(f"dnsmasq is not listening on UDP port 67:\n{listener}")
+        result = self.camera.ssh(
+            "sudo -n python3 -", input_text=SYNTHETIC_DHCP_CLIENT, timeout=60
+        )
+        output = (result.stdout or result.stderr).strip()
+        try:
+            lease = json.loads(output.splitlines()[-1])
+        except (IndexError, json.JSONDecodeError) as exc:
+            raise HarnessError(f"DHCP client did not return a lease: {output}") from exc
+        if "error" in lease:
+            raise HarnessError(f"DHCP client failed: {json.dumps(lease, sort_keys=True)}")
+        address = str(lease.get("address", ""))
+        mac = str(lease.get("mac", ""))
+        if not address.startswith("10.77.0.") or not mac:
+            raise HarnessError(f"DHCP client returned an unexpected lease: {json.dumps(lease, sort_keys=True)}")
+        deadline = time.monotonic() + 10
+        lease_file = ""
+        lease_contents = ""
+        while time.monotonic() < deadline:
+            found = self.appliance.ssh(
+                "sudo -n find /var/lib -maxdepth 4 -type f -name '*.leases' 2>/dev/null | head -n 5",
+                timeout=30,
+            ).stdout.splitlines()
+            for path in found:
+                contents = self.appliance.ssh(f"sudo -n cat {shlex.quote(path)}", timeout=30).stdout
+                if mac.lower() in contents.lower() and address in contents:
+                    lease_file = path
+                    lease_contents = contents
+                    break
+            if lease_file:
+                break
+            time.sleep(1)
+        if not lease_file:
+            raise HarnessError(
+                "dnsmasq did not record the DHCP client lease under /var/lib: "
+                f"client={json.dumps(lease, sort_keys=True)}"
+            )
+        evidence = (
+            f"$ ss -H -lun 'sport = :67'\n{listener}\n"
+            f"$ DHCP client on cam0\n{json.dumps(lease, sort_keys=True)}\n"
+            f"$ cat {lease_file}\n{lease_contents}"
+        )
+        (self.log_dir / "dhcp-lease.txt").write_text(self.redact(evidence), encoding="utf-8")
+        self.capture("dhcp-lease.txt", evidence)
+        return (
+            f"camera cam0 received {address} from {lease.get('server', 'dnsmasq')}, "
+            f"and {lease_file} records the lease"
         )
 
     def assert_applied(self) -> str:

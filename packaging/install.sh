@@ -19,6 +19,7 @@ PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-ce
 DOCKER_DAEMON_JSON=/etc/docker/daemon.json
 DOCKER_DAEMON_CONFIG='{"iptables": false, "ip-forward": false, "bridge": "none"}'
 DOCKER_CONFIG_CHANGED=0
+NFTABLES_ENABLE_DROPIN=/etc/systemd/system/nftables.service.d/10-bittern-enable.conf
 
 DRY_RUN=0
 OS_RELEASE=${BITTERN_OS_RELEASE:-/etc/os-release}
@@ -208,6 +209,52 @@ configure_docker() {
     DOCKER_CONFIG_CHANGED=1
 }
 
+enable_nftables() {
+    # The rendered firewall is loaded by nftables.service. Enable it now so a
+    # reboot cannot come up without the firewall. The first boot apply starts
+    # it with the rendered table; this only makes that start survive reboots.
+    run systemctl reset-failed nftables.service || true
+    if run systemctl enable nftables.service; then
+        :
+    else
+        _fragment=$(systemctl show -p FragmentPath --value nftables.service 2>/dev/null || true)
+        if [ -z "$_fragment" ] || [ ! -f "$_fragment" ]; then
+            die "could not enable nftables.service: the unit is missing. The firewall would not load after reboot; check that the nftables package installed /lib/systemd/system/nftables.service."
+        fi
+        if grep -q '^\[Install\]' "$_fragment"; then
+            die "could not enable nftables.service. The firewall would not load after reboot; check systemctl status nftables.service and $_fragment."
+        fi
+        warn "nftables.service has no [Install] section; adding an explicit WantedBy=multi-user.target drop-in at $NFTABLES_ENABLE_DROPIN"
+        run install -d -o root -g root -m 0755 "${NFTABLES_ENABLE_DROPIN%/*}" ||
+            die "could not create the nftables.service drop-in directory"
+        _tmp=$(mktemp "${NFTABLES_ENABLE_DROPIN}.bittern.XXXXXX") ||
+            die "could not create a temporary nftables.service drop-in"
+        printf '%s\n' '[Install]' 'WantedBy=multi-user.target' > "$_tmp"
+        chmod 0644 "$_tmp"
+        chown root:root "$_tmp"
+        if ! mv -f "$_tmp" "$NFTABLES_ENABLE_DROPIN"; then
+            rm -f "$_tmp"
+            die "could not install $NFTABLES_ENABLE_DROPIN"
+        fi
+        run systemctl daemon-reload || die "systemctl daemon-reload failed after the nftables drop-in"
+        run systemctl enable nftables.service ||
+            die "could not enable nftables.service after adding $NFTABLES_ENABLE_DROPIN. The firewall would not load after reboot."
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "would verify: systemctl is-enabled nftables.service"
+        return 0
+    fi
+    _enabled=$(systemctl is-enabled nftables.service 2>/dev/null || true)
+    case "$_enabled" in
+        enabled|enabled-runtime)
+            ;;
+        *)
+            die "nftables.service is not enabled after installation ($_enabled). The firewall would not load after reboot."
+            ;;
+    esac
+    log "nftables: nftables.service is enabled for the next boot"
+}
+
 enable_docker() {
     # A failed docker unit from an earlier install must be cleared before the
     # daemon is started with the new configuration.
@@ -385,6 +432,7 @@ else
 fi
 
 install_packages
+enable_nftables
 configure_docker
 enable_docker
 ensure_dnsmasq_include

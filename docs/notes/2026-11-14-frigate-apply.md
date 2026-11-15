@@ -31,7 +31,7 @@ the renderer's direct URL and needs no env entry.
 | `remove:<path>` | Removes files absent from the new generation, including the last camera env file |
 | `udev:reload` / `udev:trigger` / `udev:wait` | When the generation has `.link` files, reloads udev, triggers an add event for network devices, and waits up to 10 seconds for the parsed interface names |
 | `daemon-reload` | Runs `systemctl daemon-reload` when a unit file or its config changed |
-| `start:<unit>` / `restart:<unit>` | Starts or restarts in firewall, DHCP, chrony, networkd, Frigate order |
+| `start:<unit>` / `restart:<unit>` | Restarts an active changed unit or starts an inactive one in firewall, DHCP, chrony, networkd, Frigate order |
 | `health:frigate-api` | Probes `http://127.0.0.1:5000/api/version` for up to five minutes; a failed start or unreachable API starts rollback |
 | `commit` | Marks the generation applied and moves the current pointer |
 

@@ -39,11 +39,12 @@ restored the baseline snapshot and reused the existing guests.
 | --- | --- |
 | Baseline restore and readiness | Pass, 4.8 s |
 | Static host builds, install and unit reload | Pass, 4.4 s |
-| First boot, marker and rendered tree | Pass, generation 1 with `cam0` carrier 0, NIC roles confirmed, `cam0-address` passed, dnsmasq and chrony active, 19 files, 7.0 s. The udev reload, trigger and wait ran against cloud-init names, so this is not a stock-name rename test. |
-| Reboot and marker skip | Pass with `cam0` still down, marker survived, generated `10.77.0.1/24` present, 132.9 s |
+| First boot, marker and rendered tree | Pass, generation 1 with `cam0` carrier 0, NIC roles confirmed, `cam0-address`, `dnsmasq-dhcp`, `chrony-config` and `firewall-table` passed, dnsmasq and chrony InvocationIDs changed, nftables enabled, 19 files, 9.4 s. The udev reload, trigger and wait ran against cloud-init names, so this is not a stock-name rename test. |
+| Reboot and marker skip | Pass with `cam0` still down, marker survived, generated `10.77.0.1/24` present, `nftables.service` still enabled and `inet bittern` loaded without a manual enable, 131.4 s |
 | Setup token read | Pass, file and secrets mode 0600, token absent from the service journal, 1.1 s |
 | TLS UI | Pass, `/ui/` redirects to `/ui/setup`; plain HTTP gets an HTTP 400 instead of the UI, 0.7 s |
 | Status with `cam0` down | Pass, `network.cam0.carrier` false, address `10.77.0.1/24`, network degraded, dnsmasq and chrony active, 1.0 s |
+| DHCP lease on camera segment | Pass, camera `cam0` received `10.77.0.188` from `10.77.0.1`, UDP 67 listener present on `cam0`, lease file recorded the camera MAC and address, 4.5 s |
 | Wizard setup token and admin password | Pass |
 | Network, storage and camera steps | Pass, camera at `10.77.0.20:8554/cam0` after the link was raised |
 | Review and apply | Pass, generation 2, Frigate healthy, 207.2 s including the first image pull |
@@ -77,6 +78,20 @@ They were fixed in the product rather than masked in the harness:
   address`. `systemd-networkd.service` was already active, so the first-generation `start:` step was
   a no-op and the generated `.network` files were never read. Apply now restarts networkd on the
   first generation; later generations already used `restart:` for changed units.
+
+## Unit restart and DHCP evidence
+
+The scenario now starts `dnsmasq.service` and `chrony.service` before first boot, as the installer
+does on the GK41, and records their systemd `InvocationID` values. First boot must change both IDs,
+keep both units active, and pass the `dnsmasq-dhcp` and `chrony-config` health probes. The apply log
+shows the inactive nftables start and the active dnsmasq restart, not a no-op start. The installer
+also enables `nftables.service`; the reboot phase no longer enables it by hand and asserts that the
+unit is still enabled and `inet bittern` is loaded.
+
+After the status check raises the camera link, a small Python DHCP client on the camera's `cam0`
+sends DISCOVER and REQUEST. The camera received `10.77.0.188`, `ss` showed UDP 67 bound on `cam0`,
+and `/var/lib/misc/dnsmasq.leases` recorded `52:54:00:be:00:04` at that address. This is the fallback
+path for a camera guest without `dhclient`.
 
 ## Live setup checks
 
@@ -127,6 +142,11 @@ main line is not the only loader: Debian's packaged `/etc/default/dnsmasq` sets
 `packaging/install.sh` checks both the active `conf-dir` and that wrapper, and appends a minimal
 `conf-dir` line only when neither includes the directory. The renderer target stays
 `/etc/dnsmasq.d/bittern.conf`; the product image packaging must carry the same check.
+
+The genericcloud guest runs systemd-resolved on port 53, so the pre-apply dnsmasq start uses a
+harness-only `/etc/dnsmasq.d/00-bittern-harness-port0.conf` with `port=0`. The scenario removes that
+drop-in before the apply writes `bittern.conf`, otherwise dnsmasq would see a duplicate `port=`
+keyword on restart. The rendered config supplies its own `port=0`.
 
 The baseline snapshot is taken before the first-boot scenario. The scenario always restores it first,
 so a failed run leaves no state in the next run. It stops both guests when it finishes, on success and

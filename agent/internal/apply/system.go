@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -63,6 +65,28 @@ func (s *ExecSystem) StopUnit(unit string) error {
 		return nil
 	}
 	return s.unitCommand("stop", unit)
+}
+
+// UnitActive reports whether systemd considers the unit active. An inactive or
+// unknown unit is not an error; only a failure of systemctl itself is.
+func (s *ExecSystem) UnitActive(unit string) (bool, error) {
+	if s.Offline {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout())
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).CombinedOutput()
+	if err == nil {
+		return true, nil
+	}
+	if _, ok := err.(*exec.ExitError); ok {
+		return false, nil
+	}
+	message := strings.TrimSpace(string(output))
+	if message == "" {
+		message = err.Error()
+	}
+	return false, fmt.Errorf("systemctl is-active %s: %s", unit, message)
 }
 
 func (s *ExecSystem) DaemonReload() error {
@@ -410,6 +434,10 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 		result.Status = ProbeFailed
 		result.Reason = "interface has no IPv4 address"
 		return result
+	case ProbeDHCP:
+		return s.probeDHCP(probe)
+	case ProbeChrony:
+		return s.probeChrony(probe)
 	case ProbeNftTable:
 		nft := findExecutable("nft", "/usr/sbin/nft", "/sbin/nft", "/usr/local/sbin/nft")
 		if nft == "" {
@@ -480,6 +508,212 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 		result.Status = ProbeSkipped
 		result.Reason = "no health probe for kind " + probe.Kind
 		return result
+	}
+}
+
+// probeDHCP checks that dnsmasq is active and has a UDP socket on port 67
+// that can serve the target interface. The kernel socket table is the evidence
+// that dnsmasq loaded the rendered DHCP config instead of only being active.
+func (s *ExecSystem) probeDHCP(probe Probe) ProbeResult {
+	result := ProbeResult{Name: probe.Name, Kind: probe.Kind}
+	if result.Name == "" {
+		result.Name = probe.Kind
+	}
+	if s.Offline {
+		result.Status = ProbeSkipped
+		result.Reason = "offline provisioning mode: the DHCP listener was not checked"
+		return result
+	}
+	ifaceName := strings.TrimSpace(probe.Target)
+	if ifaceName == "" {
+		ifaceName = "cam0"
+	}
+	output, err := s.command("systemctl", "is-active", "--quiet", "dnsmasq.service")
+	if err != nil {
+		result.Status = ProbeFailed
+		result.Reason = "dnsmasq.service is not active: " + strings.TrimSpace(output)
+		if strings.TrimSpace(result.Reason) == "dnsmasq.service is not active:" {
+			result.Reason = err.Error()
+		}
+		return result
+	}
+	iface, err := net.InterfaceByName(ifaceName)
+	if err != nil {
+		result.Status = ProbeFailed
+		result.Reason = err.Error()
+		return result
+	}
+	addresses, err := iface.Addrs()
+	if err != nil {
+		result.Status = ProbeFailed
+		result.Reason = err.Error()
+		return result
+	}
+	interfaceIPv4 := make(map[string]bool)
+	for _, address := range addresses {
+		ip, _, parseErr := net.ParseCIDR(address.String())
+		if parseErr == nil && ip.To4() != nil {
+			interfaceIPv4[ip.String()] = true
+		}
+	}
+	listeners, err := udpListeners("/proc/net/udp", 67)
+	if err != nil {
+		result.Status = ProbeFailed
+		result.Reason = "read the kernel UDP socket table: " + err.Error()
+		return result
+	}
+	if len(listeners) == 0 {
+		result.Status = ProbeFailed
+		result.Reason = "no UDP listener on port 67"
+		return result
+	}
+	for _, listener := range listeners {
+		if listener.IP.IsUnspecified() || interfaceIPv4[listener.IP.String()] {
+			result.Status = ProbePassed
+			return result
+		}
+	}
+	local := make([]string, 0, len(listeners))
+	for _, listener := range listeners {
+		local = append(local, net.JoinHostPort(listener.IP.String(), strconv.Itoa(listener.Port)))
+	}
+	result.Status = ProbeFailed
+	result.Reason = fmt.Sprintf("UDP port 67 is listening but not on %s or the wildcard address: %s",
+		ifaceName, strings.Join(local, ", "))
+	return result
+}
+
+// probeChrony checks that chronyd is active, that the rendered config is still
+// valid, and that the running daemon answers its command socket.
+func (s *ExecSystem) probeChrony(probe Probe) ProbeResult {
+	result := ProbeResult{Name: probe.Name, Kind: probe.Kind}
+	if result.Name == "" {
+		result.Name = probe.Kind
+	}
+	if s.Offline {
+		result.Status = ProbeSkipped
+		result.Reason = "offline provisioning mode: chrony was not checked"
+		return result
+	}
+	target := strings.TrimSpace(probe.Target)
+	if target == "" {
+		target = "/etc/chrony/chrony.conf"
+	}
+	if _, err := os.Stat(target); err != nil {
+		result.Status = ProbeFailed
+		result.Reason = "rendered chrony config is not available: " + err.Error()
+		return result
+	}
+	chronyd := findExecutable("chronyd", "/usr/sbin/chronyd", "/sbin/chronyd")
+	if chronyd == "" {
+		result.Status = ProbeFailed
+		result.Reason = "chronyd is not installed"
+		return result
+	}
+	output, err := s.command(chronyd, "-p", "-f", target)
+	if err != nil {
+		result.Status = ProbeFailed
+		result.Reason = "chronyd rejected the rendered config: " + strings.TrimSpace(output)
+		if strings.TrimSpace(result.Reason) == "chronyd rejected the rendered config:" {
+			result.Reason = "chronyd rejected the rendered config: " + err.Error()
+		}
+		return result
+	}
+	output, err = s.command("systemctl", "is-active", "--quiet", "chrony.service")
+	if err != nil {
+		result.Status = ProbeFailed
+		result.Reason = "chrony.service is not active: " + strings.TrimSpace(output)
+		if strings.TrimSpace(result.Reason) == "chrony.service is not active:" {
+			result.Reason = err.Error()
+		}
+		return result
+	}
+	chronyc := findExecutable("chronyc", "/usr/bin/chronyc", "/usr/sbin/chronyc", "/sbin/chronyc")
+	if chronyc != "" {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			output, err = s.command(chronyc, "-n", "tracking")
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				result.Status = ProbeFailed
+				result.Reason = "chronyc cannot reach the running daemon: " + strings.TrimSpace(output)
+				if strings.TrimSpace(result.Reason) == "chronyc cannot reach the running daemon:" {
+					result.Reason = "chronyc cannot reach the running daemon: " + err.Error()
+				}
+				return result
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	result.Status = ProbePassed
+	return result
+}
+
+type udpListener struct {
+	IP   net.IP
+	Port int
+}
+
+// udpListeners reads unconnected UDP sockets from a Linux /proc/net/udp-style
+// table. IPv4 and IPv6 addresses are stored as little-endian hexadecimal words.
+func udpListeners(path string, port int) ([]udpListener, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var listeners []udpListener
+	for _, line := range strings.Split(string(data), "\n")[1:] {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || fields[3] != "07" {
+			continue
+		}
+		host, portHex, ok := strings.Cut(fields[1], ":")
+		if !ok {
+			continue
+		}
+		localPort, err := strconv.ParseUint(portHex, 16, 16)
+		if err != nil || int(localPort) != port {
+			continue
+		}
+		ip := procNetIP(host)
+		if ip == nil {
+			continue
+		}
+		listeners = append(listeners, udpListener{IP: ip, Port: int(localPort)})
+	}
+	return listeners, nil
+}
+
+func procNetIP(value string) net.IP {
+	switch len(value) {
+	case 8:
+		decoded, err := hex.DecodeString(value)
+		if err != nil {
+			return nil
+		}
+		for left, right := 0, len(decoded)-1; left < right; left, right = left+1, right-1 {
+			decoded[left], decoded[right] = decoded[right], decoded[left]
+		}
+		return net.IP(decoded)
+	case 32:
+		decoded, err := hex.DecodeString(value)
+		if err != nil {
+			return nil
+		}
+		for word := 0; word < 4; word++ {
+			start := word * 4
+			for left, right := start, start+3; left < right; left, right = left+1, right-1 {
+				decoded[left], decoded[right] = decoded[right], decoded[left]
+			}
+		}
+		return net.IP(decoded)
+	default:
+		return nil
 	}
 }
 

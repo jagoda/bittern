@@ -22,6 +22,7 @@ type fakeSystem struct {
 	checks        map[string]CheckResult
 	checkRequests []Check
 	probes        map[string]ProbeResult
+	active        map[string]bool
 	failNextProbe int
 	waitErr       error
 	waitErrNames  string
@@ -34,6 +35,9 @@ func newFakeSystem() *fakeSystem {
 		modes:  make(map[string]fs.FileMode),
 		checks: make(map[string]CheckResult),
 		probes: make(map[string]ProbeResult),
+		// A normal boot already has networkd active; its changed config must
+		// restart it rather than issue a no-op start.
+		active: map[string]bool{"systemd-networkd.service": true},
 	}
 }
 
@@ -52,17 +56,24 @@ func (f *fakeSystem) RemoveFile(path string) error {
 
 func (f *fakeSystem) StartUnit(unit string) error {
 	f.calls = append(f.calls, "start:"+unit)
+	f.active[unit] = true
 	return nil
 }
 
 func (f *fakeSystem) RestartUnit(unit string) error {
 	f.calls = append(f.calls, "restart:"+unit)
+	f.active[unit] = true
 	return nil
 }
 
 func (f *fakeSystem) StopUnit(unit string) error {
 	f.calls = append(f.calls, "stop:"+unit)
+	f.active[unit] = false
 	return nil
+}
+
+func (f *fakeSystem) UnitActive(unit string) (bool, error) {
+	return f.active[unit], nil
 }
 
 func (f *fakeSystem) DaemonReload() error {
@@ -646,6 +657,41 @@ func TestFirstApplyRestartsNetworkd(t *testing.T) {
 	}
 }
 
+func TestFirstApplyRestartsActiveServices(t *testing.T) {
+	system := newFakeSystem()
+	// The installer starts these before first boot writes their config. A
+	// plain start would be a no-op and leave the old config loaded.
+	for _, unit := range []string{"nftables.service", "dnsmasq.service", "chrony.service"} {
+		system.active[unit] = true
+	}
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+	for _, unit := range []string{"nftables.service", "dnsmasq.service", "chrony.service"} {
+		if !contains(system.calls, "restart:"+unit) {
+			t.Errorf("active %s was not restarted: %v", unit, system.calls)
+		}
+		if contains(system.calls, "start:"+unit) {
+			t.Errorf("active %s was started with a no-op start: %v", unit, system.calls)
+		}
+	}
+}
+
+func TestFirstApplyStartsInactiveServices(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+	for _, unit := range []string{"nftables.service", "dnsmasq.service", "chrony.service"} {
+		if !contains(system.calls, "start:"+unit) {
+			t.Errorf("inactive %s was not started: %v", unit, system.calls)
+		}
+		if contains(system.calls, "restart:"+unit) {
+			t.Errorf("inactive %s was restarted instead of started: %v", unit, system.calls)
+		}
+	}
+}
+
 func TestApplyRestartsOnlyChangedUnits(t *testing.T) {
 	system := newFakeSystem()
 	options := testOptions(t, system)
@@ -1102,7 +1148,7 @@ func TestFrigatePowerLossBetweenEnvWriteAndUnitStartResumes(t *testing.T) {
 	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))
 	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
 	options.BeforeStep = func(step Step) error {
-		if step.Kind == stepStart && step.Unit == "bittern-frigate.service" {
+		if (step.Kind == stepStart || step.Kind == stepRestart) && step.Unit == "bittern-frigate.service" {
 			return ErrPowerLoss
 		}
 		return nil

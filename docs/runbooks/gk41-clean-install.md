@@ -306,16 +306,17 @@ Check the installed policy and unit enablement:
 
 ```sh
 sudo cat /etc/docker/daemon.json
-systemctl is-enabled bittern-first-boot.service bitternd.service
+systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 systemctl is-active docker
 test ! -e /sys/class/net/docker0 && echo no-docker0
 ```
 
 Expected: `/etc/docker/daemon.json` is exactly
-`{"iptables": false, "ip-forward": false, "bridge": "none"}`, both Bittern units are `enabled`,
-`/etc/bittern` and `/var/lib/bittern` are `750 root:root`, Docker is `active`, and `no-docker0`
-prints.
+`{"iptables": false, "ip-forward": false, "bridge": "none"}`, `nftables.service` and both Bittern
+units are `enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, Docker is `active`,
+and `no-docker0` prints. The installer enables nftables before first boot and fails clearly if it
+cannot.
 
 ### First boot
 
@@ -356,7 +357,8 @@ sudo nft list table inet bittern
 Expected: `lan0` and `cam0` exist with stock names renamed, `lan0` has a DHCP lease and the default
 route, `cam0` has `10.77.0.1/24` and no default route even while its carrier is down, the five units
 are `active`, `chrony-rendered`, `dnsmasq-rendered`, and `nftables-rendered` print, and
-`inet bittern` exists.
+`inet bittern` exists. Apply restarts every changed active unit, so do not restart dnsmasq or chrony
+by hand.
 
 Do not run `systemctl enable nftables` here. The post-reboot check decides whether the payload owns
 that or the operator does.
@@ -493,12 +495,11 @@ file /tmp/bittern-snapshot-after-reboot.jpg
 
 Expected:
 
-- `systemctl is-enabled nftables.service` prints `enabled`. This is the release-gate check. The
-  2026-11-15 payload enables only `bittern-first-boot.service` and `bitternd.service` in
-  `packaging/install.sh`; apply starts nftables but does not enable it. This check is therefore
-  expected to fail until the `apply-unit-restart` fix is in the payload. The hardware ledger records
-  that fix in flight, and it must land before the gate can pass. If the command prints `disabled` or
-  `not-found`, Level 1 fails. Do not work around it with `systemctl enable nftables`.
+- `systemctl is-enabled nftables.service` prints `enabled`. The installer enables nftables after
+  the package step and fails clearly if it cannot; apply starts it with the rendered table. A
+  payload built before the `apply-unit-restart` fix can still print `disabled`, and that payload
+  fails Level 1. Do not work around it with `systemctl enable nftables`; rebuild from the fixed
+  branch.
 - `nftables.service` is `active` and `nft list table inet bittern` shows the table. No manual load
   is allowed.
 - `bittern-first-boot.service` and `bitternd.service` are `enabled`, and `bitternd` is `active`.

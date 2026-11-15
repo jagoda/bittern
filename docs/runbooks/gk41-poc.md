@@ -178,9 +178,13 @@ install complete
 - [ ] Confirm the units are enabled and the directories have the expected modes:
 
 ```sh
-systemctl is-enabled bittern-first-boot.service bitternd.service
+systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 ```
+
+- [ ] `nftables.service` is `enabled`. The installer enables it before first boot and fails with a
+      clear message if it cannot. If it reports that the unit has no `[Install]` section, it adds the
+      explicit `WantedBy=multi-user.target` drop-in named in the output.
 
 ## Prewarm the Frigate image
 
@@ -224,6 +228,32 @@ Keep the old two-reboot fallback only when testing a payload built before the 20
 activation change. That fallback is unreliable on those payloads because a failed apply rolls back
 and removes the live `.link` files, so the next boot may have nothing to rename. Do not treat either
 failure as a product verdict.
+
+### Services after first boot
+
+The apply restarts every unit whose live config changed. On a first boot where the package units are
+already running, `nftables.service`, `dnsmasq.service` and `chrony.service` are restarted or started
+before `systemd-networkd.service`. Do not restart dnsmasq or chrony by hand after a successful first
+boot on this payload.
+
+A payload built before the 2026-11-15 unit lifecycle change can show an active dnsmasq or chrony
+while it is still using the package defaults. On such a payload, restart both once after the first
+boot marker appears, then run the checks below. Replace it with the rebuilt payload as soon as
+possible.
+
+- [ ] After the marker exists, confirm the units were restarted and are using the rendered config:
+
+```sh
+systemctl show -p InvocationID --value dnsmasq.service chrony.service
+sudo ss -lunp | grep ':67'
+sudo chronyc tracking
+sudo nft list table inet bittern
+```
+
+- [ ] `ss` shows dnsmasq listening on UDP 67 for `cam0` (or on the wildcard address),
+      `chronyc tracking` answers, and `nft list table inet bittern` prints the rendered table. The
+      applied generation manifest records the same evidence as `dnsmasq-dhcp`, `chrony-config` and
+      `firewall-table` health entries.
 
 - [ ] Reboot. First boot runs before `bitternd` and should finish without console input:
 
@@ -670,51 +700,25 @@ sudo dmesg --ctime | grep -Ei 'usb|reset|sd[a-z]|nvme|error' > /tmp/bittern-dmes
 
 Keep the console attached until the network is back.
 
-- [ ] Stop the POC services:
+- [ ] For a clean POC reinstall, use `packaging/cleanup.sh` from the payload as described in the
+      [clean install runbook](gk41-clean-install.md#level-1-clean-the-existing-debian-install). It
+      stops and disables the Bittern units, removes their unit files and binaries, removes the
+      rendered dnsmasq, chrony, nftables and networkd files, deletes `inet bittern`, restores the
+      stock chrony and nftables conffiles, and disables nftables after the restore. Do not repeat
+      those removals by hand.
 
-```sh
-sudo systemctl disable --now bittern-frigate.service 2>/dev/null || true
-sudo systemctl disable --now bitternd.service bittern-first-boot.service
-```
+- [ ] A payload built before `cleanup.sh` can use the script from a newer payload. The script reads
+      the live generation tree and does not depend on the installed Bittern binaries.
 
-- [ ] Remove the temporary SSH rule, or reboot to clear it. To remove it live, use the handle
-      recorded earlier:
+- [ ] The temporary SSH rule is part of `inet bittern`, so the cleanup removes it with the table. If
+      you are keeping the install and only removing the rule, use the handle recorded earlier:
 
 ```sh
 sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
 sudo nft delete rule inet bittern input handle <handle>
 ```
 
-- [ ] Remove the POC unit files and binary copies:
-
-```sh
-sudo rm -f /etc/systemd/system/bittern-first-boot.service \
-  /etc/systemd/system/bitternd.service \
-  /etc/systemd/system/bittern-frigate.service
-sudo systemctl daemon-reload
-sudo rm -f /usr/bin/bittern /usr/bin/bitternd
-```
-
-- [ ] Remove the Docker daemon policy only if you are also removing the Bittern firewall and want
-      Docker's default bridge and iptables management back:
-
-```sh
-sudo mv /etc/docker/daemon.json /etc/docker/daemon.json.bittern-poc.bak
-sudo systemctl restart docker
-```
-
-- [ ] Remove the rendered firewall and DHCP files, or reinstall Debian. The POC overwrote
-      `/etc/nftables.conf` and wrote `/etc/dnsmasq.d/bittern.conf`:
-
-```sh
-sudo systemctl disable --now nftables.service dnsmasq.service chrony.service
-sudo rm -f /etc/dnsmasq.d/bittern.conf /etc/chrony/chrony.conf
-sudo rm -f /etc/systemd/network/10-lan0.link /etc/systemd/network/10-lan0.network
-sudo rm -f /etc/systemd/network/10-cam0.link /etc/systemd/network/10-cam0.network
-sudo rm -f /etc/nftables.conf
-```
-
-- [ ] Stop the Frigate container before unmounting media:
+- [ ] If you are unmounting the recording drive after cleanup, stop any remaining Frigate container:
 
 ```sh
 sudo /usr/bin/docker-compose -f /var/lib/bittern/compose/compose.yaml down 2>/dev/null || true
