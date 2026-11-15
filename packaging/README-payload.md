@@ -35,6 +35,15 @@ into `docker-cli`, which `docker.io` only recommends, so `docker-cli` is
 listed explicitly. The installer checks both `/usr/bin/docker` and
 `/usr/bin/docker-compose` after the package step.
 
+Before starting Docker, the installer writes `/etc/docker/daemon.json` with
+`iptables` disabled, `ip-forward` disabled, and the default bridge set to
+`none`. Frigate uses host networking and the Frigate config check uses
+`--network none`, so the appliance does not need Docker's bridge, NAT, or
+firewall rules. Docker therefore does not create `docker0`. If a different
+`daemon.json` already exists, the installer reports it and stops instead of
+overwriting it; merge the three keys or move the file aside, then rerun. A
+rerun with the same file leaves it unchanged and starts Docker normally.
+
 `install.sh --dry-run --os-release PATH` verifies the payload and prints the
 planned changes without installing anything. The os-release override exists for
 testing on a non-Debian-13 machine; it does not relax the Debian 13 or amd64

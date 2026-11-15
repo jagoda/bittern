@@ -132,16 +132,18 @@ is in `build/qemu/logs/*-qemu.log`.
 `bittern` and `bitternd` statically on the host, removes `docker-cli` so `/usr/bin/docker` is absent,
 then runs the packaged `install.sh` exactly as written. The installer restores `docker-cli` under
 `--no-install-recommends`, and the scenario checks `/usr/bin/docker` and Debian's
-`/usr/bin/docker-compose` both report versions. It then starts `bittern-first-boot.service` and
-reboots once to exercise the marker skip and systemd-networkd reading the generated `.network`
-files.
+`/usr/bin/docker-compose` both report versions. It asserts the installer wrote the Docker daemon
+policy that disables iptables and the default bridge. After first boot has loaded the firewall,
+the scenario reruns `install.sh`, restarts Docker, and asserts the daemon is active with no
+`docker0`. It then starts `bittern-first-boot.service` and reboots once to exercise the marker
+skip and systemd-networkd reading the generated `.network` files.
 
-The guest NICs are already named `lan0` and `cam0` by cloud-init, so this scenario does not exercise
-the rename from stock names even though apply now runs the udev reload, trigger and wait. That path
-is hardware-tested on the GK41 until a later task switches the guest to stock interface names. The
-QEMU camera link is taken down before hardware detection and stays down through first boot, the
-apply, the reboot and the first status read. That proves the
-camera segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered
+The guest NICs are already named `lan0` and `cam0` by cloud-init, so this scenario does not
+exercise the rename from stock names even though apply now runs the udev reload, trigger and
+wait. That path is hardware-tested on the GK41 until a later task switches the guest to stock
+interface names. The QEMU camera link is taken down before hardware detection and stays down
+through first boot, the apply, the reboot and the first status read. That proves the camera
+segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered
 `10.77.0.1/24` address still exists, and dnsmasq and chrony stay active. The harness raises the link
 only after that status check, before the wizard adds a camera for the snapshot.
 
@@ -153,7 +155,9 @@ QEMU link and wait for the network section to return to ok. It drives the full w
 cookies and CSRF tokens, asserts that the network and storage steps show the live status values
 instead of sample data, fetches the status API again, checks the applied render and one enabled
 camera, fetches a JPEG from Frigate's loopback API, and asserts the generated network, firewall,
-Frigate, compose, env, unit, certificate and secrets files. Before finishing it checks that both
+Frigate, compose, env, unit, certificate and secrets files. It then restarts Docker with the
+firewall still active, runs a container with `--network none`, restarts the Frigate unit, and waits
+for Frigate to become healthy again. Before finishing it checks that both
 setup token copies are gone and that no captured journal, serial or harness log contains the token,
 administrator password or camera RTSP URL.
 

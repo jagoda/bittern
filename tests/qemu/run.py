@@ -1349,6 +1349,8 @@ def run_test_suite(
 FIRSTBOOT_MARKER = "/var/lib/bittern/first-boot.json"
 FIRSTBOOT_TOKEN_PATH = "/var/lib/bittern/setup-token"
 FIRSTBOOT_SECRETS = "/etc/bittern/secrets.yaml"
+FIRSTBOOT_DOCKER_DAEMON = "/etc/docker/daemon.json"
+FIRSTBOOT_DOCKER_POLICY = '{"iptables": false, "ip-forward": false, "bridge": "none"}'
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
 HARNESS_FIREWALL_SCRIPT = """#!/bin/sh
@@ -1524,6 +1526,8 @@ class FirstbootScenario:
         self.snapshot: dict[str, Any] = {}
         self.status: dict[str, Any] = {}
         self.asserted_files: list[str] = []
+        self.installer_path = ""
+        self.installer_archive = ""
         self.failed_phase = ""
 
     def redact(self, text: str) -> str:
@@ -1564,11 +1568,13 @@ class FirstbootScenario:
         self.run_phase("guests", self.ensure_guests)
         self.run_phase("install", self.install_components)
         self.run_phase("first-boot", self.run_first_boot)
+        self.run_phase("installer-rerun", self.reinstall_after_firewall)
         self.run_phase("reboot", self.reboot_once)
         self.run_phase("setup-token", self.read_setup_token)
         self.run_phase("daemon", self.start_daemon)
         self.run_phase("cam0-down", self.assert_cam0_down_status)
         self.run_phase("wizard", self.drive_wizard)
+        self.run_phase("docker-frigate", self.restart_docker_with_frigate)
         self.run_phase("assertions", self.assert_applied)
         self.run_phase("cleanup", self.assert_cleanup)
         self.run_phase("logs", self.assert_logs_clean)
@@ -1650,6 +1656,20 @@ class FirstbootScenario:
         self.capture("installer-output.txt", output)
         if "installing Debian packages: docker.io docker-cli docker-compose" not in output:
             raise HarnessError("installer package list does not name docker-cli")
+        self.installer_path = self.appliance.ssh(
+            "cd /tmp/bittern-poc/*; pwd", timeout=30
+        ).stdout.strip().splitlines()[-1]
+        self.installer_archive = remote
+        daemon_config = self.appliance.ssh(
+            f"sudo -n cat {FIRSTBOOT_DOCKER_DAEMON}", timeout=30
+        ).stdout.strip()
+        if daemon_config != FIRSTBOOT_DOCKER_POLICY:
+            raise HarnessError(
+                f"installer wrote unexpected Docker daemon configuration: {daemon_config!r}"
+            )
+        self.capture("docker-daemon.json", daemon_config + "\n")
+        self.appliance.ssh("sudo -n systemctl is-active --quiet docker", timeout=30)
+        self.appliance.ssh("test ! -e /sys/class/net/docker0", timeout=30)
         self.appliance.ssh("test -x /usr/bin/docker", timeout=30)
         self.appliance.ssh("test -x /usr/bin/docker-compose", timeout=30)
         docker_version = self.appliance.ssh("/usr/bin/docker --version", timeout=30).stdout.strip()
@@ -1673,12 +1693,10 @@ class FirstbootScenario:
             timeout=60,
         )
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
-        self.appliance.ssh(
-            f"rm -rf /tmp/bittern-poc {shlex.quote(remote)}", timeout=30
-        )
+        self.appliance.ssh(f"rm -f {shlex.quote(remote)}", timeout=30)
         return (
             "clean guest without docker-cli; installer restored "
-            f"{docker_version}; {compose_version}"
+            f"{docker_version}; {compose_version}; Docker policy disables iptables and docker0"
         )
 
     def run_first_boot(self) -> str:
@@ -1810,6 +1828,71 @@ class FirstbootScenario:
             f"marker generation {self.marker['generation']} with cam0 carrier down, "
             f"nic_roles_confirmed={self.marker['nic_roles_confirmed']}, "
             f"cam0 address and services active, {len(self.rendered_tree)} rendered files"
+        )
+
+    def reinstall_after_firewall(self) -> str:
+        # Reproduce the GK41 rerun exactly: the firewall is already loaded and
+        # the installer runs again. It must keep its daemon.json, start Docker,
+        # and leave Docker usable after an explicit restart.
+        firewall = self.appliance.ssh(
+            "sudo -n nft list chain inet bittern input", timeout=30
+        ).stdout
+        if 'iifname "lan0" tcp dport 443 accept' not in firewall:
+            raise HarnessError(
+                "the firewall is not active before the installer rerun:\n" + firewall
+            )
+        if not self.installer_path:
+            raise HarnessError("the extracted installer path was not recorded")
+        result = self.appliance.ssh(
+            f"cd {shlex.quote(self.installer_path)}; sudo -n ./install.sh", timeout=900
+        )
+        output = result.stdout + result.stderr
+        self.capture("installer-rerun-output.txt", output)
+        if "already has the Bittern network policy" not in output:
+            raise HarnessError(
+                "the installer rerun did not recognise its existing Docker daemon configuration:\n"
+                + output
+            )
+        daemon_config = self.appliance.ssh(
+            f"sudo -n cat {FIRSTBOOT_DOCKER_DAEMON}", timeout=30
+        ).stdout.strip()
+        if daemon_config != FIRSTBOOT_DOCKER_POLICY:
+            raise HarnessError(
+                f"the installer rerun changed the Docker daemon configuration: {daemon_config!r}"
+            )
+        self.appliance.ssh("sudo -n systemctl is-active --quiet docker", timeout=30)
+        self.appliance.ssh("test ! -e /sys/class/net/docker0", timeout=30)
+
+        self.appliance.ssh("sudo -n systemctl restart docker", timeout=90)
+        self.appliance.ssh("sudo -n systemctl is-active --quiet docker", timeout=30)
+        self.appliance.ssh("test ! -e /sys/class/net/docker0", timeout=30)
+        status = self.appliance.ssh(
+            "sudo -n systemctl status docker --no-pager -l", timeout=60
+        ).stdout
+        journal = self.appliance.ssh(
+            "sudo -n journalctl -xeu docker.service -b --no-pager -n 200", timeout=60
+        ).stdout
+        nftables = self.appliance.ssh(
+            "sudo -n nft list table inet bittern", timeout=30
+        ).stdout
+        evidence = (
+            f"$ cat {FIRSTBOOT_DOCKER_DAEMON}\n{daemon_config}\n"
+            f"$ systemctl status docker --no-pager -l\n{status}\n"
+            f"$ journalctl -xeu docker.service -b --no-pager -n 200\n{journal}\n"
+            f"$ nft list table inet bittern\n{nftables}"
+        )
+        (self.log_dir / "docker-after-firewall.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("docker-after-firewall.txt", evidence)
+        self.appliance.ssh(
+            f"rm -rf /tmp/bittern-poc {shlex.quote(self.installer_archive)}", timeout=30
+        )
+        self.installer_path = ""
+        self.installer_archive = ""
+        return (
+            "installer rerun kept the Docker policy, Docker restarted with the firewall "
+            "active, and docker0 is absent"
         )
 
     def reboot_once(self) -> str:
@@ -1992,6 +2075,58 @@ class FirstbootScenario:
             raise HarnessError("wizard done page is missing after apply")
         self.capture("wizard-done.html", body)
         return "setup token, password, network, storage, camera, review and apply completed"
+
+    def restart_docker_with_frigate(self) -> str:
+        image = self.appliance.ssh(
+            "sudo -n sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "
+            "/var/lib/bittern/compose/compose.yaml | head -n 1",
+            timeout=30,
+        ).stdout.strip()
+        if not image:
+            raise HarnessError("the rendered compose file has no image reference")
+        daemon_config = self.appliance.ssh(
+            f"sudo -n cat {FIRSTBOOT_DOCKER_DAEMON}", timeout=30
+        ).stdout.strip()
+        if daemon_config != FIRSTBOOT_DOCKER_POLICY:
+            raise HarnessError(
+                f"the Docker daemon configuration changed before the Frigate restart: {daemon_config!r}"
+            )
+
+        self.appliance.ssh("sudo -n systemctl restart docker", timeout=90)
+        self.appliance.ssh("sudo -n systemctl is-active --quiet docker", timeout=30)
+        self.appliance.ssh("test ! -e /sys/class/net/docker0", timeout=30)
+        none_command = (
+            "sudo -n docker run --rm --network none --entrypoint python3 "
+            f"{shlex.quote(image)} -c 'print(\"network-none-ok\")'"
+        )
+        none = self.appliance.ssh(none_command, timeout=180)
+        if "network-none-ok" not in none.stdout:
+            raise HarnessError(
+                "docker run --network none did not complete after the Docker restart:\n"
+                f"{none.stdout}{none.stderr}"
+            )
+        self.appliance.ssh("sudo -n systemctl restart bittern-frigate.service", timeout=900)
+        self.wait_for_frigate_health()
+        status = self.appliance.ssh(
+            "sudo -n systemctl status docker bittern-frigate.service --no-pager -l",
+            timeout=60,
+        ).stdout
+        journal = self.appliance.ssh(
+            "sudo -n journalctl -xeu docker.service -b --no-pager -n 120", timeout=60
+        ).stdout
+        evidence = (
+            f"$ docker run --rm --network none ...\n{none.stdout}"
+            f"$ systemctl status docker bittern-frigate.service --no-pager -l\n{status}\n"
+            f"$ journalctl -xeu docker.service -b --no-pager -n 120\n{journal}"
+        )
+        (self.log_dir / "docker-frigate-restart.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("docker-frigate-restart.txt", evidence)
+        return (
+            "Docker restarted with the firewall active, --network none worked, and "
+            "Frigate restarted healthy without docker0"
+        )
 
     def status_payload(self) -> dict[str, Any]:
         raw = self.appliance.ssh(

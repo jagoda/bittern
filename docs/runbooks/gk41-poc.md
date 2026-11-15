@@ -10,6 +10,7 @@
   [ADR 0014](../adr/0014-dedicated-recording-drive.md),
   [ADR 0018](../adr/0018-recording-capacity-pool.md),
   [QEMU first boot](../notes/2026-11-14-qemu-firstboot.md),
+  [Docker after the firewall](../notes/2026-11-15-docker-firewall.md),
   [earlier manual POC note](../notes/2026-11-14-poc-gk41.md)
 
 This is a checklist, not prose. Work from the console and tick each box. The payload is a POC
@@ -373,6 +374,58 @@ sudo journalctl -u bittern-first-boot.service -b --no-pager
 - [ ] The journal names the failing step or health probe. Do not hand-edit `/etc/systemd/network`;
       the renderer owns those files.
 
+## Docker after the firewall
+
+The installer writes `/etc/docker/daemon.json` before it starts Docker. The appliance does not use
+Docker's bridge or NAT: Frigate uses host networking and the Frigate config check uses
+`--network none`. The daemon configuration is:
+
+```json
+{"iptables": false, "ip-forward": false, "bridge": "none"}
+```
+
+Docker therefore does not create `docker0`, does not manage host firewall rules, and does not need
+the `iptables` executable for its default network. A rerun of `install.sh` must keep this file
+unchanged and report `docker: /etc/docker/daemon.json already has the Bittern network policy`.
+
+- [ ] After the firewall is active, confirm the installer policy and that a Docker restart works:
+
+```sh
+sudo cat /etc/docker/daemon.json
+sudo nft list table inet bittern
+sudo systemctl restart docker
+systemctl is-active docker
+test ! -e /sys/class/net/docker0 && echo no-docker0
+sudo docker info >/dev/null && echo docker-ok
+```
+
+- [ ] If the installer reports an existing different `/etc/docker/daemon.json`, it stops without
+      overwriting it. Move the file aside or merge the three required keys, then rerun. Do not
+      delete the firewall or disable `nftables.service` to make Docker start.
+
+- [ ] If `systemctl restart docker` fails, keep the firewall active and collect the reason before
+      changing anything:
+
+```sh
+sudo systemctl status docker --no-pager -l
+sudo journalctl -xeu docker.service -b --no-pager
+sudo ls -l /usr/sbin/iptables /usr/sbin/ip6tables
+sudo dpkg-query -W -f='${Package} ${Status}\n' iptables docker.io
+sudo journalctl -u nftables.service -b --no-pager
+```
+
+- [ ] `failed to create NAT chain DOCKER: iptables not found` means Docker is still using its
+      default bridge policy. Confirm the daemon file has all three keys, then clear the failed unit
+      and start it again:
+
+```sh
+sudo systemctl reset-failed docker.service
+sudo systemctl start docker
+```
+
+- [ ] If it still fails, stop and report the journal. Do not remove `inet bittern`, add a separate
+      accept table, or start Docker with the default bridge while the appliance firewall is active.
+
 ## Temporary SSH rule
 
 The rendered nftables table allows the Bittern UI on 443 from `lan0`, so the browser wizard needs no
@@ -637,6 +690,14 @@ sudo rm -f /etc/systemd/system/bittern-first-boot.service \
   /etc/systemd/system/bittern-frigate.service
 sudo systemctl daemon-reload
 sudo rm -f /usr/bin/bittern /usr/bin/bitternd
+```
+
+- [ ] Remove the Docker daemon policy only if you are also removing the Bittern firewall and want
+      Docker's default bridge and iptables management back:
+
+```sh
+sudo mv /etc/docker/daemon.json /etc/docker/daemon.json.bittern-poc.bak
+sudo systemctl restart docker
 ```
 
 - [ ] Remove the rendered firewall and DHCP files, or reinstall Debian. The POC overwrote

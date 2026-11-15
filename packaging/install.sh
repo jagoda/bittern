@@ -12,6 +12,14 @@ set -eu
 # /usr/bin/docker absent. Keep docker-cli explicit.
 PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates'
 
+# The appliance never uses Docker's bridge or NAT: Frigate uses host networking
+# and the Frigate config check uses --network none. Disable both so Docker does
+# not need iptables or create docker0, and so a host firewall reload cannot
+# leave Docker with stale rules (ADR 0004).
+DOCKER_DAEMON_JSON=/etc/docker/daemon.json
+DOCKER_DAEMON_CONFIG='{"iptables": false, "ip-forward": false, "bridge": "none"}'
+DOCKER_CONFIG_CHANGED=0
+
 DRY_RUN=0
 OS_RELEASE=${BITTERN_OS_RELEASE:-/etc/os-release}
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -160,8 +168,54 @@ install_packages() {
         die "package installation failed. On Debian 13 the compose package is docker-compose; docker-compose-v2 does not exist."
 }
 
+configure_docker() {
+    _daemon_dir=${DOCKER_DAEMON_JSON%/*}
+
+    if [ -e "$DOCKER_DAEMON_JSON" ] || [ -L "$DOCKER_DAEMON_JSON" ]; then
+        if [ ! -f "$DOCKER_DAEMON_JSON" ]; then
+            die "$DOCKER_DAEMON_JSON exists but is not a regular file; refusing to replace it"
+        fi
+        _current=$(cat "$DOCKER_DAEMON_JSON")
+        if [ "$_current" = "$DOCKER_DAEMON_CONFIG" ]; then
+            log "docker: $DOCKER_DAEMON_JSON already has the Bittern network policy"
+            return 0
+        fi
+        warn "docker: $DOCKER_DAEMON_JSON exists with different settings"
+        warn "docker: Bittern requires $DOCKER_DAEMON_CONFIG"
+        die "refusing to overwrite $DOCKER_DAEMON_JSON. Move it aside or merge the required keys, then rerun."
+    fi
+
+    log "docker: writing $DOCKER_DAEMON_JSON with $DOCKER_DAEMON_CONFIG"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "+ install -d -o root -g root -m 0755 $_daemon_dir"
+        log "+ write $DOCKER_DAEMON_JSON"
+        DOCKER_CONFIG_CHANGED=1
+        return 0
+    fi
+
+    install -d -o root -g root -m 0755 "$_daemon_dir" ||
+        die "could not create $_daemon_dir"
+    _tmp=$(mktemp "$DOCKER_DAEMON_JSON.bittern-poc.XXXXXX") ||
+        die "could not create a temporary file beside $DOCKER_DAEMON_JSON"
+    printf '%s\n' "$DOCKER_DAEMON_CONFIG" > "$_tmp"
+    chmod 0644 "$_tmp"
+    chown root:root "$_tmp"
+    if ! mv -f "$_tmp" "$DOCKER_DAEMON_JSON"; then
+        rm -f "$_tmp"
+        die "could not install $DOCKER_DAEMON_JSON"
+    fi
+    DOCKER_CONFIG_CHANGED=1
+}
+
 enable_docker() {
+    # A failed docker unit from an earlier install must be cleared before the
+    # daemon is started with the new configuration.
+    run systemctl reset-failed docker.service || true
     run systemctl enable --now docker || die "could not enable the Docker service"
+    if [ "$DOCKER_CONFIG_CHANGED" -eq 1 ]; then
+        run systemctl restart docker ||
+            die "could not restart Docker after writing $DOCKER_DAEMON_JSON"
+    fi
     if [ "$DRY_RUN" -eq 1 ]; then
         log "would verify: /usr/bin/docker --version"
         log "would verify: /usr/bin/docker-compose version"
@@ -330,6 +384,7 @@ else
 fi
 
 install_packages
+configure_docker
 enable_docker
 ensure_dnsmasq_include
 install_files
