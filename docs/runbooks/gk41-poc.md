@@ -165,7 +165,9 @@ install complete
 - [ ] Confirm the dnsmasq line. The installer accepts either an active `conf-dir` in
       `/etc/dnsmasq.conf` or Debian's packaged `CONFIG_DIR` wrapper in `/etc/default/dnsmasq`. It
       appends a minimal `conf-dir=/etc/dnsmasq.d/,*.conf` line and says so only when neither loader
-      includes the directory.
+      includes the directory. If `/etc/dnsmasq.conf` is still missing after the package step, the
+      installer creates a minimal file with that line instead of failing after the packages are
+      already installed.
 
 - [ ] Confirm the units are enabled and the directories have the expected modes:
 

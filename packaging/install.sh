@@ -197,11 +197,23 @@ ensure_dnsmasq_include() {
     fi
 
     warn "dnsmasq does not load /etc/dnsmasq.d; adding a conf-dir line to /etc/dnsmasq.conf"
-    [ -r /etc/dnsmasq.conf ] ||
-        die "cannot add the dnsmasq include because /etc/dnsmasq.conf is missing"
 
     if [ "$DRY_RUN" -eq 1 ]; then
         log "+ append 'conf-dir=/etc/dnsmasq.d/,*.conf' to /etc/dnsmasq.conf"
+        if [ ! -e /etc/dnsmasq.conf ]; then
+            log "+ create /etc/dnsmasq.conf with that line if the package does not provide it"
+        fi
+        return 0
+    fi
+
+    if [ ! -e /etc/dnsmasq.conf ]; then
+        warn "/etc/dnsmasq.conf is missing after package installation; creating a minimal one"
+        _tmp=$(mktemp /etc/dnsmasq.conf.bittern-poc.XXXXXX)
+        printf '%s\n' 'conf-dir=/etc/dnsmasq.d/,*.conf' > "$_tmp"
+        chmod 0644 "$_tmp"
+        chown root:root "$_tmp"
+        mv "$_tmp" /etc/dnsmasq.conf
+        log "created /etc/dnsmasq.conf with conf-dir=/etc/dnsmasq.d/,*.conf"
         return 0
     fi
 

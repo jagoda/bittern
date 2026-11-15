@@ -31,7 +31,10 @@ sudo reboot
 `install.sh --dry-run --os-release PATH` verifies the payload and prints the
 planned changes without installing anything. The os-release override exists for
 testing on a non-Debian-13 machine; it does not relax the Debian 13 or amd64
-checks.
+checks. A dry run does not require `/etc/dnsmasq.conf` to exist; it prints the
+planned include action. In a real run, if the dnsmasq package does not provide
+`/etc/dnsmasq.conf`, the installer creates a minimal one containing
+`conf-dir=/etc/dnsmasq.d/,*.conf`.
 
 ## Before first boot
 
