@@ -35,6 +35,27 @@ func TestUDPSocketTableParsing(t *testing.T) {
 	}
 }
 
+func TestNetworkdInterfaceNames(t *testing.T) {
+	directory := t.TempDir()
+	files := map[string]string{
+		"10-lan0.network":     "[Match]\nName=lan0\n\n[Network]\nDHCP=ipv4\n",
+		"10-cam0.network":     "[Match]\nName=cam0\n",
+		"20-wildcard.network": "[Match]\nName=eth*\n",
+		"30-multiple.network": "[Match]\nName=foo bar\n",
+		"40-link.network":     "[Link]\nName=ignored\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := networkdInterfaceNames(directory)
+	want := []string{"cam0", "lan0", "foo", "bar"}
+	if fmt.Sprint(names) != fmt.Sprint(want) {
+		t.Fatalf("networkdInterfaceNames = %v, want %v", names, want)
+	}
+}
+
 func TestProcNetIPv4Address(t *testing.T) {
 	ip := procNetIP("01004D0A")
 	if ip == nil || !ip.Equal(net.ParseIP("10.77.0.1")) {

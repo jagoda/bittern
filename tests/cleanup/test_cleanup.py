@@ -299,7 +299,7 @@ class CleanupTest(unittest.TestCase):
         self.assertIn("dnsmasq.conf", result.stdout)
 
     def test_plan_restores_conffiles_before_network_and_dnsmasq_removal(self) -> None:
-        result = self.run_cleanup()
+        result = self.run_cleanup("--purge-network")
         self.assertEqual(result.returncode, 0, result.stderr)
         output = result.stdout
         chrony = output.index("restore the stock chrony conffile with apt-get")
@@ -310,6 +310,14 @@ class CleanupTest(unittest.TestCase):
         self.assertLess(chrony, dnsmasq)
         self.assertLess(nftables, network)
         self.assertLess(nftables, dnsmasq)
+
+    def test_default_cleanup_keeps_live_generated_network_files(self) -> None:
+        result = self.run_cleanup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("keep live generated network files", result.stdout)
+        self.assertIn("--purge-network", result.stdout)
+        self.assertNotIn("remove generated network file", result.stdout)
+        self.assertNotIn("remove known Bittern recovery file", result.stdout)
 
     def test_cleanup_keeps_media_and_second_run_is_noop(self) -> None:
         media = self.path("/var/lib/bittern/media")
@@ -348,9 +356,12 @@ class CleanupTest(unittest.TestCase):
             self.path("/var/lib/bittern/media/frigate.db").read_text(encoding="utf-8"),
             "database-bytes\n",
         )
-        self.assertFalse(self.path("/etc/systemd/network/10-lan0.link").exists())
-        self.assertFalse(self.path("/etc/systemd/network/10-cam0.network").exists())
-        self.assertFalse(self.path("/etc/systemd/network/30-bittern-extra.network").exists())
+        # The live generated network files are kept by default because the
+        # next install needs the DHCP-provided resolver for apt. The install
+        # and first boot replace them.
+        self.assertTrue(self.path("/etc/systemd/network/10-lan0.link").exists())
+        self.assertTrue(self.path("/etc/systemd/network/10-cam0.network").exists())
+        self.assertTrue(self.path("/etc/systemd/network/30-bittern-extra.network").exists())
         self.assertTrue(self.path("/etc/systemd/network/20-unmanaged.network").exists())
         self.assertFalse(self.path("/etc/dnsmasq.d/bittern.conf").exists())
         self.assertFalse(self.path("/etc/docker/daemon.json").exists())
@@ -390,6 +401,15 @@ class CleanupTest(unittest.TestCase):
             "image rm",
         ):
             self.assertNotIn(mutation, new_log)
+
+    def test_purge_network_removes_generated_network_files(self) -> None:
+        result = self.run_cleanup("--yes", "--purge-network")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("clean state verified", result.stdout)
+        self.assertIn("generated network files", result.stdout)
+        for name in ("10-lan0.link", "10-cam0.link", "10-lan0.network", "10-cam0.network", "30-bittern-extra.network"):
+            self.assertFalse(self.path(f"/etc/systemd/network/{name}").exists(), name)
+        self.assertTrue(self.path("/etc/systemd/network/20-unmanaged.network").exists())
 
     def test_purge_media_refuses_a_mount_and_keeps_contents(self) -> None:
         media = self.path("/var/lib/bittern/media")

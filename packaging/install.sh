@@ -21,6 +21,12 @@ RESOLV_CONF_BACKUP=/etc/resolv.conf.bittern-poc.bak
 RESOLVED_STUB_RESOLV_CONF='../run/systemd/resolve/stub-resolv.conf'
 RESOLVED_UNIT=systemd-resolved.service
 
+# The install preflight bootstraps the management link and a local resolver
+# before apt runs. The bootstrap .network lives in /run so it is transient: it
+# disappears on reboot, and first boot writes the rendered files under /etc.
+BOOTSTRAP_NETWORK_DIR=/run/systemd/network
+BOOTSTRAP_NETWORK_FILE=$BOOTSTRAP_NETWORK_DIR/90-bittern-bootstrap.network
+
 # The appliance never uses Docker's bridge or NAT: Frigate uses host networking
 # and the Frigate config check uses --network none. Disable both so Docker does
 # not need iptables or create docker0, and so a host firewall reload cannot
@@ -171,6 +177,7 @@ install_packages() {
     command -v apt-get >/dev/null 2>&1 || die "apt-get is not available; this payload expects Debian"
 
     check_resolver_conflicts
+    ensure_install_network
 
     log "installing Debian packages: $PACKAGES"
     run env DEBIAN_FRONTEND=noninteractive apt-get update ||
@@ -183,6 +190,384 @@ install_packages() {
 
 package_installed() {
     [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)" = "install ok installed" ]
+}
+
+camera_macs() {
+    # The camera side must never be selected as the management link. The
+    # generated 10-cam0.link carries its MAC, and a first-boot appliance.yaml
+    # carries the same match. A clean Debian install has neither, so the runbook
+    # also requires the camera NIC to stay unplugged until first boot.
+    {
+        for _cm_link in /etc/systemd/network/*cam0*.link; do
+            [ -f "$_cm_link" ] || continue
+            sed -n 's/^[[:space:]]*MACAddress=//p' "$_cm_link"
+        done
+        if [ -f /etc/bittern/appliance.yaml ]; then
+            awk '
+                /^[[:space:]]*cam0:[[:space:]]*$/ { in_cam0 = 1; next }
+                in_cam0 && /^[^[:space:]]/ { in_cam0 = 0 }
+                in_cam0 && /^[[:space:]]*mac:[[:space:]]*/ {
+                    sub(/^[[:space:]]*mac:[[:space:]]*/, "")
+                    print
+                    in_cam0 = 0
+                }
+            ' /etc/bittern/appliance.yaml
+        fi
+    } | tr 'A-F' 'a-f' | awk 'NF && !seen[$0]++'
+}
+
+physical_ethernet_links() {
+    _pel_camera_macs=$1
+    for _pel_dir in /sys/class/net/*; do
+        [ -d "$_pel_dir" ] || continue
+        _pel_name=${_pel_dir##*/}
+        case "$_pel_name" in
+            lo|cam0|docker*|veth*|br-*|virbr*|tun*|tap*|wg*|tailscale*|cni*|flannel*|dummy*|bond*|wl*)
+                continue
+                ;;
+        esac
+        # Only physical links have a device symlink. This excludes the QEMU
+        # harness socket links, bridges, and other virtual interfaces.
+        [ -e "$_pel_dir/device" ] || continue
+        [ "$(cat "$_pel_dir/type" 2>/dev/null || printf '0')" = 1 ] || continue
+        [ ! -e "$_pel_dir/wireless" ] || continue
+        [ ! -e "$_pel_dir/phy80211" ] || continue
+        _pel_mac=$(cat "$_pel_dir/address" 2>/dev/null || true)
+        case " $_pel_camera_macs " in
+            *" $_pel_mac "*)
+                continue
+                ;;
+        esac
+        printf '%s\n' "$_pel_name"
+    done
+}
+
+select_management_link() {
+    _sml_candidates=$1
+    _sml_live=
+    for _sml_name in $_sml_candidates; do
+        _sml_carrier=$(cat "/sys/class/net/$_sml_name/carrier" 2>/dev/null || printf '0')
+        if [ "$_sml_carrier" = 1 ]; then
+            _sml_live="$_sml_live $_sml_name"
+        fi
+    done
+    # Word splitting is the point: each candidate becomes one positional argument.
+    # shellcheck disable=SC2086
+    set -- $_sml_live
+    if [ "$#" -eq 0 ]; then
+        return 1
+    fi
+    if [ "$#" -eq 1 ]; then
+        printf '%s\n' "$1"
+        return 0
+    fi
+
+    _sml_default=$(ip -4 route show default 2>/dev/null |
+        awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+    for _sml_name in "$@"; do
+        if [ "$_sml_name" = "$_sml_default" ]; then
+            printf '%s\n' "$_sml_name"
+            return 0
+        fi
+    done
+    for _sml_name in "$@"; do
+        if [ "$_sml_name" = lan0 ]; then
+            printf '%s\n' "$_sml_name"
+            return 0
+        fi
+    done
+    printf 'multiple Ethernet links have carrier: %s\n' "$*" >&2
+    return 2
+}
+
+network_has_ipv4() {
+    ip -4 -o addr show dev "$1" 2>/dev/null | grep -q ' inet '
+}
+
+network_has_default_route() {
+    ip -4 route show default 2>/dev/null | grep -q "dev $1"
+}
+
+networkd_lease_file() {
+    _nlf_ifindex=$(cat "/sys/class/net/$1/ifindex" 2>/dev/null || true)
+    [ -n "$_nlf_ifindex" ] || return 1
+    for _nlf_file in /run/systemd/netif/leases/*; do
+        [ -f "$_nlf_file" ] || continue
+        case "${_nlf_file##*/}" in
+            "$_nlf_ifindex"|"$_nlf_ifindex".*)
+                printf '%s\n' "$_nlf_file"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+ipv4_values() {
+    # Both separators map to a newline; the repeated replacement is intentional.
+    # shellcheck disable=SC2020
+    tr ' ,' '\n\n' | tr '\t' '\n' |
+        sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+        grep -E '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' |
+        awk '!seen[$0]++'
+}
+
+dhcp_dns_servers() {
+    _dds_iface=$1
+    _dds_lease=$(networkd_lease_file "$_dds_iface" || true)
+    if [ -n "$_dds_lease" ]; then
+        sed -n 's/^DNS=//p' "$_dds_lease" | ipv4_values || true
+    fi
+    if command -v networkctl >/dev/null 2>&1; then
+        networkctl status "$_dds_iface" 2>/dev/null |
+            sed -n 's/^[[:space:]]*DNS:[[:space:]]*//p' | ipv4_values || true
+    fi
+    if command -v resolvectl >/dev/null 2>&1; then
+        resolvectl dns "$_dds_iface" 2>/dev/null |
+            grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | ipv4_values || true
+    fi
+    return 0
+}
+
+default_gateway_for() {
+    ip -4 route show default dev "$1" 2>/dev/null |
+        awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }'
+}
+
+write_bootstrap_network() {
+    _wbn_iface=$1
+    log "+ write $BOOTSTRAP_NETWORK_FILE for $_wbn_iface (transient, removed at reboot)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        return 0
+    fi
+    install -d -o root -g root -m 0755 "$BOOTSTRAP_NETWORK_DIR" ||
+        die "could not create $BOOTSTRAP_NETWORK_DIR for the install network bootstrap"
+    _wbn_tmp=$(mktemp "$BOOTSTRAP_NETWORK_FILE.XXXXXX") ||
+        die "could not create a temporary bootstrap network file"
+    cat > "$_wbn_tmp" <<EOF
+# Written by Bittern packaging/install.sh for the install session only.
+# This file lives in /run and disappears on reboot.
+[Match]
+Name=$_wbn_iface
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+
+[DHCPv4]
+UseDNS=yes
+EOF
+    chmod 0644 "$_wbn_tmp"
+    chown root:root "$_wbn_tmp"
+    if ! mv -f "$_wbn_tmp" "$BOOTSTRAP_NETWORK_FILE"; then
+        rm -f "$_wbn_tmp"
+        die "could not install $BOOTSTRAP_NETWORK_FILE"
+    fi
+    log "network: wrote $BOOTSTRAP_NETWORK_FILE for $_wbn_iface"
+}
+
+remove_bootstrap_network() {
+    [ -f "$BOOTSTRAP_NETWORK_FILE" ] || return 0
+    log "+ rm -f $BOOTSTRAP_NETWORK_FILE (install session only; first boot writes /etc/systemd/network)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        return 0
+    fi
+    rm -f "$BOOTSTRAP_NETWORK_FILE" ||
+        warn "could not remove $BOOTSTRAP_NETWORK_FILE"
+}
+
+bootstrap_dhcp() {
+    _bd_iface=$1
+    log "network: no IPv4 address on $_bd_iface; starting DHCP for the install session"
+    write_bootstrap_network "$_bd_iface"
+
+    _bd_networkd=0
+    if command -v networkctl >/dev/null 2>&1; then
+        _bd_networkd=1
+        log "+ systemctl start systemd-networkd.service"
+        if ! systemctl start systemd-networkd.service 2>/dev/null; then
+            warn "systemd-networkd did not start; trying dhclient"
+            _bd_networkd=0
+        fi
+    else
+        warn "networkctl is not available; trying dhclient"
+    fi
+
+    if [ "$_bd_networkd" -eq 1 ]; then
+        _bd_reload=0
+        log "+ networkctl reload"
+        networkctl reload >/dev/null 2>&1 || _bd_reload=1
+        log "+ networkctl reconfigure $_bd_iface"
+        networkctl reconfigure "$_bd_iface" >/dev/null 2>&1 || _bd_reload=1
+        if [ "$_bd_reload" -eq 1 ]; then
+            log "+ systemctl restart systemd-networkd.service"
+            if ! systemctl restart systemd-networkd.service >/dev/null 2>&1; then
+                warn "systemd-networkd restart failed; trying dhclient"
+                _bd_networkd=0
+            fi
+        fi
+    fi
+
+    _bd_wait=0
+    while [ "$_bd_wait" -lt 60 ]; do
+        if network_has_ipv4 "$_bd_iface" && network_has_default_route "$_bd_iface"; then
+            _bd_address=$(ip -4 -o addr show dev "$_bd_iface" | awk '{ print $4; exit }')
+            log "network: $_bd_iface obtained $_bd_address from DHCP"
+            return 0
+        fi
+        if [ "$_bd_wait" -eq 5 ] && [ "$_bd_networkd" -eq 0 ]; then
+            if command -v dhclient >/dev/null 2>&1; then
+                log "+ dhclient -1 -v $_bd_iface"
+                dhclient -1 -v "$_bd_iface" >/dev/null 2>&1 ||
+                    warn "dhclient did not obtain a lease on $_bd_iface"
+            fi
+        fi
+        sleep 1
+        _bd_wait=$((_bd_wait + 1))
+    done
+
+    die "could not obtain an IPv4 address on $_bd_iface. Connect the house LAN to the management NIC, leave the camera NIC unplugged, verify the DHCP server, and rerun. apt was not started and no packages were changed."
+}
+
+seed_resolv_conf() {
+    _src_iface=$1
+    _src_source=$2
+    _src_servers=$3
+    log "network: no working DNS; seeding $RESOLV_CONF from the $_src_source on $_src_iface"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        return 0
+    fi
+    _src_tmp=$(mktemp "$RESOLV_CONF.bittern-install.XXXXXX") ||
+        die "could not create a temporary $RESOLV_CONF"
+    {
+        printf '# Written by Bittern packaging/install.sh from the %s on %s.\n' \
+            "$_src_source" "$_src_iface"
+        for _src_server in $_src_servers; do
+            printf 'nameserver %s\n' "$_src_server"
+        done
+    } > "$_src_tmp"
+    chmod 0644 "$_src_tmp"
+    chown root:root "$_src_tmp"
+    if ! mv -f "$_src_tmp" "$RESOLV_CONF"; then
+        rm -f "$_src_tmp"
+        die "could not seed $RESOLV_CONF from the $_src_source"
+    fi
+    log "network: seeded $RESOLV_CONF from the $_src_source on $_src_iface ($_src_servers)"
+}
+
+dns_resolves() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5 getent hosts deb.debian.org >/dev/null 2>&1
+    else
+        getent hosts deb.debian.org >/dev/null 2>&1
+    fi
+}
+
+verify_install_dns() {
+    _vid_iface=$1
+    _vid_source=$2
+    _vid_wait=0
+    while [ "$_vid_wait" -lt 30 ]; do
+        if dns_resolves; then
+            log "network: getent hosts deb.debian.org resolved before apt"
+            log "network: install network bootstrap ready"
+            return 0
+        fi
+        sleep 1
+        _vid_wait=$((_vid_wait + 1))
+    done
+    warn "current $RESOLV_CONF:"
+    sed 's/^/warning:   /' "$RESOLV_CONF" >&2 || true
+    die "getent hosts deb.debian.org failed after seeding $RESOLV_CONF from the $_vid_source on $_vid_iface. apt was not started and no packages were changed. Check the DHCP server and the local resolver; do not add a public resolver."
+}
+
+ensure_install_network() {
+    if [ "$DRY_RUN" -eq 0 ] && [ -f "$BOOTSTRAP_NETWORK_FILE" ]; then
+        log "network: removing stale $BOOTSTRAP_NETWORK_FILE before the preflight"
+        rm -f "$BOOTSTRAP_NETWORK_FILE" || warn "could not remove stale $BOOTSTRAP_NETWORK_FILE"
+    fi
+    _ein_camera_macs=$(camera_macs)
+    _ein_candidates=$(physical_ethernet_links "$_ein_camera_macs")
+    if [ -z "$_ein_candidates" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            warn "dry run: no physical Ethernet link is available; a real run would stop before apt"
+            log "would verify: getent hosts deb.debian.org"
+            return 0
+        fi
+        die "no physical Ethernet link is available for the management network. Connect the house LAN and rerun. apt was not started and no packages were changed."
+    fi
+
+    _ein_list=
+    for _ein_link in $_ein_candidates; do
+        _ein_list="$_ein_list $_ein_link"
+    done
+    log "network: candidate Ethernet links:$_ein_list"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "network: would bring up the candidate links and choose the one with carrier"
+    else
+        for _ein_link in $_ein_candidates; do
+            log "+ ip link set dev $_ein_link up"
+            ip link set dev "$_ein_link" up 2>/dev/null ||
+                warn "could not bring up $_ein_link"
+        done
+        sleep 1
+    fi
+
+    _ein_rc=0
+    if _ein_iface=$(select_management_link "$_ein_candidates"); then
+        :
+    else
+        _ein_rc=$?
+        _ein_iface=
+    fi
+    if [ -z "$_ein_iface" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            warn "dry run: no management Ethernet link has carrier; a real run would stop before apt"
+            log "would write $BOOTSTRAP_NETWORK_FILE, obtain DHCP, seed $RESOLV_CONF from the local lease, and verify getent"
+            return 0
+        fi
+        if [ "$_ein_rc" -eq 2 ]; then
+            die "multiple Ethernet links have carrier; cannot choose the management NIC. Leave only the house LAN connected and the camera NIC unplugged, then rerun. apt was not started and no packages were changed."
+        fi
+        die "no management Ethernet link has carrier. Connect the house LAN to the management NIC, leave the camera NIC unplugged, and rerun. apt was not started and no packages were changed."
+    fi
+    log "network: management interface $_ein_iface has carrier"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "would write $BOOTSTRAP_NETWORK_FILE for $_ein_iface if it has no IPv4 address"
+        log "would wait for an IPv4 address and default route on $_ein_iface"
+        log "would seed $RESOLV_CONF from the DHCP lease or the default gateway"
+        log "would verify: getent hosts deb.debian.org"
+        return 0
+    fi
+
+    if network_has_ipv4 "$_ein_iface" && network_has_default_route "$_ein_iface"; then
+        log "network: $_ein_iface already has an IPv4 address and default route"
+    else
+        bootstrap_dhcp "$_ein_iface"
+    fi
+
+    if dns_resolves; then
+        log "network: DNS already resolves deb.debian.org"
+        log "network: install network bootstrap ready"
+        return 0
+    fi
+
+    _ein_servers=$(dhcp_dns_servers "$_ein_iface")
+    _ein_source='DHCP lease'
+    if [ -z "$_ein_servers" ]; then
+        _ein_gateway=$(default_gateway_for "$_ein_iface")
+        if [ -n "$_ein_gateway" ]; then
+            _ein_servers=$_ein_gateway
+            _ein_source='default gateway'
+        fi
+    fi
+    if [ -z "$_ein_servers" ]; then
+        die "the DHCP lease on $_ein_iface provided no DNS server and no default gateway is available. apt was not started and no packages were changed. Fix the local DHCP server; do not hard-code a public resolver."
+    fi
+
+    seed_resolv_conf "$_ein_iface" "$_ein_source" "$_ein_servers"
+    verify_install_dns "$_ein_iface" "$_ein_source"
 }
 
 check_resolver_conflicts() {
@@ -506,9 +891,18 @@ the temporary SSH path:
 
 The token is single use. Never redirect it into a file, log, or support bundle.
 
-RESOLVER
-The installer makes systemd-resolved own /etc/resolv.conf. DNS comes from the
-lan0 DHCP lease. Do not add a public resolver by hand.
+NETWORK AND RESOLVER
+Before apt, the installer brings up the management Ethernet link with carrier,
+excludes cam0 and known camera MACs, writes a transient DHCP .network under
+/run/systemd/network, and waits for an IPv4 address and default route. It seeds
+/etc/resolv.conf from the DHCP-provided DNS or the default gateway, verifies
+getent hosts deb.debian.org, and stops before apt if that fails. It never
+hard-codes a public resolver. Do not configure the NIC or /etc/resolv.conf by
+hand.
+
+After the package step the installer makes systemd-resolved own /etc/resolv.conf.
+DNS still comes from the lan0 DHCP lease. The /run bootstrap file disappears at
+the next reboot, and first boot writes the generated network files under /etc.
 EOF
 }
 
@@ -529,6 +923,7 @@ enable_docker
 configure_resolver
 ensure_dnsmasq_include
 install_files
+remove_bootstrap_network
 
 if [ "$DRY_RUN" -eq 1 ]; then
     log "dry run complete: no packages, files, units, or services were changed"

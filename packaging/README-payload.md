@@ -29,6 +29,19 @@ sudo ./install.sh
 sudo reboot
 ```
 
+Before apt runs, `install.sh` bootstraps the install session's network. It
+finds the physical Ethernet link with carrier, excludes `cam0` and any camera
+MAC named in a generated `10-cam0.link` or `/etc/bittern/appliance.yaml`, and
+brings the candidate links up. If the management link has no IPv4 address or
+default route, it writes a transient DHCP `.network` under
+`/run/systemd/network`, uses `networkd`/`networkctl` (with `dhclient` as the
+fallback), and waits up to 60 seconds for an address and default route. It then
+seeds `/etc/resolv.conf` from the DHCP-provided DNS or the default gateway and
+verifies `getent hosts deb.debian.org`. If no management link, DHCP lease, or
+local resolver can be obtained, it stops before apt with a clear message and
+does not install packages or claim success. It never writes a public resolver.
+A dry run prints the planned bootstrap actions and changes nothing.
+
 `install.sh` installs `docker.io`, `docker-cli`, `docker-compose`, `nftables`,
 `dnsmasq`, `chrony`, `curl`, `ca-certificates`, and `systemd-resolved` with
 `--no-install-recommends`. Debian 13 splits the Docker CLI (`/usr/bin/docker`)
@@ -69,12 +82,17 @@ it again with the rendered DHCP-only config.
 removes the POC units and binaries, generated live config, `/etc/bittern`, state
 except the media recordings, the Bittern firewall table, and the Frigate
 container. It restores the Debian stock chrony and nftables conffiles before it
-removes any network or dnsmasq file, so the apt restore still has the DHCP
-resolver. Run it without arguments for a plan, then with `--yes` to execute. It
-is the Level 1 procedure in the clean-install runbook. Docker images and media
-recordings stay unless `--purge-images` or the guarded `--purge-media` is used.
-The installed packages, including systemd-resolved, and its `/etc/resolv.conf`
-stay in place.
+removes any dnsmasq file, so the apt restore still has the DHCP resolver. By
+default it keeps the live generated `.link` and `.network` files: removing them
+before the next install can leave the machine without an address or resolver,
+which is the sequencing failure this script must not repeat. The install uses
+them for the session and first boot overwrites them. `--purge-network` removes
+them for a final
+teardown, and only then does the clean-state check require them absent. Run it
+without arguments for a plan, then with `--yes` to execute. It is the Level 1
+procedure in the clean-install runbook. Docker images and media recordings stay
+unless `--purge-images` or the guarded `--purge-media` is used. The installed
+packages, including systemd-resolved, and its `/etc/resolv.conf` stay in place.
 
 `install.sh --dry-run --os-release PATH` verifies the payload and prints the
 planned changes without installing anything. The os-release override exists for

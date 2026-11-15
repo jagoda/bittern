@@ -370,9 +370,10 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
 - Stop and disable the Bittern units, remove their unit files and drop-ins, the `bittern` and
   `bitternd` binaries, `/etc/bittern`, `/var/lib/bittern` except media, the first-boot marker,
   secrets, TLS material, the setup token, the Bittern Docker daemon policy after a backup under
-  `/var/backups/bittern/`, Bittern dnsmasq files, generated `.link` and `.network` files, the
-  `inet bittern` table, the compose override and Frigate container, and the nftables unit when it is
-  no longer needed.
+  `/var/backups/bittern/`, Bittern dnsmasq files, the `inet bittern` table, the compose override and
+  Frigate container, and the nftables unit when it is no longer needed. Keep the live generated
+  `.link` and `.network` files by default: removing them before the next install can leave the
+  machine with no management address or resolver. `--purge-network` is the explicit final removal.
 - Restore the Debian stock `/etc/chrony/chrony.conf` and `/etc/nftables.conf` with
   `apt-get install --reinstall -o Dpkg::Options::=--force-confmiss` when the Bittern generated
   header is present. Preserve the rendered file as a temporary fallback so a failed restore does not
@@ -391,13 +392,14 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
 - A dry run lists every path and unit without changing anything, including the chrony and nftables
   stock conffile restores, and `--yes` reaches the clean-state check with no Bittern units, no
   binaries, no `/etc/bittern`, no state except media, no `inet bittern` table, no Frigate container,
-  no generated network files, no daemon.json, and no setup token.
+  no daemon.json, and no setup token. The live generated network files are the documented
+  exception; `--purge-network` removes them and then the same check requires them absent.
 - The restored `/etc/chrony/chrony.conf` and `/etc/nftables.conf` exist, are not rendered Bittern
   files, and the nftables file does not contain `table inet bittern`.
 - A failed conffile restore fails the cleanup instead of reporting success with a missing stock conffile; the rendered file is kept in place as the fallback.
-- The plan restores the stock conffiles before any network or dnsmasq removal. The test asserts that
-  order and that a failed restore leaves the rendered conffile, the `.network` files, and the
-  dnsmasq drop-in in place.
+- The plan restores the stock conffiles before any dnsmasq removal. The test asserts that order and
+  that a failed restore leaves the rendered conffile, the `.network` files, and the dnsmasq drop-in
+  in place. With `--purge-network`, network removal also follows the conffile restore.
 - A second `--yes` run reports already clean and changes nothing.
 - A fake media mount is kept by default and `--purge-media` refuses it until it is unmounted.
 - The test in [tests/cleanup/test_cleanup.py](../../tests/cleanup/test_cleanup.py) passes in
@@ -417,6 +419,12 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
 - Add `systemd-resolved` to the `install.sh` package list with `--no-install-recommends`. Check for
   `resolvconf` and `openresolv` before apt runs and fail with the package to remove; both conflict
   with the resolver package or own the same file.
+- Add an install preflight before apt that finds the management Ethernet link with carrier,
+  excludes `cam0` and known camera MACs, brings the link up, obtains DHCP through
+  networkd/`networkctl` (with `dhclient` only as a fallback) from a transient `/run` `.network`, and
+  waits for an IPv4 address and default route. Seed `/etc/resolv.conf` from the DHCP lease or the
+  default gateway and require `getent hosts deb.debian.org` before apt. Stop before any package
+  change when no link, lease, or local resolver is available.
 - Enable and start `systemd-resolved.service`, point `/etc/resolv.conf` at
   `/run/systemd/resolve/stub-resolv.conf`, and preserve a pre-existing regular file at
   `/etc/resolv.conf.bittern-poc.bak`. Stop a package-started dnsmasq if it still holds port 53; first
@@ -425,7 +433,10 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
   hard-code `1.1.1.1`, `9.9.9.9`, or another public resolver.
 - Extend the QEMU firstboot scenario: remove `systemd-resolved` and the resolver file before the
   installer runs, then after the reboot assert that `/etc/resolv.conf` is non-empty, `resolvectl
-  status` shows the DHCP-provided DNS, and `getent hosts deb.debian.org` resolves.
+  status` shows the DHCP-provided DNS, and `getent hosts deb.debian.org` resolves. Add
+  `firstboot --clean-network`: no `.network` or `.link`, an empty `/etc/resolv.conf`, and external
+  DNS black-holed. It asserts the install preflight reacquires DHCP and the local resolver, apt
+  completes, first boot writes the generated network, and the stock-name path passes.
 **Acceptance.**
 - `install.sh --dry-run` prints the resolver package and the resolver configuration actions without
   changing the host. A real install leaves `systemd-resolved.service` enabled and active and
@@ -435,6 +446,10 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
 - After the QEMU firstboot reboot, `/etc/resolv.conf` is non-empty, `resolvectl status` names the DNS
   server learned from the `lan0` DHCP lease, and `getent hosts deb.debian.org` returns an address.
   The evidence is captured in the scenario log.
+- The clean-network QEMU scenario starts with no `.network` or `.link` file and an empty
+  `/etc/resolv.conf`, blocks every DNS server except the local DHCP resolver, and reaches apt and
+  first boot. The log records the preflight link, DHCP address, resolver seed, `getent` result, the
+  generated network files, and the passed stock-name health probes.
 - The clean-install runbook lists the resolver preconditions and post-reboot checks, and the GK41
   hardware note ledger records the failure and its owner.
 **Depends on.** BIT-004, BIT-011, BIT-016. **Size.** S.
@@ -446,6 +461,10 @@ rename and networkd restart, and keep the failed transaction's journal for suppo
 - After the udev trigger and networkd restart, let the `lan0` address probe retry for a bounded 60
   seconds instead of failing on the first read. Keep the probe failing when no IPv4 address appears;
   do not skip or weaken the address gate.
+- Create `/etc/systemd/network` with mode 0755 even under the first-boot unit's `UMask=0077`, because
+  `systemd-networkd` runs as `systemd-network` and otherwise cannot read the generated files. After
+  the networkd restart, reload the configuration, bring the configured links up, and reconfigure
+  them before the address probe so a link that started UNMANAGED is taken over.
 - Retain the completed rollback journal under `<state-root>/apply/rollback-<timestamp>-g<generation>.json`
   and remove only the active `<state-root>/journal.json`, so a retry can start a new transaction while
   the failed apply stays inspectable.
@@ -459,6 +478,9 @@ rename and networkd restart, and keep the failed transaction's journal for suppo
 - First boot on the stock-name QEMU guest reaches generation 1 with the three interface health probes
   passed and no active journal. The scenario log records the stock names, rename, networkd restart,
   DHCP address and journal evidence.
+- The clean-network QEMU scenario reaches generation 1 after a reboot, with `10-lan0` and `10-cam0`
+  written by first boot and the local DHCP resolver still working while every other DNS server is
+  black-holed.
 - A live rollback writes exactly one retained journal and leaves the active journal absent, so the
   next first-boot run can retry. A failed archive write leaves the active journal in place.
 - The hardware ledger records the GK41 failure and the clean-install runbook states that the current

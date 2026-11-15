@@ -54,6 +54,11 @@ has to serve a reservation written by hand, the run does not test a clean instal
 writer is the open [BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0)
 gap.
 
+Configuring the management NIC, writing a `.network` or `.link` file, or editing `/etc/resolv.conf`
+by hand is also an appliance bridge. The payload bootstraps the management link and a local DHCP
+resolver before apt runs. A run that needs either by hand is not a clean install, even if every later
+check passes.
+
 ## The two levels
 
 | Level | Starting point | What it proves | What it does not prove |
@@ -161,8 +166,8 @@ run.
 | `/etc/bittern/` | installer directory, first-boot config, secrets, TLS | remove the whole tree |
 | `/var/lib/bittern/` | state root, Frigate config, compose, camera env, generations, marker | remove every entry except the media path; keep the media mount and recordings by default. `--purge-media` requires an unmount, a second confirmation, and removes only the media directory |
 | `/etc/docker/daemon.json` | written by `install.sh` | back up under `/var/backups/bittern/` and remove only the exact Bittern policy; leave a different file for manual review |
-| `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | keep by default so the next install has DHCP; `--purge-network` removes both |
-| `/etc/systemd/network/10-lan0.network`, `/etc/systemd/network/10-cam0.network` | renderer networkd output | keep by default so the next install has DHCP and DNS; `--purge-network` removes both |
+| `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | keep by default so the next install has the role names and DHCP; the install uses them and first boot overwrites them. `--purge-network` removes both for a final teardown |
+| `/etc/systemd/network/10-lan0.network`, `/etc/systemd/network/10-cam0.network` | renderer networkd output | keep by default so the next install has DHCP and DNS; the install session uses the DHCP resolver and first boot overwrites them. `--purge-network` removes both |
 | `/etc/resolv.conf` | systemd-resolved stub symlink, enabled by `install.sh` | leave; the package manages it |
 | `/etc/resolv.conf.bittern-poc.bak` | installer backup of a pre-existing regular file | inspect; leave the resolved symlink in place |
 | `/etc/nftables.conf` | renderer `nftables/bittern.nft`; overwrites the Debian conffile | remove the rendered file and restore the `nftables` package conffile |
@@ -195,13 +200,17 @@ identity, or wipe the recording filesystem.
 - Debian package access or a package cache is available because the script restores the stock
   `chrony` and `nftables` conffiles with `apt-get install --reinstall`. It keeps the rendered file as
   a temporary fallback. If either restore fails, it puts the rendered file back so the conffile is
-  not missing, then fails the cleanup and does not claim a clean state. The restore is planned
-  before any dnsmasq removal and before the optional network purge, so the DHCP-provided resolver is
-  still present while apt runs. Do not remove `10-lan0.network` or edit `/etc/resolv.conf` by hand
-  before the cleanup.
+  not missing, then fails the cleanup and does not claim a clean state. The restore is planned and
+  executed before any dnsmasq removal and before the optional network purge, and the default cleanup
+  keeps the live generated network files, so the DHCP-provided resolver remains present while apt
+  runs. Do not remove `10-lan0.network` or edit `/etc/resolv.conf` by hand before the cleanup.
 - The network and DNS preconditions are removed by `install-network-bootstrap`. Do not prepare
   `lan0`, `cam0`, or `/etc/resolv.conf` by hand. The installer detects the management link by
-  carrier and fails before apt with the exact missing fact if it cannot reach DHCP or DNS.
+  carrier and fails before apt with the exact missing fact if it cannot reach DHCP or DNS. First
+  boot owns `lan0` and `cam0` through systemd-networkd; no other network manager owns them.
+- `resolvconf` and `openresolv` are not installed. Both conflict with the `systemd-resolved`
+  package the payload installs. Check with `dpkg-query -W resolvconf openresolv`; remove either
+  package before the install and record why it was present.
 
 Confirm the recording mount before changing anything:
 
@@ -235,7 +244,9 @@ Expected in the plan:
   DHCP-provided resolver when it runs. A failed restore leaves the rendered conffile and the network
   files in place, fails the cleanup, and does not claim a clean state.
 - The live generated `.link` and `.network` files are kept by default so the next install still has
-  DHCP and DNS. `--purge-network` plans their removal and makes them part of the clean-state check.
+  DHCP and DNS. The plan says so and names `--purge-network` as the final removal, which also makes
+  them part of the clean-state check. This is deliberate: the next install needs the management DHCP
+  lease and resolver before apt, and first boot overwrites the generated files.
 - The Bittern dnsmasq drop-in is removed, the installer dnsmasq backup or single-line file is
   resolved, and the `inet bittern` table and Frigate container are removed.
 - The Docker daemon policy is backed up under `/var/backups/bittern/` before removal.
@@ -264,13 +275,18 @@ sudo ./cleanup.sh --yes --purge-images
 # The script asks for the exact phrase DELETE MEDIA.
 sudo ./cleanup.sh --yes --purge-media
 
-# Also remove the live generated .link and .network files. Use this only for a
-# final teardown; the default keeps them so the next install still has DHCP.
+# Final teardown only: also remove the live generated .link and .network
+# files. Do not use this before a payload install, because it can take away
+# the DHCP lease and resolver; the default keeps them for the next install.
 sudo ./cleanup.sh --yes --purge-network
 ```
 
 `--purge-media` refuses a mountpoint and refuses a path with a filesystem mounted below it. It
 removes the media directory, not the filesystem on the drive, so it is not a media wipe.
+
+`--purge-network` is the only mode that removes the generated `.link` and `.network` files. Without
+it, the clean-state check treats them as the documented live-network exception and still requires
+every other Bittern item to be gone. First boot overwrites those files after the install uses them.
 
 If the script exits nonzero, stop at the named remaining item. Do not continue to the payload install
 and do not hide the failure with a manual step that the script owns.
@@ -329,6 +345,30 @@ sha256sum bittern-poc-*.tar.gz
 
 Expected: the two hashes match.
 
+### Network bootstrap before apt
+
+Connect the house LAN to the management NIC and leave the camera NIC unplugged. Do not configure the
+address, a `.network` file, a `.link` file, or `/etc/resolv.conf` by hand. The installer owns that
+step before it runs `apt-get`.
+
+The preflight:
+
+1. Finds the physical Ethernet links, excludes `cam0` and any camera MAC named in a generated
+   `10-cam0.link` or `/etc/bittern/appliance.yaml`, brings the candidates up, and requires exactly
+   one link with carrier. Multiple carrier links stop the install instead of guessing.
+2. Reuses a working IPv4 address and default route, or writes a transient
+   `/run/systemd/network/90-bittern-bootstrap.network` for the chosen link, starts
+   `systemd-networkd.service`, runs `networkctl reload` and `networkctl reconfigure`, and falls back
+   to `dhclient` only when networkd is unavailable. It waits up to 60 seconds for the address and
+   default route. The file is in `/run`, so it disappears on reboot.
+3. Seeds `/etc/resolv.conf` from the DHCP-provided DNS server, or from the default gateway when the
+   lease provides no DNS. It never writes a public resolver.
+4. Runs `getent hosts deb.debian.org` and stops before `apt-get` if resolution fails. A failed
+   preflight changes no packages and leaves a clear message naming the link and resolver source.
+
+A dry run prints the planned link, DHCP, resolver, and verification actions and changes nothing. It
+does not require the network to be up yet.
+
 ### Run the installer
 
 ```sh
@@ -343,6 +383,11 @@ Expected installer output includes:
 ```text
 verifying bundled SHA256SUMS
 network: management interface <name> has carrier
+network: no IPv4 address on <name>; starting DHCP for the install session
+network: wrote /run/systemd/network/90-bittern-bootstrap.network for <name>
+network: <name> obtained <address> from DHCP
+network: seeded /etc/resolv.conf from the DHCP lease on <name> (<dns>)
+network: getent hosts deb.debian.org resolved before apt
 network: install network bootstrap ready
 installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved
 docker: Docker version ...
@@ -353,8 +398,9 @@ install complete: reboot, then read the setup token with sudo bittern setup-toke
 
 A dry run prints the planned package, network, Docker, resolver, dnsmasq, binary, and unit actions
 and changes nothing. Before apt, the installer chooses the management NIC by carrier, obtains DHCP,
-and seeds DNS from the lease or default gateway. It stops before apt if any of that fails. Keep the
-camera NIC unplugged until first boot so two live links cannot make the choice ambiguous. The
+and seeds DNS from the lease or default gateway. It stops before apt if any of that fails. A rerun
+that already has an address, default route, and working DNS logs that and skips the DHCP step. Keep
+the camera NIC unplugged until first boot so two live links cannot make the choice ambiguous. The
 installer stops a package-started dnsmasq before it starts the resolver, so port 53 is not held by
 the stock DHCP server while first boot prepares the rendered `port=0` config. First boot starts
 dnsmasq again.
@@ -377,7 +423,9 @@ units, and `systemd-resolved.service` are `enabled`, `/etc/bittern` and `/var/li
 `750 root:root`, Docker and systemd-resolved are `active`, `readlink` prints
 `../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present` and `no-docker0` print. The
 installer enables nftables before first boot and fails clearly if it cannot. It fails before the
-package step if `resolvconf` or `openresolv` is installed.
+package step if `resolvconf` or `openresolv` is installed, and it fails before `apt-get` if the
+management link, DHCP lease, or local resolver cannot be obtained. Do not work around a preflight
+failure by writing a `.network` file, assigning an address, or editing `/etc/resolv.conf`.
 
 ### First boot
 
@@ -399,8 +447,13 @@ sudo cat /var/lib/bittern/first-boot.json
 ```
 
 Expected: first boot is `active (exited)`, the journal has no failed step, `first-boot-complete`
-prints, and the marker has `generation: 1`, `nic_roles_confirmed: true`, and
-`recording_configured: true` because the media path was mounted.
+prints, and the marker has `generation: 1` and `recording_configured: true` because the media path
+was mounted. `nic_roles_confirmed` is true when the management link had carrier at detection. On a
+fresh boot with no prior network file the link can still be administratively down, so the marker can
+record `nic_roles_confirmed: false` with a note that `lan0` and `cam0` were chosen deterministically
+by PCI address and MAC. That note is acceptable only when the stock-name checks below pass and the
+wizard confirms the roles; do not swap the NICs or write a `.network` file by hand to make the flag
+true.
 
 On a stock Debian install the NICs may start as `enp0s2`/`enp0s3` rather than `lan0`/`cam0`. Check
 that the apply waited for the rename and the DHCP lease:
@@ -547,8 +600,8 @@ sudo reboot
 ```
 
 After the reboot, run every check below. None of them may be preceded by a manual enable, a manual
-`nft -f`, a manual `.link`, a manual `.network`, a manual `dhcp-host`, a compose override, or a
-manual daemon policy.
+`nft -f`, a manual `.link`, a manual `.network`, a manual address, a manual resolver, a manual
+`dhcp-host`, a compose override, or a manual daemon policy.
 
 ```sh
 systemctl is-enabled nftables.service
@@ -627,20 +680,21 @@ install and the two named temporary exceptions: the camera static address
 recording-drive preparation
 ([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). Network and
 DNS are automatic; no operator step configures them. If the run needs a manual `systemctl enable`,
-`.link`, `.network`, nftables load, dnsmasq reservation, compose override, or Docker policy, it is
-not a Level 2 pass.
+`.link`, `.network`, address, resolver, nftables load, dnsmasq reservation, compose override, or
+Docker policy, it is not a Level 2 pass.
 
 Common ways Level 1 can pass while Level 2 fails:
 
 | Difference | Level 1 | Level 2 |
 | --- | --- | --- |
 | Package state | Docker, dnsmasq, chrony, and nftables are already installed | `install.sh` must install them from stock Debian, including `systemd-resolved` |
-| Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | `install-network-bootstrap` installs systemd-resolved and takes DNS from the management DHCP lease; there is no operator resolver step |
+| Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | A minimal Debian install may have no resolver and an empty `/etc/resolv.conf`; `install-network-bootstrap` seeds DNS from the management DHCP lease before apt, installs systemd-resolved, and lets it take the DHCP DNS before the reboot. There is no operator resolver step |
 | Docker image | The pinned Frigate image may be cached | The first apply pulls it cold unless BIT-013 lands |
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
-| Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | `install-network-bootstrap` detects the NIC roles and makes networkd own the links; there is no operator network step |
-| Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename still must complete |
+| Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager, or have no `.network` file at all; `install-network-bootstrap` detects the NIC roles and bootstraps DHCP through networkd before apt, and first boot makes networkd own the links. There is no operator network step |
+| Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename from the stock names must still complete |
 | Service enablement | Prior enablement can persist | Package defaults and apply must produce the enabled state |
+| Network sequencing | Cleanup keeps the live generated network files by default | Cleanup must keep them, and `install.sh` must still bootstrap link, DHCP, and resolver if they are absent |
 | Firewall | The old table is deleted during cleanup | The payload must create and enable the table from empty state |
 | Storage | The existing fstab mount is retained | The mount and fstab line must be recreated manually until BIT-012 |
 
@@ -661,6 +715,22 @@ sudo journalctl -u bittern-frigate.service -b --no-pager > /tmp/bittern-frigate.
 sudo docker logs --tail 500 frigate > /tmp/bittern-frigate-container.log 2>&1 || true
 sudo dmesg --ctime | grep -Ei 'usb|reset|sd[a-z]|nvme|error' > /tmp/bittern-dmesg.txt
 ```
+
+If the installer stops in the network preflight before apt, collect the local network evidence
+without changing it:
+
+```sh
+ip -br link
+ip -4 -o addr show
+ip route show default
+networkctl status
+sudo cat /run/systemd/netif/leases/* 2>/dev/null
+cat /etc/resolv.conf
+```
+
+Do not assign an address, write a `.network` file, or add a public resolver to get past the failure.
+The preflight is part of the run, and a manual repair turns the clean-install failure into an
+untested manual bridge. Fix the link, DHCP server, or local resolver and rerun the installer.
 
 The active apply journal is `/var/lib/bittern/journal.json`. A completed rollback retains its journal
 as `/var/lib/bittern/apply/rollback-<timestamp>-g<generation>.json` and removes only the active file,

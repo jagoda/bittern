@@ -70,7 +70,96 @@ func (s *ExecSystem) RestartUnit(unit string) error {
 	if s.Offline {
 		return nil
 	}
-	return s.unitCommand("restart", unit)
+	if err := s.unitCommand("restart", unit); err != nil {
+		return err
+	}
+	if unit == "systemd-networkd.service" {
+		return s.reconfigureNetworkd()
+	}
+	return nil
+}
+
+// reconfigureNetworkd makes networkd read the newly written .network files and
+// take over links that were UNMANAGED at process start. A fresh boot has no
+// prior network configuration, so first boot writes the generated files while
+// networkd already runs. networkd records that link as unmanaged, and a plain
+// restart preserves the state. The reload and explicit reconfigure run before
+// the address health probes, so valid generated files are not reported as a
+// missing DHCP address.
+func (s *ExecSystem) reconfigureNetworkd() error {
+	output, err := s.command("networkctl", "reload")
+	if err != nil {
+		message := strings.TrimSpace(output)
+		if message == "" {
+			message = err.Error()
+		}
+		return fmt.Errorf("networkctl reload: %s", message)
+	}
+	for _, name := range networkdInterfaceNames("/etc/systemd/network") {
+		if _, err := os.Stat(filepath.Join("/sys/class/net", name)); err != nil {
+			continue
+		}
+		// A fresh boot with no prior network configuration leaves the link
+		// administratively down. networkd only configures an up link, so bring
+		// it up before asking for the new configuration.
+		output, err := s.command("networkctl", "up", name)
+		if err != nil {
+			message := strings.TrimSpace(output)
+			if message == "" {
+				message = err.Error()
+			}
+			return fmt.Errorf("networkctl up %s: %s", name, message)
+		}
+		output, err = s.command("networkctl", "reconfigure", name)
+		if err != nil {
+			message := strings.TrimSpace(output)
+			if message == "" {
+				message = err.Error()
+			}
+			return fmt.Errorf("networkctl reconfigure %s: %s", name, message)
+		}
+	}
+	return nil
+}
+
+// networkdInterfaceNames returns the concrete Name= values in the .network
+// files. The renderer names the logical roles lan0 and cam0; wildcard matches
+// are skipped because networkctl reconfigure takes one interface name.
+func networkdInterfaceNames(directory string) []string {
+	files, err := filepath.Glob(filepath.Join(directory, "*.network"))
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var names []string
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		section := ""
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+				continue
+			}
+			if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+				section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+				continue
+			}
+			if section != "match" || !strings.HasPrefix(line, "Name=") {
+				continue
+			}
+			for _, name := range strings.Fields(strings.TrimPrefix(line, "Name=")) {
+				if name == "" || strings.ContainsAny(name, "*?[") || seen[name] {
+					continue
+				}
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 func (s *ExecSystem) StopUnit(unit string) error {

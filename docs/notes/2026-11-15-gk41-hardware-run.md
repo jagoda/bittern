@@ -12,7 +12,13 @@
   the QEMU firstboot asserts the DHCP resolver after reboot. The stock-name DHCP race and rollback
   journal fix is also on `dns-cleanup-fix`
   ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)),
-  with a QEMU `firstboot --stock-names` scenario. The clean install is still pending.
+  with a QEMU `firstboot --stock-names` scenario. The clean-install network sequencing fix is on
+  `install-network-bootstrap`: cleanup keeps the live generated network files by default,
+  `install.sh` bootstraps the management link, DHCP, and local resolver before apt, and QEMU
+  `firstboot --clean-network` starts with no `.network`, no `.link`, an empty `/etc/resolv.conf`, and
+  external DNS black-holed. That scenario also exposed and fixed the first-boot
+  `/etc/systemd/network` mode under `UMask=0077` and the networkd UNMANAGED link state. The clean
+  install is still pending.
 - Status: first hardware run. M2 passed on hardware with the manual bridges below.
 - Hardware: Minisforum GK41, Celeron J4125, 7.6 GiB RAM, dual Realtek GbE, UHD 600, USB Coral
   (`1a6e:089a` before initialization, `18d1:9302` after), 1 TB WD Purple on a USB SATA adapter,
@@ -73,6 +79,7 @@ that still owns it.
 | `group_add` names resolved inside the Frigate image | Compose failed before start because the image has no `render` group; the override used host GIDs 44 and 992. | `frigate-group-add` (main at dd74fb4; [note](2026-11-15-frigate-group-gids.md)) | merged |
 | Stock chrony and nftables conffile restore and clean-state cleanup were manual | A repeat POC install required ad hoc removal, and the rendered conffiles had replaced the Debian stock chrony and nftables files. | `packaging/cleanup.sh` and [BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script) (main at ec2a90a; [note](2026-11-15-poc-cleanup.md)) | merged |
 | Cleanup removed `10-lan0.network` before the apt conffile restore | External DNS was blocked and `systemd-resolved` was not installed, so the DHCP-provided resolver was gone when apt tried to restore the stock conffiles. The restore failed after the network file was already removed. | `dns-cleanup-fix` ([BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script); [cleanup note](2026-11-15-poc-cleanup.md)) | fix branch |
+| Cleanup removed the generated network files before `install.sh` could replace them | The Level 1 sequence removed `/etc/systemd/network` and then ran the installer, which needs apt before first boot writes the files again. `lan0` stayed down with an empty `/etc/resolv.conf`, and the operator had to configure the NIC address and DNS by hand. This is a script sequencing defect, not an operator task. | `install-network-bootstrap` ([BIT-016](../plan/implementation-plan.md#bit-016-poc-test-device-cleanup-script) and [BIT-017](../plan/implementation-plan.md#bit-017-resolver-installation-and-first-boot-dns); [note](2026-11-15-install-network-bootstrap.md)) | fix branch |
 | `/etc/resolv.conf` empty after reboot and DNS lost | Debian 13 has no `systemd-resolved`, and networkd does not write `/etc/resolv.conf` without it. The installer did not install a resolver, so the post-reboot appliance could not resolve the Debian mirror or the Frigate registry. | `dns-cleanup-fix` ([BIT-017](../plan/implementation-plan.md#bit-017-resolver-installation-and-first-boot-dns)) | fix branch |
 | Stock-name rename plus networkd restart races the DHCP health gate | The first boot apply reached `apply:health:lan0-address` with no IPv4 address on `lan0`; the DHCP lease returned after the address probe. The rollback removed the generated network files, so `/etc/systemd/network/` was empty afterwards. The renderer files were correct. The current payload cannot pass Level 1. | `dns-cleanup-fix` ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)) | fix branch |
 | Apply journal absent after a rollback | `/var/lib/bittern/apply` was absent after the failed first boot. The active journal was `<state-root>/journal.json` and was deleted when rollback completed, so the failing step was lost. | `dns-cleanup-fix` ([BIT-018](../plan/implementation-plan.md#bit-018-first-boot-rename-address-gate-and-rollback-journal)) | fix branch |
@@ -94,9 +101,7 @@ reset, and the signed image. It also does not yet prove a clean install with no 
 
 ## Next concrete step
 
-Run Level 1 with the rebuilt payload
-`build/payload/bittern-poc-0.0.0-poc-b2f29759d36c.tar.gz`, SHA-256
-`b8176ece4e07c8cb5bcc7b14f183f0e9f0d9708946db1bd67c4e40750b6ccd89`, using the
+Run Level 1 with a payload rebuilt from the `install-network-bootstrap` branch using the
 [clean-install runbook](../runbooks/gk41-clean-install.md). Set the Amcrest camera static at
 `10.77.0.20` in its own UI and confirm the recording drive is formatted, in `/etc/fstab`, and
 mounted at `/var/lib/bittern/media`; storage preparation remains

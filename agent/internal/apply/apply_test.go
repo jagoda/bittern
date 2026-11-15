@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -343,6 +344,22 @@ func TestDefaultTargetsCoverFrigateBundle(t *testing.T) {
 	if envTarget.Destination != "var/lib/bittern/frigate/cameras.env" ||
 		envTarget.Unit != "bittern-frigate.service" {
 		t.Fatalf("unexpected Frigate env target: %+v", envTarget)
+	}
+}
+
+func TestApplyKeepsNetworkDirectoryReadableWithRestrictiveUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+	directory := filepath.Join(options.LiveRoot, "etc/systemd/network")
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o755 {
+		t.Fatalf("network directory mode = %04o, want 0755 for the systemd-network user", got)
 	}
 }
 

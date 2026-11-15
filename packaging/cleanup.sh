@@ -27,6 +27,7 @@ ASSUME_YES=0
 DRY_RUN=1
 PURGE_IMAGES=0
 PURGE_MEDIA=0
+PURGE_NETWORK=0
 PLAN_FILE=
 DAEMON_BACKUP=
 NFTABLES_CONFFILE_RESTORED=0
@@ -35,6 +36,7 @@ TAB=$(printf '\t')
 usage() {
     cat <<'EOF'
 usage: sudo ./cleanup.sh [--yes] [--dry-run] [--purge-images] [--purge-media]
+                      [--purge-network]
 
 Clean POC Bittern state from a test or development machine. This is not the
 product factory reset and it does not wipe the recording filesystem.
@@ -45,6 +47,8 @@ product factory reset and it does not wipe the recording filesystem.
   --purge-media   also remove /var/lib/bittern/media; the media filesystem
                   must already be unmounted and you must type a second
                   confirmation phrase
+  --purge-network also remove the live generated .link and .network files;
+                  the default keeps them so the next install still has DHCP
   --root PATH     test only: apply the cleanup under PATH instead of /
   -h, --help      show this help
 
@@ -100,6 +104,9 @@ parse_args() {
                 ;;
             --purge-media)
                 PURGE_MEDIA=1
+                ;;
+            --purge-network)
+                PURGE_NETWORK=1
                 ;;
             --root)
                 [ "$#" -ge 2 ] || die "--root needs a path"
@@ -282,14 +289,20 @@ clean_state() {
         fi
     done
 
-    _network_dir=$(root_path /etc/systemd/network)
-    if [ -d "$_network_dir" ]; then
-        for _file in "$_network_dir"/*.link "$_network_dir"/*.network; do
-            path_exists "$_file" || continue
-            if known_network_name "${_file##*/}" || has_bittern_header "$_file"; then
-                fail_check "$_file"
-            fi
-        done
+    # The live generated network files are a documented exception. They carry
+    # the management DHCP lease, and removing them before the next install can
+    # leave the machine with no address or resolver. They are removed only by
+    # --purge-network, which also makes them part of the clean-state check.
+    if [ "$PURGE_NETWORK" -eq 1 ]; then
+        _network_dir=$(root_path /etc/systemd/network)
+        if [ -d "$_network_dir" ]; then
+            for _file in "$_network_dir"/*.link "$_network_dir"/*.network; do
+                path_exists "$_file" || continue
+                if known_network_name "${_file##*/}" || has_bittern_header "$_file"; then
+                    fail_check "$_file"
+                fi
+            done
+        fi
     fi
 
     _dnsmasq_dir=$(root_path /etc/dnsmasq.d)
@@ -503,26 +516,42 @@ collect_media() {
 collect_network() {
     _network_dir=$(root_path /etc/systemd/network)
     [ -d "$_network_dir" ] || return 0
+    _kept=0
     for _file in "$_network_dir"/*.link "$_network_dir"/*.network; do
         path_exists "$_file" || continue
         _base=${_file##*/}
         if [ -L "$_file" ]; then
             if known_network_name "$_base"; then
-                plan_line "remove known Bittern recovery link $_file"
-                plan remove-network "$_file"
+                if [ "$PURGE_NETWORK" -eq 1 ]; then
+                    plan_line "remove known Bittern recovery link $_file"
+                    plan remove-network "$_file"
+                else
+                    _kept=1
+                fi
             else
                 warn "ownership not established for symlink $_file; leaving it"
             fi
             continue
         fi
         if known_network_name "$_base"; then
-            plan_line "remove known Bittern recovery file $_file"
-            plan remove-network "$_file"
+            if [ "$PURGE_NETWORK" -eq 1 ]; then
+                plan_line "remove known Bittern recovery file $_file"
+                plan remove-network "$_file"
+            else
+                _kept=1
+            fi
         elif has_bittern_header "$_file"; then
-            plan_line "remove generated network file $_file"
-            plan remove-network "$_file"
+            if [ "$PURGE_NETWORK" -eq 1 ]; then
+                plan_line "remove generated network file $_file"
+                plan remove-network "$_file"
+            else
+                _kept=1
+            fi
         fi
     done
+    if [ "$_kept" -eq 1 ]; then
+        plan_line "keep live generated network files under $_network_dir; the install uses them and first boot overwrites them. Use --purge-network for final removal."
+    fi
 }
 
 collect_dnsmasq() {
@@ -1000,6 +1029,14 @@ execute_plan() {
     done < "$PLAN_FILE"
 }
 
+clean_state_summary() {
+    if [ "$PURGE_NETWORK" -eq 1 ]; then
+        printf '%s' "no Bittern units, /etc/bittern, state except media, inet bittern table, Frigate container, generated network files, daemon.json, or setup token"
+    else
+        printf '%s' "no Bittern units, /etc/bittern, state except media, inet bittern table, Frigate container, daemon.json, or setup token; live generated network files are kept as the documented exception"
+    fi
+}
+
 main() {
     parse_args "$@"
     check_environment
@@ -1009,7 +1046,7 @@ main() {
     trap 'rm -f "$PLAN_FILE"' EXIT HUP INT TERM
 
     if clean_state 0; then
-        log "already clean: no Bittern units, /etc/bittern, state except media, inet bittern table, Frigate container, generated network files, daemon.json, or setup token"
+        log "already clean: $(clean_state_summary)"
         return 0
     fi
 
@@ -1044,7 +1081,7 @@ main() {
     log "clean-state check"
 
     if clean_state 1; then
-        log "clean state verified: no Bittern units, /etc/bittern, state except media, inet bittern table, Frigate container, generated network files, daemon.json, or setup token"
+        log "clean state verified: $(clean_state_summary)"
         return 0
     fi
 

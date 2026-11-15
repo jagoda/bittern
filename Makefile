@@ -17,7 +17,7 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check bundle-check cleanup-test qemu-test qemu-firstboot qemu-firstboot-stock qemu-stop assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check bundle-check cleanup-test qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-stop assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -32,6 +32,7 @@ help:
 		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
 		'  make qemu-firstboot  Run first boot, the TLS wizard and one camera in QEMU' \
 		'  make qemu-firstboot-stock  Run first boot from stock NIC names in QEMU' \
+		'  make qemu-firstboot-clean  Run install and first boot from no network or DNS in QEMU' \
 		'  make qemu-stop   Stop the QEMU guests, including ones with missing pidfiles' \
 		'  make test        Run the Go tests offline (go test ./...)' \
 		'  make render      Run the golden render suite' \
@@ -84,6 +85,9 @@ qemu-firstboot:
 
 qemu-firstboot-stock:
 	@$(PYTHON) tests/qemu/run.py firstboot --stock-names
+
+qemu-firstboot-clean:
+	@$(PYTHON) tests/qemu/run.py firstboot --clean-network
 
 qemu-stop:
 	@$(PYTHON) tests/qemu/run.py stop

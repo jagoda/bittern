@@ -64,6 +64,7 @@ python3 tests/qemu/run.py stop --all    # orphaned guests whose worktree is gone
 python3 tests/qemu/run.py firewall  # load the renderer rules and probe the ports
 python3 tests/qemu/run.py firstboot # first boot, TLS wizard, apply, one camera, then stop
 python3 tests/qemu/run.py firstboot --stock-names  # first boot from udev stock NIC names
+python3 tests/qemu/run.py firstboot --clean-network  # no network files, empty resolver, external DNS black-holed
 ```
 
 Add `--keep` to `boot`, `test`, or `firstboot` to leave the guests running after the command.
@@ -160,6 +161,23 @@ and passed `lan0-link`, `lan0-address` and `cam0-address` health probes. Evidenc
 `stockname-before.txt` and `stockname-after.txt` in the scenario log. A payload without the bounded
 address retry can fail at `apply:health:lan0-address`; the stock-name scenario is the regression
 test for that race.
+
+`run.py firstboot --clean-network` extends the stock-name path to the Level 1 sequencing failure.
+After removing `docker-cli` and `systemd-resolved`, it deletes `/etc/systemd/network` and
+`/run/systemd/network`, renames the NICs to stock names, empties `/etc/resolv.conf`, and adds a
+harness-only nftables table that accepts DNS only to the local DHCP resolver and drops every other
+DNS query. It asserts the empty state, then starts the packaged `install.sh` in a detached systemd
+unit after flushing the stale management address. The installer must find the link, reacquire DHCP
+through networkd, seed `/etc/resolv.conf` from the local lease, resolve `deb.debian.org`, and finish
+apt while external DNS is black-holed. The unit journal must contain the preflight evidence. The
+scenario then reboots, as the runbook does, and lets the enabled first-boot unit run from the clean
+boot. First boot creates the network directory with mode 0755 (the unit's `UMask=0077` would
+otherwise hide it from the `systemd-network` user), reloads networkd, brings the configured links
+up, and reconfigures them before the address probes. The scenario asserts the four generated
+`10-lan0` and `10-cam0` files, reruns the stock-name checks, and proves DNS still resolves through
+the local DHCP resolver with external DNS blocked. Evidence is in `clean-network-before.txt`,
+`clean-install-journal.txt` on failure, `installer-output.txt`, `clean-network-firstboot.txt`,
+`clean-network-generated.txt`, and `clean-network-after.txt`.
 
 The QEMU camera link is taken down before hardware detection and stays down through first boot, the
 apply, the reboot and the first status read. That proves the camera

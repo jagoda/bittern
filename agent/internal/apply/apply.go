@@ -332,6 +332,19 @@ func (r *runner) executeStep(step Step) error {
 		if err != nil {
 			return err
 		}
+		if strings.HasPrefix(step.Destination, "etc/systemd/network/") {
+			// The first-boot unit runs with UMask=0077. MkdirAll would create
+			// this directory as 0700, and systemd-networkd runs as the
+			// unprivileged systemd-network user, so it could not read the
+			// generated files. Keep the directory traversable for networkd.
+			directory := filepath.Dir(target)
+			if err := os.MkdirAll(directory, 0o755); err != nil {
+				return err
+			}
+			if err := os.Chmod(directory, 0o755); err != nil {
+				return err
+			}
+		}
 		return r.options.System.WriteFile(target, data, mode)
 	case stepRemove:
 		target, err := livePath(r.options.LiveRoot, step.Destination)

@@ -1356,6 +1356,17 @@ FIRSTBOOT_RESOLVED_UNIT = "systemd-resolved.service"
 FIRSTBOOT_RESOLVED_STUB = "/run/systemd/resolve/stub-resolv.conf"
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
+CLEAN_INSTALL_UNIT = "bittern-install.service"
+CLEAN_INSTALL_UNIT_NAME = "bittern-install"
+CLEAN_INSTALL_SCRIPT = "/tmp/bittern-clean-install.sh"
+CLEAN_NETWORK_DIR = "/etc/systemd/network"
+CLEAN_RUN_NETWORK_DIR = "/run/systemd/network"
+CLEAN_NETWORK_FILES = (
+    "10-lan0.link",
+    "10-lan0.network",
+    "10-cam0.link",
+    "10-cam0.network",
+)
 HARNESS_DNSMASQ_DROPIN = "/etc/dnsmasq.d/00-bittern-harness-port0.conf"
 HARNESS_DNSMASQ_CONFIG = """# QEMU harness only: the genericcloud image runs systemd-resolved on port 53.
 # The rendered config sets port=0, but this lets dnsmasq start before apply.
@@ -1812,9 +1823,23 @@ class FirstbootScenario:
         seconds = save_baseline(self.appliance, self.camera)
         return f"cold-booted the guests and saved the baseline snapshot in {seconds:.1f}s"
 
-    def install_components(self) -> str:
+    def stage_installer(self) -> None:
         bittern, bitternd = build_firstboot_binaries()
         payload = build_installer_payload(bittern, bitternd)
+        remote = f"/tmp/{payload.name}"
+        self.appliance.scp_to(payload, remote, timeout=180)
+        self.appliance.ssh(
+            "set -eu; "
+            "rm -rf /tmp/bittern-poc; mkdir -p /tmp/bittern-poc; "
+            f"tar -xzf {shlex.quote(remote)} -C /tmp/bittern-poc",
+            timeout=180,
+        )
+        self.installer_path = self.appliance.ssh(
+            "cd /tmp/bittern-poc/*; pwd", timeout=30
+        ).stdout.strip().splitlines()[-1]
+        self.installer_archive = remote
+
+    def strip_baseline_packages(self) -> str:
         # The cloud-init baseline installs recommendations, including
         # docker-cli. Remove it so this phase proves the installer's explicit
         # package list rather than inheriting the CLI from the baseline.
@@ -1826,9 +1851,7 @@ class FirstbootScenario:
         self.appliance.ssh("test ! -e /usr/bin/docker", timeout=30)
         # Reproduce a Debian 13 install without systemd-resolved. Debian's
         # networkd no longer writes /etc/resolv.conf when the resolver is
-        # absent, which is the GK41 failure. Keep the DHCP-provided DNS in a
-        # harness-only static file for the installer's apt run; the installer
-        # must replace it with the package-managed resolver path.
+        # absent, which is the GK41 failure.
         if not self.resolver_dns:
             resolver = self.appliance.ssh(
                 f"resolvectl dns {self.house_iface}", timeout=30, check=False
@@ -1846,25 +1869,31 @@ class FirstbootScenario:
             check=False,
         )
         self.appliance.ssh("test ! -e /usr/bin/resolvectl", timeout=30)
+        return "removed docker-cli and systemd-resolved from the baseline"
+
+    def seed_static_resolver(self) -> None:
+        # Keep the DHCP-provided DNS in a harness-only static file for the
+        # installer's apt run; the installer must replace it with the
+        # package-managed resolver path.
         self.appliance.ssh(
             "sudo -n sh -c 'rm -f /etc/resolv.conf; "
             f"printf \"nameserver {self.resolver_dns}\\n\" > /etc/resolv.conf; "
             "chmod 0644 /etc/resolv.conf'",
             timeout=30,
         )
-        remote = f"/tmp/{payload.name}"
-        self.appliance.scp_to(payload, remote, timeout=180)
+
+    def run_installer_commands(self) -> str:
         result = self.appliance.ssh(
-            "set -eu; "
-            "rm -rf /tmp/bittern-poc; mkdir -p /tmp/bittern-poc; "
-            f"tar -xzf {shlex.quote(remote)} -C /tmp/bittern-poc; "
-            "cd /tmp/bittern-poc/*; "
+            f"cd {shlex.quote(self.installer_path)}; "
             "sudo -n ./install.sh --dry-run; "
             "sudo -n ./install.sh",
             timeout=900,
         )
         output = result.stdout + result.stderr
         self.capture("installer-output.txt", output)
+        return output
+
+    def assert_installer_result(self, output: str) -> tuple[str, str]:
         if "installing Debian packages: docker.io docker-cli docker-compose" not in output:
             raise HarnessError("installer package list does not name docker-cli")
         if "systemd-resolved" not in output:
@@ -1877,10 +1906,6 @@ class FirstbootScenario:
         self.appliance.ssh(
             f"systemctl is-enabled --quiet {FIRSTBOOT_RESOLVED_UNIT}", timeout=30
         )
-        self.installer_path = self.appliance.ssh(
-            "cd /tmp/bittern-poc/*; pwd", timeout=30
-        ).stdout.strip().splitlines()[-1]
-        self.installer_archive = remote
         daemon_config = self.appliance.ssh(
             f"sudo -n cat {FIRSTBOOT_DOCKER_DAEMON}", timeout=30
         ).stdout.strip()
@@ -1914,7 +1939,15 @@ class FirstbootScenario:
             timeout=60,
         )
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
-        self.appliance.ssh(f"rm -f {shlex.quote(remote)}", timeout=30)
+        return docker_version, compose_version
+
+    def install_components(self) -> str:
+        self.stage_installer()
+        self.strip_baseline_packages()
+        self.seed_static_resolver()
+        output = self.run_installer_commands()
+        docker_version, compose_version = self.assert_installer_result(output)
+        self.appliance.ssh(f"rm -f {shlex.quote(self.installer_archive)}", timeout=30)
         return (
             "clean guest without docker-cli or systemd-resolved; installer restored "
             f"{docker_version}; {compose_version}; resolver uses the DHCP DNS "
@@ -2961,10 +2994,16 @@ class StockNameScenario(FirstbootScenario):
     """First boot on stock interface names, proving the .link rename path."""
 
     def __init__(
-        self, appliance: Vm, camera: Vm, config: dict[str, Any], accelerator: str
+        self,
+        appliance: Vm,
+        camera: Vm,
+        config: dict[str, Any],
+        accelerator: str,
+        *,
+        scenario_name: str = "firstboot-stock",
     ) -> None:
         super().__init__(
-            appliance, camera, config, accelerator, scenario_name="firstboot-stock"
+            appliance, camera, config, accelerator, scenario_name=scenario_name
         )
         self.lan_stock = ""
         self.cam_stock = ""
@@ -3205,6 +3244,429 @@ systemctl restart systemd-resolved.service || true
         )
 
 
+class CleanNetworkScenario(StockNameScenario):
+    """Stock-name first boot from a clean state with no network or resolver.
+
+    This is the Level 1 sequencing regression: cleanup must not take away the
+    generated network before the install can replace it, and install.sh must
+    bootstrap the management link and a local DHCP resolver before apt.
+    """
+
+    def __init__(
+        self, appliance: Vm, camera: Vm, config: dict[str, Any], accelerator: str
+    ) -> None:
+        super().__init__(
+            appliance,
+            camera,
+            config,
+            accelerator,
+            scenario_name="firstboot-clean",
+        )
+
+    def run(self) -> int:
+        self.run_phase("guests", self.ensure_guests)
+        self.run_phase("stock-names", self.rename_to_stock_names)
+        self.run_phase("clean-packages", self.strip_baseline_packages)
+        self.run_phase("clean-network", self.remove_clean_network_state)
+        self.run_phase("install", self.install_clean_network)
+        self.run_phase("first-boot", self.reboot_into_first_boot)
+        self.run_phase("generated-network", self.assert_generated_network)
+        self.run_phase("stock-name-checks", self.assert_stock_name_result)
+        self.run_phase("resolver", self.assert_clean_network_dns)
+        self.run_phase("logs", self.assert_logs_clean)
+        self.write_summary("pass", "")
+        self.note(f"clean-network firstboot scenario passed; logs: {self.log_dir}")
+        return 0
+
+    def blackhole_external_dns(self) -> None:
+        if not self.resolver_dns:
+            raise HarnessError("the local DHCP resolver is not known; cannot black-hole external DNS")
+        script = f"""set -eu
+nft delete table inet bittern-clean 2>/dev/null || true
+nft add table inet bittern-clean
+nft 'add chain inet bittern-clean output {{ type filter hook output priority -10; policy accept; }}'
+nft add rule inet bittern-clean output oifname "lo" accept
+nft add rule inet bittern-clean output ip daddr {self.resolver_dns} udp dport 53 accept
+nft add rule inet bittern-clean output ip daddr {self.resolver_dns} tcp dport 53 accept
+nft add rule inet bittern-clean output udp dport 53 drop
+nft add rule inet bittern-clean output tcp dport 53 drop
+"""
+        self.appliance.ssh("sudo -n sh -s", input_text=script, timeout=60)
+
+    def remove_clean_network_state(self) -> str:
+        script = f"""set -eu
+rm -f /etc/netplan/*.yaml
+rm -rf {CLEAN_NETWORK_DIR}
+rm -rf {CLEAN_RUN_NETWORK_DIR}
+rm -f /etc/resolv.conf
+: > /etc/resolv.conf
+chmod 0644 /etc/resolv.conf
+ip -4 addr flush dev {self.cam_stock} scope global || true
+ip link set dev {self.cam_stock} down || true
+"""
+        self.appliance.ssh("sudo -n sh -s", input_text=script, timeout=120)
+        # Keep the management lease alive until the detached install unit
+        # flushes it. SSH needs that address to start the installer.
+        self.blackhole_external_dns()
+
+        checks = (
+            f"sudo -n sh -c 'test ! -d {CLEAN_NETWORK_DIR} || test -z \"$(ls -A {CLEAN_NETWORK_DIR})\"'",
+            f"sudo -n sh -c 'test ! -d {CLEAN_RUN_NETWORK_DIR} || test -z \"$(ls -A {CLEAN_RUN_NETWORK_DIR})\"'",
+            "sudo -n sh -c 'test -f /etc/resolv.conf && test ! -s /etc/resolv.conf'",
+            "sudo -n sh -c '! command -v resolvectl >/dev/null 2>&1'",
+            "sudo -n sh -c '! systemctl is-active --quiet systemd-resolved.service'",
+            "sudo -n nft list table inet bittern-clean >/dev/null",
+        )
+        for check in checks:
+            self.appliance.ssh(check, timeout=30)
+        unresolved = self.appliance.ssh(
+            "getent hosts deb.debian.org", timeout=20, check=False
+        )
+        if unresolved.returncode == 0:
+            raise HarnessError(
+                "the clean state still resolves deb.debian.org with an empty "
+                f"/etc/resolv.conf: {unresolved.stdout}{unresolved.stderr}"
+            )
+
+        evidence = self.appliance.ssh(
+            "ip -br link; ip -4 -o addr show; ip route show default; "
+            f"find {CLEAN_NETWORK_DIR} {CLEAN_RUN_NETWORK_DIR} -maxdepth 1 -type f 2>/dev/null || true; "
+            "stat -c '%s bytes %n' /etc/resolv.conf; "
+            "sudo -n nft list table inet bittern-clean",
+            timeout=30,
+        ).stdout
+        (self.log_dir / "clean-network-before.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("clean-network-before.txt", evidence)
+        return (
+            "removed every .network and .link file, emptied /etc/resolv.conf, "
+            f"removed systemd-resolved, and black-holed every DNS server except "
+            f"the local DHCP resolver {self.resolver_dns}; "
+            f"stock names {self.lan_stock}/{self.cam_stock} remain"
+        )
+
+    def install_clean_network(self) -> str:
+        self.stage_installer()
+        # Drop the stale lease inside the detached unit, not over the SSH
+        # session that starts it. The installer must reacquire DHCP from the
+        # clean state, including the resolver, before apt runs.
+        script = f"""#!/bin/sh
+set -eu
+ip -4 addr flush dev {self.lan_stock} scope global || true
+ip -4 route flush default dev {self.lan_stock} || true
+ip link set dev {self.lan_stock} up
+cd {shlex.quote(self.installer_path)}
+./install.sh --dry-run
+./install.sh
+"""
+        self.appliance.write_remote_file(CLEAN_INSTALL_SCRIPT, script, mode="0755")
+        launch = self.appliance.ssh(
+            f"sudo -n systemctl reset-failed {CLEAN_INSTALL_UNIT} 2>/dev/null || true; "
+            f"sudo -n systemd-run --unit={CLEAN_INSTALL_UNIT_NAME} "
+            f"--description='Bittern clean install' /bin/sh {CLEAN_INSTALL_SCRIPT}",
+            timeout=30,
+            check=False,
+        )
+        self.capture("clean-install-launch.txt", launch.stdout + launch.stderr)
+
+        deadline = time.monotonic() + 900
+        state = "unknown"
+        result = "unknown"
+        missing = 0
+        last_error = "no attempt"
+        while time.monotonic() < deadline:
+            try:
+                probe = self.appliance.ssh(
+                    f"systemctl show -p ActiveState -p Result {CLEAN_INSTALL_UNIT}",
+                    timeout=15,
+                    check=False,
+                    retries=1,
+                )
+            except Exception as exc:
+                last_error = str(exc)
+                time.sleep(2)
+                continue
+            values: dict[str, str] = {}
+            for line in probe.stdout.splitlines():
+                key, separator, value = line.partition("=")
+                if separator:
+                    values[key.strip()] = value.strip()
+            if probe.returncode != 0:
+                missing += 1
+                if missing >= 15:
+                    raise HarnessError(
+                        "the clean install unit was not created: "
+                        f"{launch.stdout}{launch.stderr}{probe.stdout}{probe.stderr}"
+                    )
+                time.sleep(2)
+                continue
+            state = values.get("ActiveState", "unknown")
+            result = values.get("Result", "unknown")
+            if result == "failed":
+                break
+            if state == "inactive" and result == "success":
+                break
+            time.sleep(2)
+
+        journal = self.appliance.ssh(
+            f"sudo -n journalctl -u {CLEAN_INSTALL_UNIT} -b --no-pager -o cat",
+            timeout=120,
+            check=False,
+        ).stdout
+        self.capture("installer-output.txt", journal)
+        if state != "inactive" or result != "success":
+            (self.log_dir / "clean-install-journal.txt").write_text(
+                self.redact(journal), encoding="utf-8"
+            )
+            raise HarnessError(
+                "clean install unit did not succeed: "
+                f"ActiveState={state!r} Result={result!r} {last_error}; "
+                f"see {self.log_dir / 'clean-install-journal.txt'}"
+            )
+
+        required = (
+            "network: management interface ",
+            "network: no IPv4 address on ",
+            f"network: wrote {CLEAN_RUN_NETWORK_DIR}/90-bittern-bootstrap.network",
+            "network: seeded /etc/resolv.conf from the ",
+            "network: getent hosts deb.debian.org resolved before apt",
+            "network: install network bootstrap ready",
+        )
+        absent = [line for line in required if line not in journal]
+        if absent:
+            (self.log_dir / "clean-install-journal.txt").write_text(
+                self.redact(journal), encoding="utf-8"
+            )
+            raise HarnessError(
+                "the installer did not report the clean-network bootstrap: "
+                + "; ".join(absent)
+            )
+        self.appliance.ssh(
+            f"ip -4 -o addr show dev {self.lan_stock} | grep -q ' inet '", timeout=30
+        )
+        self.assert_installer_result(journal)
+        self.appliance.ssh(f"rm -f {shlex.quote(self.installer_archive)}", timeout=30)
+        self.capture("clean-network-install.txt", journal)
+        return (
+            "install.sh found the management link, acquired DHCP through "
+            "systemd-networkd, seeded /etc/resolv.conf from the local DHCP "
+            "resolver, resolved deb.debian.org, and completed apt"
+        )
+
+    def reboot_into_first_boot(self) -> str:
+        # The runbook reboots after install, so /run is cleared and the
+        # enabled first-boot unit writes the generated network at boot. This is
+        # the product sequence: install bootstraps the install session, then
+        # first boot owns the persistent network files.
+        enabled = self.appliance.ssh(
+            "systemctl is-enabled bittern-first-boot.service", timeout=30, check=False
+        ).stdout.strip()
+        if enabled != "enabled":
+            raise HarnessError(
+                f"bittern-first-boot.service is {enabled!r} after install, expected enabled"
+            )
+        self.appliance.ssh("sudo -n test ! -e /var/lib/bittern/first-boot.json", timeout=30)
+        # Keep the camera segment unplugged across the reboot so detection sees
+        # exactly one live wired link and can confirm the lan0/cam0 proposal.
+        self.appliance.set_link("bittern-cam0", False)
+        self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
+        time.sleep(5)
+        self.appliance.set_link("bittern-cam0", False)
+        self.wait_for_ssh(self.appliance, 300)
+
+        deadline = time.monotonic() + 300
+        last = "no attempt"
+        while time.monotonic() < deadline:
+            probe = self.appliance.ssh(
+                f"sudo -n test -s {FIRSTBOOT_MARKER} && sudo -n cat {FIRSTBOOT_MARKER}",
+                timeout=30,
+                check=False,
+            )
+            if probe.returncode == 0 and probe.stdout.strip():
+                break
+            last = (probe.stdout or probe.stderr).strip()
+            time.sleep(2)
+        else:
+            detail = self.guest_failure_detail("bittern-first-boot.service")
+            raise HarnessError(
+                f"first boot after reboot did not write the marker: {last}\n{detail}"
+            )
+        self.marker = json.loads(probe.stdout)
+        if self.marker.get("generation", 0) < 1:
+            raise HarnessError(f"first-boot marker has no applied generation: {probe.stdout}")
+        if not self.marker.get("nic_roles_confirmed"):
+            # A clean boot has no live management address before first boot, so
+            # the proposal can be deterministic but unconfirmed. The marker must
+            # say why, and the stock-name checks below still prove the mapping.
+            notes = " ".join(str(note) for note in self.marker.get("notes", []))
+            if "NIC roles are unconfirmed" not in notes:
+                raise HarnessError(
+                    f"first boot left NIC roles unconfirmed without a note: {probe.stdout}"
+                )
+        status = self.appliance.ssh(
+            "sudo -n systemctl show -p Result --value bittern-first-boot.service",
+            timeout=30,
+        ).stdout.strip()
+        if status != "success":
+            detail = self.guest_failure_detail("bittern-first-boot.service")
+            raise HarnessError(
+                f"bittern-first-boot.service Result is {status!r}\n{detail}"
+            )
+        carrier = self.appliance.ssh(
+            "cat /sys/class/net/cam0/carrier", timeout=30
+        ).stdout.strip()
+        if carrier != "0":
+            raise HarnessError(f"cam0 carrier is {carrier!r} after first boot, expected 0")
+        address = self.appliance.ssh("ip -4 -o addr show dev cam0", timeout=30).stdout
+        if "10.77.0.1/24" not in address:
+            raise HarnessError(
+                "first boot committed with cam0 down but the camera address is missing:\n"
+                f"{address}"
+            )
+        units = self.appliance.ssh(
+            "systemctl is-active nftables.service dnsmasq.service chrony.service",
+            timeout=30,
+            check=False,
+        )
+        if units.returncode != 0 or units.stdout.split() != ["active", "active", "active"]:
+            raise HarnessError(
+                "nftables, dnsmasq or chrony did not stay active after reboot:\n"
+                f"{units.stdout}{units.stderr}"
+            )
+        nft_enabled = self.appliance.ssh(
+            "systemctl is-enabled nftables.service", timeout=30, check=False
+        ).stdout.strip()
+        if nft_enabled != "enabled":
+            raise HarnessError(
+                f"nftables.service is not enabled after reboot: {nft_enabled!r}"
+            )
+        evidence = (
+            f"$ systemctl is-enabled bittern-first-boot.service\n{enabled}\n"
+            f"$ systemctl show -p Result --value bittern-first-boot.service\n{status}\n"
+            f"$ cat {FIRSTBOOT_MARKER}\n{probe.stdout}"
+            f"$ cam0 carrier\n{carrier}\n"
+            f"$ ip -4 -o addr show dev cam0\n{address}"
+            f"$ systemctl is-active nftables.service dnsmasq.service chrony.service\n"
+            f"{units.stdout}"
+            f"$ systemctl is-enabled nftables.service\n{nft_enabled}\n"
+        )
+        (self.log_dir / "clean-network-firstboot.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("clean-network-firstboot.txt", evidence)
+        confirmed = "confirmed" if self.marker.get("nic_roles_confirmed") else "deterministic"
+        return (
+            f"rebooted after install; first boot wrote marker generation "
+            f"{self.marker['generation']} with {confirmed} NIC roles, "
+            "cam0 down with 10.77.0.1/24, and nftables, dnsmasq and chrony active"
+        )
+
+    def assert_generated_network(self) -> str:
+        for name in CLEAN_NETWORK_FILES:
+            self.appliance.ssh(f"sudo -n test -s {CLEAN_NETWORK_DIR}/{name}", timeout=30)
+            self.appliance.ssh(
+                f"sudo -n grep -q 'Generated by Bittern' {CLEAN_NETWORK_DIR}/{name}",
+                timeout=30,
+            )
+        self.appliance.ssh(
+            f"sudo -n test ! -e {CLEAN_NETWORK_DIR}/90-bittern-bootstrap.network",
+            timeout=30,
+        )
+        evidence = self.appliance.ssh(
+            f"ls -l {CLEAN_NETWORK_DIR}; "
+            f"for f in {' '.join(f'{CLEAN_NETWORK_DIR}/{name}' for name in CLEAN_NETWORK_FILES)}; do "
+            'echo "== $f =="; sudo -n sed -n "1,12p" "$f"; done',
+            timeout=30,
+        ).stdout
+        (self.log_dir / "clean-network-generated.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("clean-network-generated.txt", evidence)
+        return (
+            "first boot wrote 10-lan0.link, 10-lan0.network, 10-cam0.link and "
+            "10-cam0.network from the renderer; the transient /run bootstrap "
+            "file was not written under /etc"
+        )
+
+    def assert_clean_network_dns(self) -> str:
+        self.blackhole_external_dns()
+        deadline = time.monotonic() + 60
+        resolv = status = hosts = None
+        last = "no attempt"
+        while time.monotonic() < deadline:
+            resolv = self.appliance.ssh(
+                f"test -s {FIRSTBOOT_RESOLV_CONF} && cat {FIRSTBOOT_RESOLV_CONF}",
+                timeout=30,
+                check=False,
+            )
+            status = self.appliance.ssh(
+                "sudo -n resolvectl status", timeout=30, check=False
+            )
+            hosts = self.appliance.ssh(
+                "getent hosts deb.debian.org", timeout=30, check=False
+            )
+            if (
+                resolv.returncode == 0
+                and resolv.stdout.strip()
+                and status.returncode == 0
+                and self.resolver_dns in status.stdout
+                and hosts.returncode == 0
+                and hosts.stdout.strip()
+            ):
+                break
+            last = (
+                f"$ cat {FIRSTBOOT_RESOLV_CONF}\n{resolv.stdout}{resolv.stderr}"
+                f"$ resolvectl status\n{status.stdout}{status.stderr}"
+                f"$ getent hosts deb.debian.org\n{hosts.stdout}{hosts.stderr}"
+            )
+            time.sleep(2)
+        else:
+            raise HarnessError(
+                "DNS did not recover from the clean network state with the local "
+                "DHCP resolver and external DNS black-holed:\n" + last
+            )
+        assert resolv is not None and status is not None and hosts is not None
+        target = self.appliance.ssh(
+            f"readlink -f {FIRSTBOOT_RESOLV_CONF}", timeout=30
+        ).stdout.strip()
+        if target != FIRSTBOOT_RESOLVED_STUB:
+            raise HarnessError(
+                f"{FIRSTBOOT_RESOLV_CONF} resolves to {target!r}, expected {FIRSTBOOT_RESOLVED_STUB}"
+            )
+        enabled = self.appliance.ssh(
+            f"systemctl is-enabled {FIRSTBOOT_RESOLVED_UNIT}", timeout=30, check=False
+        ).stdout.strip()
+        active = self.appliance.ssh(
+            f"systemctl is-active {FIRSTBOOT_RESOLVED_UNIT}", timeout=30, check=False
+        ).stdout.strip()
+        if enabled != "enabled" or active != "active":
+            raise HarnessError(
+                f"{FIRSTBOOT_RESOLVED_UNIT} is {enabled!r}/{active!r}, expected enabled/active"
+            )
+        nft = self.appliance.ssh(
+            "sudo -n nft list table inet bittern-clean", timeout=30, check=False
+        ).stdout
+        evidence = (
+            f"$ readlink -f {FIRSTBOOT_RESOLV_CONF}\n{target}\n"
+            f"$ cat {FIRSTBOOT_RESOLV_CONF}\n{resolv.stdout}"
+            f"$ resolvectl status\n{status.stdout}"
+            f"$ getent hosts deb.debian.org\n{hosts.stdout}"
+            f"$ systemctl is-enabled {FIRSTBOOT_RESOLVED_UNIT}\n{enabled}\n"
+            f"$ systemctl is-active {FIRSTBOOT_RESOLVED_UNIT}\n{active}\n"
+            f"$ nft list table inet bittern-clean\n{nft}"
+        )
+        (self.log_dir / "clean-network-after.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("clean-network-after.txt", evidence)
+        return (
+            f"{FIRSTBOOT_RESOLV_CONF} is {target}, resolvectl shows the local "
+            f"DHCP resolver {self.resolver_dns}, getent resolves with every other "
+            "DNS server black-holed, and systemd-resolved is enabled and active"
+        )
+
+
 def firstboot(args: argparse.Namespace) -> int:
     config = load_config()
     require_tools()
@@ -3213,7 +3675,11 @@ def firstboot(args: argparse.Namespace) -> int:
     camera = Vm("camera", config)
     with guest_lifecycle(args, appliance, camera, config):
         return run_firstboot_scenario(
-            config, appliance, camera, stock_names=getattr(args, "stock_names", False)
+            config,
+            appliance,
+            camera,
+            stock_names=getattr(args, "stock_names", False),
+            clean_network=getattr(args, "clean_network", False),
         )
 
 
@@ -3223,13 +3689,16 @@ def run_firstboot_scenario(
     camera: Vm,
     *,
     stock_names: bool = False,
+    clean_network: bool = False,
 ) -> int:
     accelerator, reason = choose_accelerator(config)
     log(f"accelerator: {accelerator} ({reason})")
-    if stock_names:
-        scenario: FirstbootScenario = StockNameScenario(
+    if clean_network:
+        scenario: FirstbootScenario = CleanNetworkScenario(
             appliance, camera, config, accelerator
         )
+    elif stock_names:
+        scenario = StockNameScenario(appliance, camera, config, accelerator)
     else:
         scenario = FirstbootScenario(appliance, camera, config, accelerator)
     try:
@@ -3656,6 +4125,14 @@ def main() -> int:
         "--stock-names",
         action="store_true",
         help="start from stock NIC names and exercise the .link rename path",
+    )
+    firstboot_parser.add_argument(
+        "--clean-network",
+        action="store_true",
+        help=(
+            "start from stock NIC names with no .network or .link files, an empty "
+            "/etc/resolv.conf, and external DNS black-holed"
+        ),
     )
     firstboot_parser.set_defaults(function=firstboot)
 
