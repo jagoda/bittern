@@ -158,8 +158,9 @@ sudo ./install.sh
 
 ```text
 verifying bundled SHA256SUMS
-installing Debian packages: docker.io docker-compose nftables dnsmasq chrony curl ca-certificates
-docker compose: Docker Compose version ...
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates
+docker: Docker version ...
+docker-compose: Docker Compose version ...
 install complete
 ```
 
@@ -583,7 +584,7 @@ sudo rm -f /etc/nftables.conf
 - [ ] Stop the Frigate container before unmounting media:
 
 ```sh
-sudo docker compose -f /var/lib/bittern/compose/compose.yaml down 2>/dev/null || true
+sudo /usr/bin/docker-compose -f /var/lib/bittern/compose/compose.yaml down 2>/dev/null || true
 sudo umount /var/lib/bittern/media
 ```
 

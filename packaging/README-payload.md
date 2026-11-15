@@ -28,6 +28,13 @@ sudo ./install.sh
 sudo reboot
 ```
 
+`install.sh` installs `docker.io`, `docker-cli`, `docker-compose`, `nftables`,
+`dnsmasq`, `chrony`, `curl`, and `ca-certificates` with
+`--no-install-recommends`. Debian 13 splits the Docker CLI (`/usr/bin/docker`)
+into `docker-cli`, which `docker.io` only recommends, so `docker-cli` is
+listed explicitly. The installer checks both `/usr/bin/docker` and
+`/usr/bin/docker-compose` after the package step.
+
 `install.sh --dry-run --os-release PATH` verifies the payload and prints the
 planned changes without installing anything. The os-release override exists for
 testing on a non-Debian-13 machine; it does not relax the Debian 13 or amd64

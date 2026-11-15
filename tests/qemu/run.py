@@ -28,6 +28,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.parse
@@ -1472,6 +1473,34 @@ def build_firstboot_binaries() -> tuple[Path, Path]:
     return outputs[0], outputs[1]
 
 
+def build_installer_payload(bittern: Path, bitternd: Path) -> Path:
+    parent = BUILD / "installer-payload"
+    stage = parent / "bittern-poc-test"
+    archive = parent / "bittern-poc-test.tar.gz"
+    if parent.exists():
+        shutil.rmtree(parent)
+    stage.mkdir(parents=True)
+    sources = {
+        "bittern": bittern,
+        "bitternd": bitternd,
+        "bittern-first-boot.service": ROOT / "agent" / "packaging" / "bittern-first-boot.service",
+        "bitternd.service": ROOT / "agent" / "packaging" / "bitternd.service",
+        "install.sh": ROOT / "packaging" / "install.sh",
+        "README.md": ROOT / "packaging" / "README-payload.md",
+    }
+    checksums = []
+    for name, source in sources.items():
+        destination = stage / name
+        shutil.copy2(source, destination)
+        destination.chmod(0o755 if name in ("bittern", "bitternd", "install.sh") else 0o644)
+        checksums.append(f"{hashlib.sha256(destination.read_bytes()).hexdigest()}  {name}\n")
+    (stage / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
+    with tarfile.open(archive, "w:gz") as handle:
+        handle.add(stage, arcname=stage.name)
+    shutil.rmtree(stage)
+    return archive
+
+
 class FirstbootScenario:
     def __init__(self, appliance: Vm, camera: Vm, config: dict[str, Any], accelerator: str) -> None:
         self.appliance = appliance
@@ -1596,13 +1625,37 @@ class FirstbootScenario:
 
     def install_components(self) -> str:
         bittern, bitternd = build_firstboot_binaries()
-        for source, name in ((bittern, "bittern"), (bitternd, "bitternd")):
-            self.appliance.scp_to(source, f"/tmp/{name}")
-            self.appliance.ssh(f"sudo -n install -m 0755 /tmp/{name} /usr/bin/{name}")
-            self.appliance.ssh(f"rm -f /tmp/{name}")
-        for unit in ("bittern-first-boot.service", "bitternd.service"):
-            content = (ROOT / "agent" / "packaging" / unit).read_text(encoding="utf-8")
-            self.appliance.write_remote_file(f"/etc/systemd/system/{unit}", content, mode="0644")
+        payload = build_installer_payload(bittern, bitternd)
+        # The cloud-init baseline installs recommendations, including
+        # docker-cli. Remove it so this phase proves the installer's explicit
+        # package list rather than inheriting the CLI from the baseline.
+        self.appliance.ssh(
+            "sudo -n apt-get remove --yes docker-cli",
+            timeout=180,
+            check=False,
+        )
+        self.appliance.ssh("test ! -e /usr/bin/docker", timeout=30)
+        remote = f"/tmp/{payload.name}"
+        self.appliance.scp_to(payload, remote, timeout=180)
+        result = self.appliance.ssh(
+            "set -eu; "
+            "rm -rf /tmp/bittern-poc; mkdir -p /tmp/bittern-poc; "
+            f"tar -xzf {shlex.quote(remote)} -C /tmp/bittern-poc; "
+            "cd /tmp/bittern-poc/*; "
+            "sudo -n ./install.sh --dry-run; "
+            "sudo -n ./install.sh",
+            timeout=900,
+        )
+        output = result.stdout + result.stderr
+        self.capture("installer-output.txt", output)
+        if "installing Debian packages: docker.io docker-cli docker-compose" not in output:
+            raise HarnessError("installer package list does not name docker-cli")
+        self.appliance.ssh("test -x /usr/bin/docker", timeout=30)
+        self.appliance.ssh("test -x /usr/bin/docker-compose", timeout=30)
+        docker_version = self.appliance.ssh("/usr/bin/docker --version", timeout=30).stdout.strip()
+        compose_version = self.appliance.ssh(
+            "/usr/bin/docker-compose version", timeout=30
+        ).stdout.splitlines()[0]
         self.appliance.write_remote_file(
             FIRSTBOOT_HARNESS_SCRIPT, HARNESS_FIREWALL_SCRIPT, mode="0755"
         )
@@ -1615,12 +1668,18 @@ class FirstbootScenario:
         self.appliance.ssh("sudo -n systemctl daemon-reload", timeout=60)
         self.appliance.ssh(
             "sudo -n sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
-            "command -v docker; command -v curl; command -v nft; command -v dnsmasq; "
-            "command -v chronyd; test -d /var/lib/bittern/media'",
+            "command -v docker; command -v docker-compose; command -v curl; command -v nft; "
+            "command -v dnsmasq; command -v chronyd; test -d /var/lib/bittern/media'",
             timeout=60,
         )
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
-        return "installed both binaries and units; Docker, curl, nft, dnsmasq and chrony are present"
+        self.appliance.ssh(
+            f"rm -rf /tmp/bittern-poc {shlex.quote(remote)}", timeout=30
+        )
+        return (
+            "clean guest without docker-cli; installer restored "
+            f"{docker_version}; {compose_version}"
+        )
 
     def run_first_boot(self) -> str:
         self.appliance.ssh(f"sudo -n test ! -e {FIRSTBOOT_MARKER}")
@@ -2145,7 +2204,10 @@ rm -f /tmp/bittern-frigate.cookies
             raise HarnessError("10-cam0.network does not carry the camera network address")
 
         for path, expected in (
-            ("/etc/systemd/system/bittern-frigate.service", "ExecStart=/usr/bin/docker compose"),
+            (
+                "/etc/systemd/system/bittern-frigate.service",
+                "ExecStart=/usr/bin/docker-compose --file /var/lib/bittern/compose/compose.yaml",
+            ),
             ("/var/lib/bittern/frigate/config.yml", "camera_1"),
             ("/var/lib/bittern/frigate/config.yml", "enabled: true"),
             ("/var/lib/bittern/frigate/config.yml", "FRIGATE_CAMERA_CAMERA_1_RTSP_URL"),

@@ -19,8 +19,10 @@ package_upgrade: false
 packages:
   - curl
   - docker.io
-  # Debian 13 ships Compose v2 as the standalone binary in 'docker-compose';
-  # there is no 'docker-compose-v2' package in trixie.
+  # Debian 13 splits the Docker CLI out of docker.io into 'docker-cli', and
+  # ships Compose v2 as the standalone binary in 'docker-compose'; there is no
+  # 'docker-compose-v2' package in trixie.
+  - docker-cli
   - docker-compose
   - chrony
   - dnsmasq

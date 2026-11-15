@@ -44,10 +44,11 @@ sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client
 ```
 
 The camera guest installs `ffmpeg` with cloud-init. The appliance guest installs `docker.io`,
-`docker-compose`, `nftables`, `dnsmasq`, `chrony`, and `curl`, and prepares
-`/var/lib/bittern/media`. Those installs happen inside the guests on first boot and need outbound
-access through QEMU user networking. The host does not need Docker. The `firstboot` scenario also
-needs a Go toolchain on the host to build the two static binaries.
+`docker-cli`, `docker-compose`, `nftables`, `dnsmasq`, `chrony`, and `curl`, and prepares
+`/var/lib/bittern/media`. Debian 13 splits the Docker CLI (`/usr/bin/docker`) into `docker-cli`,
+which `docker.io` only recommends. Those installs happen inside the guests on first boot and need
+outbound access through QEMU user networking. The host does not need Docker. The `firstboot`
+scenario also needs a Go toolchain on the host to build the two static binaries.
 
 ## Usage
 
@@ -128,10 +129,13 @@ is in `build/qemu/logs/*-qemu.log`.
 ## First-boot scenario
 
 `run.py firstboot` proves the M2 path on the existing two guests. It restores the baseline, builds
-`bittern` and `bitternd` statically on the host, installs both binaries and the packaging units,
-starts `bittern-first-boot.service`, and reboots once so udev and systemd-networkd consume the
-generated `.link` and `.network` files. The QEMU camera link is taken down before hardware detection
-and stays down through first boot, the apply, the reboot and the first status read. That proves the
+`bittern` and `bitternd` statically on the host, removes `docker-cli` so `/usr/bin/docker` is absent,
+then runs the packaged `install.sh` exactly as written. The installer restores `docker-cli` under
+`--no-install-recommends`, and the scenario checks `/usr/bin/docker` and Debian's
+`/usr/bin/docker-compose` both report versions. It then starts `bittern-first-boot.service` and
+reboots once so udev and systemd-networkd consume the generated `.link` and `.network` files. The
+QEMU camera link is taken down before hardware detection and stays down through first boot, the
+apply, the reboot and the first status read. That proves the
 camera segment can be unplugged while first boot commits: `cam0` has no carrier, the rendered
 `10.77.0.1/24` address still exists, and dnsmasq and chrony stay active. The harness raises the link
 only after that status check, before the wizard adds a camera for the snapshot.

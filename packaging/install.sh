@@ -7,7 +7,10 @@
 # on the next boot. Every step is idempotent.
 set -eu
 
-PACKAGES='docker.io docker-compose nftables dnsmasq chrony curl ca-certificates'
+# Debian 13 splits the Docker CLI out of docker.io into docker-cli. docker.io
+# only Recommends docker-cli, so --no-install-recommends skips it and leaves
+# /usr/bin/docker absent. Keep docker-cli explicit.
+PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates'
 
 DRY_RUN=0
 OS_RELEASE=${BITTERN_OS_RELEASE:-/etc/os-release}
@@ -153,20 +156,31 @@ install_packages() {
         die "apt-get update failed; check the Debian mirror and network"
     run env DEBIAN_FRONTEND=noninteractive apt-get install \
         --yes --no-install-recommends \
-        docker.io docker-compose nftables dnsmasq chrony curl ca-certificates ||
+        docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates ||
         die "package installation failed. On Debian 13 the compose package is docker-compose; docker-compose-v2 does not exist."
 }
 
 enable_docker() {
     run systemctl enable --now docker || die "could not enable the Docker service"
     if [ "$DRY_RUN" -eq 1 ]; then
-        log "would verify: docker compose version"
+        log "would verify: /usr/bin/docker --version"
+        log "would verify: /usr/bin/docker-compose version"
         return 0
     fi
-    if ! docker compose version >/dev/null 2>&1; then
-        die "docker compose version failed. The POC needs Docker Compose v2 from the Debian docker-compose package; install it before continuing."
+    if [ ! -x /usr/bin/docker ]; then
+        die "the Docker CLI is missing at /usr/bin/docker. Debian 13 provides it in the docker-cli package; install docker-cli before continuing."
     fi
-    log "docker compose: $(docker compose version | sed -n '1p')"
+    if ! /usr/bin/docker --version >/dev/null 2>&1; then
+        die "docker --version failed. The POC needs the Debian docker-cli package at /usr/bin/docker; install it before continuing."
+    fi
+    if [ ! -x /usr/bin/docker-compose ]; then
+        die "the standalone Compose binary is missing at /usr/bin/docker-compose. The POC needs Docker Compose v2 from the Debian docker-compose package; install it before continuing."
+    fi
+    if ! /usr/bin/docker-compose version >/dev/null 2>&1; then
+        die "docker-compose version failed. The POC needs Docker Compose v2 from the Debian docker-compose package at /usr/bin/docker-compose; install it before continuing."
+    fi
+    log "docker: $(/usr/bin/docker --version | sed -n '1p')"
+    log "docker-compose: $(/usr/bin/docker-compose version | sed -n '1p')"
 }
 
 dnsmasq_include_active() {

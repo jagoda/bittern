@@ -670,8 +670,8 @@ ConditionPathExists=%s
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/var/lib/bittern/compose
-ExecStart=/usr/bin/docker compose --file %s up --detach --remove-orphans
-ExecStop=/usr/bin/docker compose --file %s down --remove-orphans
+ExecStart=/usr/bin/docker-compose --file %s up --detach --remove-orphans
+ExecStop=/usr/bin/docker-compose --file %s down --remove-orphans
 TimeoutStartSec=600
 TimeoutStopSec=180
 

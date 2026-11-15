@@ -189,8 +189,8 @@ func TestFrigateUnitStartsAndStopsCompose(t *testing.T) {
 	for _, want := range []string{
 		"Type=oneshot",
 		"RemainAfterExit=yes",
-		"ExecStart=/usr/bin/docker compose --file " + frigateLiveCompose + " up --detach",
-		"ExecStop=/usr/bin/docker compose --file " + frigateLiveCompose + " down",
+		"ExecStart=/usr/bin/docker-compose --file " + frigateLiveCompose + " up --detach",
+		"ExecStop=/usr/bin/docker-compose --file " + frigateLiveCompose + " down",
 		"ConditionPathExists=" + frigateLiveConfig,
 		"ConditionPathExists=" + frigateLiveCompose,
 		"ConditionPathExists=/var/lib/bittern/media",
