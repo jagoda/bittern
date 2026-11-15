@@ -67,6 +67,14 @@ Blocking status, stated honestly:
 | OQ-23 | How does live video reach the browser? | **Not blocking for the first-boot milestone**, which uses a snapshot. Live view decides whether 8555 is exposed on `lan0`, whether go2rtc needs authentication, and how much video is proxied through `bitternd`. 8555 stays closed on `lan0` until this is answered, matching the current renderer. | Direct WebRTC on 8555 with go2rtc authentication; WebRTC or HLS proxied through `bitternd`; snapshots only in v1. | Resolve with the ADR in [BIT-023](plan/implementation-plan.md#bit-023-live-view); Tailscale plus the loopback Frigate UI is the interim verification path. See [media surfaces note](notes/2026-11-14-media-surfaces.md) and [NVR note](notes/2026-11-15-nvr-tailscale-interim-path.md); owner: frontend. |
 | OQ-25 | Should the appliance offer a local kiosk UI on an attached display? | **Deferred, not decided; not blocking.** The idea is a local full-screen view beside the network UI, but it adds a second session and auth path and depends on live view, a display choice and a recovery design. Current thinking: reuse the existing Go template and HTMX UI through a loopback TLS endpoint, with a kiosk principal, a local credential or PIN, and an explicit admin unlock, not a UI fork. | No local session in v1; a kiosk session reusing `bittern-ui`; a separate kiosk UI. | Deferred until after the v1 hardware gate; answer OQ-23, choose the display and write an ADR before implementation. See [kiosk mode note](notes/2026-11-15-kiosk-mode.md); owner: frontend. |
 
+**OQ-10 reference device.** The reference device for
+[BIT-027](plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability) is
+a recent Axis PTZ, used for profile negotiation, PTZ presets and continuous move, home and stop,
+snapshot, events, and field quirks. Its model and firmware are added to the tested-device matrix under
+this question when the device is tested, with its services, profiles, authentication, and each quirk
+and the evidence for it. No credential, serial number, MAC address, or site identifier is recorded.
+Until that row exists the model is a candidate, not a supported camera.
+
 ## Dependencies between questions
 
 Some questions cannot be answered well in isolation. Answer the left side first, or answer both in one

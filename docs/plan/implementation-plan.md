@@ -34,7 +34,8 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
   hardware, and no camera is onboarded. The NVR surfaces and the Tailscale support path are not
-  implemented yet; they are scoped in BIT-022 to BIT-026, with the interim path in
+  implemented yet; they are scoped in BIT-022 to BIT-026, with the robust ONVIF profile, PTZ, and
+  interoperability work in BIT-027 and the interim path in
   [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ## Ground rules
@@ -117,8 +118,10 @@ clean-install lifecycle.
 6. **BIT-023 to BIT-026 NVR surfaces.** Live view, event list and review, playback and recording
    timeline, then camera and detector configuration.
 
-BIT-021 camera native UI proxy and the remaining tickets follow the NVR surfaces. Kiosk mode stays
-deferred under [OQ-25](../open-questions.md). The interim path and its rationale are in
+BIT-021 camera native UI proxy and the remaining tickets follow the NVR surfaces. BIT-027 robust ONVIF
+profiles, PTZ, and field interoperability is a later stream after the NVR surfaces and does not
+preempt this queue. Kiosk mode stays deferred under [OQ-25](../open-questions.md). The interim path
+and its rationale are in
 [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ## Workstreams
@@ -800,6 +803,114 @@ passthrough.
   usable.
 - `make check` passes, with golden render, migration, apply, UI, and redaction tests.
 **Depends on.** BIT-008, BIT-012, BIT-014, BIT-020. **Size.** L.
+
+### BIT-027 Robust ONVIF profiles, PTZ, and field interoperability
+**Goal.** Support every ONVIF profile a camera advertises that maps to a Bittern use case, negotiate
+that capability instead of assuming a fixed profile set, and degrade an absent, partial, or
+non-conformant implementation to the stream and snapshot path rather than failing adoption. The
+reference device is a recent Axis PTZ.
+
+**Scope.**
+- Enumerate the services the camera actually advertises instead of a hard-coded set: Device, Media,
+  PTZ, Events, and Imaging. Record which services answer, which return a fault or an unimplemented
+  operation, and which are absent. A missing or unsupported service is a capability gap, not a failed
+  adoption.
+- Enumerate the advertised profiles and map each to a Bittern use case rather than assuming a main and
+  a sub stream: stream URIs per profile, snapshot URIs, media and encoder configuration, resolution
+  and codec where reported, and the PTZ or event configuration attached to the profile. The owner
+  picks from the profiles the camera advertises; the rest stay visible and unselected.
+- Select the media and encoder configuration explicitly. Resolve the profile to encoder mapping from
+  the advertised configuration, including the cases where two profiles share one encoder or one
+  encoder serves several stream URIs, and show the stream path with the profile token that produced
+  it. Never infer a profile order.
+- Use PTZ where the camera advertises the service: presets, continuous and relative move where each is
+  supported, home and stop, and the current position or active preset when reported. A camera with PTZ
+  but no presets gets the controls it implements and a clear message for the ones it does not, and a
+  move that has no stop from the device is bounded by Bittern and reported.
+- Surface event and analytics sources where usable: record the advertised event topics or analytics
+  engines and show whether the camera reports an event source, a motion source, or none. An ONVIF
+  event source does not replace Frigate detection. Wiring ONVIF events into Frigate motion or
+  detection needs a documented path in the pinned image; if the pinned image has no such path, record
+  a named follow-up instead of shipping an undocumented integration.
+- Treat an absent or broken capability as a degradation with a named reason. With no PTZ, no Events,
+  or no Imaging the camera keeps stream, snapshot, and detection. With no Media service the manual
+  RTSP path still adopts it. The stream and snapshot path is the floor for every camera, and an
+  adoption never fails because an optional service is missing.
+- Probe capabilities with bounded timeouts, an overall budget, cancellation, and per-device
+  concurrency limits, and record a partial or malformed response as evidence with the failing
+  operation. Tolerance covers SOAP 1.1 and 1.2 differences, WS-Security UsernameToken variants, HTTP
+  Basic, Digest and no authentication, IPv4-only devices, cameras with ONVIF disabled, slow
+  responses, and services that answer the capability query but fail the operation. Manual address,
+  RTSP, and snapshot entry remains the baseline for every camera.
+- Keep vendor quirks as named rules. A quirk is a documented adjustment for a model, a firmware
+  family, or a protocol variant with a fixture and a test, not a hidden timeout, a silent retry, or
+  an unrecorded special case.
+- Reuse the ONVIF implementation [BIT-008](#bit-008-camera-discovery-and-adoption-on-cam0) selects.
+  A new library, sidecar, or external service needs the lifecycle, license, security, pinning, SBOM,
+  and [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) review in ADR 0024, and a renderer or
+  schema change follows the normal golden render and migration rules.
+- Keep every request on `cam0`. Validate the endpoint, scheme, and port before connecting, refuse
+  device-supplied PTZ or snapshot endpoints and redirects outside the camera segment, and never
+  expose a generic URL fetch. Capability probing stays unauthenticated; credentials are used only
+  against the selected camera the owner sees.
+- Keep the camera credential where it already lives. An ONVIF account uses the camera's existing
+  `credentials_ref` in `/etc/bittern/secrets.yaml` at mode 0600 and reaches Frigate through the same
+  generated environment-file path as the RTSP URL, written by apply, never through the rendered
+  `config.yml`. A camera that needs a separate ONVIF account gets a second key under the same
+  reference, never a second secret store, and no credential appears in status, logs, audit events, or
+  the support bundle.
+- Add the Bittern UI for the advertised capability: the profile and encoder choices with their
+  stream and snapshot paths, PTZ controls with presets, home, and stop, the event source status, and
+  clear unsupported-capability messages that name the missing service instead of showing a fault.
+  Every PTZ action is a CSRF-protected POST behind the administrator session, works without
+  JavaScript as discrete step and preset actions, and adds press-and-hold continuous move with a stop
+  on pointer up, blur, or page hide. Snapshots and PTZ stay on the authenticated 443 surface with
+  `no-store` media responses and no camera credential in the browser. Control is owner-driven;
+  object following or autotracking needs its own decision and is out of scope here. Every page
+  passes the [BIT-020](#bit-020-responsive-and-mobile-friendly-web-ui) phone and desktop checks and
+  is keyboard and touch usable.
+- Use one recent Axis PTZ as the reference device for profile negotiation, presets, continuous move,
+  home and stop, snapshot, an event source, and the field quirks. It becomes the first tested row of
+  the device matrix under [OQ-10](../open-questions.md): record model, firmware, services, profiles,
+  authentication, and each quirk with the test or field run that proves it. No credential, serial
+  number, MAC address, or site identifier goes in the ticket, the matrix, the tests, or any committed
+  file.
+- Add the reference row and the HIL test: the Axis device, the QEMU virtual ONVIF camera extended to
+  serve Device, Media, PTZ, Events, and Imaging with several profiles, and at least one deliberately
+  broken implementation that returns partial or malformed responses, omits services, and times out.
+  Treat the virtual camera and the broken implementation as protocol fixtures with their own tests,
+  not as vendor rows. Cover profile enumeration, PTZ, events, fallback, and credential and SSRF
+  redaction.
+**Acceptance.**
+- The services and profiles a camera advertises are enumerated and shown with their evidence, and each
+  profile that maps to a use case is selectable for stream, snapshot, PTZ, and events.
+- The Axis reference device completes the field suite: profile negotiation, presets, continuous move,
+  home and stop, snapshot, an event source, and its quirks. Its model and firmware are in the OQ-10
+  matrix with the evidence, and no credential is recorded.
+- A camera that advertises Media only, with no PTZ, Events, or Imaging, is adopted and delivers stream
+  and snapshot, and the UI names the missing capabilities without reporting a failed adoption.
+- A camera with ONVIF disabled, an IPv4-only stack, a slow or partial response, or an unsupported
+  WS-Security variant completes through manual address, RTSP, and snapshot inside the documented
+  budget, with each failed probe recorded as evidence.
+- PTZ, presets, profile changes, and snapshots require the administrator session and CSRF, work at
+  phone and desktop widths, are keyboard and touch usable, and are refused after logout, session
+  expiry, or camera removal.
+- A camera page shows capability status for PTZ, profiles and encoders, streams, snapshots, and the
+  event source, and a missing capability reads as unsupported rather than as an error dump.
+- No camera credential, complete stream URL, serial number, or site identifier appears in the browser
+  page, logs, audit events, status, support bundle, rendered files, repository, or test output.
+- A packet capture shows no discovery, probe, PTZ, or snapshot traffic outside `cam0`, and a device
+  supplied endpoint or redirect outside the camera segment is refused in the SSRF test.
+- The Axis reference device has a tested row in the OQ-10 matrix with its evidence, the QEMU virtual
+  camera and the deliberately broken implementation have protocol fixture tests, and every recorded
+  quirk has a test or a named follow-up.
+- A QEMU run exercises profile enumeration, PTZ, events, fallback, and redaction; the affected Frigate
+  fragments have golden renders; any schema field added for profiles or PTZ has a version bump, a
+  migration, and a migration test.
+- `make check` passes with the new protocol, UI, golden render, and redaction tests.
+**Depends on.** BIT-008, BIT-023, BIT-024, BIT-026, and the interoperability rules in ADR 0024 (ONVIF
+discovery levels and field interoperability). **Size.** L. It is a future stream after the NVR
+surfaces and does not preempt the near-term queue.
 
 ### BIT-021 Camera native UI proxy
 **Goal.** Add the "Open native UI" action to the managed-camera listing from BIT-008 and serve each

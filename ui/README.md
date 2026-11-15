@@ -107,6 +107,9 @@ network. Record the version and checksum in the app bundle manifest when that ma
 ## Still missing
 
 Real network and storage checks are wired to the status builder. Camera discovery is BIT-008.
+Camera capability controls (PTZ and presets, profile selection, event source status, and
+unsupported-capability messages) are scoped in
+[BIT-027](../docs/plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability).
 Certificate rotation outside an identity reset, password recovery beyond a console reset, and a
 support bundle are not part of this change.
 

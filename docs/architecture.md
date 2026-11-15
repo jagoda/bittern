@@ -16,7 +16,9 @@ A Bittern appliance sits between a house LAN, a private camera segment, and opti
   [BIT-022](plan/implementation-plan.md#bit-022-tailscale-remote-access-and-frigate-ui-support-path).
   Live view, event review, playback and camera settings are planned as Bittern UI surfaces in
   BIT-023 to BIT-026, with the tailnet-only Frigate UI as the interim verification path described in
-  [the NVR and Tailscale note](notes/2026-11-15-nvr-tailscale-interim-path.md).
+  [the NVR and Tailscale note](notes/2026-11-15-nvr-tailscale-interim-path.md). Robust ONVIF
+  profiles, PTZ, and field interoperability follow in
+  [BIT-027](plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability).
   This is the default route and the outbound path for signed updates, container pulls, and NTP; no
   inbound ports exist from the internet.
 - **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
