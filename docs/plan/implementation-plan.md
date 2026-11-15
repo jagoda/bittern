@@ -241,6 +241,44 @@ M2 exit criteria. **Scope.**
 - A missing member and a missing pool map to the documented status states.
 **Depends on.** BIT-011, [ADR 0018](../adr/0018-recording-capacity-pool.md). **Size.** L.
 
+### BIT-013 Frigate image prewarm and offline image path
+**Goal.** Keep the first camera apply out of the multi-GB Frigate image download. The image is
+prewarmed at setup or during first boot, and an offline payload can supply it for an air-gapped
+appliance. **Scope.**
+- The payload manifest and the OS image metadata carry the pinned Frigate reference, tag plus digest,
+  generated from the same value as `defaults/frigate.yaml` at build time. The installer and prewarm
+  unit do not hard-code a reference. BIT-009 keeps ownership of the bundle reference for updates.
+- The POC installer pre-pulls the image after it installs Docker. The product image uses a first-boot
+  prewarm unit that runs in the background once `lan0` is up, so it does not hold the wizard. A dry
+  run prints the planned pull. A pull failure warns and does not fail the install or first boot.
+- A camera apply never performs the image pull, including the first one. It checks that the local
+  image matches the pinned digest. When present, `bittern-frigate.service` starts immediately. When
+  absent or still pulling, the apply refuses before any live write and names the prewarm command or
+  the offline load path. A visible-progress wait is acceptable only as a separate reported step,
+  never as a silent long apply.
+- Offline path: an image archive on the USB payload, or included in the image, is loaded with
+  `docker load` and verified against the pinned digest before the image is marked present. A missing,
+  truncated, or wrong-digest archive is refused with a clear message and leaves no live change. This
+  is the air-gapped case.
+- Status and UI report image `present`, `pulling`, or `missing`, the pinned digest, and the last
+  error. The image state is independent of the camera count, so it is visible before the first camera
+  exists.
+**Acceptance.**
+- A dry-run install prints the planned pull without contacting the registry; a real install or first
+  boot pulls the carried reference and records the result.
+- An unreachable registry or failed pull warns, leaves the install or first boot successful, and
+  reports `missing` with the error in status.
+- An offline archive loads with `docker load`, passes digest verification, reports `present`, and
+  starts the first camera without network access.
+- A wrong-digest archive is refused, is not tagged as the pinned reference, and leaves no live
+  change.
+- With the image present, a first camera apply starts the Frigate unit in seconds and makes no
+  registry request; the test fails if the apply performs a pull or waits on the network.
+- With the image absent, the first camera apply refuses before writing a live generation and names
+  the prewarm or offline load action.
+- Status and UI tests cover `present`, `pulling`, and `missing` with the pinned digest.
+**Depends on.** BIT-005, BIT-009. **Size.** M.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).

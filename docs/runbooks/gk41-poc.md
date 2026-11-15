@@ -177,13 +177,35 @@ systemctl is-enabled bittern-first-boot.service bitternd.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 ```
 
+## Prewarm the Frigate image
+
+The first camera apply currently downloads the pinned Frigate image inside the apply. With no image
+present, that is a multi-GB wait late in the camera setup, and it fails poorly on a slow or offline
+link. Docker is installed now, so pull the image before adding the camera. The reference is the
+current pin in [defaults/frigate.yaml](../../defaults/frigate.yaml), and the tag plus digest makes
+Docker reject a different image served for that tag.
+
+- [ ] Pull the pinned image. Docker verifies the digest during the pull:
+
+```sh
+sudo docker pull ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a
+```
+
+- [ ] If the pull fails, record the error and continue. A failed pre-pull does not invalidate the
+      install, and today the camera apply still downloads the image. The camera apply can then take
+      several minutes and depends on a working registry connection.
+- [ ] [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path)
+      makes this automatic: setup or first boot prewarms the image, a missing image becomes a clear
+      apply refusal instead of a silent download, and the USB payload or OS image can carry an
+      archive for the offline `docker load` path.
+
+## First boot and NIC roles
+
 - [ ] Reboot. First boot runs before `bitternd` and should finish without console input:
 
 ```sh
 sudo reboot
 ```
-
-## First boot and NIC roles
 
 - [ ] Keep the camera NIC unplugged through first boot and the first boot apply. One live link is
       what makes the role proposal confident. First boot commits with `cam0` down; the rendered
@@ -355,8 +377,9 @@ sudo stat -c '%a %U:%G' /etc/bittern/secrets.yaml
 sudo systemctl restart bitternd.service
 ```
 
-- [ ] Review and apply. The first apply pulls the pinned Frigate image and can take several
-      minutes.
+- [ ] Review and apply. With the image pre-pulled above, the first apply starts the Frigate unit
+      from the local image. If the pre-pull failed or was skipped, the apply still downloads the
+      image and can take several minutes.
 - [ ] Confirm generation 2, a healthy Frigate, and the camera in the status API:
 
 ```sh
