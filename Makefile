@@ -17,7 +17,7 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check bundle-check qemu-test qemu-firstboot qemu-stop assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check bundle-check cleanup-test qemu-test qemu-firstboot qemu-stop assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 		'  make link-check  Check Markdown links and component READMEs' \
 		'  make style-check Check Markdown style rules' \
 		'  make bundle-check Check the pinned Frigate fixture manifest' \
+		'  make cleanup-test Test packaging/cleanup.sh against a temporary root' \
 		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
 		'  make qemu-firstboot  Run first boot, the TLS wizard and one camera in QEMU' \
 		'  make qemu-stop   Stop the QEMU guests, including ones with missing pidfiles' \
@@ -64,11 +65,15 @@ check:
 	$(PYTHON) $(SCHEMA_VALIDATOR) --suite tests/schema/cases.json || status=1; \
 	$(PYTHON) tests/checks/style_check.py || status=1; \
 	$(PYTHON) tests/fixtures/frigate/check.py || status=1; \
+	$(PYTHON) tests/cleanup/test_cleanup.py || status=1; \
 	$(SUBMAKE) test || status=1; \
 	exit $$status
 
 bundle-check:
 	@$(PYTHON) tests/fixtures/frigate/check.py
+
+cleanup-test:
+	@$(PYTHON) tests/cleanup/test_cleanup.py
 
 qemu-test:
 	@$(PYTHON) tests/qemu/run.py test
@@ -108,12 +113,13 @@ poc-payload: assets
 	install -m 0644 agent/packaging/bittern-first-boot.service "$$stage/bittern-first-boot.service"; \
 	install -m 0644 agent/packaging/bitternd.service "$$stage/bitternd.service"; \
 	install -m 0755 packaging/install.sh "$$stage/install.sh"; \
+	install -m 0755 packaging/cleanup.sh "$$stage/cleanup.sh"; \
 	sed -e 's/@PAYLOAD_VERSION@/$(PAYLOAD_VERSION)/g' \
 		-e 's/@PAYLOAD_COMMIT@/$(PAYLOAD_COMMIT)/g' \
 		-e 's/@PAYLOAD_COMMIT_SHORT@/$(PAYLOAD_COMMIT_SHORT)/g' \
 		packaging/README-payload.md > "$$stage/README.md"; \
 	(cd "$$stage" && \
-		sha256sum bittern bitternd bittern-first-boot.service bitternd.service install.sh README.md > SHA256SUMS); \
+		sha256sum bittern bitternd bittern-first-boot.service bitternd.service install.sh cleanup.sh README.md > SHA256SUMS); \
 	tar_file="$$archive.tar"; \
 	rm -f "$$tar_file" "$$archive"; \
 	tar --sort=name --mtime="@$(PAYLOAD_EPOCH)" --owner=0 --group=0 --numeric-owner \

@@ -128,8 +128,8 @@ run.
 | `/etc/systemd/system/bittern-frigate.service` | renderer output `systemd/bittern-frigate.service` | remove |
 | `/usr/bin/bittern`, `/usr/bin/bitternd` | installed by `install.sh` | remove |
 | `/etc/bittern/` | installer directory, first-boot config, secrets, TLS | remove the whole tree |
-| `/var/lib/bittern/` | state root, Frigate config, compose, camera env, generations, marker | unmount the media drive, remove the tree, recreate the media mount point, remount |
-| `/etc/docker/daemon.json` | written by `install.sh` | remove; the installer writes it again |
+| `/var/lib/bittern/` | state root, Frigate config, compose, camera env, generations, marker | remove every entry except the media path; keep the media mount and recordings by default. `--purge-media` requires an unmount, a second confirmation, and removes only the media directory |
+| `/etc/docker/daemon.json` | written by `install.sh` | back up under `/var/backups/bittern/` and remove only the exact Bittern policy; leave a different file for manual review |
 | `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | remove both |
 | `/etc/systemd/network/10-lan0.network`, `/etc/systemd/network/10-cam0.network` | renderer networkd output | remove both |
 | `/etc/nftables.conf` | renderer `nftables/bittern.nft`; overwrites the Debian conffile | remove the rendered file and restore the `nftables` package conffile |
@@ -137,7 +137,7 @@ run.
 | `/etc/dnsmasq.conf` | Debian stock; `install.sh` may append one `conf-dir` block | restore `.bittern-poc.bak`; remove only the installer-created single-line file when no stock file existed |
 | `/etc/dnsmasq.conf.bittern-poc.bak` | installer backup of the stock file | restore it over `/etc/dnsmasq.conf` |
 | `/etc/chrony/chrony.conf` | renderer `chrony/chrony.conf`; overwrites the Debian conffile | remove the rendered file and restore the `chrony` package conffile |
-| `/var/lib/bittern/compose/*override*` | manual override from the hardware run | remove before deleting the state tree |
+| `/var/lib/bittern/compose/*override*` | manual override from the hardware run | remove with the state tree |
 
 The renderer names `.link` files `10-<role>.link`. The MAC address is inside `[Match]`, not in the
 filename, so the only generated link names are `10-lan0.link` and `10-cam0.link`. A file named by
@@ -145,20 +145,27 @@ MAC is not renderer output; inspect it instead of deleting it as if it were gene
 
 ## Level 1: clean the existing Debian install
 
-Keep the console attached. Work through every command in order. If a command fails for a reason
-other than an absent unit or file, stop and fix that reason before continuing. `packaging/cleanup.sh`
-will replace steps 1 to 9 once it lands; until then these manual commands remain the fallback.
+`packaging/cleanup.sh` is the Level 1 procedure. Keep the console attached. The script is
+idempotent, prints every path and unit before changing anything, and defaults to a plan-only run. It
+is a test and development tool, not the product factory reset. It does not implement ADR 0017, rotate
+identity, or wipe the recording filesystem.
 
 ### Preconditions
 
-- The payload is built, copied, and its SHA-256 is recorded.
+- The payload is built, copied, its SHA-256 is recorded, and the extracted payload contains
+  `cleanup.sh`.
 - The camera is static at `10.77.0.20` in its own UI, or the run is declared not clean.
-- The recording drive is already formatted, present in `/etc/fstab`, and mounted at
-  `/var/lib/bittern/media`. BIT-012 has not made this automatic.
+- The recording drive is formatted, present in `/etc/fstab`, and mounted at
+  `/var/lib/bittern/media`. BIT-012 has not made this automatic. The default cleanup keeps that
+  mount and its recordings.
+- Debian package access or a package cache is available because the script restores the stock
+  `chrony` and `nftables` conffiles with `apt-get install --reinstall`. It keeps the rendered file as
+  a temporary fallback. If either restore fails, it puts the rendered file back so the conffile is
+  not missing, then fails the cleanup and does not claim a clean state.
 - No other network manager owns the two appliance NICs. First boot owns `lan0` and `cam0` through
   systemd-networkd.
 
-Confirm the recording mount before deleting anything:
+Confirm the recording mount before changing anything:
 
 ```sh
 findmnt -M /var/lib/bittern/media
@@ -167,233 +174,90 @@ findmnt -M /var/lib/bittern/media
 Expected: the target is `/var/lib/bittern/media`. If there is no output, stop. Do not delete a
 media directory that is sitting on the OS drive.
 
-### 1. Stop and disable the Bittern units
+### Run the cleanup
+
+Extract the payload if it is not already unpacked, then inspect the plan. The plan lists the units,
+binaries, configuration trees, generated files, conffile restores, containers, and images it will
+touch.
 
 ```sh
-sudo systemctl disable --now bittern-frigate.service 2>/dev/null || true
-sudo systemctl disable --now bitternd.service 2>/dev/null || true
-sudo systemctl disable --now bittern-first-boot.service 2>/dev/null || true
-sudo /usr/bin/docker-compose -f /var/lib/bittern/compose/compose.yaml down --remove-orphans 2>/dev/null || true
-sudo systemctl stop docker
+tar -xzf bittern-poc-*.tar.gz
+cd bittern-poc-*/
+sudo ./cleanup.sh | tee /tmp/bittern-cleanup-plan.txt
 ```
 
-Expected: the Bittern units are disabled and stopped. An absent `bittern-frigate.service` is normal
-before the first camera apply. The compose command is best effort because the container may already
-be gone.
+Expected in the plan:
 
-### 2. Remove the unit files, drop-ins, and binaries
+- The three Bittern units are stopped, disabled, and removed with their drop-ins.
+- `/usr/bin/bittern` and `/usr/bin/bitternd` are removed.
+- `/etc/bittern` and every `/var/lib/bittern` entry except `media` are removed.
+- The rendered `/etc/chrony/chrony.conf` and `/etc/nftables.conf` are removed and the stock package
+  conffiles are restored. The `nftables` unit is disabled after the restore.
+- The Bittern dnsmasq drop-in is removed, the installer dnsmasq backup or single-line file is
+  resolved, and the `inet bittern` table and Frigate container are removed.
+- The Docker daemon policy is backed up under `/var/backups/bittern/` before removal.
+- Docker images and the media recordings are kept unless an opt-in flag is used.
+
+Execute it:
 
 ```sh
-sudo rm -f /etc/systemd/system/bittern-first-boot.service \
-  /etc/systemd/system/bitternd.service \
-  /etc/systemd/system/bittern-frigate.service
-sudo rm -rf /etc/systemd/system/bittern-first-boot.service.d \
-  /etc/systemd/system/bitternd.service.d \
-  /etc/systemd/system/bittern-frigate.service.d
-sudo rm -f /usr/bin/bittern /usr/bin/bitternd
-sudo systemctl daemon-reload
-sudo systemctl reset-failed bittern-first-boot.service bitternd.service bittern-frigate.service 2>/dev/null || true
+sudo ./cleanup.sh --yes
 ```
 
-Expected: no Bittern unit, drop-in, or binary remains. The drop-in directories are removed even when
-they are empty because a leftover drop-in can change a reinstalled unit.
-
-### 3. Remove the compose override before the state tree
-
-Docker Compose auto-loads an override file beside the compose file. The hardware run used one for
-the numeric `group_add` fix. The renderer now carries the numeric GIDs, but a leftover override must
-still go.
+Expected: the script reaches `clean state verified` and exits zero. It runs the same check again on
+a second invocation. The expected second-run output is `already clean`, and it changes nothing.
 
 ```sh
-sudo find /var/lib/bittern/compose -maxdepth 1 -type f \
-  \( -name 'compose.override.yaml' -o -name 'compose.override.yml' -o -name 'docker-compose.override.yml' \) \
-  -print -delete 2>/dev/null || true
+sudo ./cleanup.sh --yes
 ```
 
-Expected: the command prints and deletes any matching override. No override remains.
-
-### 4. Remove the state tree, unmounting the media drive first
-
-This runbook chooses to unmount the media drive first, not to exclude it from the delete. The
-recording filesystem and its data stay on the drive. Unmounting detaches them so `rm -rf` cannot
-cross the mount, then the mount point is recreated and the drive is mounted again.
+Optional actions:
 
 ```sh
-sudo umount /var/lib/bittern/media
-findmnt -M /var/lib/bittern/media >/dev/null && echo media-still-mounted || echo media-unmounted
-sudo rm -rf /etc/bittern /var/lib/bittern
-sudo install -d -o root -g root -m 0755 /var/lib/bittern/media
-sudo mount /var/lib/bittern/media
-findmnt -M /var/lib/bittern/media
+# Also remove the Frigate images used by the POC.
+sudo ./cleanup.sh --yes --purge-images
+
+# Also remove the media directory. Unmount the recording drive first.
+# The script asks for the exact phrase DELETE MEDIA.
+sudo ./cleanup.sh --yes --purge-media
 ```
 
-Expected: `media-unmounted` before the delete, then the media path is mounted again after the
-recreated mount point. The drive's ext4 filesystem and recordings are intact. If `umount` reports
-that the target is busy, stop and find the process holding it. Do not use `umount -l` to get past a
-busy mount.
+`--purge-media` refuses a mountpoint and refuses a path with a filesystem mounted below it. It
+removes the media directory, not the filesystem on the drive, so it is not a media wipe.
 
-This removes `/etc/bittern` and everything under `/var/lib/bittern`, including `appliance.yaml`,
-`secrets.yaml`, the TLS certificate, `auth.json`, the setup token, `first-boot.json`, identity,
-generations, the apply journal, Frigate config, the camera env file, compose, and logs. Only the
-recording drive survives.
+If the script exits nonzero, stop at the named remaining item. Do not continue to the payload install
+and do not hide the failure with a manual step that the script owns.
 
-If the final `mount` fails, the fstab entry needed by the POC storage workaround is missing. Stop and
-restore it before continuing. Do not mount the drive by hand and continue as if the run were clean.
+### Manual fallback
 
-### 5. Remove the Docker daemon policy
+Use this section only for an item the script reports and deliberately leaves. After resolving it,
+rerun `sudo ./cleanup.sh --yes` and require `clean state verified`. Do not use the fallback to
+substitute for the units, binaries, conffile restores, state tree, firewall table, container, or
+daemon policy that the script already handles.
 
-```sh
-sudo rm -f /etc/docker/daemon.json
-sudo rm -f /etc/docker/daemon.json.bittern-poc.*
-```
-
-Expected: no Bittern Docker policy remains. Docker is stopped, and `install.sh` writes the policy and
-starts Docker later.
-
-### 6. Remove the manual dnsmasq reservation and restore the stock dnsmasq and chrony files
-
-Find any manual camera reservation first. The rendered `bittern.conf` has no `dhcp-host` lines, so a
-reservation is a separate file or a hand edit.
+A manual camera reservation is the main appliance bridge the script will not remove blindly. It
+warns, leaves the file, and fails the clean-state check so a DHCP camera cannot pass as clean. Find
+and inspect it:
 
 ```sh
 sudo grep -RIn --include='*.conf' -E '^[[:space:]]*dhcp-host=.*10\.77\.0\.20' /etc/dnsmasq.d /etc/dnsmasq.conf 2>/dev/null || true
 ```
 
-Expected before removal: the command names the manual reservation. Remove the matching drop-in:
-
-```sh
-sudo sh -c 'grep -RIl --include="*.conf" -E "^[[:space:]]*dhcp-host=.*10\.77\.0\.20" /etc/dnsmasq.d 2>/dev/null | while read -r f; do printf "%s\n" "$f"; rm -f "$f"; done'
-```
-
-If the reservation is a line in `/etc/dnsmasq.conf` rather than a drop-in, remove exactly that line:
+If the reservation is a drop-in, remove that file after confirming it is not needed. If it is a line
+in `/etc/dnsmasq.conf`, remove exactly that line:
 
 ```sh
 sudo sed -i '/^[[:space:]]*dhcp-host=.*10\.77\.0\.20[[:space:]]*$/d' /etc/dnsmasq.conf
 ```
 
-The renderer writes DHCP to `/etc/dnsmasq.d/bittern.conf`, not to `/etc/dnsmasq.conf`. The installer
-only modifies `/etc/dnsmasq.conf` when Debian does not already load `/etc/dnsmasq.d`: it saves the
-original as `/etc/dnsmasq.conf.bittern-poc.bak` and appends one `conf-dir` block, or creates a
-minimal file when the package did not provide one. Remove the rendered drop-in and restore the
-stock file:
+A different `/etc/docker/daemon.json` is also left for manual review. Inspect it before changing
+anything. Move it aside or merge the Bittern keys only after deciding what the other settings are
+for, then rerun the cleanup.
 
-```sh
-sudo rm -f /etc/dnsmasq.d/bittern.conf
-if [ -e /etc/dnsmasq.conf.bittern-poc.bak ]; then
-  sudo mv /etc/dnsmasq.conf.bittern-poc.bak /etc/dnsmasq.conf
-elif [ -e /etc/dnsmasq.conf ] &&
-     [ "$(sudo grep -c '' /etc/dnsmasq.conf)" = "1" ] &&
-     sudo grep -qx 'conf-dir=/etc/dnsmasq.d/,*.conf' /etc/dnsmasq.conf; then
-  sudo rm -f /etc/dnsmasq.conf
-fi
-```
-
-Check that an installer append did not lose its backup. Expected: no output. If this prints
-`dnsmasq-append-without-backup`, stop and restore `/etc/dnsmasq.conf` before continuing.
-
-```sh
-sudo grep -q '^# Added by Bittern packaging/install.sh' /etc/dnsmasq.conf 2>/dev/null && echo dnsmasq-append-without-backup || true
-```
-
-Bittern writes the rendered chrony file directly to `/etc/chrony/chrony.conf`. That is Debian's
-stock conffile, not a drop-in, and neither `install.sh` nor apply keeps a backup. Remove the
-rendered file and restore the package copy:
-
-```sh
-sudo rm -f /etc/chrony/chrony.conf
-sudo env DEBIAN_FRONTEND=noninteractive apt-get install --reinstall --yes \
-  -o Dpkg::Options::="--force-confmiss" chrony
-```
-
-Expected: no manual reservation, no `bittern.conf`, no installer dnsmasq backup or append without a
-backup, and `/etc/chrony/chrony.conf` restored from the package. If apt cannot reach a mirror or the
-package cache, stop. Do not leave chrony without its stock conffile.
-
-### 7. Remove the rendered nftables file, restore the stock file, and remove the table
-
-Bittern writes the rendered ruleset directly to `/etc/nftables.conf`. That is Debian's stock
-conffile, and neither `install.sh` nor apply keeps a backup. Remove the rendered file, restore the
-package copy, then remove the live table and the manual enable:
-
-```sh
-sudo rm -f /etc/nftables.conf
-sudo env DEBIAN_FRONTEND=noninteractive apt-get install --reinstall --yes \
-  -o Dpkg::Options::="--force-confmiss" nftables
-sudo systemctl disable --now nftables.service 2>/dev/null || true
-sudo nft delete table inet bittern 2>/dev/null || true
-```
-
-Expected: `/etc/nftables.conf` is the stock package file without `table inet bittern`,
-`nftables.service` is not enabled, and `inet bittern` is gone. Deleting the table live removes the
-rendered firewall from the running kernel. The rendered file was replaced with the stock file, so a
-later nftables start cannot reload the Bittern table.
-
-### 8. Remove the rendered network files
-
-The renderer names `.link` files by role, not by MAC. The MAC address is inside `[Match]`, so the
-only generated link names are `10-lan0.link` and `10-cam0.link`. The generated network files are
-`10-lan0.network` and `10-cam0.network`. Check for generated files before removing them:
-
-```sh
-sudo grep -l 'Generated by Bittern from appliance.yaml; do not edit.' /etc/systemd/network/* 2>/dev/null || true
-```
-
-Expected before removal: only those four filenames. If another name appears, stop and inspect it. Do
-not delete a file named by MAC or a hand-written recovery file as if it were renderer output.
-
-```sh
-sudo rm -f /etc/systemd/network/10-lan0.link /etc/systemd/network/10-cam0.link
-sudo rm -f /etc/systemd/network/10-lan0.network /etc/systemd/network/10-cam0.network
-```
-
-Expected: no Bittern `.link` or `.network` file remains. Do not hand-create replacements. First boot
-will generate them from the detected NIC matches after the payload is installed.
-
-### 9. Confirm the clean baseline
-
-```sh
-sudo test ! -e /etc/bittern && echo etc-bittern-removed
-sudo test ! -e /var/lib/bittern/first-boot.json && echo marker-removed
-sudo test ! -e /etc/docker/daemon.json && echo docker-policy-removed
-sudo test ! -e /etc/dnsmasq.d/bittern.conf && echo dnsmasq-render-removed
-sudo test ! -e /etc/dnsmasq.conf.bittern-poc.bak && echo dnsmasq-backup-resolved
-sudo grep -q '^# Added by Bittern packaging/install.sh' /etc/dnsmasq.conf 2>/dev/null && echo dnsmasq-append-without-backup || true
-sudo test ! -e /etc/systemd/network/10-lan0.link && echo lan0-link-removed
-sudo test ! -e /etc/systemd/network/10-cam0.link && echo cam0-link-removed
-sudo test ! -e /etc/systemd/network/10-lan0.network && echo lan0-network-removed
-sudo test ! -e /etc/systemd/network/10-cam0.network && echo cam0-network-removed
-if sudo test -e /etc/nftables.conf; then
-  echo nftables-stock-present
-  if sudo grep -q 'table inet bittern' /etc/nftables.conf; then
-    echo nftables-still-rendered
-  else
-    echo nftables-stock-restored
-  fi
-else
-  echo nftables-stock-missing
-fi
-if sudo test -e /etc/chrony/chrony.conf; then
-  echo chrony-stock-present
-  if sudo grep -q 'Generated by Bittern' /etc/chrony/chrony.conf; then
-    echo chrony-still-rendered
-  else
-    echo chrony-stock-restored
-  fi
-else
-  echo chrony-stock-missing
-fi
-sudo nft list table inet bittern 2>/dev/null && echo table-still-present || echo table-removed
-systemctl is-enabled nftables.service 2>/dev/null || true
-findmnt -M /var/lib/bittern/media
-```
-
-Expected: every `*-removed` line prints, `dnsmasq-backup-resolved`, `nftables-stock-present`,
-`nftables-stock-restored`, `chrony-stock-present`, and `chrony-stock-restored` print,
-`dnsmasq-append-without-backup` does not print, `table-removed` prints, `nftables.service` prints
-`disabled`, `not-found`, or nothing, and the recording drive is the only Bittern-related mount left.
-If any check prints `*-still-present` or `*-still-rendered`, stop and restore that item before
-installing the payload. If `nftables-stock-missing` or `chrony-stock-missing` prints, stop and
-restore the package conffile before continuing.
+The script also leaves an installer dnsmasq backup when the current `/etc/dnsmasq.conf` no longer
+has the Bittern append. Inspect both files, restore the backup only if it is the stock file you want,
+then rerun. Any other reported symlink or unmarked file is handled the same way: establish ownership
+first, then remove or reconcile it by hand.
 
 ## Install and verify the payload
 

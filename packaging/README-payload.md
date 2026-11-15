@@ -17,6 +17,7 @@ any machine that cannot be reinstalled.
 | `bittern-first-boot.service` | Oneshot provisioning unit |
 | `bitternd.service` | Status and UI daemon unit |
 | `install.sh` | Checksum-verified POC installer |
+| `cleanup.sh` | Idempotent test-device cleanup, not the product reset |
 | `SHA256SUMS` | Checksums for every file above and this README |
 
 ## Install
@@ -44,6 +45,14 @@ firewall rules. Docker therefore does not create `docker0`. If a different
 overwriting it; merge the three keys or move the file aside, then rerun. A
 rerun with the same file leaves it unchanged and starts Docker normally.
 
+`cleanup.sh` is a test and development tool, not the product factory reset. It
+removes the POC units and binaries, generated live config, `/etc/bittern`, state
+except the media recordings, the Bittern firewall table, and the Frigate
+container. It restores the Debian stock chrony and nftables conffiles. Run it
+without arguments for a plan, then with `--yes` to execute. It is the Level 1
+procedure in the clean-install runbook. Docker images and media recordings stay
+unless `--purge-images` or the guarded `--purge-media` is used.
+
 `install.sh --dry-run --os-release PATH` verifies the payload and prints the
 planned changes without installing anything. The os-release override exists for
 testing on a non-Debian-13 machine; it does not relax the Debian 13 or amd64
@@ -62,4 +71,7 @@ planned include action. In a real run, if the dnsmasq package does not provide
   the first boot has proposed the roles.
 - Keep a local console attached. The rendered firewall has no SSH accept rule.
 
-The full checklist is `docs/runbooks/gk41-poc.md` in the Bittern repository.
+The full checklist is `docs/runbooks/gk41-poc.md` in the Bittern repository. The
+Level 1 cleanup procedure is in `docs/runbooks/gk41-clean-install.md`. Usage and
+the clean-state checks are in `docs/notes/2026-11-15-poc-cleanup.md`, and the
+ticket is BIT-016 in `docs/plan/implementation-plan.md`.

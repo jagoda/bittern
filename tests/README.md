@@ -23,7 +23,8 @@ Out of scope:
 - Performance benchmarking of Frigate beyond the modest appliance targets
 - Production monitoring and telemetry collection
 
-Status: local checks, schema version 1 and 2 fixtures with the v1 to v2 migration, the BIT-003
+Status: local checks, the BIT-016 POC cleanup test, schema version 1 and 2 fixtures with the v1
+to v2 migration, the BIT-003
 golden render suite including Frigate config, compose and unit output, the BIT-011 apply and
 first-boot tests, the QEMU two-NIC harness, and the Frigate fixture bundle exist. The fixture config
 and compose files are still hand-written, while its firewall is the renderer golden plus the
@@ -37,7 +38,12 @@ Schema inputs and expected outcomes are in [tests/schema/cases.json](schema/case
 reference validator is [tests/checks/validate_config.py](checks/validate_config.py). Its contract is
 in [schema/validation.md](../schema/validation.md). The QEMU harness is documented in
 [qemu/README.md](qemu/README.md) and the Frigate fixture in
-[fixtures/frigate/README.md](fixtures/frigate/README.md).
+[fixtures/frigate/README.md](fixtures/frigate/README.md). The cleanup test in
+[cleanup/test_cleanup.py](cleanup/test_cleanup.py) runs `packaging/cleanup.sh` against a temporary root
+with fake systemd, Docker, nftables, apt-get and mount commands. It proves plan-only mode, the chrony
+and nftables stock conffile restores, binary removal, conffile restore failure, the first cleanup,
+the mount guard, the media purge confirmation, ownership refusal, and that a second run reports
+already clean and changes nothing.
 
 The renderer contract is the golden suite in [tests/render](render/README.md). It holds the
 dual-NIC, IPv6-off, four-camera CPU, POC, Hailo plus QSV, no-camera, and overlap cases, the native

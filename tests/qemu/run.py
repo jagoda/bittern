@@ -1488,13 +1488,16 @@ def build_installer_payload(bittern: Path, bitternd: Path) -> Path:
         "bittern-first-boot.service": ROOT / "agent" / "packaging" / "bittern-first-boot.service",
         "bitternd.service": ROOT / "agent" / "packaging" / "bitternd.service",
         "install.sh": ROOT / "packaging" / "install.sh",
+        "cleanup.sh": ROOT / "packaging" / "cleanup.sh",
         "README.md": ROOT / "packaging" / "README-payload.md",
     }
     checksums = []
     for name, source in sources.items():
         destination = stage / name
         shutil.copy2(source, destination)
-        destination.chmod(0o755 if name in ("bittern", "bitternd", "install.sh") else 0o644)
+        destination.chmod(
+            0o755 if name in ("bittern", "bitternd", "install.sh", "cleanup.sh") else 0o644
+        )
         checksums.append(f"{hashlib.sha256(destination.read_bytes()).hexdigest()}  {name}\n")
     (stage / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
     with tarfile.open(archive, "w:gz") as handle:

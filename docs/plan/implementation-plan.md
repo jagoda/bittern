@@ -350,6 +350,51 @@ no usable credential even though the secret exists. **Scope.**
   bundle stay secret-free.
 **Depends on.** BIT-005, BIT-006. **Size.** S.
 
+### BIT-016 POC test-device cleanup script
+**Goal.** Make repeated clean POC installs on the same test machine a single, explicit, repeatable
+step instead of an ad hoc list of removals. This is a test and development tool, not the product
+factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md).
+**Scope.**
+- Add [packaging/cleanup.sh](../../packaging/cleanup.sh) to the POC payload. It requires `--yes`,
+  prints every path and unit it will touch, and defaults to a plan-only run.
+- Stop and disable the Bittern units, remove their unit files and drop-ins, the `bittern` and
+  `bitternd` binaries, `/etc/bittern`, `/var/lib/bittern` except media, the first-boot marker,
+  secrets, TLS material, the setup token, the Bittern Docker daemon policy after a backup under
+  `/var/backups/bittern/`, Bittern dnsmasq files, generated `.link` and `.network` files, the
+  `inet bittern` table, the compose override and Frigate container, and the nftables unit when it is
+  no longer needed.
+- Restore the Debian stock `/etc/chrony/chrony.conf` and `/etc/nftables.conf` with
+  `apt-get install --reinstall -o Dpkg::Options::=--force-confmiss` when the Bittern generated
+  header is present. Preserve the rendered file as a temporary fallback so a failed restore does not
+  leave the conffile missing, then fail the cleanup. A test root plans the restore and uses a fake
+  apt-get; it never runs apt on the host.
+- Keep Docker images and media by default. `--purge-images` is opt-in. `--purge-media` requires an
+  unmounted media path and a second typed confirmation. Use `findmnt` and refuse to cross a
+  mountpoint.
+- Do not print secrets, follow a symlink out of a root, or remove an unmarked file outside a known
+  Bittern path. Report unclear ownership and leave the file. Keep the manual camera reservation
+  warning and clean-state failure so a DHCP camera cannot pass as clean.
+- Use the generation tree and generated file headers; do not change apply code. A missing or partial
+  manifest must not block cleanup. Manifest-aware reset remains a BIT-010 follow-up.
+**Acceptance.**
+- A dry run lists every path and unit without changing anything, including the chrony and nftables
+  stock conffile restores, and `--yes` reaches the clean-state check with no Bittern units, no
+  binaries, no `/etc/bittern`, no state except media, no `inet bittern` table, no Frigate container,
+  no generated network files, no daemon.json, and no setup token.
+- The restored `/etc/chrony/chrony.conf` and `/etc/nftables.conf` exist, are not rendered Bittern
+  files, and the nftables file does not contain `table inet bittern`.
+- A failed conffile restore fails the cleanup instead of reporting success with a missing stock conffile; the rendered file is kept in place as the fallback.
+- A second `--yes` run reports already clean and changes nothing.
+- A fake media mount is kept by default and `--purge-media` refuses it until it is unmounted.
+- The test in [tests/cleanup/test_cleanup.py](../../tests/cleanup/test_cleanup.py) passes in
+  `make check` without root, systemd, Docker, nftables, apt access, or a new dependency.
+- The cleanup script is the Level 1 procedure in the
+  [clean-install runbook](../runbooks/gk41-clean-install.md). The GK41 POC runbook remains a
+  separate checklist. Usage and the exact checks are in
+  [the cleanup note](../notes/2026-11-15-poc-cleanup.md).
+- The POC payload contains the script and verifies it in `SHA256SUMS`.
+**Depends on.** BIT-011. **Size.** S.
+
 ### BIT-007 bittern-ui first-run wizard skeleton
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).

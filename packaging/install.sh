@@ -145,6 +145,7 @@ verify_payload() {
         bittern-first-boot.service \
         bitternd.service \
         install.sh \
+        cleanup.sh \
         README.md \
         SHA256SUMS
     do
