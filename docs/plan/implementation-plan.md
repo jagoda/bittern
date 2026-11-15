@@ -45,6 +45,9 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 - Prototype locally by default, promote generic work upstream when useful, and adopt the upstream
   version when accepted; track each prototype in [upstream.md](../upstream.md)
   ([ADR 0020](../adr/0020-local-prototypes-upstream-destination.md)), capped per phase.
+- Prefer the existing community component, protocol, or package; do not fork or duplicate it. UX wins
+  a conflict through the smallest product-specific layer, with the gap recorded and generic work
+  promoted upstream ([ADR 0022](../adr/0022-community-functionality-ux-wins.md)).
 - Stop and write an ADR when contradicting one, because silent deviations are how docs become fiction.
   Contracts come before stacks: [ADR 0015](../adr/0015-agent-language.md) fixes the agent language,
   and [ADR 0019](../adr/0019-ui-stack.md) fixes the UI stack. Live video is still

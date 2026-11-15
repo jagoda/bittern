@@ -62,6 +62,10 @@ around a decision.
   accepted ADR. Third-party components and their licenses are listed in `THIRD_PARTY_NOTICES.md`;
   update that file when a dependency is added or its license changes. Branding and trademark
   constraints are in ADR 0013 and `TRADEMARK.md`.
+- Prefer the existing community component, protocol, or package over custom code. Do not fork, patch,
+  or duplicate it. When its UX conflicts with the product, UX wins through the smallest
+  product-specific layer; record the gap and upstream it when generic. See
+  [ADR 0022](docs/adr/0022-community-functionality-ux-wins.md).
 - Documentation is part of the deliverable. Update the affected docs, ADRs, and open questions in the
   same change as the behavior change.
 - All web interfaces are responsive and mobile friendly. Every UI change is checked at phone and
