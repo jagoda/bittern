@@ -33,7 +33,9 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   status builder. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
   a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
-  hardware, and no camera is onboarded.
+  hardware, and no camera is onboarded. The NVR surfaces and the Tailscale support path are not
+  implemented yet; they are scoped in BIT-022 to BIT-026, with the interim path in
+  [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ## Ground rules
 
@@ -67,9 +69,9 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 | --- | --- | --- | --- |
 | P0 docs and repo skeleton | Legible, mechanically checkable repository so parallel work can start. | Docs reviewed and linked; README stubs; `make check` offline; schema v1 example validates; open questions reviewed once. | Over-specifying before evidence; link rot as other workers land files. |
 | P1 single-camera vertical slice | One camera from `appliance.yaml` to a live view on a developer box. | Renderer emits networkd, nftables and compose; pinned Frigate starts one camera and survives restart; 8971 live while 5000 and 1984 are unreachable; config check before apply; broken config rolls back. | Driver variance; dev box drifts from the appliance; time lost in config the wizard will generate. |
-| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU discovers an ONVIF camera at a DHCP address on `cam0` and adopts it without a URL; a camera with ONVIF disabled is added by manual URL at a fallback address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
-| P3 update, rollback, reset, support | Lifecycle operations an owner can invoke and a supporter can rely on. | Signed bundle applies after health checks; injected failure rolls back; power cut leaves a bootable system; reset regenerates identity; support bundle reproducible and free of secrets. | Bricking; irreversible database migrations; reset scope; a bundle that leaks the admin password. |
-| P4 hardening, image, handoff | Signed, flashable image handed to a non-technical person. | Boots on reference hardware with both NICs; LAN scan shows only intended ports; four cameras in under 30 minutes; no unsolicited egress; update, rollback, reset and recovery pass; ADR 0012 gates green. | N100 versus N305, Coral USB, NIC firmware; support load; scope creep into a platform. |
+| P2 onboarding and renderer | Owner-visible flow: discover on `cam0`, adopt, see it live without touching a file. | QEMU discovers an ONVIF camera at a DHCP address on `cam0` and adopts it without a URL; a camera with ONVIF disabled is added by manual URL at a fallback address; adoption writes a reservation and a valid config; four cameras in under 30 minutes by a non-author; failed adoption changes nothing; the owner can use live view and event review in the Bittern UI on phone and desktop, not only through the interim Frigate path. | Camera quirks; multicast assumptions returning; wizard friction found only with a real owner. |
+| P3 update, rollback, reset, support | Lifecycle operations an owner can invoke and a supporter can rely on. | Signed bundle applies after health checks; injected failure rolls back; power cut leaves a bootable system; reset regenerates identity; support bundle reproducible and free of secrets; Tailscale support access is opt-in, UI-managed, auditable, tailnet-only, and leaves boot, recording, local UI and updates working when disabled or offline. | Bricking; irreversible database migrations; reset scope; a bundle that leaks the admin password. |
+| P4 hardening, image, handoff | Signed, flashable image handed to a non-technical person. | Boots on reference hardware with both NICs; LAN scan shows only intended ports; four cameras in under 30 minutes; no unsolicited egress; update, rollback, reset and recovery pass; live view, event review, playback and camera and detector configuration pass the phone and desktop checks; Tailscale adds no Funnel, public host, LAN port forward or camera subnet route; ADR 0012 gates green. | N100 versus N305, Coral USB, NIC firmware; support load; scope creep into a platform. |
 
 ## Near-term milestones
 
@@ -95,6 +97,30 @@ Status on 2026-11-14: the QEMU firstboot scenario meets the boot, network and TL
 owner criteria with one camera and a snapshot. The manual Debian path has a POC payload and the
 [GK41 POC runbook](../runbooks/gk41-poc.md); the hardware run is the next M2 test.
 
+## Near-term queue
+
+The queue puts the work that shortens a clean-install test cycle ahead of the hardware retry, then
+Tailscale, then the NVR surfaces. It does not preempt the active camera-adoption branch or the QEMU
+clean-install lifecycle.
+
+1. **Active `wizard-camera-adoption` and the QEMU clean-install lifecycle.** BIT-008 camera adoption,
+   the clean-network firstboot path, and the stock-name rollback checks remain the gate for the
+   hardware retry and are not preempted.
+2. **BIT-019 setup token QR.** Remove the USB token copy from every setup cycle; the console QR and
+   short code carry the token to the phone or laptop without a manual transfer.
+3. **BIT-020 responsive and mobile-friendly UI.** Let the phone drive the wizard and status checks
+   from the appliance at phone and desktop widths before the hardware retry.
+4. **Hardware Level 1 retry on the GK41.** Repeat the clean install with the QR and responsive UI,
+   then record the result and any named exception.
+5. **BIT-022 Tailscale remote access and Frigate UI support path.** The tailnet-only loopback Frigate
+   UI is the interim review, event and live verification path.
+6. **BIT-023 to BIT-026 NVR surfaces.** Live view, event list and review, playback and recording
+   timeline, then camera and detector configuration.
+
+BIT-021 camera native UI proxy and the remaining tickets follow the NVR surfaces. Kiosk mode stays
+deferred under [OQ-25](../open-questions.md). The interim path and its rationale are in
+[the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
+
 ## Workstreams
 
 | Workstream | First deliverable |
@@ -102,6 +128,8 @@ owner criteria with one camera and a snapshot. The manual Debian path has a POC 
 | image | mkosi config that boots to a login prompt in QEMU with two NICs. |
 | agent/runtime | Status API contract plus a read-only stub that serves it. |
 | ui | Static first-run wizard covering status and the onboarding entry. |
+| remote access | Tailscale enrollment, tailnet-only Frigate UI, and audited enable and disable from the UI. |
+| nvr surfaces | Live view, event review, recording playback, and camera and detector settings in the Bittern UI. |
 | schema/templates | `appliance.yaml` schema v2, a four-camera example, a validator, and the v1 to v2 migration. |
 | network/firewall | nftables template, overlap detection and golden tests. |
 | update/reset | Bundle manifest format and the transaction state machine. |
@@ -562,6 +590,217 @@ mobile UI or an app.
   README, and a UI change without both widths is not accepted.
 **Depends on.** BIT-007, BIT-019. **Size.** M.
 
+### BIT-022 Tailscale remote access and Frigate UI support path
+**Goal.** Make Tailscale remote access an owner-managed, audited feature of the Bittern UI, and use a
+tailnet-only `tailscale serve` endpoint for the loopback Frigate UI as the interim review, event and
+live verification path until the Bittern NVR surfaces land.
+**Scope.**
+- Install Tailscale from a pinned package source in the image and the POC payload, and record the
+  package source, version pin, license, and SBOM entry in the repository. The daemon and its
+  `tailscaled` service are enabled only when the owner enables remote access; boot, recording, the
+  local UI, and updates continue to work with Tailscale disabled or unreachable.
+- Make the Bittern UI the only control surface for remote access. It owns enable and disable, the
+  login URL and QR, an optional auth key, the tailnet and device name, ACL guidance, and the current
+  status: installed, disabled, waiting for login, connected, serving, degraded, or failed, with the
+  last redacted error. Reuse the BIT-019 QR path for the login URL and keep a readable URL and code
+  fallback.
+- Store the auth key and any node secret only in `/etc/bittern/secrets.yaml` at mode 0600. Never
+  render, log, show in status, or include them in a support bundle. Do not put the auth key in a
+  command line, a temporary file, or a unit file. Device and tailnet names are not secrets.
+- Join the owner's tailnet with a tagged, per-device identity and deliberate key expiry. Document the
+  ACL template, tags, grants, and the separate support grant from [ADR 0009](../adr/0009-remote-access-via-tailscale.md).
+  Do not enable Tailscale SSH unless a later ticket or ADR explicitly does so.
+- Use `tailscale serve` to expose only `https://127.0.0.1:8971` on the tailnet. Keep the Bittern UI
+  on 443 and do not let the serve configuration take over or shadow it; use a dedicated tailnet-only
+  HTTPS port for the Frigate UI if 443 is occupied. Do not enable Funnel, public DNS, a public
+  hostname, a LAN port forward, a DNAT rule, or a route to the camera network. Do not advertise
+  `10.77.0.0/24`. Keep 5000, 1984, 8554, and 8555 closed.
+- Keep Frigate's UI and API on loopback. The tailnet endpoint is the only way to reach the Frigate UI
+  without a console or SSH tunnel, and the LAN must never reach 8971.
+- Audit enable, disable, and each Frigate UI open with timestamp, administrator session reference,
+  tailnet identity or client address where available, result, and reason. Redact auth keys, tokens,
+  cookies, and request paths.
+- Show the Tailscale data flow in the privacy and support documentation: device identity, connection
+  metadata, and timing are visible to Tailscale, but payloads are end-to-end encrypted. Add the
+  support runbook, UI README, architecture, and [ADR 0009](../adr/0009-remote-access-via-tailscale.md)
+  follow-up links.
+- Integrate with factory reset and the cleanup script so disabling or resetting removes Tailscale
+  state, the serve configuration, and the stored auth key.
+**Acceptance.**
+- On a clean install and after the hardware Level 1 retry, the owner enables remote access from the
+  Bittern UI on a phone, completes login with a QR or optional auth key, sets the tailnet and device
+  name, and sees a connected, serving status. Disable stops the daemon and serve endpoint and reports
+  disabled.
+- A tailnet client reaches the Frigate UI through the tailnet-only endpoint, uses the BIT-015
+  administrator credential, and sees the Frigate UI. A LAN client cannot reach 8971, 5000, 1984,
+  8554, 8555, or the camera subnet, and a tailnet client cannot reach the camera subnet.
+- `tailscale serve` is configured for the loopback Frigate UI only; no Funnel, public hostname,
+  public DNS, LAN port forward, DNAT, or subnet route exists. The Bittern UI still answers on 443 at
+  the same time as the Frigate UI endpoint.
+- With Tailscale disabled, stopped, or offline, first boot, recording, local UI access, and updates
+  still pass. A Tailscale failure is reported in status and does not change the appliance state.
+- The auth key and node secret appear only in `secrets.yaml` at mode 0600 and are absent from
+  rendered files, logs, status, support bundle, shell history, and the process list.
+- Audit events exist for enable, disable, and a Frigate UI open, with redacted fields. The cleanup
+  script and factory reset remove Tailscale state without touching recordings.
+- The enable, disable, QR, status, and error pages pass the BIT-020 phone and desktop checks.
+**Depends on.** BIT-007, BIT-011, BIT-015, BIT-016, BIT-017, BIT-018, BIT-019, BIT-020. It follows
+  the hardware Level 1 retry in the near-term queue. **Size.** M.
+
+### BIT-023 Live view
+**Goal.** Give the owner a live camera view in the Bittern UI, with the OQ-23 decision recorded before
+implementation and no exposure of port 8555.
+**Scope.**
+- Write the ADR (next free number after 0023) that resolves [OQ-23](../open-questions.md) and records
+  the player, transport, authentication, mobile behavior, failure handling, and the decision that
+  8555 stays closed on `lan0` and the tailnet. Move OQ-23 to resolved with the ADR link, and update
+  the implementation plan, architecture, open questions, and UI README.
+- Add the live page to the Bittern UI with a camera selector, connection state, retry, clear offline
+  or unsupported-camera messages, fullscreen, touch and keyboard controls, and a snapshot fallback
+  when the selected transport cannot start. Keep the page usable on a phone and desktop.
+- Deliver the stream through the existing authenticated 443 surface. Use the loopback Frigate and
+  go2rtc APIs, either HLS or another transport the ADR selects, proxied through `bitternd`. Do not
+  add a second browser listener, do not expose 8555, 1984, 8554, or 5000, and do not route `lan0` to
+  `cam0`. If the ADR selects WebRTC, it must still terminate on the authenticated Bittern surface;
+  no direct 8555 exposure is allowed.
+- Authenticate every player, manifest, segment, key, and WebSocket request with the administrator
+  session. Do not put camera credentials, RTSP URLs, or Frigate credentials in the browser. Close
+  playback on logout, session expiry, or camera removal, and never cache media with `no-store`.
+- Keep the default data flow local. Do not add STUN, a public relay, or a cloud dependency. If a
+  remote path needs STUN, the ADR records the data flow and it stays opt-in.
+- Add tests with the QEMU virtual camera or a fixture: authorized live playback, unauthorized
+  refusal for navigation and segment requests, session expiry, camera offline, reconnect, and no
+  listener on 8555. Add phone and desktop checks and the nftables golden assertion.
+**Acceptance.**
+- The ADR is accepted, OQ-23 is resolved, and the plan, architecture, and UI README link the
+  decision.
+- An authenticated owner starts live view for a configured camera from a phone and a desktop, sees
+  video within the documented startup budget, switches cameras, and recovers from a dropped stream
+  without reloading the appliance.
+- An unauthenticated LAN or tailnet client gets the login page or 401 for the page, manifest,
+  segments, keys, and WebSocket upgrades and never receives video. Logout or session expiry stops
+  playback.
+- 8555 is closed on `lan0` and the tailnet in the nftables golden and in a runtime scan. 5000, 1984,
+  8554, and the camera subnet remain unreachable from `lan0`; no new listener or forward rule exists.
+- Camera credentials, RTSP URLs, session identifiers, and media URLs with secrets are absent from
+  logs, status, support bundle, and the browser DOM.
+- The live page passes the BIT-020 checks at 390 by 844 and 1280 by 800, is keyboard reachable, and
+  has a working no-WebRTC or snapshot fallback.
+- `make check` passes, with Go tests for the transport boundary and auth, QEMU or fixture playback,
+  and firewall evidence.
+**Depends on.** BIT-008, BIT-020, BIT-022. **Size.** L.
+
+### BIT-024 Event list and review
+**Goal.** Let the owner review Frigate events, thumbnails, and clips in the Bittern UI with filters,
+acknowledgement, retention context, and the same authentication and responsive rules as the rest of
+the UI.
+**Scope.**
+- Add an event list from the loopback Frigate event API through `bitternd`. Include camera, start and
+  end time, object labels, zones where reported, thumbnail, clip availability, and a stable event ID.
+- Add filters for camera, time range, object, zone, and acknowledgement or mark state, with
+  pagination and a clear empty or Frigate-unavailable state. Do not expose a direct Frigate URL or
+  bypass the Bittern session.
+- Add an event detail view with the snapshot, clip playback, event metadata, and an acknowledge or
+  mark action. Store acknowledgement and mark state in a Bittern-owned review store keyed by the
+  Frigate event ID; never write it to Frigate `config.yml` or Frigate's database. The store is
+  cleared by factory reset and wipe, and stale entries age out with retention.
+- Show the configured retention for the camera and the current media state from the status document
+  so an owner can see why an event or clip is no longer available.
+- Authenticate the list, thumbnails, clips, and mutations. Use the session and CSRF rules from the
+  existing UI, `no-store` for media responses, and no camera or Frigate credentials in the browser.
+- Keep the list and review pages responsive at phone and desktop widths: wrapping filters, readable
+  timestamps, touch targets, keyboard order, and no page-level horizontal scrolling.
+- Add fixtures for event JSON, thumbnails, and clips, plus a QEMU or virtual-camera event test. Cover
+  an expired clip, a missing thumbnail, Frigate unavailable, and an empty event list.
+**Acceptance.**
+- Events from configured cameras appear with the correct camera, time, object, and thumbnail.
+  Filters combine, pagination works, and an empty or unavailable state explains what happened.
+- An event opens in the Bittern UI, its snapshot and clip play, and an expired or missing clip gives
+  a clear message rather than a broken player.
+- Acknowledge and mark survive a reload and a daemon restart, can be cleared, and are not written to
+  Frigate config or its database. The retention and media state match the status document.
+- Unauthenticated requests to the list, a thumbnail, a clip, or an acknowledgement are refused, and
+  session expiry stops media access. No direct Frigate URL, camera credential, or secret appears in
+  the page, logs, status, or support bundle.
+- The pages pass the BIT-020 checks at 390 by 844 and 1280 by 800 and remain keyboard usable.
+- `make check` passes, with Go tests for filters, pagination, acknowledgement persistence, auth, and
+  redaction, plus the event fixture test.
+**Depends on.** BIT-008, BIT-020, BIT-023. **Size.** M.
+
+### BIT-025 Playback and recording timeline
+**Goal.** Let the owner browse recordings and play them on a retention-aware timeline in the Bittern
+UI, using the same authenticated media path as live view and event review.
+**Scope.**
+- Add a recording browser for each camera by date and time, with continuous recordings, event clips,
+  and a timeline that shows recorded ranges, gaps, and the retained window.
+- Use the loopback Frigate recording and clip APIs through `bitternd`. Build the timeline from the
+  available segments, handle segment boundaries, time zones and DST, and seek across gaps without
+  claiming footage that does not exist.
+- Keep the same auth path as BIT-023 and BIT-024: every manifest, segment, and clip request requires
+  the administrator session, media responses use `no-store`, and no direct Frigate URL or camera
+  credential reaches the browser.
+- Show retention and media state from the status document. A missing pool, degraded member, expired
+  range, or unsupported codec gets a clear message and no false playback state.
+- Keep phone and desktop behavior usable: touch and keyboard scrubbing, a readable timeline at narrow
+  widths, play and pause, and a clear loading or failed state.
+- Add tests with the QEMU virtual camera or a recorded fixture: play across a segment boundary, seek
+  into a gap, handle an expired range, and refuse unauthenticated segment requests. Add phone and
+  desktop checks and the nftables assertion that no new port is open.
+**Acceptance.**
+- The owner selects a camera and date, sees the recorded ranges and gaps, seeks within the retained
+  window, and plays across a segment boundary without a page reload.
+- Expired, missing, or degraded media shows the status reason and does not offer a broken player.
+  Retention bounds match the camera configuration and the status document.
+- Unauthenticated requests to the timeline, segments, and clips are refused, session expiry stops
+  playback, and no direct Frigate URL, camera credential, or secret is exposed.
+- 8555, 1984, 5000, and 8554 stay closed, no camera route is added, and the only browser-facing
+  listener remains 443.
+- The timeline and player pass the BIT-020 checks at phone and desktop widths and are keyboard and
+  touch usable.
+- `make check` passes, with tests for segment selection, gaps, time zones, auth, and redaction.
+**Depends on.** BIT-012, BIT-023, BIT-024. **Size.** L.
+
+### BIT-026 Camera and detector configuration
+**Goal.** Move camera, detector, recording, retention, notification, and zone settings beyond
+adoption into the schema, renderer, apply transaction, and Bittern UI, with no raw Frigate
+passthrough.
+**Scope.**
+- Extend `appliance.yaml` with the curated fields for per-camera detector assignment, recording mode,
+  retention, notification settings, and zones or masks. Bump the schema version, add a migration and
+  migration fixtures, and keep the UI and CLI able to read older versions.
+- Render the new fields into the managed Frigate fragments and validate them before apply. Invalid
+  values fail with a path; a failed apply restores the previous generation. Do not expose a raw
+  Frigate config editor.
+- Add UI forms for the camera settings, detector selection, recording and retention, notification
+  channels, and zones or masks. Show validation errors, unsaved changes, and the apply result through
+  the BIT-014 operation view.
+- Notification secrets and camera credentials stay in `/etc/bittern/secrets.yaml`; no secret is
+  rendered, logged, shown in status, or included in the support bundle. Notification channels are
+  off by default and each external channel has a data-flow note.
+- Zone and mask editing is deferred by [ADR 0016](../adr/0016-bittern-owns-frigate-config.md) beyond
+  v1. This ticket starts by writing the ADR that revisits that dated exclusion; the zone editor lands
+  only after that ADR is accepted. If the exclusion stands, the rest of the camera and detector
+  settings land without it and zones stay a separate follow-up.
+- Add golden renders for every new field, schema migration tests, apply and rollback tests, UI
+  validation tests, and a QEMU or fixture run that changes detector, recording, retention, notification,
+  and zone settings and checks Frigate health.
+**Acceptance.**
+- An older schema version loads and migrates; the new version validates and unknown keys fail with a
+  path. The UI and CLI read both versions.
+- Camera, detector, recording, retention, and notification changes produce the expected
+  `appliance.yaml` and Frigate render, apply successfully, survive a reboot, and roll back on a
+  rejected config.
+- The camera and detector pages show current settings, reject invalid input with a clear path, and
+  report the apply step through the operation view.
+- Notification secrets and camera credentials appear only in the secret store and never in rendered
+  files, logs, status, or the support bundle. External notification channels are off by default.
+- The zone and mask editor is either backed by an accepted ADR that revisits ADR 0016 or is not
+  shipped; the ticket records which outcome applies. OQ-25 kiosk mode remains deferred.
+- The forms and status pages pass the BIT-020 checks at phone and desktop widths and remain keyboard
+  usable.
+- `make check` passes, with golden render, migration, apply, UI, and redaction tests.
+**Depends on.** BIT-008, BIT-012, BIT-014, BIT-020. **Size.** L.
+
 ### BIT-021 Camera native UI proxy
 **Goal.** Add the "Open native UI" action to the managed-camera listing from BIT-008 and serve each
 camera's own web UI through a per-camera hostname on the Bittern TLS listener, behind the
@@ -743,9 +982,13 @@ The proposed security-release policy and release automation are in
 ## MVP definition of done
 
 1. A signed image is flashed to the reference mini-PC and boots with two NICs, no keyboard or monitor.
-2. Four cameras are onboarded through the UI in under 30 minutes, with no file edit and no terminal.
-3. Live view and event alerts work from a phone on the LAN, and recordings survive a reboot.
-4. A default install produces no unsolicited egress; the privacy page matches observed traffic.
+2. Four cameras are onboarded through the UI from a phone in under 30 minutes, with no file edit, no
+   terminal, and no secret copied between devices.
+3. Live view, event review and playback work from a phone on the LAN and, when remote access is
+   enabled, over the tailnet, and recordings survive a reboot.
+4. A default install produces no unsolicited egress; Tailscale is off by default and adds no inbound
+   port, Funnel, public host, LAN port forward or camera subnet route; the privacy page matches
+   observed traffic.
 5. A signed update applies, and a forced failure rolls back automatically without operator action.
 6. Wipe and reset returns the device to first-run state, regenerates identity and secrets, and leaves
    no footage or camera credentials.
