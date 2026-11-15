@@ -39,11 +39,11 @@ Bittern release on upstream advisories and on config-migration tests for the pin
 - 0.17 added the Add Camera Wizard; 0.18 completed the settings UI, and most settings apply without a
   restart. `config.yml` remains the source of truth, and config validation exists as a CLI and an HTTP
   endpoint so Bittern can check a rendered or UI-edited config before restarting the container.
-- Onboarding gap: the wizard does no ONVIF LAN discovery (upstream issue #21914). The user must
-  already know the camera's address. Bittern therefore owns discovery: ONVIF WS-Discovery where the
-  camera answers it and unicast ONVIF and RTSP probing from `cam0` as the reliable path, then DHCP
-  reservations after adoption. A camera at a static vendor fallback address such as `192.168.1.64`
-  uses the manual URL fallback.
+- Onboarding gap: the wizard does no ONVIF LAN discovery, and upstream closed the request as not
+  planned (issue #21914). The user must already know the camera's address. Bittern therefore owns
+  discovery: ONVIF WS-Discovery where the camera answers it and unicast ONVIF and RTSP probing from
+  `cam0` as the reliable path, then DHCP reservations after adoption. A camera at a static vendor
+  fallback address such as `192.168.1.64` uses the manual URL fallback.
 
 ## Security posture
 
@@ -164,7 +164,8 @@ Upstream pages relied on, with the caveat that specific URLs were not re-checked
 - Documentation: <https://docs.frigate.video>; project site: <https://frigate.video>
 - Repository, releases, security policy and advisories: <https://github.com/blakeblackshear/frigate>
   (see the releases, `security/policy` and `security/advisories` pages)
-- ONVIF discovery issue: <https://github.com/blakeblackshear/frigate/issues/21914>
+- ONVIF discovery issue, closed as not planned:
+  <https://github.com/blakeblackshear/frigate/issues/21914>
 - HA add-on repository: <https://github.com/blakeblackshear/frigate-hass-addons>
 - Frigate docs, camera setup, configuration reference, hardware acceleration and storage pages
   (specific URLs not confirmed here).
