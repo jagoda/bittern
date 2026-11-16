@@ -108,8 +108,8 @@ since passed with one live camera, and the camera UX findings are in
 ## Near-term queue
 
 The queue puts the work that shortens a clean-install test cycle ahead of the hardware retry, then
-Tailscale, then the NVR surfaces. It does not preempt the active camera-adoption branch or the QEMU
-clean-install lifecycle.
+the status-page power actions and diagnostics packet, then Tailscale, then the NVR surfaces. It does
+not preempt the active camera-adoption branch or the QEMU clean-install lifecycle.
 
 1. **Active `wizard-camera-adoption` and the QEMU clean-install lifecycle.** BIT-008 camera adoption,
    the clean-network firstboot path, and the stock-name rollback checks remain the gate for the
@@ -120,17 +120,21 @@ clean-install lifecycle.
    from the appliance at phone and desktop widths before the hardware retry.
 4. **Hardware Level 1 retry on the GK41.** Repeat the clean install with the QR and responsive UI,
    then record the result and any named exception.
-5. **BIT-022 Tailscale remote access and Frigate UI support path.** The tailnet-only loopback Frigate
+5. **BIT-030 status-page power actions, then BIT-031 diagnostics packet.** Reboot and shutdown
+   from the status page, then a redacted packet for support. BIT-030 uses the BIT-014 operation
+   view; BIT-031 is built from the BIT-010 support bundle and also uses the BIT-014 operation view,
+   so it starts after both land.
+6. **BIT-022 Tailscale remote access and Frigate UI support path.** The tailnet-only loopback Frigate
    UI is the interim review, event and live verification path.
-6. **BIT-023 to BIT-026 NVR surfaces.** Live view, event list and review, playback and recording
+7. **BIT-023 to BIT-026 NVR surfaces.** Live view, event list and review, playback and recording
    timeline, then camera and detector configuration.
-7. **BIT-028 camera onboarding UX.** Make discovery first, show authentication-needed, unreachable,
+8. **BIT-028 camera onboarding UX.** Make discovery first, show authentication-needed, unreachable,
    and unsupported states, prefill discovered values, and show probe and apply progress.
-8. **BIT-021 camera native UI proxy.** Add the native camera UI action to the managed listing.
-9. **BIT-029 multi-camera inventory and add from listing.** Reuse the BIT-028 flow from the camera
-   list and support several cameras; it follows BIT-021 and BIT-028.
+9. **BIT-021 camera native UI proxy.** Add the native camera UI action to the managed listing.
+10. **BIT-029 multi-camera inventory and add from listing.** Reuse the BIT-028 flow from the camera
+    list and support several cameras; it follows BIT-021 and BIT-028.
 
-Items 7 to 9 follow the near-term items and do not preempt the QEMU clean-install lifecycle, the QR
+Items 8 to 10 follow the near-term items and do not preempt the QEMU clean-install lifecycle, the QR
 and responsive work, or the hardware retry. BIT-027 robust ONVIF profiles, PTZ, and field
 interoperability is a later stream after the NVR surfaces and does not preempt this queue. Kiosk mode
 stays deferred under [OQ-25](../open-questions.md). The interim path and its rationale are in
@@ -1251,6 +1255,141 @@ The proposed security-release policy and release automation are in
 - The bundle contains no passwords, keys or camera credentials.
 - The bundle is reproducible and size-bounded; a second person recovers from the runbook.
 **Depends on.** BIT-006, BIT-009. **Size.** M.
+
+### BIT-030 Status-page reboot and shutdown actions
+**Goal.** Let an authenticated administrator reboot or shut down the appliance from the status page,
+with no console, and with the effect on Frigate, recording, and storage stated before anything
+stops.
+**Scope.**
+- Add a system actions card to the status page with `Reboot` and `Shut down` entries. Each opens a
+  confirmation page that names the action and states its effect: Frigate and camera recording stop
+  until the appliance is back; the current recording segment may end early; existing recordings are
+  kept; the recording path is flushed and unmounted before power; the browser disconnects and
+  returns to sign-in after a reboot; a shutdown stays off until the power button is pressed. Cancel
+  returns to the status page with nothing changed.
+- The action routes are authenticated administrator-session POSTs behind the existing auth
+  middleware and CSRF check. There is no GET action, no query-string action token, and no route that
+  a setup guest, an unauthenticated request, or another origin can reach. A second POST while an
+  action is running is rejected as busy and does not queue.
+- Run the action through one narrow privileged helper exposed as two fixed, argument-free systemd
+  units, one for reboot and one for shutdown. `bitternd` does not gain `CAP_SYS_BOOT`, does not pass
+  user input to a shell, and does not call `reboot`, `poweroff`, or `shutdown` itself. The units are
+  installed for this action and started on request through the existing systemd interface.
+- Sequence the action as: record the intent and operation ID; refuse while an apply, update, reset,
+  or other operation is running; stop `bittern-frigate.service` and wait for the container and its
+  writes to finish under a bounded timeout; flush and unmount the configured recording path
+  (`/var/lib/bittern/media` by default); then request the power action. Treat an inactive or absent
+  Frigate unit and an already unmounted recording path as already stopped. Any failed step aborts
+  the action, leaves the appliance running, and reports the failing step and the journal command to
+  inspect.
+- Extend the BIT-014 `operation` section with `reboot` and `shutdown` kinds and show the same
+  progress page: current step, elapsed time, result, and a redacted failure reason. The intent
+  record is durable, so the result survives the reboot and appears on the next status page. The
+  operation lock from BIT-014 applies to these actions.
+- Show a reconnect state instead of a dead browser. The confirmation response reaches the browser
+  before the host stops. A reboot page explains that the appliance is restarting, waits without a
+  blocking request, and offers a manual refresh that returns to sign-in and status when the daemon
+  is back. A shutdown page states that the appliance is off and that the power button is required
+  to start it. Both states work without JavaScript through a meta refresh.
+- Write one audit event for the request, the service stop, the power request, and any failure,
+  including timestamp, action, administrator session reference, client address, operation ID,
+  result, and redacted reason. The audit record is durable under the state root, is mode 0600, and
+  contains no cookie, CSRF token, password, or secret.
+- The card and both confirmation pages pass the BIT-020 phone and desktop checks and remain keyboard
+  usable. The destructive action is never the default focus, is not triggered by merely opening the
+  card, and needs an explicit activation of its own labelled button.
+- Update the [clean-install runbook](../runbooks/gk41-clean-install.md) reboot check to use the
+  status-page action and record the reconnect result.
+**Acceptance.**
+- An unauthenticated request to either action route redirects to sign-in, and a request without a
+  valid CSRF token is rejected with no state change.
+- Opening the card or the confirmation page stops nothing. Cancel returns to status with Frigate and
+  recording unchanged.
+- Confirming reboot stops Frigate and the recording writes, unmounts the recording path, records the
+  operation and audit events, and requests a reboot only after the response is sent. After the
+  appliance returns, the status page shows the completed operation and sign-in works.
+- Confirming shutdown performs the same stop and flush, shows the powered-off state, and requests
+  shutdown without claiming success before the request is accepted.
+- A failed or timed-out Frigate stop or unmount aborts the action, leaves the appliance running and
+  recording, marks the operation failed with the failing step, and writes the failure audit event.
+- A second activation while the operation is running is rejected as busy, and a double submit
+  creates one operation and one power request.
+- The card and confirmation pages pass the phone and desktop checks, the keyboard and focus tests,
+  and the no-JavaScript path, and the audit and operation records contain no secret.
+**Depends on.** BIT-011, BIT-014, BIT-020. **Size.** M.
+
+### BIT-031 Diagnostics packet download
+**Goal.** Give the owner and the maintainer one authenticated, redacted archive that answers what
+the appliance is doing and can be loaded into the coding harness without a console or a file copy.
+The packet is built from the [BIT-010](#bit-010-factory-reset-and-support-bundle-skeleton) support
+bundle, and [BIT-014](#bit-014-long-running-operation-progress) supplies the operation view.
+**Scope.**
+- Add a diagnostics download action to the status page. It is an authenticated administrator-session
+  POST behind the existing auth middleware and CSRF check. The response is the archive as an
+  attachment with `Content-Disposition`, `Cache-Control: no-store`, `Pragma: no-cache`, and
+  `X-Content-Type-Options: nosniff`. There is no unauthenticated, GET, or query-token download. Only
+  one packet build runs at a time; a second request returns busy.
+- Build the archive from the BIT-010 support bundle collector, not a second set of shell commands.
+  The packet contains:
+  - the status document from the status builder, with its schema version;
+  - the apply journal, archived rollback journals, `current`, and every generation manifest, but not
+    generation file bodies except the current rendered files below;
+  - the current applied generation rendered files, or the last successful in-memory render when
+    nothing is applied, with secrets removed and never `frigate/cameras.env`;
+  - a normalized copy of `appliance.yaml` with every camera password or credential field, including
+    `credentials_ref`, absent rather than masked;
+  - the current and previous boot journal for the Bittern units and the network, firewall, DHCP, and
+    time units when present, plus the Frigate container logs when present, bounded and
+    tail-truncated;
+  - network state (interfaces, addresses, routes, and resolvers) and the live nftables ruleset;
+  - hardware inventory, OS and image build metadata, app bundle version and generation, the current
+    and previous image slot when present, and the pinned Frigate digest;
+  - the BIT-014 operation record, current or last, already redacted by its contract;
+  - a `manifest.json` listing every other archive member with size, source, and SHA-256, a
+    `SHA256SUMS` file covering the manifest and members, and a `README.md`;
+  - a `redaction.json` report of every omitted file, every replaced value count by category, and
+    every truncation or size limit that changed the packet.
+- Always exclude `/etc/bittern/secrets.yaml`, `/var/lib/bittern/auth.json`,
+  `/var/lib/bittern/setup-token`, the TLS private key, the auth hash, the setup token, the Frigate
+  administrator password, the Tailscale auth key, camera passwords, RTSP URLs with credentials,
+  `frigate/cameras.env`, and any file or field the collector cannot prove safe. Use an allowlist of
+  paths and fields, not the redactor alone. If a file fails the safety scan, omit it and record the
+  reason instead of shipping a partially redacted file.
+- Bound the packet by documented defaults in `defaults/`: a total archive limit, a per-file limit,
+  and a per-log line or byte limit. On overflow, omit or truncate the item, mark it in
+  `redaction.json`, and still produce a valid packet with a manifest. A request that cannot fit the
+  hard limit fails with a clear error and no partial download.
+- Write the README for the maintainer: what the packet contains, what was removed and why, how to
+  verify `SHA256SUMS`, how to unpack it, and where to attach it in the coding harness. State that
+  the packet still contains appliance addresses, camera names, and timestamps and is not for public
+  posting. There is no upload path.
+- Audit one event for the download with timestamp, administrator session reference, client
+  address, result, archive byte size, and redacted reason. The audit contains no packet content and
+  no secret.
+- Update [status.md](../status.md) and the support section of the
+  [GK41 POC runbook](../runbooks/gk41-poc.md#collect-for-debugging) with the action, the packet
+  contents, the exclusions, and the size defaults. The archive is generated on demand and is not
+  retained on the appliance.
+**Acceptance.**
+- An unauthenticated request redirects to sign-in; a request without a valid CSRF token is rejected
+  and produces no archive; the successful response has the attachment and `no-store` headers.
+- A fixture appliance with a populated status document, apply journal, generation manifests,
+  rendered config, `appliance.yaml`, journals, and secrets produces a packet whose manifest
+  checksums verify.
+- The archive contains none of `secrets.yaml`, `/var/lib/bittern/auth.json`,
+  `/var/lib/bittern/setup-token`, the TLS private key, the auth hash, the setup token, the Frigate
+  administrator password, the Tailscale auth key, a camera password, an RTSP URL with credentials,
+  or `frigate/cameras.env`. A scanner test and a literal-secret test both fail if any appear.
+- The redaction report lists every omission and truncation in the archive, and a test fails when an
+  omitted item is present or a present item is missing from the report.
+- `appliance.yaml` in the packet has no camera credential field or `credentials_ref` value, and the
+  rendered config has no replaced secret and no camera URL.
+- A log above the configured limit is truncated at the bound, the report records the truncation, and
+  the archive stays under the total limit.
+- The action passes the BIT-020 phone and desktop checks, is keyboard usable, and works without
+  JavaScript through the normal form POST.
+- The audit event exists for success and failure and contains no packet content or secret.
+**Depends on.** BIT-006, BIT-010, BIT-011, BIT-014, BIT-020. **Size.** L.
 
 ## MVP definition of done
 
