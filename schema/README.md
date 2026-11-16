@@ -151,7 +151,17 @@ the display label. Addresses must be unique, must be on `cam0`, and must not be 
 | `enabled` | boolean | no | `true` | Whether the camera is enabled |
 | `rtsp_port` | integer, 1 to 65535 | no | `554` | Camera RTSP port |
 | `rtsp_path` | string, starts with `/` | no | `/` | RTSP path |
+| `mac` | string, MAC address | no | none | Camera MAC. When set, the camera is inside a Bittern-owned DHCP reservation and may use an address inside the dynamic pool |
+| `vendor` | string, 1 to 128 characters | no | none | Device-reported manufacturer from ONVIF discovery, shown in the camera list |
+| `model` | string, 1 to 128 characters | no | none | Device-reported model or name from ONVIF discovery, shown in the camera list |
 | `credentials_ref` | string, key pattern | no | none | Key in `/etc/bittern/secrets.yaml` whose value is the complete camera RTSP URL; required when the camera needs authentication, never a credential value |
+
+A camera address inside the dynamic pool is accepted only when `mac` is set. The renderer then
+emits one `dhcp-host=<mac>,<address>` line into `/etc/dnsmasq.d/bittern-reservation.conf`.
+dnsmasq excludes a reserved address from dynamic allocation, so a camera adopted while it held a
+pool lease keeps the address. A camera outside the pool needs no MAC and no reservation. MAC
+addresses are unique across cameras. A reservation written by hand in another file is not
+Bittern-owned and is neither rendered nor removed by cleanup.
 
 ## storage
 

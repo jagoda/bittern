@@ -175,6 +175,7 @@ func (b *Builder) Build(ctx context.Context) Document {
 		frigateObservation,
 		&reasons,
 	)
+	document.Sections.Cameras = b.buildCameras(configObservation.Config, document.Sections.Frigate)
 	document.Sections.Storage = b.buildStorage(configObservation.Config, ctx, &reasons)
 	document.Sections.Network = b.buildNetwork(ctx, &reasons)
 	document.Sections.Updates = buildUpdates(b.probes.Updates.Probe(ctx))
@@ -527,6 +528,7 @@ func (b *Builder) aggregate(sections Sections, reasons []string) (State, string)
 		sections.Config.State,
 		sections.Render.State,
 		sections.Frigate.State,
+		sections.Cameras.State,
 		sections.Storage.State,
 		sections.Network.State,
 	} {
@@ -564,6 +566,15 @@ func (b *Builder) redactDocument(document *Document) {
 		entry.Message = redactor.String(entry.Message)
 	}
 	document.Sections.Frigate.LastError = redactor.String(document.Sections.Frigate.LastError)
+	for index := range document.Sections.Cameras.Items {
+		entry := &document.Sections.Cameras.Items[index]
+		entry.Name = redactor.String(entry.Name)
+		entry.Address = redactor.String(entry.Address)
+		entry.MAC = redactor.String(entry.MAC)
+		entry.Vendor = redactor.String(entry.Vendor)
+		entry.Model = redactor.String(entry.Model)
+		entry.Detail = redactor.String(entry.Detail)
+	}
 	if document.Sections.Frigate.Version != nil {
 		value := redactor.String(*document.Sections.Frigate.Version)
 		document.Sections.Frigate.Version = &value

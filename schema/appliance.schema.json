@@ -235,6 +235,23 @@
           "default": "/",
           "description": "RTSP path beginning with a slash."
         },
+        "mac": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$",
+          "description": "Camera MAC address. When set, Bittern owns a dnsmasq dhcp-host reservation for this camera and its address may sit inside the dynamic pool."
+        },
+        "vendor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Device-reported manufacturer from ONVIF discovery, for display only."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Device-reported model or name from ONVIF discovery, for display only."
+        },
         "credentials_ref": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_.-]*$",

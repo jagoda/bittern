@@ -112,6 +112,14 @@ func Render(cfg *config.Config) ([]File, error) {
 	}
 	files = append(files, File{Path: "dnsmasq/dnsmasq.conf", Data: dnsmasq})
 
+	reservations, err := reservationFile(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if reservations != nil {
+		files = append(files, *reservations)
+	}
+
 	chrony, err := execute("chrony/chrony.conf.tmpl", cfg.SchemaVersion, struct {
 		BindAddress  string
 		CameraSubnet string
@@ -162,6 +170,40 @@ func gatewayValue(gateway *string) string {
 		return ""
 	}
 	return *gateway
+}
+
+// reservationFile renders the Bittern-owned dhcp-host entries for cameras that
+// carry a MAC. A camera address inside the dynamic pool is legal only with
+// such a MAC, and the reservation keeps that lease stable across reboots. The
+// file is a separate dnsmasq include so a manual reservation in another file
+// remains visibly not Bittern's and cleanup can remove only this one.
+func reservationFile(cfg *config.Config) (*File, error) {
+	type reservation struct {
+		MAC     string
+		Address string
+	}
+	reservations := make([]reservation, 0, len(cfg.Cameras))
+	for _, camera := range cfg.Cameras {
+		if camera.MAC == nil || strings.TrimSpace(*camera.MAC) == "" {
+			continue
+		}
+		reservations = append(reservations, reservation{
+			MAC:     strings.ToLower(strings.TrimSpace(*camera.MAC)),
+			Address: camera.Address,
+		})
+	}
+	if len(reservations) == 0 {
+		return nil, nil
+	}
+	data, err := execute("dnsmasq/reservations.conf.tmpl", cfg.SchemaVersion, struct {
+		Reservations []reservation
+	}{
+		Reservations: reservations,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &File{Path: "dnsmasq/reservations.conf", Data: data}, nil
 }
 
 func execute(name string, schemaVersion int, data any) ([]byte, error) {

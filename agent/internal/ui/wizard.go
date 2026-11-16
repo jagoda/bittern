@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"regexp"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,12 +15,16 @@ import (
 	"unicode/utf8"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/discovery"
 )
 
 const (
 	sessionCookie = "bittern_wizard"
 	sessionTTL    = time.Hour
 	cameraID      = "camera_1"
+
+	defaultConfigPath = "/etc/bittern/appliance.yaml"
+	discoveryTimeout  = 4 * time.Second
 )
 
 // NetworkCheck is the setup view of the two appliance links.
@@ -84,6 +88,11 @@ type ApplyRequest struct {
 	CAM0Address string
 	StoragePath string
 	Cameras     []config.Camera
+	// CameraCredentials maps a camera ID to the complete RTSP URL built from
+	// the owner-entered username and password. It is held in memory and
+	// written to secrets.yaml; it is never rendered or included in
+	// appliance.yaml.
+	CameraCredentials map[string]string
 }
 
 // Applier is the write boundary. The production implementation is a stub
@@ -104,11 +113,13 @@ func (StubApplier) Apply(context.Context, ApplyRequest) error {
 }
 
 type cameraForm struct {
-	Name           string
-	Address        string
-	Port           string
-	Path           string
-	CredentialsRef string
+	Name     string
+	Address  string
+	Port     string
+	Path     string
+	MAC      string
+	Username string
+	Password string
 }
 
 type fieldError struct {
@@ -123,11 +134,11 @@ type cameraView struct {
 	Address        string
 	Port           int
 	Path           string
-	CredentialsRef string
+	MAC            string
+	Reserved       bool
+	HasCredentials bool
 	Enabled        bool
 }
-
-var credentialsRefPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]*$`)
 
 func (h *handler) welcome(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.session(w, r); !ok {
@@ -190,13 +201,30 @@ func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	candidates, discoveryError, rateLimited := h.discover(r.Context())
 	h.render(w, r, http.StatusOK, "camera", pageData{
-		Title:   "Add a camera",
-		Step:    4,
-		Preview: h.preview,
-		Form:    formFromCamera(session.Camera),
-		Errors:  map[string]string{},
+		Title:                "Add a camera",
+		Step:                 4,
+		Preview:              h.preview,
+		Form:                 formFromCamera(session.Camera),
+		Errors:               map[string]string{},
+		Candidates:           candidates,
+		DiscoveryError:       discoveryError,
+		DiscoveryRateLimited: rateLimited,
+		CameraAction:         BasePath + "/wizard/camera",
+		DiscoveryAction:      BasePath + "/wizard/camera/discover",
+		BackURL:              BasePath + "/wizard/storage",
+		BackLabel:            "Back to storage",
 	})
+}
+
+// refreshDiscovery re-runs discovery after the rate-limit interval. The POST
+// redirects so a refresh does not resubmit the form.
+func (h *handler) refreshDiscovery(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.session(w, r); !ok {
+		return
+	}
+	http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
 }
 
 func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
@@ -214,27 +242,72 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 	}
 
 	form := cameraForm{
-		Name:           r.PostFormValue("name"),
-		Address:        r.PostFormValue("address"),
-		Port:           r.PostFormValue("rtsp_port"),
-		Path:           r.PostFormValue("rtsp_path"),
-		CredentialsRef: r.PostFormValue("credentials_ref"),
+		Name:     r.PostFormValue("name"),
+		Address:  r.PostFormValue("address"),
+		Port:     r.PostFormValue("rtsp_port"),
+		Path:     r.PostFormValue("rtsp_path"),
+		MAC:      r.PostFormValue("camera_mac"),
+		Username: r.PostFormValue("username"),
+		Password: r.PostFormValue("password"),
 	}
-	camera, validationErrors := form.validate(session.Camera)
+	// A discovered camera fills the address when the manual field is blank.
+	// The MAC comes from the server-side discovery result, never from the
+	// browser.
+	if strings.TrimSpace(form.Address) == "" {
+		form.Address = strings.TrimSpace(r.PostFormValue("candidate"))
+	}
+	knownMAC := ""
+	var candidate discovery.Candidate
+	hasCandidate := false
+	if h.discovery != nil {
+		if found, ok := h.discovery.Lookup(strings.TrimSpace(form.Address)); ok {
+			candidate = found
+			hasCandidate = true
+			knownMAC = found.MAC
+		}
+	}
+	camera, validationErrors := form.validate(session.Camera, h.cam0Pool(), knownMAC)
+	if hasCandidate {
+		setOptional(&camera.Vendor, candidate.Vendor)
+		setOptional(&camera.Model, candidate.Model)
+	}
+	if len(validationErrors) == 0 {
+		credentialURL, credentialErrors := form.credentialURL(camera)
+		for field, message := range credentialErrors {
+			validationErrors[field] = message
+		}
+		if len(credentialErrors) == 0 {
+			// Keeping the saved credential is allowed only while the camera
+			// endpoint is unchanged; a new address needs a new URL.
+			if credentialURL == "" && session.CredentialURL != "" && sameCameraEndpoint(session.Camera, &camera) {
+				credentialURL = session.CredentialURL
+			}
+			session.CredentialURL = credentialURL
+		}
+	}
 	if len(validationErrors) != 0 {
+		candidates, discoveryError, rateLimited := h.discover(r.Context())
 		h.render(w, r, http.StatusUnprocessableEntity, "camera", pageData{
-			Title:     "Add a camera",
-			Step:      4,
-			Preview:   h.preview,
-			Form:      form,
-			Errors:    validationErrors,
-			ErrorList: orderedCameraErrors(validationErrors),
+			Title:                "Add a camera",
+			Step:                 4,
+			Preview:              h.preview,
+			Form:                 form,
+			Errors:               validationErrors,
+			ErrorList:            orderedCameraErrors(validationErrors),
+			Candidates:           candidates,
+			DiscoveryError:       discoveryError,
+			DiscoveryRateLimited: rateLimited,
+			CameraAction:         BasePath + "/wizard/camera",
+			DiscoveryAction:      BasePath + "/wizard/camera/discover",
+			BackURL:              BasePath + "/wizard/storage",
+			BackLabel:            "Back to storage",
 		})
 		return
 	}
 
 	session.Camera = &camera
 	session.Applied = false
+	session.Snapshots = nil
 	http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
 }
 
@@ -269,6 +342,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session.Applied = true
+	session.Snapshots = h.snapshotResults(r.Context(), request.Cameras)
 	http.Redirect(w, r, BasePath+"/wizard/done", http.StatusSeeOther)
 }
 
@@ -282,9 +356,10 @@ func (h *handler) showDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, http.StatusOK, "done", pageData{
-		Title:   "Setup complete",
-		Step:    6,
-		Preview: h.preview,
+		Title:     "Setup complete",
+		Step:      6,
+		Preview:   h.preview,
+		Snapshots: session.Snapshots,
 	})
 }
 
@@ -308,12 +383,18 @@ func (h *handler) session(w http.ResponseWriter, r *http.Request) (*wizardSessio
 
 func (h *handler) reviewData(r *http.Request, session *wizardSession) pageData {
 	request := h.applyRequest(r, session)
+	views := cameraViews(request.Cameras)
+	for index := range views {
+		if request.CameraCredentials[views[index].ID] != "" {
+			views[index].HasCredentials = true
+		}
+	}
 	return pageData{
 		Title:   "Review configuration",
 		Step:    5,
 		Preview: h.preview,
 		Plan:    request,
-		Cameras: cameraViews(request.Cameras),
+		Cameras: views,
 	}
 }
 
@@ -324,14 +405,21 @@ func (h *handler) applyRequest(r *http.Request, session *wizardSession) ApplyReq
 	if session.Camera != nil {
 		cameras = append(cameras, *session.Camera)
 	}
+	credentials := make(map[string]string)
+	for _, camera := range cameras {
+		if session.Camera != nil && session.Camera.ID == camera.ID && session.CredentialURL != "" {
+			credentials[camera.ID] = session.CredentialURL
+		}
+	}
 	return ApplyRequest{
-		ConfigPath:  "/etc/bittern/appliance.yaml",
-		Hostname:    "bittern",
-		LANMode:     "DHCP",
-		LANAddress:  network.LANAddress,
-		CAM0Address: network.CAMAddress,
-		StoragePath: storage.Path,
-		Cameras:     cameras,
+		ConfigPath:        h.configPath(),
+		Hostname:          "bittern",
+		LANMode:           "DHCP",
+		LANAddress:        network.LANAddress,
+		CAM0Address:       network.CAMAddress,
+		StoragePath:       storage.Path,
+		Cameras:           cameras,
+		CameraCredentials: credentials,
 	}
 }
 
@@ -350,26 +438,33 @@ func formFromCamera(camera *config.Camera) cameraForm {
 	if camera == nil {
 		return cameraForm{Port: "554", Path: "/"}
 	}
-	credentials := ""
-	if camera.CredentialsRef != nil {
-		credentials = *camera.CredentialsRef
+	mac := ""
+	if camera.MAC != nil {
+		mac = *camera.MAC
 	}
 	return cameraForm{
-		Name:           camera.Name,
-		Address:        camera.Address,
-		Port:           strconv.Itoa(camera.RTSPPortValue()),
-		Path:           camera.RTSPPathValue(),
-		CredentialsRef: credentials,
+		Name:    camera.Name,
+		Address: camera.Address,
+		Port:    strconv.Itoa(camera.RTSPPortValue()),
+		Path:    camera.RTSPPathValue(),
+		MAC:     mac,
 	}
 }
 
-func (f cameraForm) validate(existing *config.Camera) (config.Camera, map[string]string) {
+func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, knownMAC string) (config.Camera, map[string]string) {
 	validationErrors := make(map[string]string)
 	name := strings.TrimSpace(f.Name)
 	address := strings.TrimSpace(f.Address)
 	portValue := strings.TrimSpace(f.Port)
 	path := strings.TrimSpace(f.Path)
-	credentials := strings.TrimSpace(f.CredentialsRef)
+	manualMAC := strings.ToLower(strings.TrimSpace(f.MAC))
+	if knownMAC == "" && manualMAC != "" {
+		if parsed, err := net.ParseMAC(manualMAC); err != nil || len(parsed) != 6 {
+			validationErrors["mac"] = "Enter a MAC address such as aa:bb:cc:dd:ee:50, or leave this blank to use discovery."
+		} else {
+			knownMAC = parsed.String()
+		}
+	}
 
 	switch {
 	case name == "":
@@ -402,27 +497,140 @@ func (f cameraForm) validate(existing *config.Camera) (config.Camera, map[string
 		validationErrors["path"] = "Start the RTSP path with a slash, for example /stream1."
 	}
 
-	if credentials != "" && !credentialsRefPattern.MatchString(credentials) {
-		validationErrors["credentials_ref"] = "Use lowercase letters, digits, dots, dashes, or underscores, starting with a letter."
-	}
-
 	id := cameraID
-	if existing != nil && existing.ID != "" {
-		id = existing.ID
+	camera := config.Camera{ID: id}
+	if existing != nil {
+		camera = *existing
+		if existing.ID != "" {
+			id = existing.ID
+			camera.ID = id
+		}
 	}
-	camera := config.Camera{
-		ID:      id,
-		Name:    name,
-		Address: address,
+	camera.Name = name
+	camera.Address = address
+	addressChanged := existing == nil || existing.Address != address
+	if addressChanged {
+		camera.MAC = nil
 	}
 	if portValue != "" && len(validationErrors) == 0 {
 		camera.RTSPPort = &port
 		camera.RTSPPath = &path
 	}
-	if credentials != "" {
-		camera.CredentialsRef = &credentials
+	if pool != nil && len(validationErrors) == 0 {
+		if parsed, err := netip.ParseAddr(address); err == nil && pool.contains(parsed) {
+			if knownMAC == "" {
+				validationErrors["address"] = "This address is inside the DHCP pool, so Bittern needs its MAC for a reservation. Enter the camera MAC below, choose a discovered camera, or use a static address outside the pool."
+			} else {
+				mac := strings.ToLower(strings.TrimSpace(knownMAC))
+				camera.MAC = &mac
+			}
+		}
 	}
 	return camera, validationErrors
+}
+
+// credentialURL builds the secret value from the two fields the owner typed.
+// Both fields must be present together; blank means no new credential and an
+// existing one is kept when the endpoint did not move.
+func (f cameraForm) credentialURL(camera config.Camera) (string, map[string]string) {
+	username := strings.TrimSpace(f.Username)
+	password := f.Password
+	validationErrors := make(map[string]string)
+	switch {
+	case username == "" && password != "":
+		validationErrors["username"] = "Enter the camera username that goes with this password."
+	case username != "" && password == "":
+		validationErrors["password"] = "Enter the camera password that goes with this username."
+	}
+	if strings.ContainsAny(username, "\r\n") || strings.ContainsAny(password, "\r\n") {
+		validationErrors["password"] = "The username and password must not contain a line break."
+	}
+	if utf8.RuneCountInString(username) > 128 {
+		validationErrors["username"] = "Keep the camera username to 128 characters or fewer."
+	}
+	if utf8.RuneCountInString(password) > 256 {
+		validationErrors["password"] = "Keep the camera password to 256 characters or fewer."
+	}
+	if len(validationErrors) != 0 || (username == "" && password == "") {
+		return "", validationErrors
+	}
+	return cameraCredentialURL(camera.Address, camera.RTSPPortValue(), camera.RTSPPathValue(), username, password), nil
+}
+
+func sameCameraEndpoint(left, right *config.Camera) bool {
+	if left == nil || right == nil {
+		return false
+	}
+	return left.Address == right.Address &&
+		left.RTSPPortValue() == right.RTSPPortValue() &&
+		left.RTSPPathValue() == right.RTSPPathValue()
+}
+
+// cam0PoolRange is the dynamic DHCP pool used to decide whether the wizard
+// must write a reservation for the selected address.
+type cam0PoolRange struct {
+	start netip.Addr
+	end   netip.Addr
+}
+
+func (p cam0PoolRange) contains(address netip.Addr) bool {
+	return address.Is4() && !address.Less(p.start) && !p.end.Less(address)
+}
+
+// cam0Pool reads the pool from appliance.yaml. A missing or invalid file
+// leaves the check off; the apply transaction still rejects an unreserved
+// in-pool address.
+func (h *handler) cam0Pool() *cam0PoolRange {
+	cfg, validationErrors := config.Load(h.configPath())
+	if len(validationErrors) != 0 || cfg == nil {
+		return nil
+	}
+	start, startErr := netip.ParseAddr(cfg.Network.CAM0.DHCP.PoolStart)
+	end, endErr := netip.ParseAddr(cfg.Network.CAM0.DHCP.PoolEnd)
+	if startErr != nil || endErr != nil || !start.Is4() || !end.Is4() || end.Less(start) {
+		return nil
+	}
+	return &cam0PoolRange{start: start, end: end}
+}
+
+func (h *handler) configPath() string {
+	if strings.TrimSpace(h.configFile) != "" {
+		return h.configFile
+	}
+	return defaultConfigPath
+}
+
+// discover runs one bounded pass and turns a failure into a sentence the
+// manual fallback can sit beside. Discovery never blocks the wizard longer
+// than discoveryTimeout.
+func (h *handler) discover(ctx context.Context) ([]discovery.Candidate, string, bool) {
+	if h.discovery == nil {
+		return nil, "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+	defer cancel()
+	result, err := h.discovery.Discover(ctx)
+	if err != nil {
+		return nil, "Discovery on cam0 did not finish: " + err.Error() + ". You can still enter the camera address by hand.", false
+	}
+	return result.Candidates, "", result.RateLimited
+}
+
+// snapshotResults asks Frigate for a picture from every applied camera. A
+// failure is displayed, not hidden, but it does not undo a committed apply.
+func (h *handler) snapshotResults(ctx context.Context, cameras []config.Camera) []SnapshotResult {
+	if h.snapshot == nil {
+		return nil
+	}
+	results := make([]SnapshotResult, 0, len(cameras))
+	for _, camera := range cameras {
+		if !camera.IsEnabled() {
+			continue
+		}
+		h.markCameraSeen(camera.ID)
+		results = append(results, h.recordSnapshot(ctx, camera))
+	}
+	return results
 }
 
 func orderedCameraErrors(validationErrors map[string]string) []fieldError {
@@ -434,7 +642,9 @@ func orderedCameraErrors(validationErrors map[string]string) []fieldError {
 		{field: "address", label: "Camera address"},
 		{field: "port", label: "RTSP port"},
 		{field: "path", label: "RTSP path"},
-		{field: "credentials_ref", label: "Credential key"},
+		{field: "mac", label: "Camera MAC"},
+		{field: "username", label: "Camera username"},
+		{field: "password", label: "Camera password"},
 	}
 	result := make([]fieldError, 0, len(validationErrors))
 	for _, entry := range order {
@@ -452,9 +662,9 @@ func orderedCameraErrors(validationErrors map[string]string) []fieldError {
 func cameraViews(cameras []config.Camera) []cameraView {
 	views := make([]cameraView, 0, len(cameras))
 	for _, camera := range cameras {
-		credentials := ""
-		if camera.CredentialsRef != nil {
-			credentials = *camera.CredentialsRef
+		mac := ""
+		if camera.MAC != nil {
+			mac = *camera.MAC
 		}
 		views = append(views, cameraView{
 			ID:             camera.ID,
@@ -462,7 +672,9 @@ func cameraViews(cameras []config.Camera) []cameraView {
 			Address:        camera.Address,
 			Port:           camera.RTSPPortValue(),
 			Path:           camera.RTSPPathValue(),
-			CredentialsRef: credentials,
+			MAC:            mac,
+			Reserved:       mac != "",
+			HasCredentials: camera.CredentialsRef != nil && strings.TrimSpace(*camera.CredentialsRef) != "",
 			Enabled:        camera.IsEnabled(),
 		})
 	}
@@ -470,10 +682,12 @@ func cameraViews(cameras []config.Camera) []cameraView {
 }
 
 type wizardSession struct {
-	token   string
-	expires time.Time
-	Camera  *config.Camera
-	Applied bool
+	token         string
+	expires       time.Time
+	Camera        *config.Camera
+	CredentialURL string
+	Applied       bool
+	Snapshots     []SnapshotResult
 }
 
 type sessionStore struct {

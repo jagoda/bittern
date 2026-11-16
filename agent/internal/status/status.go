@@ -58,6 +58,7 @@ type Sections struct {
 	Config   ConfigSection    `json:"config"`
 	Render   RenderSection    `json:"render"`
 	Frigate  FrigateSection   `json:"frigate"`
+	Cameras  CamerasSection   `json:"cameras"`
 	Storage  StorageSection   `json:"storage"`
 	Network  NetworkSection   `json:"network"`
 	Updates  UpdatesSection   `json:"updates"`

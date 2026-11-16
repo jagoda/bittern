@@ -3,8 +3,11 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -16,12 +19,15 @@ import (
 const defaultSecretsFilename = "secrets.yaml"
 
 // ensureCameraSecrets gives every camera a credentials_ref and makes sure that
-// reference resolves to an RTSP URL in secrets.yaml. A camera without a
-// credentials_ref is treated as no-auth: it gets a generated cameras.<id>.rtsp_url
-// key and the URL derived from its address, port and path. An explicitly named
-// key that does not exist is an error because the wizard has no way to collect
-// the username and password it would need. Existing keys are never changed.
-func ensureCameraSecrets(cfg *config.Config, secretsPath string) error {
+// reference resolves to an RTSP URL in secrets.yaml. cameraURLs holds complete
+// URLs the wizard built from owner-entered username and password values; those
+// values stay in memory and are written only here, atomically and with mode
+// 0600. A camera without a new URL keeps an existing secret. A camera with no
+// secret and no explicit reference is treated as no-auth and gets the URL
+// derived from its address, port and path. An explicitly named reference that
+// does not exist is an error, because the wizard cannot invent a credential for
+// a hand-edited configuration. Existing keys are never changed otherwise.
+func ensureCameraSecrets(cfg *config.Config, secretsPath string, cameraURLs map[string]string) error {
 	if cfg == nil || len(cfg.Cameras) == 0 {
 		return nil
 	}
@@ -47,6 +53,17 @@ func ensureCameraSecrets(cfg *config.Config, secretsPath string) error {
 		exists, err := secretKeyExists(document, key)
 		if err != nil {
 			return fmt.Errorf("ui: camera %q secret key %q: %w", camera.ID, key, err)
+		}
+		if supplied := strings.TrimSpace(cameraURLs[camera.ID]); supplied != "" {
+			if err := validateCameraURL(supplied); err != nil {
+				return fmt.Errorf("ui: camera %q credentials: %w", camera.ID, err)
+			}
+			if err := setSecretValue(document, key, supplied); err != nil {
+				return fmt.Errorf("ui: camera %q secret key %q: %w", camera.ID, key, err)
+			}
+			camera.CredentialsRef = stringPointer(key)
+			changed = true
+			continue
 		}
 		if exists {
 			if camera.CredentialsRef == nil || strings.TrimSpace(*camera.CredentialsRef) == "" {
@@ -79,7 +96,36 @@ func ensureCameraSecrets(cfg *config.Config, secretsPath string) error {
 }
 
 func cameraRTSPURL(camera config.Camera) string {
-	return fmt.Sprintf("rtsp://%s:%d%s", camera.Address, camera.RTSPPortValue(), camera.RTSPPathValue())
+	return cameraCredentialURL(camera.Address, camera.RTSPPortValue(), camera.RTSPPathValue(), "", "")
+}
+
+// cameraCredentialURL builds the complete RTSP URL from the owner-entered
+// values. url.UserPassword percent-encodes both parts, so a username or
+// password containing @, :, / or # cannot change the URL structure.
+func cameraCredentialURL(address string, port int, rtspPath, username, password string) string {
+	parsed := &url.URL{
+		Scheme: "rtsp",
+		Host:   net.JoinHostPort(address, strconv.Itoa(port)),
+		Path:   rtspPath,
+	}
+	if username != "" || password != "" {
+		parsed.User = url.UserPassword(username, password)
+	}
+	return parsed.String()
+}
+
+func validateCameraURL(value string) error {
+	if strings.ContainsAny(value, "\r\n") {
+		return errors.New("the URL contains a line break")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return fmt.Errorf("the URL cannot be parsed: %w", err)
+	}
+	if !strings.EqualFold(parsed.Scheme, "rtsp") || parsed.Host == "" {
+		return errors.New("expected a complete rtsp:// URL")
+	}
+	return nil
 }
 
 func stringPointer(value string) *string {
@@ -206,6 +252,78 @@ func setSecretValue(document *yaml.Node, key, value string) error {
 		current = existing
 	}
 	return nil
+}
+
+// removeCameraSecret deletes the key and any parent mapping that becomes empty.
+// It is used after a camera is removed; the write is atomic and keeps mode
+// 0600. A missing key or a key path that crosses a scalar is a no-op.
+func removeCameraSecret(secretsPath, key string) error {
+	if strings.TrimSpace(secretsPath) == "" {
+		return errors.New("ui: secrets.yaml path is empty")
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	document, err := loadSecretsDocument(secretsPath)
+	if err != nil {
+		return err
+	}
+	root, err := secretsMapping(document)
+	if err != nil {
+		return err
+	}
+	if !deleteSecretKey(root, strings.Split(key, "."), true) {
+		return nil
+	}
+	pruneEmptyMappings(root, true)
+	data, err := yaml.Marshal(document)
+	if err != nil {
+		return fmt.Errorf("ui: encode secrets.yaml: %w", err)
+	}
+	if err := secrets.WriteFileAtomic(secretsPath, data, 0o600); err != nil {
+		return fmt.Errorf("ui: write secrets.yaml: %w", err)
+	}
+	return nil
+}
+
+func deleteSecretKey(mapping *yaml.Node, segments []string, root bool) bool {
+	if mapping == nil || mapping.Kind != yaml.MappingNode || len(segments) == 0 {
+		return false
+	}
+	segment := segments[0]
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		if mapping.Content[index].Kind != yaml.ScalarNode || mapping.Content[index].Value != segment {
+			continue
+		}
+		value := mapping.Content[index+1]
+		if len(segments) == 1 {
+			mapping.Content = append(mapping.Content[:index], mapping.Content[index+2:]...)
+			return true
+		}
+		if value.Kind != yaml.MappingNode {
+			return false
+		}
+		return deleteSecretKey(value, segments[1:], false)
+	}
+	return false
+}
+
+func pruneEmptyMappings(mapping *yaml.Node, root bool) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return
+	}
+	for index := 0; index+1 < len(mapping.Content); {
+		value := mapping.Content[index+1]
+		if value.Kind == yaml.MappingNode {
+			pruneEmptyMappings(value, false)
+			if len(value.Content) == 0 {
+				mapping.Content = append(mapping.Content[:index], mapping.Content[index+2:]...)
+				continue
+			}
+		}
+		index += 2
+	}
 }
 
 func secretsMapping(document *yaml.Node) (*yaml.Node, error) {

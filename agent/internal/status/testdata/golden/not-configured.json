@@ -49,6 +49,10 @@
       "camera_count": 0,
       "last_error": ""
     },
+    "cameras": {
+      "state": "unknown",
+      "items": []
+    },
     "storage": {
       "state": "ok",
       "path": "/var/lib/bittern/media",

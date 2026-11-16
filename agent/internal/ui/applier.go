@@ -86,7 +86,7 @@ func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
 	}
 
 	secretsPath := secretsPathFor(request.ConfigPath, firstNonEmpty(request.SecretsPath, a.SecretsPath))
-	if err := ensureCameraSecrets(validated, secretsPath); err != nil {
+	if err := ensureCameraSecrets(validated, secretsPath, request.CameraCredentials); err != nil {
 		return err
 	}
 	data, err = yaml.Marshal(validated)

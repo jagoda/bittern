@@ -3,6 +3,21 @@
 <h1>Setup complete</h1>
 <p class="lede">The configuration was accepted. The appliance can now continue with its normal startup checks.</p>
 {{template "preview-notice" .}}
+{{if .Snapshots}}
+<div class="card">
+  <h2>Camera check</h2>
+  {{range .Snapshots}}
+  {{if .Succeeded}}
+  <p>Frigate returned a picture from {{.CameraID}} ({{.ContentType}}, {{.Bytes}} bytes).</p>
+  {{else}}
+  <div class="alert" role="alert">
+    <h3>{{.CameraID}} has not delivered a picture yet</h3>
+    <p>{{.Err}}. The configuration is applied; check the camera power, the network link, and the RTSP path, then run setup again.</p>
+  </div>
+  {{end}}
+  {{end}}
+</div>
+{{end}}
 <div class="card">
   <h2>What happens next</h2>
   <ul>
@@ -11,7 +26,8 @@
     <li>Return to setup if you need to change the camera details.</li>
   </ul>
   <div class="form-actions">
-    <a class="button" href="/ui/status">Open status</a>
+    <a class="button" href="/ui/cameras">Manage cameras</a>
+    <a href="/ui/status">Open status</a>
     <a href="/ui/wizard">Back to setup</a>
   </div>
 </div>

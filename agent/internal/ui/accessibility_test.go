@@ -106,6 +106,7 @@ func accessibilityPages(t *testing.T) map[string]string {
 		"network": "/ui/wizard/network",
 		"storage": "/ui/wizard/storage",
 		"camera":  "/ui/wizard/camera",
+		"cameras": "/ui/cameras",
 		"status":  "/ui/status",
 		"error":   "/ui/missing",
 	} {

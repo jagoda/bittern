@@ -520,7 +520,7 @@ func TestStatusSchemaIsStable(t *testing.T) {
 	if !ok {
 		t.Fatalf("sections is not an object: %T", payload["sections"])
 	}
-	for _, key := range []string{"config", "render", "frigate", "storage", "network", "updates", "reset", "hardware"} {
+	for _, key := range []string{"config", "render", "frigate", "cameras", "storage", "network", "updates", "reset", "hardware"} {
 		if _, ok := sections[key]; !ok {
 			t.Errorf("section %q is missing", key)
 		}

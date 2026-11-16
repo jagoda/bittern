@@ -21,19 +21,22 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
 - The QEMU firstboot scenario is green as of 2026-11-14: first boot, TLS wizard, generation 2,
   healthy Frigate, one camera and a JPEG snapshot. The POC payload target and the
   [GK41 POC runbook](../runbooks/gk41-poc.md) now exist; the first GK41 hardware run with the USB
-  Coral, 1 TB recording drive and real cameras is pending.
+  Coral, 1 TB recording drive and real cameras is pending. The BIT-008 POC slice adopts a DHCP
+  camera through layered discovery, credentials, a reservation and a managed list in QEMU; the full
+  ticket remains open.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v2, its validator and
   migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
   and first-boot provisioning; the status contract and daemon; the wizard and status page with
   vendored HTMX and live setup checks; the TLS UI listener, first-run setup token, sessions, CSRF
   and login rate limiting; the `bittern` CLI; render, status and first-boot goldens.
-- Missing: camera discovery, updates, reset, signing, the image, live verification of the wired
-  Frigate env file and unit lifecycle in QEMU. The setup network and storage checks now read the live
+- Missing: the rest of camera adoption (ONVIF device evidence, a bounded unicast sweep, re-probe),
+  updates, reset, signing, the image, live verification of the wired Frigate env file and unit
+  lifecycle in QEMU. The setup network and storage checks now read the live
   status builder. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
   a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
-  hardware, and no camera is onboarded. The NVR surfaces and the Tailscale support path are not
+  hardware, and no live camera is onboarded. The NVR surfaces and the Tailscale support path are not
   implemented yet; they are scoped in BIT-022 to BIT-026, with the robust ONVIF profile, PTZ, and
   interoperability work in BIT-027 and the interim path in
   [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
@@ -1012,6 +1015,32 @@ cameras on `cam0`, show the owner the evidence, and adopt the chosen camera with
 Manual URL entry remains the POC and fallback path. ONVIF is an optimization, never a requirement, and
 manual address plus RTSP credentials must work when every discovery and probe layer fails
 ([ADR 0024](../adr/0024-onvif-discovery-levels.md)).
+
+**POC slice (2026-11-15).** The wizard now discovers on `cam0` with layered, best-effort sources:
+the dnsmasq lease and ARP table, ONVIF WS-Discovery (UDP 3702, socket bound to `cam0`), an
+unauthenticated ONVIF `GetDeviceInformation` attempt when WS-Discovery gives an endpoint, and an
+RTSP `OPTIONS` probe on the standard ports. These map to the ADR 0024 layers: layer 1 is the lease
+and ARP evidence, layer 2 is WS-Discovery, layer 3 is the unauthenticated Device attempt (Media
+profiles and stream URIs remain open), layer 4 is the RTSP probe, and the manual address plus RTSP
+credentials path is the baseline. A failed layer is shown and falls through to the next, ONVIF is
+never required, and the manual path always works. A manual MAC field covers a camera whose address is inside the pool when
+discovery has not seen it. The list shows each candidate's address, MAC, vendor or model when
+reported, the layer that found it, and what it found. The wizard adopts a chosen camera with a
+camera username and password. The complete RTSP URL is percent-encoded and written atomically to
+`/etc/bittern/secrets.yaml` at mode 0600 under a server-generated `cameras.<id>.rtsp_url` key; the
+key is not a browser field and the password is never rendered. An address inside the dynamic pool
+is accepted only with a MAC and renders a Bittern-owned `dhcp-host` entry in
+`/etc/dnsmasq.d/bittern-reservation.conf`. The apply transaction includes the secret and the
+reservation, and the done page shows the Frigate snapshot result. After adoption, `/ui/cameras` is a
+managed camera list built from the status contract: name, address, MAC, vendor/model, stream and
+snapshot health, recording state, last seen, and enabled state. Each row has edit, test snapshot,
+and remove; edit and remove use the same apply transaction and remove the saved secret. The native
+camera UI action is not in this list; it belongs to the proxy ticket. The QEMU `adoption` scenario
+proves the DHCP address, discovery evidence, authenticated RTSP, reservation, apply, snapshot,
+adopted list, edit, explicit snapshot test, and an unreachable camera state with no manual secret
+edit. It is green on 2026-11-15, as are the base QEMU harness and the firstboot scenario. A manual
+reservation in a file Bittern does not own is still left and failed by cleanup.
+
 **Scope.**
 - Treat discovery as ordered evidence layers that degrade to the next: the dnsmasq lease and ARP,
   ONVIF WS-Discovery, ONVIF Device and Media services where they work, and an RTSP probe. A failed
@@ -1042,7 +1071,16 @@ manual address plus RTSP credentials must work when every discovery and probe la
   with ONVIF disabled, a non-standard stream, or an address discovery cannot reach on `cam0`,
   including the POC path in the [GK41 POC runbook](../runbooks/gk41-poc.md). It must work when every
   discovery and probe layer fails, uses the same validation, RTSP probe, and adoption transaction,
-  and is not removed.
+  and is not removed. ONVIF is an optimization: a failed WS-Discovery, Device or RTSP layer is shown
+  as evidence and never blocks this path.
+- Discovery never sends credentials, never follows redirects, and only contacts the candidate
+  address on `cam0`. A discovered XAddr outside `cam0`, a hostname, or a URL with userinfo is
+  refused, so discovery cannot be used as an SSRF proxy.
+- The wizard discovery list shows address, MAC, vendor/model when reported, and each layer's result
+  for every candidate. After adoption, a managed camera list on the status/config page is built from
+  the status contract, not live camera calls, with name, address, vendor/model, stream and snapshot
+  health, recording state, last seen, and enabled state. Edit, test snapshot and remove use the same
+  apply transaction. The native camera UI action is the proxy ticket and is not part of this list.
 - Discovery evidence feeds the [camera matrix](../notes/camera-matrix.md) under
   [OQ-10](../open-questions.md). Record model, firmware, discovery method, auth, profile, RTSP path
   and the evidence for each tested camera, and turn each field quirk into a row and a test. This
@@ -1065,6 +1103,15 @@ manual address plus RTSP credentials must work when every discovery and probe la
   discovery records, status, or logs.
 - The tested camera matrix under OQ-10 has a row for each tested model, and each quirk has a test or
   a named follow-up.
+- The discovery list shows address, MAC, vendor/model when known, the layer that found the camera,
+  and each layer's result before adoption. A failed layer is visible and does not block adoption.
+- A manual address and credentials adoption succeeds when WS-Discovery, ONVIF device information and
+  the RTSP probe all fail, as long as the camera can be reached on `cam0`.
+- The managed camera list shows the adopted camera and its stream/snapshot/recording state, last
+  seen, and enabled state, and offers edit, test snapshot, and remove. An unreachable camera is
+  visibly failed and degrades the camera section.
+- Editing a camera, including its address and credentials, and removing it both go through apply; a
+  removed camera's secret is deleted.
 **Depends on.** BIT-003, BIT-004. **Size.** L.
 
 ### BIT-009 App bundle update transaction with rollback

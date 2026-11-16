@@ -18,7 +18,11 @@ the product service. The status API stays on its separate loopback listener.
 
 The UI is served behind `bitternd --ui`. Without `--ui-mock` its applier persists the wizard's
 `appliance.yaml` changes and calls the BIT-011 apply transaction. `--ui-mock` keeps the stub and
-writes nothing. The skeleton does not discover cameras.
+writes nothing. The camera step discovers cameras on `cam0` with layered, best-effort evidence:
+the dnsmasq lease and ARP table, ONVIF WS-Discovery, an unauthenticated ONVIF device-information
+attempt, and an RTSP `OPTIONS` probe. ONVIF is an optimization, not a requirement. Discovery is
+read-only and bounded; every layer result is shown, and a camera that does not appear can always be
+entered by address with its credentials.
 
 First boot writes the authoritative one-time setup token to `/etc/bittern/secrets.yaml` and a mode
 0600 convenience copy to `/var/lib/bittern/setup-token`. It prints instructions only. Read the token
@@ -44,9 +48,14 @@ JavaScript.
 | `/ui/wizard` | Welcome and the first-run path |
 | `/ui/wizard/network` | Network check against the live status document |
 | `/ui/wizard/storage` | Storage check against the live status document |
-| `/ui/wizard/camera` | Camera name, IPv4 address, RTSP port, RTSP path, and optional credential key |
+| `/ui/wizard/camera` | Discovered cameras on `cam0`, manual IPv4 fallback, camera name, RTSP details, username and password |
+| `/ui/wizard/camera/discover` | Runs discovery again after the rate-limit interval |
 | `/ui/wizard/review` | Readable list of the configuration the apply step would receive |
 | `/ui/wizard/done` | Completion page after a successful apply call |
+| `/ui/cameras` | Managed camera list from the status contract with edit, test snapshot, and remove |
+| `/ui/cameras/{id}/edit` | Camera edit form; the change goes through the same apply transaction |
+| `/ui/cameras/{id}/snapshot` | Explicit snapshot test; records health without calling the camera on every render |
+| `/ui/cameras/{id}/remove` | Confirmation, apply without the camera, and secret deletion |
 | `/ui/status` | Read-only status on the BIT-006 contract |
 | `/ui/status/fragment` | HTMX-only status refresh; the full page is the no-JavaScript fallback |
 | `/ui/static/` | Embedded stylesheet and the pinned HTMX file |
@@ -58,11 +67,38 @@ read the same builder through `ui.AgentChecks`. `--ui-mock` keeps the sample `ui
 The apply boundary is an `Applier` interface: `AgentApplier` writes the validated config and calls
 the apply transaction, `StubApplier` returns `apply is not implemented`, and tests use a fake.
 
-A camera without a credential key is no-auth. `AgentApplier` generates `cameras.<id>.rtsp_url`, derives
-the URL from the camera address, port and path, and writes it to `secrets.yaml` atomically at mode 0600
-before writing `appliance.yaml`. Existing secrets are never overwritten. A camera that names a key
-which is missing fails before the config is written; credential entry for authenticated cameras is
-still missing.
+The camera form collects a username and password. The wizard builds the complete RTSP URL with
+percent-encoded credentials, keeps the password out of every rendered page, and passes the URL to the
+applier in memory. `AgentApplier` writes it atomically to `secrets.yaml` at mode 0600 under a
+server-generated `cameras.<id>.rtsp_url` key, then writes `appliance.yaml` with only that key name.
+The credential key is not a browser field. Leaving both fields blank keeps the saved credential when
+the camera address, port and path are unchanged, or records a no-auth camera. A camera that names a
+key which is missing fails before the config is written. No password is ever returned to the
+browser or written to a log.
+
+The discovery list shows every candidate's address, MAC, vendor and model when the ONVIF scopes or
+the unauthenticated device response report them, and each layer's result. The sources are shown
+separately: `dhcp lease`, `arp`, `ws-discovery`, `onvif-device`, and `rtsp`. A failed probe is
+evidence, not a dead end; the page says the manual address and credentials always work. When the
+address is inside the pool and discovery has no MAC, the optional MAC field lets the owner finish
+the reservation by hand. The chosen camera's vendor and model are stored as display metadata in its
+`appliance.yaml` entry. Discovery never sends credentials, refuses an XAddr outside `cam0`, and
+refuses redirects.
+
+If the selected address is inside the `cam0` dynamic pool, the wizard uses the MAC from its own
+discovery result (never from the form) and writes a reservation. The renderer emits the Bittern-owned
+`/etc/dnsmasq.d/bittern-reservation.conf`, and the cleanup script recognises its name and generated
+header. A manual reservation in another file is left alone and fails the clean-state check.
+After apply, the done page asks Frigate for the camera's latest JPEG through the loopback API and
+shows success or a specific failure.
+
+`/ui/cameras` is the managed list. It reads the status document's `cameras` section, which combines
+`appliance.yaml` with the non-secret `<state-root>/camera-health.json` written by adoption, an edit,
+and the explicit Test snapshot action. The page never calls a camera to render. Each row shows name,
+address, MAC, vendor/model, stream and snapshot health, recording state, last seen, and enabled
+state, with Edit, Test snapshot, and Remove. Edit and remove call the same `Applier`; remove also
+deletes the camera's secret. The native camera UI action is deliberately absent until the proxy
+ticket, and the page says so. A failed snapshot is shown as failed and degrades the camera section.
 
 The TLS certificate is loaded from `/etc/bittern/tls/server.crt` and the private key from
 `tls.private_key_pem` in `/etc/bittern/secrets.yaml`. A missing certificate or key stops the daemon
@@ -107,8 +143,12 @@ network. Record the version and checksum in the app bundle manifest when that ma
 ## Still missing
 
 Real network and storage checks are wired to the status builder. Camera discovery is BIT-008.
-Camera capability controls (PTZ and presets, profile selection, event source status, and
-unsupported-capability messages) are scoped in
+The BIT-008 POC slice implements the layered lease, ARP, WS-Discovery, unauthenticated ONVIF device
+and RTSP evidence, credential entry, the reservation and the managed camera list. Authenticated ONVIF
+Media profiles and stream URIs, a bounded unicast sweep, re-probing, and the packet-capture
+acceptance check remain open in BIT-008. The native camera UI proxy is a separate ticket; the list
+does not wait for it. Camera capability controls (PTZ and presets, profile selection, event source
+status, and unsupported-capability messages) are scoped in
 [BIT-027](../docs/plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability).
 Certificate rotation outside an identity reset, password recovery beyond a console reset, and a
 support bundle are not part of this change.

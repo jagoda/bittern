@@ -1,0 +1,29 @@
+{{define "camera-remove"}}{{template "head" .}}
+<h1>Remove camera</h1>
+{{template "preview-notice" .}}
+{{if .ApplyError}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>The camera was not removed</h2>
+  <p>{{.ApplyError}}</p>
+</div>
+{{end}}
+<div class="card">
+  {{range .CameraList.Items}}
+  <h2>{{.Name}}</h2>
+  <dl class="facts">
+    <dt>Address</dt>
+    <dd>{{.Address}}</dd>
+    <dt>Identifier</dt>
+    <dd>{{.ID}}</dd>
+  </dl>
+  {{end}}
+  <p>Removing the camera applies a new configuration without it, stops its reservation and Frigate stream, and deletes its saved credential. Recordings already on disk are not deleted.</p>
+  <form method="post" action="/ui/cameras/{{.CameraID}}/remove">
+    {{template "csrf" .}}
+    <div class="form-actions">
+      <button type="submit">Remove camera</button>
+      <a href="/ui/cameras">Cancel</a>
+    </div>
+  </form>
+</div>
+{{template "foot" .}}{{end}}

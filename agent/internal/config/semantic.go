@@ -137,6 +137,7 @@ func semanticErrors(document *Config) []Error {
 
 	seenIDs := make(map[string]int, len(document.Cameras))
 	seenAddresses := make(map[string]int, len(document.Cameras))
+	seenMACs := make(map[string]int, len(document.Cameras))
 	for index, camera := range document.Cameras {
 		base := []string{"cameras", fmt.Sprintf("%d", index)}
 		if firstIndex, ok := seenIDs[camera.ID]; ok {
@@ -147,6 +148,20 @@ func semanticErrors(document *Config) []Error {
 			)
 		} else {
 			seenIDs[camera.ID] = index
+		}
+
+		reserved := camera.MAC != nil && strings.TrimSpace(*camera.MAC) != ""
+		if reserved {
+			mac := strings.ToLower(strings.TrimSpace(*camera.MAC))
+			if firstIndex, ok := seenMACs[mac]; ok {
+				add(
+					appendPath(base, "mac"),
+					"cameras.duplicate-mac",
+					fmt.Sprintf("camera MAC address is already used at cameras[%d]", firstIndex),
+				)
+			} else {
+				seenMACs[mac] = index
+			}
 		}
 
 		if firstIndex, ok := seenAddresses[camera.Address]; ok {
@@ -198,11 +213,11 @@ func semanticErrors(document *Config) []Error {
 				fmt.Sprintf("camera address %s is a network or broadcast address", address),
 			)
 		}
-		if rangeValid && !address.Less(poolStart) && !poolEnd.Less(address) {
+		if rangeValid && !address.Less(poolStart) && !poolEnd.Less(address) && !reserved {
 			add(
 				appendPath(base, "address"),
 				"cameras.address-in-dhcp-pool",
-				fmt.Sprintf("camera address %s is inside the DHCP pool; use a reservation", address),
+				fmt.Sprintf("camera address %s is inside the DHCP pool; add the camera mac for a reservation", address),
 			)
 		}
 	}

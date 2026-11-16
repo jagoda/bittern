@@ -6,7 +6,8 @@ RTSP stream. The camera segment is a userspace datagram socket between the two Q
 harness needs no TAP device, bridge, root network setup, or Docker socket on the host.
 
 Status: executed on a KVM-enabled container on 2026-11-14 and repeated on 2026-11-15. All four
-harness tests, the Frigate fixture smoke test, and the firewall probe pass. The measured cold-boot,
+harness tests, the Frigate fixture smoke test, the firewall probe, the firstboot scenarios, and the
+BIT-008 adoption scenario pass on 2026-11-15. The measured cold-boot,
 snapshot, and restore times are in
 [the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario also passes
 with the camera link down through first boot and apply: generation 2, Frigate healthy, one camera,
@@ -65,6 +66,7 @@ python3 tests/qemu/run.py firewall  # load the renderer rules and probe the port
 python3 tests/qemu/run.py firstboot # first boot, TLS wizard, apply, one camera, then stop
 python3 tests/qemu/run.py firstboot --stock-names  # first boot from udev stock NIC names
 python3 tests/qemu/run.py firstboot --clean-network  # no network files, empty resolver, external DNS black-holed
+python3 tests/qemu/run.py adoption # adopt a DHCP camera through discovery, credentials and a reservation
 ```
 
 Add `--keep` to `boot`, `test`, or `firstboot` to leave the guests running after the command.
@@ -178,6 +180,46 @@ up, and reconfigures them before the address probes. The scenario asserts the fo
 the local DHCP resolver with external DNS blocked. Evidence is in `clean-network-before.txt`,
 `clean-install-journal.txt` on failure, `installer-output.txt`, `clean-network-firstboot.txt`,
 `clean-network-generated.txt`, and `clean-network-after.txt`.
+
+## Adoption scenario
+
+`run.py adoption` proves the BIT-008 POC slice on the same two guests. It runs the installer, first
+boot, reboot, setup token and daemon phases, then switches the camera's `cam0` from its static
+fixture address to DHCP. The appliance's dnsmasq leases an address from the pool. The scenario
+rewrites the camera fixture's MediaMTX configuration so reading `/cam0` requires a generated username
+and password while publishing from the camera's own loopback stays anonymous, starts a minimal ONVIF
+WS-Discovery responder on the leased address, and proves an anonymous RTSP `DESCRIBE` returns 401
+while the authenticated request returns 200.
+
+The wizard first loads the camera page with WS-Discovery stopped, so the lease, ARP and RTSP layers
+must still show the camera and the failed ONVIF layers must be visible. It then starts the responder,
+refreshes to show the online WS-Discovery result and ONVIF name, and adopts by typing the address and
+credentials rather than selecting the candidate. That proves the manual path does not depend on
+ONVIF. The ONVIF device probe is unauthenticated and may fail with a visible reason; it never asks
+for or sends credentials, and an XAddr outside `cam0` is refused. The done page must show that Frigate
+returned a picture, which proves the encoded RTSP URL works end to end. The scenario asserts:
+
+- `appliance.yaml` carries the camera address, MAC, and generated `credentials_ref`, and no URL.
+- `/etc/dnsmasq.d/bittern-reservation.conf` is Bittern-owned output with the expected `dhcp-host`
+  line, mode 0644, and passes `dnsmasq --test`.
+- `/etc/bittern/secrets.yaml` is mode 0600 and holds the complete camera RTSP URL under the
+generated key; the Frigate env file uses the same URL. The fixture uses an alphanumeric password;
+URL escaping of special characters is covered by the Go UI and applier tests.
+- The managed camera list shows the adopted camera with its address, MAC, model, snapshot and
+  recording state, last seen, enabled state, and the edit, test snapshot, and remove actions.
+- A name edit applies through the same transaction and keeps the saved credential; the explicit
+  snapshot test succeeds and records health.
+- The cleanup plan names the Bittern reservation for removal and does not report it as a manual
+  bridge.
+- After the camera is taken offline, the list shows `Snapshot failed` and `Not streaming`, and the
+  status contract reports the camera section degraded.
+- The journal, serial log, and harness transcript contain neither the camera password nor its
+  encoded form.
+
+Evidence is written to `camera-adoption.txt`, `wizard-camera-discovery.html`, `wizard-review.html`,
+`wizard-done.html`, `adoption-files.txt`, `cameras-adopted.html`, `cameras-edited.html`,
+`cameras-offline.html`, `camera-offline.txt`, and `cleanup-plan.txt` in the scenario log. No step writes
+`/etc/bittern/secrets.yaml` or `appliance.yaml` by hand; the wizard and apply transaction do.
 
 The QEMU camera link is taken down before hardware detection and stays down through first boot, the
 apply, the reboot and the first status read. That proves the camera

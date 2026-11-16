@@ -1,0 +1,52 @@
+{{define "cameras"}}{{template "head" .}}
+<h1>Cameras</h1>
+<p class="lede">The cameras Bittern manages. This list reads the appliance status contract; a snapshot test runs only when you ask for it.</p>
+{{template "preview-notice" .}}
+{{if .Flash}}<p class="notice" role="status">{{.Flash}}</p>{{end}}
+{{if .FlashError}}<div class="alert" role="alert"><p>{{.FlashError}}</p></div>{{end}}
+{{if not .CameraList.Items}}
+<div class="card">
+  <h2>No cameras yet</h2>
+  <p>Run setup to discover a camera on the camera network, or add one by address.</p>
+  <div class="form-actions"><a class="button" href="/ui/wizard">Open setup</a></div>
+</div>
+{{else}}
+<ul class="camera-list">
+  {{range .CameraList.Items}}
+  <li class="camera-card">
+    <div class="camera-head">
+      <h2>{{.Name}}</h2>
+      <span class="badge">{{if .Enabled}}Enabled{{else}}Disabled{{end}}</span>
+    </div>
+    <dl class="facts">
+      <dt>Address</dt>
+      <dd>{{.Address}}</dd>
+      <dt>MAC</dt>
+      <dd>{{if .MAC}}{{.MAC}}{{else}}Not recorded{{end}}</dd>
+      <dt>Vendor or model</dt>
+      <dd>{{if .Vendor}}{{.Vendor}}{{if .Model}} {{.Model}}{{end}}{{else}}{{if .Model}}{{.Model}}{{else}}Not reported{{end}}{{end}}</dd>
+      <dt>Stream</dt>
+      <dd>{{cameraStreamLabel .Stream}}</dd>
+      <dt>Snapshot</dt>
+      <dd>{{cameraSnapshotLabel .Snapshot}}{{if .SnapshotAt}} <span class="hint">last test {{datetimePtr .SnapshotAt}}</span>{{end}}</dd>
+      <dt>Recording</dt>
+      <dd>{{cameraRecordingLabel .Recording}}</dd>
+      <dt>Last seen</dt>
+      <dd>{{datetimePtr .LastSeen}}</dd>
+    </dl>
+    {{if .Detail}}<p class="hint">{{.Detail}}</p>{{end}}
+    <div class="camera-actions">
+      <a class="button" href="/ui/cameras/{{.ID}}/edit">Edit</a>
+      <form method="post" action="/ui/cameras/{{.ID}}/snapshot" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}" />
+        <button type="submit">Test snapshot</button>
+      </form>
+      <a href="/ui/cameras/{{.ID}}/remove">Remove</a>
+    </div>
+  </li>
+  {{end}}
+</ul>
+{{end}}
+<p class="hint">Native camera UI is not opened from this page yet. It arrives with the camera proxy ticket, so Bittern keeps its own authenticated surface for now.</p>
+<p><a href="/ui/status">Back to status</a> <a href="/ui/wizard">Back to setup</a></p>
+{{template "foot" .}}{{end}}

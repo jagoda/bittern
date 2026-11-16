@@ -55,6 +55,11 @@ var goldenCases = []goldenCase{
 		expectedDir: "tests/render/overlap/expected",
 		wantErrors:  []string{"$.network.lan0.subnet network.subnet-overlap"},
 	},
+	{
+		name:        "reserved-camera",
+		configPath:  "tests/render/reserved-camera/appliance.yaml",
+		expectedDir: "tests/render/reserved-camera/expected",
+	},
 }
 
 // repoRoot walks up from the package directory until it finds the agent module,

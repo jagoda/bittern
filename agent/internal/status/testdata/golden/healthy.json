@@ -49,6 +49,22 @@
       "camera_count": 1,
       "last_error": ""
     },
+    "cameras": {
+      "state": "unknown",
+      "items": [
+        {
+          "id": "front_door",
+          "name": "Front door",
+          "address": "10.77.0.20",
+          "enabled": true,
+          "stream": "unknown",
+          "snapshot": "unknown",
+          "recording": "ok",
+          "last_seen": null,
+          "detail": "No camera check has run since the last adoption or test."
+        }
+      ]
+    },
     "storage": {
       "state": "ok",
       "path": "/var/lib/bittern/media",

@@ -12,7 +12,7 @@ In scope:
 
 - Schema validation, migrations, and the persisted camera inventory
 - Rendering, validation, atomic apply, health checks, and rollback
-- Camera discovery by unicast ONVIF/RTSP probing, adoption, and DHCP reservations
+- Camera discovery on `cam0` with dnsmasq lease, ARP, ONVIF WS-Discovery, unauthenticated ONVIF device info and RTSP layers, credential adoption, and DHCP reservations
 - Support bundle assembly with redaction
 - Application bundle updates, backups, and reset operations
 
@@ -36,8 +36,8 @@ UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The setup ne
 checks read the live status builder; `--ui-mock` selects mock status states and sample checks, while
 without `--ui-mock` the applier persists `appliance.yaml` and calls the BIT-011 apply transaction.
 `--ui-mock` keeps the stub. First boot generates a one-time setup token, the owner sets the
-administrator password on the first visit, and later visits use the login page. There is no full
-CLI, discovery, update, or reset yet. The package boundaries above still describe the intended
+administrator password on the first visit, and later visits use the login page. Camera discovery is
+wired to the wizard; there is no full CLI, update, or reset yet. The package boundaries above still describe the intended
 daemon.
 
 | Path | Role |
@@ -51,6 +51,7 @@ daemon.
 | `internal/tlsutil/` | UI certificate and private-key loading, SHA-256 fingerprint, TLS configuration |
 | `internal/auth/` | Setup token, PBKDF2 password hash, sessions, CSRF, rate limits |
 | `internal/status/` | Status document, injected probes, state aggregation, in-memory render checks |
+| `internal/discovery/` | Layered lease, ARP, ONVIF WS-Discovery, ONVIF device and RTSP candidates on `cam0` |
 | `internal/ui/` | First-run wizard, login and setup pages, status pages, embedded templates and assets |
 | `internal/redact/` | Secret redaction shared by status, logging, apply and first boot |
 | `internal/logging/` | Structured JSON logging with redaction on every attribute |
@@ -227,11 +228,13 @@ journal, including a failed or rolled-back attempt.
 
 The first-run handler's `ui.AgentApplier` loads the existing `appliance.yaml`, applies the fields the
 wizard owns, validates the result, writes the document, and calls `apply.Apply`. A camera without a
-`credentials_ref` is treated as no-auth: the applier assigns `cameras.<id>.rtsp_url`, derives the URL
-from the camera address, port and path, and writes it to `secrets.yaml` atomically at mode 0600 before
-writing the config. Existing keys are preserved. A camera that names a `credentials_ref` whose key is
-missing fails before `appliance.yaml` is written, because credential entry is not part of this wizard
-yet. It is selected when the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI
+`credentials_ref` gets a server-generated `cameras.<id>.rtsp_url` key. When the owner entered a
+camera username and password, the applier writes the percent-encoded RTSP URL to `secrets.yaml`
+atomically at mode 0600; otherwise it derives the no-auth URL from the camera address, port and
+path. Existing keys are preserved unless the owner supplied a new credential. The credential key is
+never a browser field. A camera that names a `credentials_ref` whose key is missing fails before
+`appliance.yaml` is written. When the adopted address is inside the DHCP pool, the camera carries
+the discovered MAC and the renderer writes the Bittern-owned reservation file. It is selected when the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI
 tests keep `ui.StubApplier`, which writes nothing. The non-mock setup checks use `ui.AgentChecks`,
 which reads the status builder shared with the status page; `--ui-mock` keeps the sample
 `ui.MockChecks` data. The UI listener is TLS by default; `--ui-listen` overrides the address for

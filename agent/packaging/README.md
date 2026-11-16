@@ -32,8 +32,9 @@ transaction and its tests.
 
 `bitternd.service` runs the status API on loopback and the authenticated UI on
 `0.0.0.0:443`, makes the system read-only except `/etc` and `/var/lib/bittern`,
-keeps `CAP_NET_BIND_SERVICE` for 443 and `CAP_NET_ADMIN` plus `AF_NETLINK` for
-the apply transaction's `nft -c` check, and applies a system-call filter. The
+keeps `CAP_NET_BIND_SERVICE` for 443, `CAP_NET_ADMIN` plus `AF_NETLINK` for
+the apply transaction's `nft -c` check, and `CAP_NET_RAW` only to bind the
+ONVIF discovery socket to `cam0`, then applies a system-call filter. The
 wizard calls apply in this process, so `/etc` must be writable for the generated
 network, firewall, DHCP, chrony and Frigate unit files; `ProtectSystem=strict`
 still keeps `/usr`, `/boot` and the rest read-only. The nftables ruleset is the

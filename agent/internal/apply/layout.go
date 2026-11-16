@@ -281,6 +281,8 @@ func defaultTarget(source string) (Target, error) {
 		return Target{Source: clean, Destination: "etc/nftables.conf", Unit: "nftables.service", Check: CheckNft}, nil
 	case clean == "dnsmasq/dnsmasq.conf":
 		return Target{Source: clean, Destination: "etc/dnsmasq.d/bittern.conf", Unit: "dnsmasq.service", Check: CheckDnsmasq}, nil
+	case clean == "dnsmasq/reservations.conf":
+		return Target{Source: clean, Destination: "etc/dnsmasq.d/bittern-reservation.conf", Unit: "dnsmasq.service", Check: CheckDnsmasq}, nil
 	case clean == "chrony/chrony.conf":
 		return Target{Source: clean, Destination: "etc/chrony/chrony.conf", Unit: "chrony.service", Check: CheckChrony}, nil
 	case clean == "frigate/config.yml":

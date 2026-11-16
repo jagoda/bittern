@@ -1,8 +1,8 @@
 // Command bitternd serves the read-only Bittern status API on loopback.
 //
-// This first daemon build loads and validates appliance.yaml, renders it in
-// memory, and probes Frigate, storage, and the two interfaces. It does not
-// apply configuration, write to /etc, update, reset, or discover cameras.
+// This daemon build loads and validates appliance.yaml, renders it in memory,
+// probes Frigate, storage, and the two interfaces, drives the setup wizard, and
+// discovers cameras on cam0. It does not update or reset the appliance.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/auth"
+	"bittern.invalid/agent/internal/discovery"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/status"
@@ -113,15 +114,25 @@ func run() error {
 		statusProvider := bitternui.StatusProvider(bitternui.BuilderStatusProvider{Builder: builder})
 		checksProvider := bitternui.ChecksProvider(bitternui.AgentChecks{Builder: builder})
 		applier := bitternui.Applier(bitternui.AgentApplier{SecretsPath: *uiSecrets})
+		cameraDiscovery := bitternui.CameraDiscovery(discovery.NewService(discovery.Options{
+			Interface:  discovery.DefaultInterface,
+			ConfigPath: *configPath,
+		}))
+		cameraSnapshot := bitternui.SnapshotChecker(bitternui.FrigateSnapshotChecker{})
 		if *uiMock {
 			statusProvider = bitternui.MockStatusProvider{Now: time.Now}
 			checksProvider = bitternui.MockChecks{}
 			applier = bitternui.StubApplier{}
+			cameraDiscovery = bitternui.MockDiscovery{}
+			cameraSnapshot = bitternui.MockSnapshotChecker{}
 		}
 		handler, err := bitternui.NewHandler(bitternui.Options{
 			Status:                 statusProvider,
 			Checks:                 checksProvider,
 			Applier:                applier,
+			Discovery:              cameraDiscovery,
+			Snapshot:               cameraSnapshot,
+			ConfigPath:             *configPath,
 			Now:                    time.Now,
 			MockPreview:            *uiMock,
 			Auth:                   authStore,

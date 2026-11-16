@@ -11,6 +11,7 @@ temporary directory and compares the tree byte for byte.
 | `poc-gk41` | `schema/examples/poc-gk41.yaml` | `poc-gk41/expected/` | Coral USB detection plus VAAPI decode: `/dev/bus/usb`, `/dev/dri`, and the numeric `video` (44) and `render` (992) GIDs |
 | `hailo-qsv` | `hailo-qsv/appliance.yaml` | `hailo-qsv/expected/` | Hailo-8 detection plus QSV decode: `/dev/hailo0` and `/dev/dri`, with no `/dev/bus/usb`; direct RTSP URLs and no env file |
 | `no-cameras` | `no-cameras/appliance.yaml` | `no-cameras/expected/` | No Frigate config, compose file, or unit, because Frigate with zero cameras is not a valid service |
+| `reserved-camera` | `reserved-camera/appliance.yaml` | `reserved-camera/expected/` | A camera inside the dynamic pool with a MAC renders `dnsmasq/reservations.conf` with one `dhcp-host` entry; a camera without a MAC is rejected |
 | `overlap` | `overlap/appliance.yaml` | none | `lan0` and `cam0` overlap; validation fails at `$.network.lan0.subnet` with `network.subnet-overlap` and no file is written |
 
 The `overlap` case deliberately has no `expected/` directory. The test asserts that validation fails
@@ -19,6 +20,11 @@ renderer output when the document has `network.*.match`; the files carry the sam
 as every other generated file.
 
 ## Frigate outputs
+
+A case with a camera MAC also has `dnsmasq/reservations.conf`, mapped to
+`/etc/dnsmasq.d/bittern-reservation.conf`. The file carries the generated header and one
+`dhcp-host` line per reserved camera. A camera with no MAC and an address inside the pool is a
+validation error.
 
 A case with at least one enabled camera also has:
 

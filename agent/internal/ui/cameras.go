@@ -1,0 +1,358 @@
+package ui
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/discovery"
+	"bittern.invalid/agent/internal/status"
+)
+
+const defaultStateRoot = "/var/lib/bittern"
+
+func (h *handler) stateRootPath() string {
+	if trimmed := strings.TrimSpace(h.stateRoot); trimmed != "" {
+		return trimmed
+	}
+	return defaultStateRoot
+}
+
+func (h *handler) secretsPath() string {
+	if trimmed := strings.TrimSpace(h.secretsFile); trimmed != "" {
+		return trimmed
+	}
+	return secretsPathFor(h.configPath(), "")
+}
+
+// showCameras renders the managed camera list from the status document. It
+// does not call a camera; adoption, edits and explicit tests populate the
+// health cache the builder reads.
+func (h *handler) showCameras(w http.ResponseWriter, r *http.Request) {
+	document := h.buildStatus(r)
+	h.render(w, r, http.StatusOK, "cameras", pageData{
+		Title:      "Cameras",
+		Preview:    h.preview,
+		Status:     document,
+		CameraList: document.Sections.Cameras,
+		Flash:      flashMessage(r.URL.Query().Get("flash")),
+		FlashError: flashError(r.URL.Query().Get("error")),
+	})
+}
+
+func (h *handler) showCameraEdit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, camera, ok := h.loadCamera(w, r, id)
+	if !ok {
+		return
+	}
+	h.renderCameraEdit(w, r, camera, formFromCamera(camera), nil, "")
+}
+
+func (h *handler) refreshCameraEditDiscovery(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, _, ok := h.loadCamera(w, r, id); !ok {
+		return
+	}
+	http.Redirect(w, r, BasePath+"/cameras/"+id+"/edit", http.StatusSeeOther)
+}
+
+func (h *handler) submitCameraEdit(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cfg, existing, ok := h.loadCamera(w, r, id)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.renderError(w, r, "The camera form could not be read", true)
+		return
+	}
+	camera, credentialURL, form, validationErrors := h.parseCameraForm(r, existing)
+	if len(validationErrors) != 0 {
+		h.renderCameraEdit(w, r, existing, form, validationErrors, "")
+		return
+	}
+	cameras := make([]config.Camera, 0, len(cfg.Cameras))
+	for _, item := range cfg.Cameras {
+		if item.ID == camera.ID {
+			cameras = append(cameras, camera)
+			continue
+		}
+		cameras = append(cameras, item)
+	}
+	request := ApplyRequest{
+		ConfigPath:        h.configPath(),
+		SecretsPath:       h.secretsPath(),
+		Cameras:           cameras,
+		CameraCredentials: map[string]string{},
+	}
+	if credentialURL != "" {
+		request.CameraCredentials[camera.ID] = credentialURL
+	}
+	if err := h.applier.Apply(r.Context(), request); err != nil {
+		h.renderCameraEdit(w, r, existing, form, nil, applyFailureMessage(err))
+		return
+	}
+	h.markCameraSeen(camera.ID)
+	result := h.recordSnapshot(r.Context(), camera)
+	flash := "edited"
+	if !result.Succeeded() {
+		flash = "snapshot-failed"
+	}
+	http.Redirect(w, r, BasePath+"/cameras?flash="+flash, http.StatusSeeOther)
+}
+
+func (h *handler) testCameraSnapshot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, camera, ok := h.loadCamera(w, r, id)
+	if !ok {
+		return
+	}
+	result := h.recordSnapshot(r.Context(), *camera)
+	flash := "snapshot-ok"
+	if !result.Succeeded() {
+		flash = "snapshot-failed"
+	}
+	http.Redirect(w, r, BasePath+"/cameras?flash="+flash, http.StatusSeeOther)
+}
+
+func (h *handler) showCameraRemove(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, camera, ok := h.loadCamera(w, r, id)
+	if !ok {
+		return
+	}
+	h.render(w, r, http.StatusOK, "camera-remove", pageData{
+		Title:      "Remove camera",
+		Preview:    h.preview,
+		CameraID:   camera.ID,
+		CameraList: status.CamerasSection{Items: []status.CameraSection{{ID: camera.ID, Name: camera.Name, Address: camera.Address}}},
+	})
+}
+
+func (h *handler) removeCamera(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cfg, camera, ok := h.loadCamera(w, r, id)
+	if !ok {
+		return
+	}
+	cameras := make([]config.Camera, 0, len(cfg.Cameras))
+	for _, item := range cfg.Cameras {
+		if item.ID != camera.ID {
+			cameras = append(cameras, item)
+		}
+	}
+	request := ApplyRequest{
+		ConfigPath:  h.configPath(),
+		SecretsPath: h.secretsPath(),
+		Cameras:     cameras,
+	}
+	if err := h.applier.Apply(r.Context(), request); err != nil {
+		h.render(w, r, http.StatusOK, "camera-remove", pageData{
+			Title:      "Remove camera",
+			Preview:    h.preview,
+			CameraID:   camera.ID,
+			CameraList: status.CamerasSection{Items: []status.CameraSection{{ID: camera.ID, Name: camera.Name, Address: camera.Address}}},
+			ApplyError: applyFailureMessage(err),
+		})
+		return
+	}
+	if camera.CredentialsRef != nil {
+		if err := removeCameraSecret(h.secretsPath(), *camera.CredentialsRef); err != nil {
+			h.render(w, r, http.StatusInternalServerError, "error", pageData{
+				Title:    "The credential could not be deleted",
+				Message:  "The camera was removed from the configuration, but its saved credential is still in /etc/bittern/secrets.yaml.",
+				NextStep: "Remove that camera key from /etc/bittern/secrets.yaml by hand, then reload the camera list. Do not leave an unused credential on the appliance.",
+			})
+			return
+		}
+	}
+	_ = status.PruneCameraHealth(h.stateRootPath(), camera.ID)
+	http.Redirect(w, r, BasePath+"/cameras?flash=removed", http.StatusSeeOther)
+}
+
+func (h *handler) loadCamera(w http.ResponseWriter, r *http.Request, id string) (*config.Config, *config.Camera, bool) {
+	cfg, validationErrors := config.Load(h.configPath())
+	if len(validationErrors) != 0 || cfg == nil {
+		h.renderError(w, r, "The appliance configuration could not be read, so the camera list is unavailable.", false)
+		return nil, nil, false
+	}
+	for index := range cfg.Cameras {
+		if cfg.Cameras[index].ID == id {
+			return cfg, &cfg.Cameras[index], true
+		}
+	}
+	h.render(w, r, http.StatusNotFound, "error", pageData{
+		Title:    "Camera not found",
+		Message:  "That camera is not in the appliance configuration.",
+		NextStep: "Open the camera list and choose a camera that is still configured.",
+	})
+	return nil, nil, false
+}
+
+// parseCameraForm applies the same field rules as the wizard camera step to an
+// edit. The MAC comes from discovery or from the unchanged camera, never from
+// the browser.
+func (h *handler) parseCameraForm(r *http.Request, existing *config.Camera) (config.Camera, string, cameraForm, map[string]string) {
+	form := cameraForm{
+		Name:     r.PostFormValue("name"),
+		Address:  r.PostFormValue("address"),
+		Port:     r.PostFormValue("rtsp_port"),
+		Path:     r.PostFormValue("rtsp_path"),
+		MAC:      r.PostFormValue("camera_mac"),
+		Username: r.PostFormValue("username"),
+		Password: r.PostFormValue("password"),
+	}
+	if strings.TrimSpace(form.Address) == "" {
+		form.Address = strings.TrimSpace(r.PostFormValue("candidate"))
+	}
+	knownMAC := ""
+	var candidate discovery.Candidate
+	hasCandidate := false
+	if h.discovery != nil {
+		if found, ok := h.discovery.Lookup(strings.TrimSpace(form.Address)); ok {
+			candidate = found
+			hasCandidate = true
+			knownMAC = found.MAC
+		}
+	}
+	if existing != nil && knownMAC == "" && existing.MAC != nil && form.Address == existing.Address {
+		knownMAC = *existing.MAC
+	}
+	camera, validationErrors := form.validate(existing, h.cam0Pool(), knownMAC)
+	if hasCandidate {
+		setOptional(&camera.Vendor, candidate.Vendor)
+		setOptional(&camera.Model, candidate.Model)
+	} else if existing != nil {
+		camera.Vendor = existing.Vendor
+		camera.Model = existing.Model
+	}
+	credentialURL, credentialErrors := form.credentialURL(camera)
+	for field, message := range credentialErrors {
+		if validationErrors == nil {
+			validationErrors = map[string]string{}
+		}
+		validationErrors[field] = message
+	}
+	if credentialURL == "" && existing != nil && existing.CredentialsRef != nil &&
+		!sameCameraEndpoint(existing, &camera) {
+		if validationErrors == nil {
+			validationErrors = map[string]string{}
+		}
+		validationErrors["password"] = "Enter the camera password again because the address or stream changed."
+	}
+	return camera, credentialURL, form, validationErrors
+}
+
+func setOptional(target **string, value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		*target = nil
+		return
+	}
+	*target = &value
+}
+
+func (h *handler) renderCameraEdit(w http.ResponseWriter, r *http.Request, camera *config.Camera, form cameraForm, validationErrors map[string]string, applyError string) {
+	candidates, discoveryError, rateLimited := h.discover(r.Context())
+	code := http.StatusOK
+	if len(validationErrors) != 0 {
+		code = http.StatusUnprocessableEntity
+	}
+	h.render(w, r, code, "camera", pageData{
+		Title:                "Edit camera",
+		Preview:              h.preview,
+		Form:                 form,
+		Errors:               validationErrors,
+		ErrorList:            orderedCameraErrors(validationErrors),
+		Candidates:           candidates,
+		DiscoveryError:       discoveryError,
+		DiscoveryRateLimited: rateLimited,
+		Editing:              true,
+		CameraID:             camera.ID,
+		CameraAction:         BasePath + "/cameras/" + camera.ID + "/edit",
+		DiscoveryAction:      BasePath + "/cameras/" + camera.ID + "/discover",
+		BackURL:              BasePath + "/cameras",
+		BackLabel:            "Back to cameras",
+		ApplyError:           applyError,
+	})
+}
+
+// recordSnapshot runs one explicit snapshot check and stores a non-secret
+// result for the camera list. A failed check keeps the previous last-seen time.
+func (h *handler) recordSnapshot(ctx context.Context, camera config.Camera) SnapshotResult {
+	if h.snapshot == nil {
+		return SnapshotResult{}
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	result, err := h.snapshot.Check(checkCtx, camera.ID)
+	cancel()
+	if err != nil && result.Err == "" {
+		result.Err = err.Error()
+	}
+	result.CameraID = camera.ID
+	now := time.Now().UTC()
+	snapshotState := status.SectionOK
+	if !result.Succeeded() {
+		snapshotState = status.SectionFailed
+	}
+	health := status.LoadCameraHealth(h.stateRootPath())[camera.ID]
+	health.Snapshot = snapshotState
+	health.CheckedAt = &now
+	health.Bytes = result.Bytes
+	health.Detail = result.Err
+	if result.Succeeded() {
+		health.LastSeen = &now
+	}
+	// The list stays useful without the cache. A failed cache write must not
+	// turn a successful picture into a visible failure.
+	_ = status.SaveCameraHealth(h.stateRootPath(), camera.ID, health)
+	return result
+}
+
+func (h *handler) markCameraSeen(cameraID string) {
+	now := time.Now().UTC()
+	health := status.LoadCameraHealth(h.stateRootPath())[cameraID]
+	health.LastSeen = &now
+	_ = status.SaveCameraHealth(h.stateRootPath(), cameraID, health)
+}
+
+func flashMessage(code string) string {
+	switch code {
+	case "edited":
+		return "The camera change was applied. The list below reflects the new configuration."
+	case "removed":
+		return "The camera was removed and its saved credential was deleted."
+	case "snapshot-ok":
+		return "The snapshot test succeeded. The camera returned a picture through Frigate."
+	case "snapshot-failed":
+		return "The snapshot test failed. The row below shows the reason Frigate reported."
+	default:
+		return ""
+	}
+}
+
+func flashError(code string) string {
+	switch code {
+	case "credential":
+		return "The camera was removed, but its saved credential could not be deleted. Remove it from /etc/bittern/secrets.yaml before handing on the appliance."
+	default:
+		return ""
+	}
+}
+
+func (h *handler) renderError(w http.ResponseWriter, r *http.Request, message string, badRequest bool) {
+	code := http.StatusInternalServerError
+	title := "The camera list could not be changed"
+	if badRequest {
+		code = http.StatusBadRequest
+		title = "The camera form could not be read"
+	}
+	h.render(w, r, code, "error", pageData{
+		Title:    title,
+		Message:  message,
+		NextStep: "Open the camera list, check the camera details, and try again. A failed apply leaves the previous configuration in place.",
+	})
+}

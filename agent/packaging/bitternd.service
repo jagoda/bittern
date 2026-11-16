@@ -36,7 +36,9 @@ UMask=0077
 # Frigate unit, config and state files. /etc is writable because atomic
 # replacement of /etc/nftables.conf creates its temporary file beside the
 # target; ProtectSystem=strict still keeps /usr, /boot and the rest read-only.
-# CAP_NET_ADMIN covers nft -c and the firewall health probe.
+# CAP_NET_ADMIN covers nft -c and the firewall health probe. CAP_NET_RAW is
+# only for binding the ONVIF discovery socket to cam0 with SO_BINDTODEVICE, so
+# discovery traffic cannot leave that segment.
 StateDirectory=bittern
 ConfigurationDirectory=bittern
 ConfigurationDirectoryMode=0750
@@ -60,8 +62,8 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 RemoveIPC=true
 NoNewPrivileges=true
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN
-AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM

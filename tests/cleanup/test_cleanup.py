@@ -216,6 +216,10 @@ class CleanupTest(unittest.TestCase):
             "/etc/dnsmasq.d/bittern.conf",
             HEADER + "dhcp-host=aa:bb:cc:dd:ee:ff,10.77.0.20\n",
         )
+        self.write(
+            "/etc/dnsmasq.d/bittern-reservation.conf",
+            HEADER + "dhcp-host=aa:bb:cc:dd:ee:50,10.77.0.50\n",
+        )
         self.write("/etc/dnsmasq.d/other.conf", "# not Bittern\n")
         self.write("/etc/dnsmasq.conf.bittern-poc.bak", "# stock dnsmasq conffile\n")
         self.write(
@@ -288,6 +292,28 @@ class CleanupTest(unittest.TestCase):
         self.assertIn("dry run complete", result.stdout)
         self.assertEqual(before, self.snapshot())
         self.assertNotIn(SECRET, result.stdout + result.stderr)
+
+    def test_plan_recognises_the_bittern_reservation_as_owned(self) -> None:
+        result = self.run_cleanup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "remove Bittern dnsmasq file "
+            + str(self.path("/etc/dnsmasq.d/bittern-reservation.conf")),
+            result.stdout,
+        )
+        self.assertNotIn("ownership not established", result.stderr)
+
+    def test_cleanup_removes_the_bittern_reservation_and_leaves_a_manual_one(self) -> None:
+        manual = self.write(
+            "/etc/dnsmasq.d/vendor-camera.conf",
+            "dhcp-host=aa:bb:cc:dd:ee:99,10.77.0.99\n",
+        )
+        result = self.run_cleanup("--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ownership not established", result.stderr)
+        self.assertIn(str(manual), result.stdout)
+        self.assertTrue(manual.exists())
+        self.assertFalse(self.path("/etc/dnsmasq.d/bittern-reservation.conf").exists())
 
     def test_plan_restores_chrony_and_nftables_stock_conffiles(self) -> None:
         result = self.run_cleanup()
@@ -364,6 +390,7 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(self.path("/etc/systemd/network/30-bittern-extra.network").exists())
         self.assertTrue(self.path("/etc/systemd/network/20-unmanaged.network").exists())
         self.assertFalse(self.path("/etc/dnsmasq.d/bittern.conf").exists())
+        self.assertFalse(self.path("/etc/dnsmasq.d/bittern-reservation.conf").exists())
         self.assertFalse(self.path("/etc/docker/daemon.json").exists())
         self.assertTrue(self.path("/var/backups/bittern").is_dir())
         backups = list(self.path("/var/backups/bittern").iterdir())

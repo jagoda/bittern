@@ -1,8 +1,54 @@
 {{define "camera"}}{{template "head" .}}
-{{template "wizard-progress" .}}
-<h1>Add a camera</h1>
-<p class="lede">Enter the camera address and its RTSP stream details. The credential key is a name only, never a password.</p>
+{{if not .Editing}}{{template "wizard-progress" .}}{{end}}
+<h1>{{if .Editing}}Edit camera{{else}}Add a camera{{end}}</h1>
+{{if .Editing}}
+<p class="lede">Change this camera's details or credentials. Applying uses the same validated transaction as the setup wizard.</p>
+{{else}}
+<p class="lede">Bittern looks for cameras on the camera network with several best-effort layers: the local DHCP lease and ARP table, ONVIF WS-Discovery, unauthenticated ONVIF device information, and an RTSP OPTIONS probe. Choose a camera, or enter the address and credentials by hand. Manual entry always works, even when every probe fails.</p>
+{{end}}
 {{template "preview-notice" .}}
+{{if .ApplyError}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>The camera change was not applied</h2>
+  <p>{{.ApplyError}}</p>
+</div>
+{{end}}
+{{if .DiscoveryError}}
+<div class="alert" role="alert">
+  <h2>Discovery did not complete</h2>
+  <p>{{.DiscoveryError}}</p>
+</div>
+{{end}}
+<form method="post" action="{{.DiscoveryAction}}" class="discovery-actions">
+  {{template "csrf" .}}
+  <button type="submit">Discover cameras again</button>
+</form>
+{{if .Candidates}}
+<div class="card">
+  <h2>Cameras found on cam0</h2>
+  {{if .DiscoveryRateLimited}}<p class="hint">Discovery ran a moment ago, so this is the previous result.</p>{{end}}
+  <ul class="candidate-list">
+    {{range .Candidates}}
+    <li>
+      <label>
+        <input type="radio" name="candidate" value="{{.Address}}" form="camera-form"{{if eq .Address $.Form.Address}} checked="checked"{{end}} />
+        <span><strong>{{.Address}}</strong> <span class="badge">{{if eq .Status "online"}}Online{{else}}Seen{{end}}</span></span>
+        <span class="hint">{{.Detail}}</span>
+        {{if .MAC}}<span class="hint">MAC {{.MAC}}</span>{{else}}<span class="hint">MAC not seen</span>{{end}}
+        {{if .Vendor}}<span class="hint">Vendor {{.Vendor}}</span>{{end}}
+        {{if .Model}}<span class="hint">Model {{.Model}}</span>{{end}}
+        <ul class="layer-list">
+          {{range .Layers}}<li><span class="badge">{{.State}}</span> {{.Name}}: {{.Detail}}</li>{{end}}
+        </ul>
+        <span class="hint">Seen by {{join .Sources ", "}}</span>
+      </label>
+    </li>
+    {{end}}
+  </ul>
+</div>
+{{else}}
+{{if not .DiscoveryError}}<p class="hint">No camera answered on the camera network. Connect the camera to cam0 and discover again, or enter its address and credentials by hand. Manual entry is not blocked by a failed probe.</p>{{end}}
+{{end}}
 {{if .ErrorList}}
 <div class="alert" role="alert" tabindex="-1">
   <h2>Check the camera details</h2>
@@ -11,7 +57,7 @@
   </ul>
 </div>
 {{end}}
-<form method="post" action="/ui/wizard/camera">
+<form method="post" action="{{.CameraAction}}" id="camera-form">
   {{template "csrf" .}}
   <fieldset>
     <legend>Camera identity</legend>
@@ -23,9 +69,15 @@
     </div>
     <div class="field">
       <label for="camera-address">Camera address</label>
-      <p class="hint" id="camera-address-hint">The IPv4 address on the camera network, for example 10.77.0.20.</p>
+      <p class="hint" id="camera-address-hint">Leave this blank to use the selected discovered camera, or type the IPv4 address on the camera network, for example 10.77.0.20.</p>
       {{if hasError .Errors "address"}}<p class="field-error" id="camera-address-error">{{index .Errors "address"}}</p>{{end}}
-      <input id="camera-address" name="address" type="text" value="{{.Form.Address}}" inputmode="decimal" required="required" autocomplete="off" aria-describedby="camera-address-hint{{if hasError .Errors "address"}} camera-address-error{{end}}"{{if hasError .Errors "address"}} aria-invalid="true"{{end}} />
+      <input id="camera-address" name="address" type="text" value="{{.Form.Address}}" inputmode="decimal" autocomplete="off" aria-describedby="camera-address-hint{{if hasError .Errors "address"}} camera-address-error{{end}}"{{if hasError .Errors "address"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="camera-mac">Camera MAC address</label>
+      <p class="hint" id="camera-mac-hint">Optional. Use this only when discovery did not show a MAC and the address is inside the DHCP pool, so Bittern can write the reservation. Copy it from the camera label or its network screen.</p>
+      {{if hasError .Errors "mac"}}<p class="field-error" id="camera-mac-error">{{index .Errors "mac"}}</p>{{end}}
+      <input id="camera-mac" name="camera_mac" type="text" value="{{.Form.MAC}}" autocomplete="off" aria-describedby="camera-mac-hint{{if hasError .Errors "mac"}} camera-mac-error{{end}}"{{if hasError .Errors "mac"}} aria-invalid="true"{{end}} />
     </div>
   </fieldset>
   <fieldset>
@@ -44,17 +96,24 @@
     </div>
   </fieldset>
   <fieldset>
-    <legend>Credentials</legend>
+    <legend>Camera sign-in</legend>
+    <p class="hint">Bittern stores the complete stream URL in its secret store, never in the page or the generated configuration. Leave both fields blank for a camera without a username and password, or to keep the credentials already saved for this camera. If the address or stream changes and this camera already has credentials, enter them again.</p>
     <div class="field">
-      <label for="camera-credentials">Credential key</label>
-      <p class="hint" id="camera-credentials-hint">Optional key name in the appliance secret store, for example cameras.front_door. Leave it blank for a camera without a username or password; Bittern then generates a key and stores the no-auth URL there. Do not enter a username or password here.</p>
-      {{if hasError .Errors "credentials_ref"}}<p class="field-error" id="camera-credentials-error">{{index .Errors "credentials_ref"}}</p>{{end}}
-      <input id="camera-credentials" name="credentials_ref" type="text" value="{{.Form.CredentialsRef}}" autocomplete="off" aria-describedby="camera-credentials-hint{{if hasError .Errors "credentials_ref"}} camera-credentials-error{{end}}"{{if hasError .Errors "credentials_ref"}} aria-invalid="true"{{end}} />
+      <label for="camera-username">Camera username</label>
+      <p class="hint" id="camera-username-hint">The camera account Bittern should use, not the Bittern administrator.</p>
+      {{if hasError .Errors "username"}}<p class="field-error" id="camera-username-error">{{index .Errors "username"}}</p>{{end}}
+      <input id="camera-username" name="username" type="text" value="{{.Form.Username}}" maxlength="128" autocomplete="off" aria-describedby="camera-username-hint{{if hasError .Errors "username"}} camera-username-error{{end}}"{{if hasError .Errors "username"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="camera-password">Camera password</label>
+      <p class="hint" id="camera-password-hint">Sent once to the appliance and written to /etc/bittern/secrets.yaml with mode 0600. It is never shown again.</p>
+      {{if hasError .Errors "password"}}<p class="field-error" id="camera-password-error">{{index .Errors "password"}}</p>{{end}}
+      <input id="camera-password" name="password" type="password" maxlength="256" autocomplete="new-password" value="" aria-describedby="camera-password-hint{{if hasError .Errors "password"}} camera-password-error{{end}}"{{if hasError .Errors "password"}} aria-invalid="true"{{end}} />
     </div>
   </fieldset>
   <div class="form-actions">
-    <button type="submit">Review configuration</button>
-    <a href="/ui/wizard/storage">Back to storage</a>
+    <button type="submit">{{if .Editing}}Apply camera change{{else}}Review configuration{{end}}</button>
+    <a href="{{.BackURL}}">{{.BackLabel}}</a>
   </div>
 </form>
 {{template "foot" .}}{{end}}

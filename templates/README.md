@@ -22,7 +22,7 @@ Out of scope:
 - Secrets, credentials, and per-device identity (generated at first boot)
 - Hand-maintained copies of generated files on a running appliance
 
-Status: the networkd, nftables, dnsmasq, and chrony templates exist for BIT-003. Schema version 2
+Status: the networkd, nftables, dnsmasq, dnsmasq reservations, and chrony templates exist. Schema version 2
 adds the NIC match template used for `.link` output. Frigate's `config.yml`, compose file, and unit
 are assembled by the renderer from structured values and `defaults/frigate.yaml` rather than from
 text templates, so no Frigate fragment template is present. The renderer still adds the shared
@@ -37,6 +37,7 @@ do-not-edit header to those outputs.
 | `networkd/link.tmpl` | `networkd/10-lan0.link` or `networkd/10-cam0.link` when a match is configured | systemd-networkd |
 | `nftables/bittern.nft.tmpl` | `nftables/bittern.nft` | nftables |
 | `dnsmasq/dnsmasq.conf.tmpl` | `dnsmasq/dnsmasq.conf` | dnsmasq |
+| `dnsmasq/reservations.conf.tmpl` | `dnsmasq/reservations.conf` when at least one camera has `mac` | dnsmasq |
 | `chrony/chrony.conf.tmpl` | `chrony/chrony.conf` | chrony |
 
 The templates are Go `text/template` inputs. They contain placeholders and comments only; the

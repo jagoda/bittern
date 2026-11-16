@@ -19,6 +19,7 @@ import (
 
 	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/auth"
+	"bittern.invalid/agent/internal/discovery"
 	"bittern.invalid/agent/internal/status"
 )
 
@@ -42,6 +43,26 @@ type Options struct {
 	// CertificateFingerprint is shown on every page and on the first-run
 	// setup page so the owner can compare the browser warning.
 	CertificateFingerprint string
+	// Discovery lists cameras on cam0. Nil disables the list and leaves the
+	// manual address field as the only path.
+	Discovery CameraDiscovery
+	// Snapshot proves the applied camera reaches Frigate. Nil omits the check.
+	Snapshot SnapshotChecker
+	// ConfigPath is the appliance.yaml the wizard reads and writes. The
+	// default is /etc/bittern/appliance.yaml.
+	ConfigPath string
+	// SecretsPath is secrets.yaml. The default is beside ConfigPath.
+	SecretsPath string
+	// StateRoot holds the apply generations and the camera health cache. The
+	// default is /var/lib/bittern.
+	StateRoot string
+}
+
+// CameraDiscovery is the camera list shown by the wizard. The production
+// implementation is discovery.Service.
+type CameraDiscovery interface {
+	Discover(context.Context) (discovery.Result, error)
+	Lookup(address string) (discovery.Candidate, bool)
 }
 
 // NewHandler builds the UI routes on their own handler so the status API stays
@@ -80,6 +101,11 @@ func NewHandler(options Options) (http.Handler, error) {
 		preview:     options.MockPreview,
 		auth:        options.Auth,
 		fingerprint: options.CertificateFingerprint,
+		discovery:   options.Discovery,
+		snapshot:    options.Snapshot,
+		configFile:  options.ConfigPath,
+		secretsFile: options.SecretsPath,
+		stateRoot:   options.StateRoot,
 	}
 
 	mux := http.NewServeMux()
@@ -101,11 +127,19 @@ func NewHandler(options Options) (http.Handler, error) {
 	mux.HandleFunc("POST /ui/wizard/storage", handler.enterStorage)
 	mux.HandleFunc("GET /ui/wizard/camera", handler.showCamera)
 	mux.HandleFunc("POST /ui/wizard/camera/continue", handler.enterCamera)
+	mux.HandleFunc("POST /ui/wizard/camera/discover", handler.refreshDiscovery)
 	mux.HandleFunc("POST /ui/wizard/camera", handler.submitCamera)
 	mux.HandleFunc("GET /ui/wizard/review", handler.showReview)
 	mux.HandleFunc("POST /ui/wizard/apply", handler.apply)
 	mux.HandleFunc("GET /ui/wizard/done", handler.showDone)
 	mux.HandleFunc("POST /ui/wizard/cancel", handler.cancel)
+	mux.HandleFunc("GET /ui/cameras", handler.showCameras)
+	mux.HandleFunc("GET /ui/cameras/{id}/edit", handler.showCameraEdit)
+	mux.HandleFunc("POST /ui/cameras/{id}/edit", handler.submitCameraEdit)
+	mux.HandleFunc("POST /ui/cameras/{id}/discover", handler.refreshCameraEditDiscovery)
+	mux.HandleFunc("POST /ui/cameras/{id}/snapshot", handler.testCameraSnapshot)
+	mux.HandleFunc("GET /ui/cameras/{id}/remove", handler.showCameraRemove)
+	mux.HandleFunc("POST /ui/cameras/{id}/remove", handler.removeCamera)
 	mux.HandleFunc("GET /ui/status", handler.showStatus)
 	mux.HandleFunc("GET /ui/status/fragment", handler.showStatusFragment)
 	mux.Handle("GET /ui/static/", handler.staticFiles())
@@ -123,6 +157,11 @@ type handler struct {
 	preview     bool
 	auth        *auth.Store
 	fingerprint string
+	discovery   CameraDiscovery
+	snapshot    SnapshotChecker
+	configFile  string
+	secretsFile string
+	stateRoot   string
 }
 
 type pageData struct {
@@ -134,8 +173,21 @@ type pageData struct {
 	Form                   cameraForm
 	Errors                 map[string]string
 	ErrorList              []fieldError
+	Candidates             []discovery.Candidate
+	DiscoveryError         string
+	DiscoveryRateLimited   bool
+	Snapshots              []SnapshotResult
 	Plan                   ApplyRequest
 	Cameras                []cameraView
+	CameraList             status.CamerasSection
+	Flash                  string
+	FlashError             string
+	Editing                bool
+	CameraID               string
+	CameraAction           string
+	DiscoveryAction        string
+	BackURL                string
+	BackLabel              string
 	ApplyError             string
 	Message                string
 	NextStep               string
@@ -154,19 +206,23 @@ type pageData struct {
 
 func parseTemplates() (*template.Template, error) {
 	functions := template.FuncMap{
-		"bytesPtr":     bytesPtr,
-		"datetime":     datetime,
-		"hasError":     hasError,
-		"humanBytes":   humanBytes,
-		"join":         strings.Join,
-		"overallLabel": overallLabel,
-		"ptrBool":      ptrBool,
-		"ptrInt":       ptrInt,
-		"ptrInt64":     ptrInt64,
-		"ptrString":    ptrString,
-		"ptrTime":      ptrTime,
-		"sectionLabel": sectionLabel,
-		"yesno":        yesno,
+		"bytesPtr":             bytesPtr,
+		"cameraRecordingLabel": cameraRecordingLabel,
+		"cameraSnapshotLabel":  cameraSnapshotLabel,
+		"cameraStreamLabel":    cameraStreamLabel,
+		"datetime":             datetime,
+		"datetimePtr":          datetimePtr,
+		"hasError":             hasError,
+		"humanBytes":           humanBytes,
+		"join":                 strings.Join,
+		"overallLabel":         overallLabel,
+		"ptrBool":              ptrBool,
+		"ptrInt":               ptrInt,
+		"ptrInt64":             ptrInt64,
+		"ptrString":            ptrString,
+		"ptrTime":              ptrTime,
+		"sectionLabel":         sectionLabel,
+		"yesno":                yesno,
 	}
 	return template.New("bittern").Funcs(functions).ParseFS(assets.UI, "ui/templates/*.html")
 }

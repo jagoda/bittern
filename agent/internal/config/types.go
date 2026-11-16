@@ -77,6 +77,9 @@ type Camera struct {
 	Enabled        *bool   `yaml:"enabled,omitempty"`
 	RTSPPort       *int    `yaml:"rtsp_port,omitempty"`
 	RTSPPath       *string `yaml:"rtsp_path,omitempty"`
+	MAC            *string `yaml:"mac,omitempty"`
+	Vendor         *string `yaml:"vendor,omitempty"`
+	Model          *string `yaml:"model,omitempty"`
 	CredentialsRef *string `yaml:"credentials_ref,omitempty"`
 }
 

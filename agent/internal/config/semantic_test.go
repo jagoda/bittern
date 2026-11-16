@@ -106,6 +106,24 @@ func TestSemanticRules(t *testing.T) {
 			want:     []string{"$.cameras[0].address cameras.address-network-or-broadcast"},
 		},
 		{
+			name:     "camera inside the DHCP pool without a MAC",
+			document: camera("  - id: dynamic\n    name: Dynamic\n    address: 10.77.0.50\n"),
+			want:     []string{"$.cameras[0].address cameras.address-in-dhcp-pool"},
+		},
+		{
+			name:     "camera inside the DHCP pool with a MAC is reserved",
+			document: camera("  - id: dynamic\n    name: Dynamic\n    address: 10.77.0.50\n    mac: aa:bb:cc:dd:ee:50\n"),
+			want:     nil,
+		},
+		{
+			name: "duplicate camera MAC",
+			document: twoCameras(
+				"  - id: front_door\n    name: Front door\n    address: 10.77.0.50\n    mac: aa:bb:cc:dd:ee:50\n",
+				"  - id: driveway\n    name: Driveway\n    address: 10.77.0.51\n    mac: AA:BB:CC:DD:EE:50\n",
+			),
+			want: []string{"$.cameras[1].mac cameras.duplicate-mac"},
+		},
+		{
 			name:     "storage path normalizes onto the OS drive",
 			document: replaceOnce(t, validMinimalDocument, "    device_role: recording", "    mount_point: /var/lib/bittern/media/../../../etc"),
 			want:     []string{"$.storage.recording.mount_point storage.os-drive-path"},

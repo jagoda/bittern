@@ -203,6 +203,7 @@ def semantic_errors(document: dict) -> list[tuple[list[object], str, str]]:
 
     seen_ids: dict[str, int] = {}
     seen_addresses: dict[str, int] = {}
+    seen_macs: dict[str, int] = {}
     pool = (int(range_values["pool_start"]), int(range_values["pool_end"]))
     for index, camera in enumerate(document["cameras"]):
         base = ["cameras", index]
@@ -215,6 +216,18 @@ def semantic_errors(document: dict) -> list[tuple[list[object], str, str]]:
             )
         else:
             seen_ids[camera_id] = index
+
+        reserved = bool(camera.get("mac", "").strip())
+        if reserved:
+            mac = camera["mac"].strip().lower()
+            if mac in seen_macs:
+                add(
+                    base + ["mac"],
+                    "cameras.duplicate-mac",
+                    f"camera MAC address is already used at cameras[{seen_macs[mac]}]",
+                )
+            else:
+                seen_macs[mac] = index
 
         address_text = camera["address"]
         if address_text in seen_addresses:
@@ -253,11 +266,11 @@ def semantic_errors(document: dict) -> list[tuple[list[object], str, str]]:
                 "cameras.address-network-or-broadcast",
                 f"camera address {address} is a network or broadcast address",
             )
-        if pool[0] <= int(address) <= pool[1]:
+        if pool[0] <= int(address) <= pool[1] and not reserved:
             add(
                 base + ["address"],
                 "cameras.address-in-dhcp-pool",
-                f"camera address {address} is inside the DHCP pool; use a reservation",
+                f"camera address {address} is inside the DHCP pool; add the camera mac for a reservation",
             )
 
     recording = document["storage"]["recording"]

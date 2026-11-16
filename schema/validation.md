@@ -120,17 +120,20 @@ implemented in `tests/checks/validate_config.py` and must be implemented by the 
 | `network.dhcp-ranges-overlap` | `$.network.cam0.dhcp` | The dynamic pool and reservation range must not overlap |
 | `cameras.duplicate-id` | `$.cameras[i].id` | Camera IDs must be unique |
 | `cameras.duplicate-address` | `$.cameras[i].address` | Camera addresses must be unique |
+| `cameras.duplicate-mac` | `$.cameras[i].mac` | Camera MAC addresses must be unique |
 | `cameras.address-on-lan` | `$.cameras[i].address` | A camera address must never be on the `lan0` subnet |
 | `cameras.address-outside-cam0` | `$.cameras[i].address` | A camera address must be on the `cam0` subnet |
 | `cameras.address-conflicts-with-appliance` | `$.cameras[i].address` | A camera must not use the `cam0` appliance address |
 | `cameras.address-network-or-broadcast` | `$.cameras[i].address` | A camera must not use a network or broadcast address |
-| `cameras.address-in-dhcp-pool` | `$.cameras[i].address` | A camera must use a static or reserved address, not the dynamic pool |
+| `cameras.address-in-dhcp-pool` | `$.cameras[i].address` | An address inside the dynamic pool needs a camera `mac` for a Bittern-owned reservation |
 | `storage.os-drive-path` | `$.storage.recording.mount_point` | The recording mount point must be `/var/lib/bittern/media` or under `/mnt`, `/media`, or `/run/media`; every other path is on the OS drive |
 
 For a camera, the address is classified once. If it is on `lan0`, the validator reports
 `cameras.address-on-lan` and stops checking that camera. If it is outside `cam0`, it reports
 `cameras.address-outside-cam0` and stops. This avoids reporting the same address as three different
-problems.
+problems. An address inside the dynamic pool is accepted when the camera carries `mac`, because that
+MAC renders a `dhcp-host` reservation. Without a MAC the existing
+`cameras.address-in-dhcp-pool` error remains.
 
 The storage check normalizes the path before comparing it. A path such as
 `/var/lib/bittern/media/../../../etc` is rejected as an OS-drive path, not accepted because it starts
@@ -168,13 +171,15 @@ scheme, write the env file atomically with mode 0600 before the Frigate config c
 remove stale camera entries, and redact the URLs from logs and support bundles. A missing key is a
 hard apply failure, not a fallback to an unauthenticated URL.
 
-The wizard applier treats a camera without `credentials_ref` as no-auth. Before it writes
-`appliance.yaml`, it assigns `cameras.<id>.rtsp_url`, derives the complete URL from `address`,
-`rtsp_port` and `rtsp_path`, and adds that value to `secrets.yaml`. The write is atomic at mode 0600
-and preserves every other key. A camera that already names a `credentials_ref` is treated as needing
-credentials: the key must already exist, and a missing key fails before the config is written because
-the wizard has no credential-entry fields yet. Existing keys are never overwritten. Apply still fails
-closed for a missing key and never derives one itself.
+The wizard applier generates `cameras.<id>.rtsp_url` for every adopted camera when the document
+does not name a key. With a camera username and password, the wizard builds the complete URL with
+`url.UserPassword`, so both parts are percent-encoded, and writes that value to `secrets.yaml`
+atomically at mode 0600 before `appliance.yaml`. The credential key is a server-side value; it is
+not a browser field. Without a username and password the derived URL is the no-auth form from
+`address`, `rtsp_port` and `rtsp_path`. A camera that already names a `credentials_ref` is treated
+as needing credentials: the key must exist, and a missing key fails before the config is written.
+An explicit new credential overwrites only that camera's key. Apply still fails closed for a
+missing key and never derives one itself.
 
 `render.FrigateCameraSecrets` is the interface between the renderer and apply: it returns the camera
 id, secret key, and env var name. `render.FrigateCameraEnvPath` names the generated file.

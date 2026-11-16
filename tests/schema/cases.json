@@ -142,6 +142,31 @@
       ]
     },
     {
+      "name": "reserved camera inside the DHCP pool",
+      "file": "fixtures/camera-reserved-in-pool.yaml",
+      "expected": []
+    },
+    {
+      "name": "malformed camera MAC",
+      "file": "fixtures/camera-invalid-mac.yaml",
+      "expected": [
+        {
+          "path": "$.cameras[0].mac",
+          "rule": "schema.pattern"
+        }
+      ]
+    },
+    {
+      "name": "duplicate camera MAC",
+      "file": "fixtures/duplicate-camera-mac.yaml",
+      "expected": [
+        {
+          "path": "$.cameras[1].mac",
+          "rule": "cameras.duplicate-mac"
+        }
+      ]
+    },
+    {
       "name": "duplicate camera address",
       "file": "fixtures/duplicate-camera-address.yaml",
       "expected": [

@@ -55,6 +55,13 @@ func datetime(value time.Time) string {
 	return value.UTC().Format("2006-01-02 15:04:05")
 }
 
+func datetimePtr(value *time.Time) string {
+	if value == nil {
+		return "Not seen yet"
+	}
+	return datetime(*value)
+}
+
 func bytesPtr(value *uint64) string {
 	if value == nil {
 		return "Unknown"
@@ -94,6 +101,41 @@ func overallLabel(state status.State) string {
 		return "Updating"
 	case status.StateFailed:
 		return "Failed"
+	default:
+		return "Unknown"
+	}
+}
+
+func cameraStreamLabel(state status.SectionState) string {
+	switch state {
+	case status.SectionOK:
+		return "Streaming"
+	case status.SectionFailed:
+		return "Not streaming"
+	default:
+		return "Unknown"
+	}
+}
+
+func cameraSnapshotLabel(state status.SectionState) string {
+	switch state {
+	case status.SectionOK:
+		return "Picture received"
+	case status.SectionFailed:
+		return "Snapshot failed"
+	default:
+		return "Untested"
+	}
+}
+
+func cameraRecordingLabel(state status.SectionState) string {
+	switch state {
+	case status.SectionOK:
+		return "Recording"
+	case status.SectionDegraded:
+		return "Frigate degraded"
+	case status.SectionFailed:
+		return "Not recording"
 	default:
 		return "Unknown"
 	}

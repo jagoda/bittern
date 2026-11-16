@@ -3667,6 +3667,764 @@ cd {shlex.quote(self.installer_path)}
         )
 
 
+CAMERA_DISCOVERY_RESPONDER = r'''#!/usr/bin/env python3
+"""Minimal ONVIF WS-Discovery responder for the QEMU camera fixture."""
+
+import socket
+import sys
+import urllib.parse
+
+address = sys.argv[1]
+mac = sys.argv[2]
+reply = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"'
+    ' xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing"'
+    ' xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery"'
+    ' xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'
+    '<e:Body><d:ProbeMatches><d:ProbeMatch>'
+    '<d:EndpointReference><w:Address>urn:uuid:bittern-qemu-camera</w:Address></d:EndpointReference>'
+    '<d:Types>dn:NetworkVideoTransmitter</d:Types>'
+    '<d:Scopes>onvif://www.onvif.org/name/Virtual%20Camera '
+    'onvif://www.onvif.org/hardware/QEMU</d:Scopes>'
+    f'<d:XAddrs>http://{address}:8554/onvif/device_service</d:XAddrs>'
+    '<d:MetadataVersion>1</d:MetadataVersion>'
+    '</d:ProbeMatch></d:ProbeMatches></e:Body></e:Envelope>'
+)
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(("0.0.0.0", 3702))
+while True:
+    data, peer = sock.recvfrom(65535)
+    if b"Probe" in data and b"ProbeMatches" not in data:
+        sock.sendto(reply.encode("utf-8"), peer)
+'''
+
+CAMERA_ADOPTION_HELPER = r'''#!/bin/sh
+set -eu
+install -d /opt/bittern-camera
+cd /opt/bittern-camera
+if [ ! -x mediamtx ]; then
+    echo "mediamtx is not installed" >&2
+    exit 1
+fi
+cat > mediamtx-adoption.yml <<'EOF'
+logLevel: warn
+api: false
+metrics: false
+pprof: false
+playback: false
+moq: false
+rtsp: true
+rtspAddress: 0.0.0.0:8554
+rtspTransports: [tcp]
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+authMethod: internal
+authInternalUsers:
+  - user: __CAMERA_USER__
+    pass: __CAMERA_PASSWORD__
+    permissions:
+      - action: read
+      - action: publish
+paths:
+  all_others:
+EOF
+./mediamtx mediamtx-adoption.yml >/var/log/bittern-adoption-mediamtx.log 2>&1 &
+for _ in $(seq 1 30); do
+    if python3 -c 'import socket; s = socket.create_connection(("127.0.0.1", 8554), 1); s.close()' 2>/dev/null; then
+        break
+    fi
+    sleep 1
+done
+exec ffmpeg -hide_banner -loglevel warning -nostdin -re \
+    -f lavfi -i "testsrc=size=__CAM_RES__:rate=__CAM_FPS__" \
+    -an -c:v libx264 -preset ultrafast -tune zerolatency \
+    -pix_fmt yuv420p -g 20 -f rtsp -rtsp_transport tcp \
+    "rtsp://__CAMERA_USER__:__CAMERA_PASSWORD_ENCODED__@127.0.0.1:8554__CAM_PATH__"
+'''
+
+RTSP_OPTIONS_PROBE = r'''#!/usr/bin/env python3
+"""Send RTSP DESCRIBE requests and print the status codes."""
+
+import base64
+import socket
+import sys
+
+host = sys.argv[1]
+user = sys.argv[2] if len(sys.argv) > 2 else ""
+path = sys.argv[3] if len(sys.argv) > 3 else "/cam0"
+password = sys.stdin.readline().rstrip("\n") if user else ""
+
+
+def send(authorization=""):
+    headers = "CSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: bittern-qemu-adoption\r\n"
+    if authorization:
+        headers += f"Authorization: {authorization}\r\n"
+    request = f"DESCRIBE rtsp://{host}:8554{path} RTSP/1.0\r\n{headers}\r\n"
+    with socket.create_connection((host, 8554), 5) as sock:
+        sock.sendall(request.encode("utf-8"))
+        sock.settimeout(5)
+        return sock.recv(2048).decode("utf-8", "replace")
+
+
+anonymous = send()
+if user:
+    credentials = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+    authenticated = send("Basic " + credentials)
+    print("anonymous " + (anonymous.splitlines()[0] if anonymous else "no response"))
+    print("authenticated " + (authenticated.splitlines()[0] if authenticated else "no response"))
+else:
+    print(anonymous.splitlines()[0] if anonymous else "no response")
+'''
+
+
+class AdoptionScenario(FirstbootScenario):
+    """Adopt a DHCP camera through discovery, credentials and a reservation."""
+
+    def __init__(
+        self,
+        appliance: Vm,
+        camera: Vm,
+        config: dict[str, Any],
+        accelerator: str,
+    ) -> None:
+        super().__init__(appliance, camera, config, accelerator, scenario_name="adoption")
+        self.camera_mac = ""
+        self.camera_username = "bittern"
+        self.camera_password = ""
+        self.discovered_address = ""
+        self.adoption_facts: dict[str, Any] = {}
+        self.wizard_client: WizardClient | None = None
+        self.cleanup_path = ""
+
+    def redact(self, text: str) -> str:
+        text = super().redact(text)
+        if self.camera_password:
+            text = text.replace(self.camera_password, "<redacted>")
+        return text
+
+    def run(self) -> int:
+        self.run_phase("guests", self.ensure_guests)
+        self.run_phase("install", self.install_components)
+        self.run_phase("cleanup-copy", self.stage_cleanup)
+        self.run_phase("first-boot", self.run_first_boot)
+        self.run_phase("installer-rerun", self.reinstall_after_firewall)
+        self.run_phase("reboot", self.reboot_once)
+        self.run_phase("resolver", self.assert_resolver_after_reboot)
+        self.run_phase("setup-token", self.read_setup_token)
+        self.run_phase("daemon", self.start_daemon)
+        self.run_phase("cam0-down", self.assert_cam0_down_status)
+        self.run_phase("dhcp-lease", self.assert_dhcp_lease)
+        self.run_phase("camera-dhcp", self.configure_camera_dhcp)
+        self.run_phase("wizard", self.drive_wizard)
+        self.run_phase("docker-frigate", self.restart_docker_with_frigate)
+        self.run_phase("assertions", self.assert_applied)
+        self.run_phase("camera-list", self.assert_camera_list)
+        self.run_phase("camera-offline", self.assert_camera_offline)
+        self.run_phase("cleanup", self.assert_cleanup)
+        self.run_phase("logs", self.assert_logs_clean)
+        self.write_summary("pass", "")
+        self.note(f"adoption scenario passed; logs: {self.log_dir}")
+        return 0
+
+    def stage_cleanup(self) -> str:
+        if not self.installer_path:
+            raise HarnessError("the installer payload path is not available")
+        source = f"{self.installer_path}/cleanup.sh"
+        self.appliance.ssh(
+            f"sudo -n install -m 0755 {shlex.quote(source)} /usr/local/bin/bittern-cleanup",
+            timeout=30,
+        )
+        self.cleanup_path = "/usr/local/bin/bittern-cleanup"
+        return "kept cleanup.sh outside the payload directory for the later plan"
+
+    def configure_camera_dhcp(self) -> str:
+        self.camera_mac = self.camera.ssh(
+            "cat /sys/class/net/cam0/address", timeout=15
+        ).stdout.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", self.camera_mac):
+            raise HarnessError(f"camera cam0 MAC is not usable: {self.camera_mac!r}")
+        self.camera_password = "QemuPass" + time.strftime("%Y")
+
+        helper = (
+            CAMERA_ADOPTION_HELPER.replace("__CAMERA_USER__", self.camera_username)
+            .replace(
+                "__CAMERA_PASSWORD_ENCODED__",
+                urllib.parse.quote(self.camera_password, safe=""),
+            )
+            .replace("__CAMERA_PASSWORD__", self.camera_password)
+            .replace("__CAM_RES__", str(self.config["camera"]["resolution"]))
+            .replace("__CAM_FPS__", str(self.config["camera"]["fps"]))
+            .replace("__CAM_PATH__", self.camera_path)
+        )
+        probe = RTSP_OPTIONS_PROBE
+        for name, content in (
+            ("/usr/local/bin/bittern-adoption-camera", helper),
+            ("/usr/local/bin/bittern-discovery.py", CAMERA_DISCOVERY_RESPONDER),
+        ):
+            self.camera.ssh(
+                f"sudo -n tee {name} >/dev/null && sudo -n chmod 0755 {name}",
+                input_text=content,
+                timeout=30,
+            )
+        self.appliance.ssh(
+            "sudo -n tee /usr/local/bin/bittern-rtsp-probe >/dev/null && "
+            "sudo -n chmod 0755 /usr/local/bin/bittern-rtsp-probe",
+            input_text=probe,
+            timeout=30,
+        )
+        unit = """[Unit]
+Description=Bittern QEMU adoption camera with authentication
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/bittern-adoption-camera
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+"""
+        self.camera.ssh(
+            "sudo -n tee /etc/systemd/system/bittern-adoption-camera.service >/dev/null",
+            input_text=unit,
+            timeout=30,
+        )
+
+        # Move cam0 from the static fixture address to the rendered DHCP pool.
+        # Rewrite netplan with mgmt0 only so a later netplan generate cannot
+        # restore the static cam0 address. The 80 file then owns cam0.
+        script = """set -eu
+mgmt_mac=$(cat /sys/class/net/mgmt0/address)
+cat > /etc/netplan/50-cloud-init.yaml <<EOF
+network:
+  version: 2
+  ethernets:
+    mgmt0:
+      match:
+        macaddress: "$mgmt_mac"
+      dhcp4: true
+      dhcp6: false
+      set-name: mgmt0
+EOF
+/usr/sbin/netplan generate
+cat > /etc/systemd/network/80-bittern-adoption-cam0.network <<'EOF'
+[Match]
+Name=cam0
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+
+[DHCPv4]
+UseRoutes=no
+UseDNS=no
+EOF
+systemctl disable --now bittern-camera.service
+systemctl daemon-reload
+systemctl enable --now bittern-adoption-camera.service
+# Restart networkd from a transient timer so the SSH session can close before
+# the management link reconfigures. The cam0 runtime file is gone and the 80
+# file above asks for DHCP; networkd drops the old static address on restart.
+systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/systemctl restart systemd-networkd.service
+"""
+        self.camera.ssh(f"sudo -n sh -c {shlex.quote(script)}", timeout=120)
+
+        # The authenticated camera fixture must be listening before the RTSP
+        # probe. Its config is generated by the helper script, so a rejected
+        # credential or a port conflict is visible here with the service log.
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            listener = self.camera.ssh(
+                "ss -H -lnt 'sport = :8554'", timeout=15, check=False
+            ).stdout
+            if ":8554" in listener:
+                break
+            time.sleep(1)
+        else:
+            status = self.camera.ssh(
+                "sudo -n systemctl status bittern-adoption-camera --no-pager -l",
+                timeout=30,
+                check=False,
+            )
+            log = self.camera.ssh(
+                "sudo -n cat /var/log/bittern-adoption-mediamtx.log 2>/dev/null",
+                timeout=30,
+                check=False,
+            )
+            raise HarnessError(
+                "the authenticated camera fixture is not listening on 8554:\n"
+                + status.stdout + status.stderr + log.stdout
+            )
+
+        deadline = time.monotonic() + 60
+        address = ""
+        last = "cam0 has no DHCP address"
+        while time.monotonic() < deadline:
+            try:
+                output = self.camera.ssh("ip -4 -o addr show dev cam0", timeout=15).stdout
+            except HarnessError as exc:
+                last = str(exc)
+                time.sleep(1)
+                continue
+            match = re.search(r"inet (10\.77\.0\.(\d+))/24", output)
+            if match and 50 <= int(match.group(2)) <= 199:
+                address = match.group(1)
+                break
+            last = output.strip()
+            time.sleep(1)
+        if not address:
+            raise HarnessError(f"camera cam0 did not take a DHCP lease: {last}")
+        self.camera_address = address
+        self.discovered_address = address
+        self.camera_url = (
+            f"rtsp://{self.camera_username}:{self.camera_password}@{address}:8554{self.camera_path}"
+        )
+
+        # Wait for the appliance lease file to name the camera's own MAC. That
+        # is the discovery fallback and the source of the reservation.
+        deadline = time.monotonic() + 30
+        lease = ""
+        while time.monotonic() < deadline:
+            found = self.appliance.ssh(
+                "sudo -n sh -c 'cat /var/lib/misc/dnsmasq.leases 2>/dev/null || true'",
+                timeout=15,
+            ).stdout
+            for line in found.splitlines():
+                if self.camera_mac in line.lower() and address in line:
+                    lease = line
+                    break
+            if lease:
+                break
+            time.sleep(1)
+        if not lease:
+            raise HarnessError(
+                f"the appliance lease file does not record {self.camera_mac} at {address}"
+            )
+
+        # Prove the stream requires the credentials the wizard is about to
+        # store: an anonymous OPTIONS is rejected, the authenticated one works.
+        probe = self.appliance.ssh(
+            "sudo -n /usr/bin/python3 /usr/local/bin/bittern-rtsp-probe "
+            f"{address} {self.camera_username} {self.camera_path}",
+            input_text=self.camera_password + "\n",
+            timeout=30,
+            check=False,
+        )
+        probe_status = (probe.stdout or probe.stderr).strip()
+        if "anonymous RTSP/1.0 401" not in probe_status:
+            raise HarnessError(
+                f"the camera did not reject an anonymous RTSP DESCRIBE: {probe_status!r}"
+            )
+        if "authenticated RTSP/1.0 200" not in probe_status:
+            raise HarnessError(
+                f"the camera rejected the authenticated RTSP DESCRIBE: {probe_status!r}"
+            )
+
+        evidence = (
+            f"camera cam0 MAC {self.camera_mac}\n"
+            f"cached lease {lease}\n"
+            f"camera address after DHCP {address}\n"
+            f"RTSP DESCRIBE: {probe_status}\n"
+            f"discovery responder: active\n"
+        )
+        (self.log_dir / "camera-adoption.txt").write_text(self.redact(evidence), encoding="utf-8")
+        self.capture("camera-adoption.txt", evidence)
+        return (
+            f"camera at {address} took a DHCP lease from the pool, requires the "
+            "wizard credentials on RTSP, and answered the discovery fallback layers"
+        )
+
+    def start_discovery_responder(self) -> None:
+        self.camera.ssh(
+            "sudo -n systemd-run --unit=bittern-discovery --collect --property=Restart=no "
+            f"/usr/bin/python3 /usr/local/bin/bittern-discovery.py "
+            f"{self.discovered_address} {self.camera_mac}",
+            timeout=30,
+        )
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            active = self.camera.ssh(
+                "systemctl is-active bittern-discovery.service", timeout=15, check=False
+            ).stdout.strip()
+            if active == "active":
+                return
+            time.sleep(1)
+        raise HarnessError("the camera WS-Discovery responder did not start")
+
+    def drive_wizard(self) -> str:
+        self.admin_password = "Bittern-QEMU-" + hashlib.sha256(
+            (self.token + time.strftime("%s")).encode("utf-8")
+        ).hexdigest()[:20]
+        client = WizardClient(int(self.config["network"]["lan"]["hostfwd"]["ui"]))
+        self.wizard_client = client
+        client.get_page("/ui/setup")
+        client.post(
+            "/ui/setup",
+            {
+                "setup_token": self.token,
+                "password": self.admin_password,
+                "password_confirm": self.admin_password,
+            },
+        )
+        body = client.get_page("/ui/wizard")
+        if "Welcome to Bittern" not in body:
+            raise HarnessError("wizard welcome page is missing after setup")
+        client.post("/ui/wizard/network")
+        body = client.get_page("/ui/wizard/network")
+        if "Network check" not in body or "carrier up" not in body:
+            raise HarnessError("wizard network check is missing the live state")
+        client.post("/ui/wizard/storage")
+        body = client.get_page("/ui/wizard/storage")
+        if "Storage check" not in body:
+            raise HarnessError("wizard storage page is missing")
+        client.post("/ui/wizard/camera/continue")
+
+        # First page: WS-Discovery is deliberately off. The lease and ARP
+        # layers and the RTSP probe must still show the camera, and the
+        # adoption must not depend on ONVIF.
+        body = client.get_page("/ui/wizard/camera")
+        self.capture("wizard-camera-fallback.html", body)
+        for value in (
+            self.discovered_address,
+            self.camera_mac,
+            "dhcp lease",
+            "No ONVIF XAddr",
+            "RTSP OPTIONS",
+            "8554",
+        ):
+            if value not in body:
+                raise HarnessError(
+                    f"the fallback discovery page does not show {value!r}"
+                )
+        if "Discovery did not complete" in body:
+            raise HarnessError("the wizard reported a discovery failure")
+
+        self.start_discovery_responder()
+        time.sleep(6)
+        body = client.get_page("/ui/wizard/camera")
+        self.capture("wizard-camera-discovery.html", body)
+        for value in (
+            self.discovered_address,
+            self.camera_mac,
+            "Model Virtual Camera",
+            "Online",
+            "ws-discovery",
+        ):
+            if value not in body:
+                raise HarnessError(
+                    f"camera discovery page does not show {value!r} for the DHCP camera"
+                )
+
+        # Adopt by typing the address and credentials. The MAC comes from the
+        # server-side lease/ARP result, not from the browser and not from ONVIF.
+        location, _ = client.post(
+            "/ui/wizard/camera",
+            {
+                "name": "Adopted camera",
+                "address": self.discovered_address,
+                "rtsp_port": "8554",
+                "rtsp_path": self.camera_path,
+                "username": self.camera_username,
+                "password": self.camera_password,
+            },
+        )
+        if location != "/ui/wizard/review":
+            raise HarnessError(f"camera submit redirected to {location!r}, wanted review")
+        review = client.get_page("/ui/wizard/review")
+        self.capture("wizard-review.html", review)
+        for value in (
+            self.discovered_address,
+            self.camera_mac,
+            "DHCP reservation",
+            "Stored in /etc/bittern/secrets.yaml",
+        ):
+            if value not in review:
+                raise HarnessError(f"review page does not show {value!r}")
+        if self.camera_password in review or "cameras.camera_1" in review:
+            raise HarnessError("review page leaks the camera password or credential key")
+
+        client.post("/ui/wizard/apply", timeout=1800)
+        body = client.get_page("/ui/wizard/done")
+        self.capture("wizard-done.html", body)
+        if "Setup complete" not in body:
+            raise HarnessError("wizard done page is missing after apply")
+        if "Frigate returned a picture" not in body:
+            raise HarnessError("the wizard did not show a successful camera snapshot check")
+        return (
+            "discovery listed the DHCP camera with its MAC and model; the wizard stored "
+            "the credentials and reservation, applied, and Frigate returned a picture"
+        )
+
+    def assert_camera_list(self) -> str:
+        client = self.wizard_client
+        if client is None:
+            raise HarnessError("the wizard client is not available")
+        body = client.get_page("/ui/cameras")
+        self.capture("cameras-adopted.html", body)
+        (self.log_dir / "cameras-adopted.html").write_text(self.redact(body), encoding="utf-8")
+        for value in (
+            "Adopted camera",
+            self.discovered_address,
+            self.camera_mac,
+            "Virtual Camera",
+            "Picture received",
+            "Recording",
+            "Enabled",
+            "/ui/cameras/camera_1/edit",
+            "/ui/cameras/camera_1/snapshot",
+            "/ui/cameras/camera_1/remove",
+        ):
+            if value not in body:
+                raise HarnessError(f"the managed camera list does not show {value!r}")
+
+        body = client.get_page("/ui/cameras/camera_1/edit")
+        if "Edit camera" not in body or "Apply camera change" not in body:
+            raise HarnessError("the camera edit page is missing")
+        location, _ = client.post(
+            "/ui/cameras/camera_1/edit",
+            {
+                "name": "Adopted camera edited",
+                "address": self.discovered_address,
+                "rtsp_port": "8554",
+                "rtsp_path": self.camera_path,
+            },
+        )
+        if location != "/ui/cameras?flash=edited":
+            raise HarnessError(f"camera edit redirected to {location!r}")
+        body = client.get_page("/ui/cameras")
+        if "Adopted camera edited" not in body or "Picture received" not in body:
+            raise HarnessError("the edited camera is not in the list with a successful picture")
+
+        body = ""
+        passed = False
+        for _ in range(4):
+            location, _ = client.post("/ui/cameras/camera_1/snapshot", {}, timeout=180)
+            body = client.get_page(location or "/ui/cameras")
+            if "The snapshot test succeeded" in body and "Picture received" in body:
+                passed = True
+                break
+            time.sleep(5)
+        self.capture("cameras-edited.html", body)
+        (self.log_dir / "cameras-edited.html").write_text(self.redact(body), encoding="utf-8")
+        if not passed:
+            health = self.appliance.ssh(
+                "sudo -n cat /var/lib/bittern/camera-health.json 2>/dev/null",
+                timeout=30,
+                check=False,
+            ).stdout
+            raise HarnessError(
+                "the explicit snapshot test did not show success: " + health
+            )
+        return (
+            "the list showed the adopted camera and its snapshot, an edit applied, and the "
+            "explicit snapshot test succeeded"
+        )
+
+    def assert_camera_offline(self) -> str:
+        client = self.wizard_client
+        if client is None:
+            raise HarnessError("the wizard client is not available")
+        self.camera.ssh(
+            "sudo -n systemctl stop bittern-adoption-camera.service; "
+            "sudo -n ip -4 addr flush dev cam0 scope global",
+            timeout=60,
+            check=False,
+        )
+        time.sleep(8)
+        location, _ = client.post("/ui/cameras/camera_1/snapshot", {}, timeout=180)
+        health = self.appliance.ssh(
+            "sudo -n cat /var/lib/bittern/camera-health.json 2>/dev/null", timeout=30, check=False
+        ).stdout
+        if '"snapshot": "failed"' not in health:
+            # Frigate can keep the last frame after the camera leaves. Its own
+            # unavailability gives the same visible failed state deterministically.
+            self.appliance.ssh("sudo -n systemctl stop bittern-frigate.service", timeout=90, check=False)
+            location, _ = client.post("/ui/cameras/camera_1/snapshot", {}, timeout=180)
+            health = self.appliance.ssh(
+                "sudo -n cat /var/lib/bittern/camera-health.json 2>/dev/null", timeout=30, check=False
+            ).stdout
+        body = client.get_page(location or "/ui/cameras")
+        self.capture("cameras-offline.html", body)
+        (self.log_dir / "cameras-offline.html").write_text(self.redact(body), encoding="utf-8")
+        for value in ("Snapshot failed", "Not streaming"):
+            if value not in body:
+                raise HarnessError(f"the offline camera list does not show {value!r}")
+        if "The snapshot test failed" not in body:
+            raise HarnessError("the offline snapshot test did not report a failure")
+
+        document = self.status_document("status-camera-offline.json")
+        cameras = document.get("sections", {}).get("cameras", {})
+        items = cameras.get("items", [])
+        if cameras.get("state") != "degraded" or not items:
+            raise HarnessError(
+                f"status does not report a degraded camera section: {json.dumps(cameras, sort_keys=True)}"
+            )
+        if items[0].get("snapshot") != "failed" or items[0].get("stream") != "failed":
+            raise HarnessError(
+                f"status does not report the failed camera row: {json.dumps(items[0], sort_keys=True)}"
+            )
+        evidence = (
+            f"$ cat /var/lib/bittern/camera-health.json\n{health}\n"
+            f"$ GET /ui/cameras\n{body}\n"
+            f"$ GET /api/status cameras\n{json.dumps(cameras, indent=2, sort_keys=True)}\n"
+        )
+        (self.log_dir / "camera-offline.txt").write_text(self.redact(evidence), encoding="utf-8")
+        self.capture("camera-offline.txt", evidence)
+        return (
+            "the camera list showed Snapshot failed and Not streaming, and the status contract "
+            "reported the camera section degraded"
+        )
+
+    def assert_applied(self) -> str:
+        detail = super().assert_applied()
+        facts = self.assert_adoption_files()
+        self.adoption_facts = facts
+        return f"{detail}; {facts['summary']}"
+
+    def assert_adoption_files(self) -> dict[str, Any]:
+        address = self.discovered_address
+        config = self.guest_file("/etc/bittern/appliance.yaml")
+        for value in (
+            f"address: {address}",
+            f"mac: {self.camera_mac}",
+            "credentials_ref: cameras.camera_1.rtsp_url",
+        ):
+            if value not in config:
+                raise HarnessError(f"appliance.yaml does not contain {value!r}")
+        if self.camera_password in config or "rtsp://" in config:
+            raise HarnessError("appliance.yaml contains a credential value")
+
+        reservation_path = "/etc/dnsmasq.d/bittern-reservation.conf"
+        reservation = self.guest_file(reservation_path)
+        if not reservation.startswith(
+            "# Generated by Bittern from appliance.yaml; do not edit."
+        ):
+            raise HarnessError(f"{reservation_path} is not Bittern-owned renderer output")
+        if f"dhcp-host={self.camera_mac},{address}" not in reservation:
+            raise HarnessError(f"{reservation_path} does not pin the camera address")
+        self.assert_mode(reservation_path, "644")
+        syntax = self.appliance.ssh(
+            f"sudo -n dnsmasq --test --conf-file={reservation_path}", timeout=30
+        )
+        if "syntax check OK" not in (syntax.stdout + syntax.stderr):
+            raise HarnessError(f"dnsmasq rejects the reservation file: {syntax.stdout}{syntax.stderr}")
+
+        secrets_mode = self.appliance.ssh(
+            "sudo -n stat -c '%a' /etc/bittern/secrets.yaml", timeout=30
+        ).stdout.strip()
+        if secrets_mode != "600":
+            raise HarnessError(f"secrets.yaml mode is {secrets_mode}, expected 600")
+        secrets = self.guest_file("/etc/bittern/secrets.yaml", secret=True)
+        encoded_password = urllib.parse.quote(self.camera_password, safe="")
+        expected_url = (
+            f"rtsp://{self.camera_username}:{encoded_password}@{address}:8554{self.camera_path}"
+        )
+        if "cameras:" not in secrets or "camera_1:" not in secrets or expected_url not in secrets:
+            raise HarnessError("secrets.yaml does not carry the camera RTSP URL")
+
+        env = self.guest_file("/var/lib/bittern/frigate/cameras.env", secret=True)
+        if f"FRIGATE_CAMERA_CAMERA_1_RTSP_URL={expected_url}" not in env:
+            raise HarnessError("the Frigate env file does not use the encoded camera URL")
+
+        if not self.cleanup_path:
+            raise HarnessError("the cleanup.sh copy is not available")
+        plan = self.appliance.ssh(
+            f"sudo -n {shlex.quote(self.cleanup_path)}", timeout=120
+        )
+        if "remove Bittern dnsmasq file " + reservation_path not in plan.stdout:
+            raise HarnessError("cleanup plan does not recognise the Bittern reservation file")
+        if "manual dnsmasq reservation" in plan.stderr:
+            raise HarnessError("cleanup treats the Bittern reservation as manual")
+        (self.log_dir / "cleanup-plan.txt").write_text(
+            self.redact(plan.stdout + plan.stderr), encoding="utf-8"
+        )
+        self.capture("cleanup-plan.txt", plan.stdout + plan.stderr)
+
+        evidence = (
+            f"$ cat /etc/bittern/appliance.yaml\n{config}\n"
+            f"$ cat {reservation_path}\n{reservation}\n"
+            f"$ dnsmasq --test --conf-file={reservation_path}\n{syntax.stdout}{syntax.stderr}\n"
+            f"$ stat -c '%a' /etc/bittern/secrets.yaml\n{secrets_mode}\n"
+            f"$ cleanup.sh (plan only)\n{plan.stdout}"
+        )
+        (self.log_dir / "adoption-files.txt").write_text(self.redact(evidence), encoding="utf-8")
+        self.capture("adoption-files.txt", evidence)
+        self.asserted_files.extend(
+            [
+                "/etc/bittern/appliance.yaml camera mac and credentials_ref",
+                reservation_path,
+                "/etc/bittern/secrets.yaml encoded camera URL",
+                "cleanup plan removes the Bittern reservation",
+            ]
+        )
+        return {
+            "summary": (
+                f"reservation {self.camera_mac}->{address} rendered and accepted by dnsmasq, "
+                "encoded credential written at mode 0600, cleanup plans its removal"
+            )
+        }
+
+    def assert_logs_clean(self) -> str:
+        detail = super().assert_logs_clean()
+        journal = self.appliance.ssh("sudo -n journalctl --no-pager -o cat", timeout=120).stdout
+        serial = ""
+        if self.appliance.serial_log.exists():
+            serial = self.appliance.serial_log.read_text(encoding="utf-8", errors="replace")
+        captured = "".join(self.captured)
+        for label, value in (
+            ("camera password", self.camera_password),
+            ("encoded camera URL", urllib.parse.quote(self.camera_password, safe="")),
+        ):
+            if not value:
+                continue
+            for source, text in (
+                ("journal", journal),
+                ("serial log", serial),
+                ("harness transcript", captured),
+            ):
+                if value in text:
+                    raise HarnessError(f"the {source} contains the {label}")
+        return detail + "; no camera password or encoded credential in the logs"
+
+
+def adoption(args: argparse.Namespace) -> int:
+    config = load_config()
+    require_tools()
+    ensure_directories()
+    appliance = Vm("appliance", config)
+    camera = Vm("camera", config)
+    with guest_lifecycle(args, appliance, camera, config):
+        return run_adoption_scenario(config, appliance, camera)
+
+
+def run_adoption_scenario(
+    config: dict[str, Any],
+    appliance: Vm,
+    camera: Vm,
+) -> int:
+    accelerator, reason = choose_accelerator(config)
+    log(f"accelerator: {accelerator} ({reason})")
+    scenario = AdoptionScenario(appliance, camera, config, accelerator)
+    try:
+        return scenario.run()
+    except Exception as exc:
+        if not scenario.failed_phase:
+            scenario.failed_phase = "setup"
+            scenario.write_summary("fail", scenario.redact(str(exc)))
+        scenario.capture_failure()
+        if isinstance(exc, HarnessError):
+            raise
+        raise HarnessError(
+            f"{type(exc).__name__}: {scenario.redact(str(exc))}; "
+            f"logs: {scenario.log_dir}"
+        ) from exc
+
+
 def firstboot(args: argparse.Namespace) -> int:
     config = load_config()
     require_tools()
@@ -4135,6 +4893,15 @@ def main() -> int:
         ),
     )
     firstboot_parser.set_defaults(function=firstboot)
+
+    adoption_parser = subparsers.add_parser(
+        "adoption",
+        help="adopt a DHCP camera through discovery, credentials, a reservation and a snapshot",
+    )
+    adoption_parser.add_argument(
+        "--keep", action="store_true", help="leave the guests running for inspection"
+    )
+    adoption_parser.set_defaults(function=adoption)
 
 
     reset_parser = subparsers.add_parser("reset", help="restore the baseline snapshot")

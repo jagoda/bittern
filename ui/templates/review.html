@@ -37,8 +37,12 @@
     <dd>{{.Port}}</dd>
     <dt>RTSP path</dt>
     <dd>{{.Path}}</dd>
-    <dt>Credential key</dt>
-    <dd>{{if .CredentialsRef}}{{.CredentialsRef}}{{else}}No credential key referenced{{end}}</dd>
+    {{if .MAC}}<dt>MAC address</dt>
+    <dd>{{.MAC}}</dd>
+    <dt>DHCP reservation</dt>
+    <dd>A dhcp-host entry pins {{.Address}} to {{.MAC}} on the camera network.</dd>{{end}}
+    <dt>Credentials</dt>
+    <dd>{{if .HasCredentials}}Stored in /etc/bittern/secrets.yaml when the configuration is applied{{else}}None; this is a camera without a username or password{{end}}</dd>
     <dt>Enabled</dt>
     <dd>{{yesno .Enabled}}</dd>
   </dl>

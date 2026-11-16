@@ -3,7 +3,7 @@
 - Date: 2026-11-15
 - Status: definition and checklist for the next hardware check, not a product install
 - Hardware: Minisforum GK41, Celeron J4125, 8 GB, dual Realtek Gigabit Ethernet, UHD 600,
-  USB Coral, 1 TB recording drive, Amcrest IP4M-1026EB camera at `10.77.0.20`
+  USB Coral, 1 TB recording drive, Amcrest IP4M-1026EB camera on DHCP on `10.77.0.0/24`
 - Payload: `make poc-payload` from the commit under test
 - Related: [GK41 POC runbook](gk41-poc.md),
   [GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md),
@@ -37,13 +37,9 @@ Network and DNS are not runbook steps. The network and DNS steps are removed by
 and configures the resolver from that lease. The checks below verify the result, not an operator
 procedure.
 
-Three temporary exceptions are named below. They are not the normal procedure, they are allowed only
+Two temporary exceptions are named below. They are not the normal procedure, they are allowed only
 while their ticket is open, and each result must record them.
 
-- Setting the Amcrest camera to a static `10.77.0.20` in its own web UI. This is camera setup rather
-  than an appliance bridge, but it is still a temporary exception owned by
-  [BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0), which
-  removes it with discovery and adoption.
 - Preparing the dedicated recording drive before first boot. This is a temporary exception owned by
   [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation), which removes
   it with storage selection and preparation. The smallest input is an already formatted drive
@@ -53,10 +49,13 @@ while their ticket is open, and each result must record them.
   [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange), which removes it with a
   console QR that carries the token in the URL fragment.
 
-A manual camera DHCP reservation is an appliance bridge. If the camera stays DHCP and the appliance
-has to serve a reservation written by hand, the run does not test a clean install. The reservation
-writer is the open [BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0)
-gap.
+The camera is not an exception any more. Leave it on DHCP, connect it to `cam0` for the wizard, and
+let discovery adopt it. Bittern writes the `dhcp-host` reservation for the leased address; visiting
+the camera UI to set a static address is no longer part of the run. A manual camera DHCP reservation
+is still an appliance bridge. If the appliance has to serve a reservation written by hand in a file
+Bittern does not own, the run does not test a clean install. The Bittern-owned
+`/etc/dnsmasq.d/bittern-reservation.conf` is part of the appliance output and is removed by the
+cleanup script.
 
 Configuring the management NIC, writing a `.network` or `.link` file, or editing `/etc/resolv.conf`
 by hand is also an appliance bridge. The payload bootstraps the management link and a local DHCP
@@ -125,18 +124,19 @@ covers the appliance software path, not storage preparation. A Level 2 run today
 named BIT-012 storage exception, and the result must record it. A literal no-manual-steps Level 2 is
 not achievable until BIT-012 lands.
 
-### Camera (temporary exception, BIT-008)
+### Camera (automatic, BIT-008 POC slice)
 
-Set the Amcrest to a static `10.77.0.20` in its own UI before the run. Use `10.77.0.1` as its
-gateway and NTP server if the UI asks. This is the named BIT-008 temporary exception, not the normal
-procedure. It is allowed only while
-[BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0) is open and
-must be recorded with the result. BIT-008 removes it by discovering and adopting the camera on
-`cam0`.
+Leave the Amcrest on DHCP. Connect it to the camera NIC when the wizard asks, and have its camera
+username and password ready. The wizard discovers it on `cam0` with ONVIF WS-Discovery and the
+dnsmasq lease and ARP fallback, lists its address and MAC, and adopts it with those credentials.
+When the leased address is inside the dynamic pool, the wizard writes a Bittern-owned `dhcp-host`
+reservation and the address stops moving. Do not visit the camera UI, edit
+`/etc/bittern/secrets.yaml`, or add a reservation by hand.
 
-If the camera stays DHCP, the appliance needs a manual `dhcp-host` reservation for `10.77.0.20`.
-That is a manual appliance bridge and the run is not a clean install. Remove any such reservation
-during Level 1 cleanup. Do not add one during the run.
+The full BIT-008 scope is still open: ONVIF device information and profile evidence, a bounded
+unicast probe sweep, and re-probing an auth-enabled camera are not in this POC slice. A camera that
+does not appear in discovery can still be entered by address, but an in-pool address then needs a
+MAC that discovery has seen.
 
 ### Frigate image
 
@@ -196,8 +196,8 @@ identity, or wipe the recording filesystem.
 
 - The payload is built, copied, its SHA-256 is recorded, and the extracted payload contains
   `cleanup.sh`.
-- The camera static address is the named BIT-008 temporary exception, or the run is declared not
-  clean.
+- The camera is on DHCP and its camera username and password are available. Do not configure a
+  static address, reservation, or secret by hand; the wizard owns those.
 - The recording drive is the named BIT-012 temporary exception: formatted, present in `/etc/fstab`,
   and mounted at `/var/lib/bittern/media`. BIT-012 has not made this automatic. The default cleanup
   keeps that mount and its recordings.
@@ -303,8 +303,10 @@ substitute for the units, binaries, conffile restores, state tree, firewall tabl
 daemon policy that the script already handles.
 
 A manual camera reservation is the main appliance bridge the script will not remove blindly. It
-warns, leaves the file, and fails the clean-state check so a DHCP camera cannot pass as clean. Find
-and inspect it:
+warns, leaves the file, and fails the clean-state check so a manual reservation cannot pass as clean.
+A Bittern-owned `/etc/dnsmasq.d/bittern-reservation.conf` is different: the script recognises its
+name and generated header, removes it, and does not warn. If a warning names another file, find and
+inspect it:
 
 ```sh
 sudo grep -RIn --include='*.conf' -E '^[[:space:]]*dhcp-host=.*10\.77\.0\.20' /etc/dnsmasq.d /etc/dnsmasq.conf 2>/dev/null || true
@@ -553,14 +555,35 @@ networkctl status cam0
 ip -br address show cam0
 ```
 
-Expected: `cam0` carrier is up and the address is still `10.77.0.1/24`. The camera answers at
-`10.77.0.20` because it was set static in its own UI. No appliance reservation exists.
+Expected: `cam0` carrier is up and the address is still `10.77.0.1/24`. The camera is on DHCP and
+has a lease from the appliance. Do not set a static address and do not create a reservation.
 
-In the wizard, add the camera with the RTSP URL placeholder form
-`rtsp://<camera-user>:<camera-password>@10.77.0.20:554/stream1`. Review and apply. Do not pre-pull
-the image just to make the check pass at Level 1; at Level 2 a cold pull is part of the gate.
+In the wizard, choose the discovered camera. The list shows its address, MAC, vendor or model, and
+each discovery layer: the DHCP lease and ARP entry, WS-Discovery, the unauthenticated ONVIF device
+probe, and the RTSP probe. ONVIF is an optimization, not a requirement. If a layer fails, the
+address and credentials can still be entered by hand; that path always works. Confirm the details,
+then enter the camera username and password. Review
+shows the address, MAC, and the `dhcp-host` reservation. Apply. The done page must show that Frigate
+returned a picture. Open `/ui/cameras` to see the adopted camera in the managed list with its stream
+and snapshot health, recording state, last seen time, and enabled state. Use that page to edit the
+camera, run a snapshot test, or remove it; every change goes through the same apply transaction. Do not pre-pull the image just to make the
+check pass at Level 1; at Level 2 a cold pull is part of the gate.
 
-After apply:
+After apply, confirm the reservation and that the credential is not in `appliance.yaml`:
+
+```sh
+sudo cat /etc/dnsmasq.d/bittern-reservation.conf
+sudo grep -c '^dhcp-host=' /etc/dnsmasq.d/bittern-reservation.conf
+sudo stat -c '%a %n' /etc/bittern/secrets.yaml
+sudo grep -c 'rtsp_url:' /etc/bittern/secrets.yaml
+sudo test -e /etc/bittern/appliance.yaml && ! sudo grep -q 'rtsp://' /etc/bittern/appliance.yaml && echo no-url-in-config
+```
+
+Expected: a header beginning `# Generated by Bittern from appliance.yaml; do not edit.`, one
+`dhcp-host=` entry for the camera MAC and leased address, secrets mode `600`, at least one
+`rtsp_url:` entry, and `no-url-in-config`.
+
+Then read the render state:
 
 ```sh
 sudo cat /var/lib/bittern/current
@@ -681,18 +704,19 @@ is the setup, not part of the Bittern acceptance path.
 5. Prepare the recording drive exactly as the POC runbook describes, including the fstab line, and
    mount it at `/var/lib/bittern/media`. This is the named BIT-012 temporary exception, not the
    normal procedure. Record it with the result.
-6. Set the camera static at `10.77.0.20` in its own UI. This is the named BIT-008 temporary
-   exception. Do not create an appliance reservation.
+6. Leave the camera on DHCP with its camera username and password available. Do not set a static
+   address, reservation, or secret by hand.
 7. Run the install and verification section above without changes, then run the reboot checks.
 
 Level 2 passes only when every check passes and the only non-automatic inputs were the Debian
-install and the two named temporary exceptions: the camera static address
-([BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0)) and the
-recording-drive preparation
-([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). Network and
-DNS are automatic; no operator step configures them. If the run needs a manual `systemctl enable`,
-`.link`, `.network`, address, resolver, nftables load, dnsmasq reservation, compose override, or
-Docker policy, it is not a Level 2 pass.
+install plus the two named temporary exceptions: the recording-drive preparation
+([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)) and copying
+the setup token from the appliance console
+([BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange)). The camera credentials
+are owner input, not an appliance bridge, and the wizard writes them. Network and DNS are automatic;
+no operator step configures them. If the run needs a manual `systemctl enable`,
+`.link`, `.network`, address, resolver, nftables load, dnsmasq reservation, camera UI change, compose
+override, or Docker policy, it is not a Level 2 pass.
 
 Common ways Level 1 can pass while Level 2 fails:
 

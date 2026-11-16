@@ -49,7 +49,18 @@ overall state because a section can be unknown without an appliance fault.
 
 `unknown` is the documented answer for data that does not exist yet. It is not
 an invitation to invent a value. A section state of `unknown` does not by
-itself change a `ready` overall state.
+itself change a `ready` overall state. A degraded or failed `cameras` section
+does change it, because a configured camera that cannot deliver a picture is an
+appliance fault, not missing evidence.
+
+The camera list is built from `appliance.yaml` and the last health result in
+`<state-root>/camera-health.json`. Adoption, an edit apply, and the explicit
+Test snapshot action write that file; the status builder only reads it. The
+file holds a section state, the check time, the JPEG size, a non-secret detail,
+and the last-seen time. It never holds a URL or a credential. `stream` is `ok`
+only when the last snapshot succeeded and Frigate is healthy, `snapshot` is the
+last explicit result, and `recording` follows the Frigate section. The UI does
+not call a camera for a list render.
 
 ## Document
 
@@ -66,15 +77,16 @@ The top level is stable for schema 1:
 ```
 
 `generated_at` is the UTC time of the build. `sections` always contains
-`config`, `render`, `frigate`, `storage`, `network`, `updates`, and `reset`.
-`hardware` is present when hardware detection succeeds. It is omitted only when
-the probe fails.
+`config`, `render`, `frigate`, `cameras`, `storage`, `network`, `updates`, and
+`reset`. `hardware` is present when hardware detection succeeds. It is omitted
+only when the probe fails.
 
 | Section | Fields | Unknown or absent data |
 | --- | --- | --- |
 | `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
 | `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
 | `frigate` | `configured`, `reachable`, `version`, `camera_count`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers |
+| `cameras` | `items[]` with `id`, `name`, `address`, `mac`, `vendor`, `model`, `enabled`, `stream`, `snapshot`, `recording`, `last_seen`, `detail`, `snapshot_at`, `snapshot_bytes` | The list comes from `appliance.yaml` and the camera health cache, not a live camera call. `snapshot` and `stream` are `unknown` until the wizard or an explicit test has run; `last_seen` is null until a check records it; `recording` follows the Frigate section |
 | `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `current_slot`, `generation` | Both are null until BIT-009 implements the update transaction and a current-generation record |
@@ -221,7 +233,8 @@ written.
 the UI on 443 with `CAP_NET_BIND_SERVICE`, keeps the status API on loopback,
 makes the system read-only except `/etc` and `/var/lib/bittern`, and applies a
 system-call filter. The wizard calls apply in this process, so the unit also
-keeps `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c`; `/etc` is writable because
+keeps `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c`, and `CAP_NET_RAW` only to
+bind camera discovery to `cam0`; `/etc` is writable because
 the transaction atomically replaces `/etc/nftables.conf` and writes the
 generated network, DHCP, chrony and Frigate unit files. The nftables ruleset is
 the network boundary for the UI listener.
@@ -231,7 +244,8 @@ is the oneshot that runs `bittern first-boot` after local filesystems and before
 `bitternd`. It skips itself when `/var/lib/bittern/first-boot.json` exists. It
 grants `/etc` and `/var/lib/bittern` because the transaction atomically replaces
 `/etc/nftables.conf` and writes the generated network, DHCP and chrony files,
-plus `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c` and the firewall health probe.
+plus `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c` and the firewall health probe, and
+`CAP_NET_RAW` for the camera discovery socket.
 The QEMU first-boot scenario installs and runs both units.
 
 Related: [architecture](architecture.md), [agent README](../agent/README.md),

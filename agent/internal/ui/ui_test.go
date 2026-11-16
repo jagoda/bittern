@@ -11,11 +11,14 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"bittern.invalid/agent/internal/assets"
+	"bittern.invalid/agent/internal/discovery"
 	"bittern.invalid/agent/internal/status"
 )
 
@@ -44,6 +47,12 @@ func newTestServer(t *testing.T, options Options) (*httptest.Server, *http.Clien
 	}
 	if options.Applier == nil {
 		options.Applier = &fakeApplier{}
+	}
+	if options.StateRoot == "" {
+		options.StateRoot = t.TempDir()
+	}
+	if options.SecretsPath == "" {
+		options.SecretsPath = filepath.Join(t.TempDir(), "secrets.yaml")
 	}
 	handler, err := NewHandler(options)
 	if err != nil {
@@ -111,11 +120,12 @@ func completeToReview(t *testing.T, client *http.Client, base string) string {
 		t.Fatal("storage step did not render after network")
 	}
 	statusCode, body = postPage(t, client, base+"/ui/wizard/camera", url.Values{
-		"name":            {"Front door"},
-		"address":         {"10.77.0.20"},
-		"rtsp_port":       {"554"},
-		"rtsp_path":       {"/stream1"},
-		"credentials_ref": {"cameras.front_door"},
+		"name":      {"Front door"},
+		"address":   {"10.77.0.20"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+		"username":  {"viewer"},
+		"password":  {"s3cret"},
 	})
 	if statusCode != http.StatusOK {
 		t.Fatalf("review status: %d\n%s", statusCode, body)
@@ -135,12 +145,15 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 		"10.77.0.20",
 		"554",
 		"/stream1",
-		"cameras.front_door",
 		"camera_1",
 		"/etc/bittern/appliance.yaml",
+		"Stored in /etc/bittern/secrets.yaml",
 	)
 	if strings.Contains(review, `type="password"`) {
 		t.Fatal("review page contains a password input")
+	}
+	if strings.Contains(review, "s3cret") || strings.Contains(review, "cameras.front_door") {
+		t.Fatal("review page contains the camera password or credential key")
 	}
 
 	statusCode, done := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
@@ -160,12 +173,181 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 		camera.RTSPPortValue() != 554 || camera.RTSPPathValue() != "/stream1" {
 		t.Fatalf("unexpected camera in apply request: %+v", camera)
 	}
-	if camera.CredentialsRef == nil || *camera.CredentialsRef != "cameras.front_door" {
-		t.Fatalf("unexpected credential reference: %+v", camera.CredentialsRef)
+	if camera.CredentialsRef != nil {
+		t.Fatalf("the wizard assigned a credential reference before apply: %v", *camera.CredentialsRef)
+	}
+	if got := request.CameraCredentials["camera_1"]; got != "rtsp://viewer:s3cret@10.77.0.20:554/stream1" {
+		t.Fatalf("camera credential URL = %q", got)
 	}
 	if request.ConfigPath != "/etc/bittern/appliance.yaml" {
 		t.Fatalf("unexpected config path: %s", request.ConfigPath)
 	}
+}
+
+type fakeDiscovery struct {
+	result discovery.Result
+	err    error
+}
+
+func (f fakeDiscovery) Discover(context.Context) (discovery.Result, error) {
+	return f.result, f.err
+}
+
+func (f fakeDiscovery) Lookup(address string) (discovery.Candidate, bool) {
+	for _, candidate := range f.result.Candidates {
+		if candidate.Address == address {
+			return candidate, true
+		}
+	}
+	return discovery.Candidate{}, false
+}
+
+type fakeSnapshot struct {
+	result SnapshotResult
+	err    error
+}
+
+func (f fakeSnapshot) Check(_ context.Context, cameraID string) (SnapshotResult, error) {
+	result := f.result
+	result.CameraID = cameraID
+	if result.CheckedAt.IsZero() {
+		result.CheckedAt = testNow
+	}
+	return result, f.err
+}
+
+func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
+	configPath := writeApplierFixture(t)
+	applier := &fakeApplier{}
+	discovered := fakeDiscovery{result: discovery.Result{Candidates: []discovery.Candidate{{
+		Address:  "10.77.0.50",
+		MAC:      "aa:bb:cc:dd:ee:50",
+		Vendor:   "ACME",
+		Model:    "Camera",
+		Hostname: "front-door",
+		Sources:  []string{"dhcp lease", "onvif"},
+		Status:   "online",
+		Detail:   "At least one active probe answered",
+		Layers: []discovery.Layer{
+			{Name: "dhcp lease", State: discovery.LayerOK, Detail: "active dnsmasq lease"},
+			{Name: "onvif-device", State: discovery.LayerFailed, Detail: "No ONVIF XAddr; WS-Discovery did not answer"},
+		},
+	}}}}
+	server, client := newTestServer(t, Options{
+		Applier:    applier,
+		Discovery:  discovered,
+		ConfigPath: configPath,
+		Snapshot:   fakeSnapshot{result: SnapshotResult{ContentType: "image/jpeg", Bytes: 4096}},
+	})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	_, body := getPage(t, client, server.URL+"/ui/wizard/camera")
+	assertContains(t, body,
+		"Cameras found on cam0",
+		"10.77.0.50",
+		"aa:bb:cc:dd:ee:50",
+		"ACME",
+		"Model Camera",
+		"Online",
+		"dhcp lease: active dnsmasq lease",
+		"onvif-device: No ONVIF XAddr; WS-Discovery did not answer",
+		"dhcp lease, onvif",
+		"Discover cameras again",
+	)
+
+	statusCode, review := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+		"candidate": {"10.77.0.50"},
+		"name":      {"Front door"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+		"username":  {"viewer"},
+		"password":  {"p@ss:word/1"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("review status: %d\n%s", statusCode, review)
+	}
+	assertContains(t, review, "Review configuration", "10.77.0.50", "aa:bb:cc:dd:ee:50", "DHCP reservation")
+	if strings.Contains(review, "p@ss:word/1") {
+		t.Fatal("review page contains the raw camera password")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatal("the review step applied the configuration")
+	}
+
+	statusCode, done := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("done status: %d\n%s", statusCode, done)
+	}
+	assertContains(t, done, "Setup complete", "Frigate returned a picture", "image/jpeg", "4096 bytes")
+	if len(applier.calls) != 1 {
+		t.Fatalf("apply calls: %d", len(applier.calls))
+	}
+	request := applier.calls[0]
+	if len(request.Cameras) != 1 {
+		t.Fatalf("cameras: %+v", request.Cameras)
+	}
+	camera := request.Cameras[0]
+	if camera.MAC == nil || *camera.MAC != "aa:bb:cc:dd:ee:50" {
+		t.Fatalf("camera reservation MAC = %v", camera.MAC)
+	}
+	if camera.Vendor == nil || *camera.Vendor != "ACME" || camera.Model == nil || *camera.Model != "Camera" {
+		t.Fatalf("camera vendor/model = %v/%v", camera.Vendor, camera.Model)
+	}
+	wantURL := "rtsp://viewer:p%40ss%3Aword%2F1@10.77.0.50:554/stream1"
+	if got := request.CameraCredentials["camera_1"]; got != wantURL {
+		t.Fatalf("camera credential URL = %q, want %q", got, wantURL)
+	}
+}
+
+func TestWizardRefusesInPoolAddressWithoutDiscoveryEvidence(t *testing.T) {
+	configPath := writeApplierFixture(t)
+	server, client := newTestServer(t, Options{ConfigPath: configPath})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+		"name":      {"Dynamic camera"},
+		"address":   {"10.77.0.60"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("camera status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "Bittern needs its MAC")
+
+	statusCode, review := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+		"name":       {"Dynamic camera"},
+		"address":    {"10.77.0.60"},
+		"rtsp_port":  {"554"},
+		"rtsp_path":  {"/stream1"},
+		"camera_mac": {"aa:bb:cc:dd:ee:60"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("manual MAC status: %d\n%s", statusCode, review)
+	}
+	assertContains(t, review, "Review configuration", "10.77.0.60", "aa:bb:cc:dd:ee:60", "DHCP reservation")
+}
+
+func TestWizardShowsFailedCameraCheckAfterApply(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{
+		Applier: applier,
+		Snapshot: fakeSnapshot{
+			result: SnapshotResult{Err: "Frigate answered the camera check with HTTP 404"},
+			err:    fmt.Errorf("Frigate answered the camera check with HTTP 404"),
+		},
+	})
+	completeToReview(t, client, server.URL)
+	statusCode, done := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("done status: %d\n%s", statusCode, done)
+	}
+	assertContains(t, done,
+		"Setup complete",
+		"has not delivered a picture yet",
+		"HTTP 404",
+		"The configuration is applied",
+	)
 }
 
 func TestStubApplyExplainsWhatToDoNext(t *testing.T) {
@@ -375,4 +557,194 @@ func TestStaticAssetsAreServedLocally(t *testing.T) {
 	if !strings.Contains(stylesheet, ":focus-visible") {
 		t.Fatal("stylesheet was not served")
 	}
+}
+
+type fixedStatus struct {
+	document status.Document
+}
+
+func (f fixedStatus) Status(context.Context, string) status.Document {
+	return f.document
+}
+
+func writeCameraFixture(t *testing.T) (string, string) {
+	t.Helper()
+	configPath := writeApplierFixture(t)
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := `cameras:
+  - id: front_door
+    name: Front door
+    address: 10.77.0.20
+    rtsp_port: 554
+    rtsp_path: /stream1
+    credentials_ref: cameras.front_door.rtsp_url
+`
+	updated := strings.Replace(string(data), "cameras: []\n", replacement, 1)
+	if err := os.WriteFile(configPath, []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretsPath := filepath.Join(t.TempDir(), "secrets.yaml")
+	if err := os.WriteFile(secretsPath, []byte("cameras:\n  front_door:\n    rtsp_url: rtsp://viewer:secret@10.77.0.20:554/stream1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return configPath, secretsPath
+}
+
+func TestCameraListShowsManagedFieldsAndActions(t *testing.T) {
+	seen := testNow
+	document := status.Document{Sections: status.Sections{Cameras: status.CamerasSection{
+		State: status.SectionOK,
+		Items: []status.CameraSection{{
+			ID:        "front_door",
+			Name:      "Front door",
+			Address:   "10.77.0.20",
+			MAC:       "aa:bb:cc:dd:ee:20",
+			Vendor:    "ACME",
+			Model:     "Door Cam",
+			Enabled:   true,
+			Stream:    status.SectionOK,
+			Snapshot:  status.SectionOK,
+			Recording: status.SectionOK,
+			LastSeen:  &seen,
+			Detail:    "Frigate returned a picture",
+		}},
+	}}}
+	server, client := newTestServer(t, Options{Status: fixedStatus{document: document}})
+	statusCode, body := getPage(t, client, server.URL+"/ui/cameras")
+	if statusCode != http.StatusOK {
+		t.Fatalf("cameras status: %d", statusCode)
+	}
+	assertContains(t, body,
+		"Front door",
+		"10.77.0.20",
+		"aa:bb:cc:dd:ee:20",
+		"ACME Door Cam",
+		"Streaming",
+		"Picture received",
+		"Recording",
+		"2026-11-14 12:00:00",
+		"Enabled",
+		"/ui/cameras/front_door/edit",
+		"/ui/cameras/front_door/snapshot",
+		"/ui/cameras/front_door/remove",
+		"Native camera UI is not opened from this page yet",
+	)
+}
+
+func TestCameraEditKeepsCredentialAndRunsSnapshot(t *testing.T) {
+	configPath, secretsPath := writeCameraFixture(t)
+	applier := &fakeApplier{}
+	stateRoot := t.TempDir()
+	server, client := newTestServer(t, Options{
+		Applier:     applier,
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		StateRoot:   stateRoot,
+		Snapshot:    fakeSnapshot{result: SnapshotResult{ContentType: "image/jpeg", Bytes: 2048}},
+	})
+
+	body := getPageBody(t, client, server.URL+"/ui/cameras/front_door/edit")
+	assertContains(t, body, "Edit camera", "Apply camera change", `value="Front door"`, `value="10.77.0.20"`)
+
+	statusCode, _ := postPage(t, client, server.URL+"/ui/cameras/front_door/edit", url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.20"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("edit status: %d", statusCode)
+	}
+	if len(applier.calls) != 1 {
+		t.Fatalf("apply calls: %d", len(applier.calls))
+	}
+	request := applier.calls[0]
+	if len(request.Cameras) != 1 || request.Cameras[0].Name != "Driveway" {
+		t.Fatalf("edited camera = %+v", request.Cameras)
+	}
+	if request.Cameras[0].CredentialsRef == nil || *request.Cameras[0].CredentialsRef != "cameras.front_door.rtsp_url" {
+		t.Fatalf("credential reference was not kept: %+v", request.Cameras[0].CredentialsRef)
+	}
+	if len(request.CameraCredentials) != 0 {
+		t.Fatalf("blank fields replaced the saved credential: %+v", request.CameraCredentials)
+	}
+	health := status.LoadCameraHealth(stateRoot)["front_door"]
+	if health.Snapshot != status.SectionOK || health.Bytes != 2048 || health.LastSeen == nil {
+		t.Fatalf("camera health was not recorded: %+v", health)
+	}
+
+	statusCode, _ = postPage(t, client, server.URL+"/ui/cameras/front_door/snapshot", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("snapshot status: %d", statusCode)
+	}
+	if health := status.LoadCameraHealth(stateRoot)["front_door"]; health.Snapshot != status.SectionOK {
+		t.Fatalf("explicit snapshot did not record health: %+v", health)
+	}
+}
+
+func TestCameraEditNewAddressNeedsCredentialsAndRemovesSecret(t *testing.T) {
+	configPath, secretsPath := writeCameraFixture(t)
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{
+		Applier:     applier,
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		Snapshot:    fakeSnapshot{result: SnapshotResult{ContentType: "image/jpeg", Bytes: 1024}},
+	})
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/cameras/front_door/edit", url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("changed address without credentials status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "Enter the camera password again")
+
+	statusCode, _ = postPage(t, client, server.URL+"/ui/cameras/front_door/edit", url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+		"username":  {"viewer"},
+		"password":  {"p@ss:word/1"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("edit with credentials status: %d", statusCode)
+	}
+	request := applier.calls[len(applier.calls)-1]
+	wantURL := "rtsp://viewer:p%40ss%3Aword%2F1@10.77.0.21:554/stream1"
+	if got := request.CameraCredentials["front_door"]; got != wantURL {
+		t.Fatalf("credential URL = %q, want %q", got, wantURL)
+	}
+
+	statusCode, _ = postPage(t, client, server.URL+"/ui/cameras/front_door/remove", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("remove status: %d", statusCode)
+	}
+	request = applier.calls[len(applier.calls)-1]
+	if len(request.Cameras) != 0 {
+		t.Fatalf("remove request still has cameras: %+v", request.Cameras)
+	}
+	data, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "cameras:") {
+		t.Fatalf("removed camera secret was not pruned: %s", data)
+	}
+}
+
+func getPageBody(t *testing.T, client *http.Client, target string) string {
+	t.Helper()
+	statusCode, body := getPage(t, client, target)
+	if statusCode != http.StatusOK {
+		t.Fatalf("GET %s status: %d", target, statusCode)
+	}
+	return body
 }
