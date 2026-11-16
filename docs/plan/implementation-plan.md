@@ -24,18 +24,28 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   install passed with one real camera, and the remaining UX findings are in
   [the camera wizard UX findings note](../notes/2026-11-15-camera-wizard-ux-findings.md). The BIT-008
   POC slice adopts a DHCP camera through layered discovery, credentials, a reservation and a managed
-  list in QEMU; the full ticket remains open.
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
-  research docs; this plan; open questions; component READMEs; schema v2, its validator and
-  migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
-  and first-boot provisioning; the status contract and daemon; the wizard and status page with
-  vendored HTMX and live setup checks; the TLS UI listener, first-run setup token, sessions, CSRF
-  and login rate limiting; the `bittern` CLI; render, status and first-boot goldens.
+  list in QEMU; the full ticket remains open, and the remaining ONVIF Media, stream, snapshot and
+  re-probe evidence is a prerequisite for BIT-028.
+- Backlog status on 2026-11-15: the near-term queue was reordered after the camera adoption POC
+  slice, the camera wizard UX findings, the findings and principles process, and the status-page
+  tickets. BIT-014 operation progress is not implemented and is the shared dependency for BIT-028,
+  BIT-030 and BIT-031. BIT-031 is blocked until the BIT-010 support-bundle slice lands. BIT-009
+  updates, BIT-010 reset and the mkosi image are release-critical and stay ahead of the NVR
+  surfaces. The next hardware gate is Level 2 on a fresh Debian install; another Level 1 retry is
+  not a gate. The reorder and its evidence are in
+  [the backlog grooming note](../notes/2026-11-15-backlog-grooming.md).
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0024, with ADR 0021 proposed;
+  the design session note; research docs; this plan; open questions; component READMEs; schema v2,
+  its validator and migration; the Go config loader and renderer; read-only hardware detection; the
+  apply transaction and first-boot provisioning; the status contract and daemon; the wizard and
+  status page with vendored HTMX and live setup checks; the TLS UI listener, first-run setup token,
+  sessions, CSRF and login rate limiting; the `bittern` CLI; render, status and first-boot goldens.
 - Missing: the rest of camera adoption (ONVIF device evidence, a bounded unicast sweep, re-probe),
-  updates, reset, signing, the image, live verification of the wired Frigate env file and unit
-  lifecycle in QEMU. The setup network and storage checks now read the live
-  status builder. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
-  a KVM-enabled container; the measured numbers and what is still unverified are in
+  BIT-014 operation progress, the support bundle, updates, reset, signing, the image, live
+  verification of the wired Frigate env file and unit lifecycle in QEMU. The setup network and
+  storage checks now read the live status builder. The QEMU harness and the Frigate fixture ran for
+  the first time on 2026-11-14 on a KVM-enabled container; the measured numbers and what is still
+  unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). The GK41 hardware run and Level 1
   clean install have passed with one live camera; Level 2 on a fresh Debian install is still
   unproven. The NVR surfaces and the Tailscale support path are not
@@ -107,37 +117,96 @@ since passed with one live camera, and the camera UX findings are in
 
 ## Near-term queue
 
-The queue puts the work that shortens a clean-install test cycle ahead of the hardware retry, then
-the status-page power actions and diagnostics packet, then Tailscale, then the NVR surfaces. It does
-not preempt the active camera-adoption branch or the QEMU clean-install lifecycle.
+Revised 2026-11-15 after the camera adoption POC slice, the camera wizard UX findings, the findings
+and principles process, and the status-page tickets. The order is dependency-first: finish the active
+clean-install cycle, put the setup token QR and the responsive UI before the next hardware gate, then
+land the release-critical lifecycle and the shared operation view, then the support-bundle slice,
+power actions and diagnostics, then the setup gateway, then the remaining release-critical storage
+and image work, then the NVR product surfaces. The change and its evidence are recorded in
+[the backlog grooming note](../notes/2026-11-15-backlog-grooming.md).
 
-1. **Active `wizard-camera-adoption` and the QEMU clean-install lifecycle.** BIT-008 camera adoption,
-   the clean-network firstboot path, and the stock-name rollback checks remain the gate for the
-   hardware retry and are not preempted.
-2. **BIT-019 setup token QR.** Remove the USB token copy from every setup cycle; the console QR and
-   short code carry the token to the phone or laptop without a manual transfer.
+1. **Active QEMU clean-install lifecycle, not preempted.** The clean-network firstboot path, the
+   stock-name rename and rollback checks, and the remaining BIT-016, BIT-017 and BIT-018 follow-ups
+   are the current gate. The BIT-008 POC slice has landed; the remaining BIT-008 ONVIF Media,
+   stream, snapshot and re-probe evidence is part of the setup gateway below, because BIT-028
+   depends on it. Do not start a second clean-install stream while this is active.
+2. **BIT-019 setup token QR.** Remove the USB token copy from every setup cycle before the next
+   hardware run. It is a prerequisite of BIT-020 because the responsive check must cover the QR, the
+   grouped token and the short code.
 3. **BIT-020 responsive and mobile-friendly UI.** Let the phone drive the wizard and status checks
-   from the appliance at phone and desktop widths before the hardware retry.
-4. **Hardware Level 1 retry on the GK41.** Repeat the clean install with the QR and responsive UI,
-   then record the result and any named exception.
-5. **BIT-030 status-page power actions, then BIT-031 diagnostics packet.** Reboot and shutdown
-   from the status page, then a redacted packet for support. BIT-030 uses the BIT-014 operation
-   view; BIT-031 is built from the BIT-010 support bundle and also uses the BIT-014 operation view,
-   so it starts after both land.
-6. **BIT-022 Tailscale remote access and Frigate UI support path.** The tailnet-only loopback Frigate
-   UI is the interim review, event and live verification path.
-7. **BIT-023 to BIT-026 NVR surfaces.** Live view, event list and review, playback and recording
-   timeline, then camera and detector configuration.
-8. **BIT-028 camera onboarding UX.** Make discovery first, show authentication-needed, unreachable,
-   and unsupported states, prefill discovered values, and show probe and apply progress.
-9. **BIT-021 camera native UI proxy.** Add the native camera UI action to the managed listing.
-10. **BIT-029 multi-camera inventory and add from listing.** Reuse the BIT-028 flow from the camera
-    list and support several cameras; it follows BIT-021 and BIT-028.
+   before the next hardware cycle. It depends on BIT-019.
+4. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 1 has
+   passed; the next hardware gate is the Level 2 release gate in the
+   [clean-install runbook](../runbooks/gk41-clean-install.md). Run it with the QR and responsive UI,
+   and record the named BIT-012 storage exception and any cold-pull failure until BIT-013 lands. Do
+   not schedule another Level 1 retry as a gate.
+5. **BIT-009 app bundle update transaction with rollback.** Release-critical and the first lifecycle
+   item that cannot be skipped. It unlocks BIT-013 and therefore BIT-014, and it stays ahead of the
+   NVR surfaces.
+6. **BIT-013 Frigate image prewarm and offline path.** Release-critical for the first-camera apply
+   and a declared dependency of BIT-014. It keeps the cold image pull out of the first apply and out
+   of the Level 2 failure path once it lands.
+7. **BIT-014 long-running operation progress.** The shared dependency for BIT-028 (probe and apply
+   progress), BIT-030 and BIT-031. It must land before any of them; it is not optional polish. Its
+   declared dependency on BIT-013 puts BIT-009 and BIT-013 on the critical path to the setup
+   gateway, not only on the release path.
+8. **BIT-010 support-bundle slice.** The support bundle is the blocker for BIT-031. The minimal
+   slice is the collector, the path and field allowlist, the redaction report, the manifest and
+   SHA256SUMS, the bounded size defaults, and the fixture tests. The reset levels are not required
+   for BIT-031. BIT-010 remains open until the reset levels land.
+9. **BIT-010 reset levels.** The remaining release-critical half of BIT-010. It follows the support
+   bundle, which BIT-031 needs, and it stays ahead of the image and the NVR surfaces.
+10. **BIT-030 status-page power actions.** Reboot and shutdown from the status page, with the
+    BIT-014 operation view, confirmation, audit and reconnect state. It depends on BIT-014 and
+    BIT-020.
+11. **BIT-031 diagnostics packet download.** It is blocked until the BIT-010 support-bundle slice
+    lands; it also depends on BIT-014 and BIT-020. Do not start it against a second shell collector.
+    Once the slice lands, the packet adds the authenticated download, the archive contents, the
+    redaction report, the size bounds and the audit event.
+12. **BIT-028 camera onboarding UX after the remaining BIT-008 evidence.** This is the setup
+    gateway: discovery-first states, prefilled profile, stream and snapshot URI, required markers,
+    advanced disclosure, master-detail flow, and BIT-014 progress. The remaining BIT-008 ONVIF Media
+    and re-probe work is a prerequisite, not a parallel nice-to-have. BIT-028 is ahead of the NVR
+    surfaces because the Level 1 findings show the owner path is not ready for the four-camera MVP.
+    The trade-off is deliberate: live view, events and playback are the product value, but the
+    current setup path costs every test cycle and blocks the MVP's four-camera target. If the next
+    runs show setup is no longer the bottleneck, the NVR surfaces can move ahead of BIT-029; until
+    then, the setup gateway stays first.
+13. **BIT-021 camera native UI proxy.** It is not setup-critical, but BIT-029 declares it as a
+    dependency. It is scheduled here only to unblock BIT-029. If the proxy is not ready, revisit the
+    BIT-029 dependency rather than silently dropping the native UI action.
+14. **BIT-029 multi-camera inventory and add from listing.** Complete the setup gateway: add from
+    the listing, several cameras, per-camera offline state, atomic add, and no return to the
+    first-run wizard. It depends on BIT-021 and BIT-028.
+15. **BIT-012 storage selection and preparation.** It removes the remaining Level 2 storage
+    exception and is a declared dependency of BIT-025 and BIT-026. The Level 2 run above can use the
+    named exception; the product path must not. It is release-critical for a literal no-manual-step
+    install.
+16. **BIT-032 mkosi image build and boot.** A new ticket for the image work that had no ticket. The
+    image is release-critical and wraps the first-boot code that Level 2 validates. Build it after
+    the setup gateway, BIT-010 and BIT-012 so the image carries the fixed setup, reset and storage
+    path. It must not decide OQ-04, OQ-05 or OQ-09; the A/B mechanism and the shipping SKU remain
+    open.
+17. **BIT-015 Frigate administrator password reconciliation.** It is a declared dependency of
+    BIT-022 and is not implemented. The tailnet-only Frigate UI has no usable login without it.
+18. **BIT-022 Tailscale remote access and Frigate UI support path.** The interim review, event and
+    live verification path. It follows the hardware Level 2 run and depends on BIT-015, BIT-019,
+    BIT-020 and the clean-install fixes.
+19. **BIT-023 live view, BIT-024 event list and review, BIT-025 playback and timeline, BIT-026
+    camera and detector configuration.** These are the NVR product surfaces. BIT-023 needs the OQ-23
+    ADR before implementation. BIT-025 and BIT-026 wait for BIT-012. They do not preempt any item
+    above.
+20. **BIT-027 robust ONVIF profiles, PTZ and field interoperability.** A later stream after the NVR
+    surfaces; it does not preempt this queue.
 
-Items 8 to 10 follow the near-term items and do not preempt the QEMU clean-install lifecycle, the QR
-and responsive work, or the hardware retry. BIT-027 robust ONVIF profiles, PTZ, and field
-interoperability is a later stream after the NVR surfaces and does not preempt this queue. Kiosk mode
-stays deferred under [OQ-25](../open-questions.md). The interim path and its rationale are in
+The old order put BIT-028 after the NVR surfaces and did not include BIT-014, BIT-009, BIT-010 or the
+image. It also called for a Level 1 retry after Level 1 passed. Those are corrected here. The queue is
+a dependency order, not a promise that every item is parallel-safe; BIT-019 and BIT-020 can start
+once the active lifecycle does not need the same files, but the active lifecycle is not preempted.
+The hidden dependencies that changed the order are BIT-014 to BIT-013 to BIT-009, BIT-031 to the
+BIT-010 support-bundle slice, BIT-028 to the remaining BIT-008 evidence and BIT-014, BIT-029 to
+BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stays deferred under
+[OQ-25](../open-questions.md), and the interim path rationale is in
 [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ## Workstreams
@@ -645,7 +714,7 @@ live verification path until the Bittern NVR surfaces land.
 - Integrate with factory reset and the cleanup script so disabling or resetting removes Tailscale
   state, the serve configuration, and the stored auth key.
 **Acceptance.**
-- On a clean install and after the hardware Level 1 retry, the owner enables remote access from the
+- On a clean install and after the hardware Level 2 run, the owner enables remote access from the
   Bittern UI on a phone, completes login with a QR or optional auth key, sets the tailnet and device
   name, and sees a connected, serving status. Disable stops the daemon and serve endpoint and reports
   disabled.
@@ -663,7 +732,7 @@ live verification path until the Bittern NVR surfaces land.
   script and factory reset remove Tailscale state without touching recordings.
 - The enable, disable, QR, status, and error pages pass the BIT-020 phone and desktop checks.
 **Depends on.** BIT-007, BIT-011, BIT-015, BIT-016, BIT-017, BIT-018, BIT-019, BIT-020. It follows
-  the hardware Level 1 retry in the near-term queue. **Size.** M.
+  the hardware Level 2 run in the near-term queue. **Size.** M.
 
 ### BIT-023 Live view
 **Goal.** Give the owner a live camera view in the Bittern UI, with the OQ-23 decision recorded before
@@ -976,7 +1045,8 @@ can report instead of retyping defaults.
   the failing step on a failure. A second apply does not start while one is running.
 - The test suite covers the authenticated camera, no-auth camera, authentication-required probe,
   unreachable camera, and partial ONVIF response, plus the BIT-020 phone and desktop checks.
-**Depends on.** BIT-008, BIT-014, BIT-020. **Size.** M.
+**Depends on.** BIT-008, BIT-014, BIT-020. The remaining BIT-008 ONVIF Media, stream, snapshot and
+re-probe evidence is required for the prefilled values. **Size.** M.
 
 ### BIT-029 Multi-camera inventory and add from listing
 **Goal.** Make the camera list a real inventory for several cameras and add a camera from that list
@@ -1389,7 +1459,50 @@ bundle, and [BIT-014](#bit-014-long-running-operation-progress) supplies the ope
 - The action passes the BIT-020 phone and desktop checks, is keyboard usable, and works without
   JavaScript through the normal form POST.
 - The audit event exists for success and failure and contains no packet content or secret.
-**Depends on.** BIT-006, BIT-010, BIT-011, BIT-014, BIT-020. **Size.** L.
+**Depends on.** BIT-006, BIT-010, BIT-011, BIT-014, BIT-020. It is blocked until the BIT-010
+support-bundle slice lands; the reset levels are not a dependency. **Size.** L.
+
+### BIT-032 mkosi image build and boot
+**Goal.** Turn the validated manual Debian first boot into a reproducible, signed `bittern-os` image
+that boots on the reference hardware with two NICs and reaches the same first-run wizard without a
+Debian installer or a manual payload copy.
+**Scope.**
+- Add the mkosi configuration under `image/` for a Debian 13 minimal image, using the package set,
+  units, binaries, UI assets and first-boot unit that the payload installs. The build reads the
+  repository inputs, not a machine-local script.
+- Include the pinned Frigate image reference, the POC payload inputs, the Bittern units and the
+  first-boot path. The build records an image manifest with package versions, the Frigate digest,
+  the Bittern commit, the mkosi version and the build inputs.
+- Boot the image in QEMU with two virtio NICs and run the existing firstboot scenario against the
+  image, not a generic Debian install. The image must reach the wizard on `lan0` with no console
+  input.
+- Produce a signed artifact before any public release. The signing mechanism and key custody are
+  recorded before the first release; this ticket does not choose them. An unsigned build is a test
+  artifact, not a release.
+- Keep CI out of this ticket. The build is a documented local or release-engineer command, as
+  [ADR 0007](../adr/0007-mkosi-os-image-and-releases.md) allows.
+- Do not decide the A/B update mechanism or the shipping SKU: OQ-04, OQ-05 and OQ-09 remain open. A
+  single-slot image is a provisional test-image scope for the first boot and upgrade-path test, not
+  an answer to OQ-04 or OQ-05; the A/B layout follows those decisions.
+- Do not add a second installer, a desktop, or a package set that the manual Debian path does not
+  need. The image is the same appliance, not a new product.
+**Acceptance.**
+- The documented build command produces the image from a clean checkout and fails with a clear
+  message when an input is missing or a package cannot be pinned.
+- The image boots in QEMU with two NICs, first boot completes without console input, `lan0` gets a
+  DHCP address, the wizard answers over TLS, and the existing firstboot checks pass.
+- The image manifest records the Bittern commit, the package set, the mkosi version, the Frigate
+  digest and the build inputs, and the image version is visible in status and the support bundle.
+- The image carries the same units, binaries, UI assets and first-boot unit as the manual Debian
+  payload; a diff against the payload file list is empty or explained.
+- A signed artifact is produced with the recorded signing mechanism, or the ticket is blocked at
+  signing with the missing mechanism named; an unsigned build is clearly labelled as a test
+  artifact.
+- The run records the Level 2 manual Debian result and the image boot result, and does not claim the
+  image replaces the manual Debian gate until both pass.
+**Depends on.** BIT-009, BIT-010, BIT-011, BIT-012, BIT-013, BIT-016, BIT-017, BIT-018, and the
+hardware Level 2 manual Debian gate. **Size.** L. The A/B mechanism and the shipping SKU remain
+[OQ-04](../open-questions.md), [OQ-05](../open-questions.md) and [OQ-09](../open-questions.md).
 
 ## MVP definition of done
 

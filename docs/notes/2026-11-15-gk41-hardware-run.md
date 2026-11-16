@@ -130,11 +130,11 @@ on a fresh Debian install or a literal no-manual-input install.
 
 ## Next concrete step
 
-Level 1 is passed. The next clean-install checks are the Level 1 retry with the setup token QR and
-the responsive UI, then Level 2 on a fresh Debian 13 install for the release gate. Both use the
-[clean-install runbook](../runbooks/gk41-clean-install.md) and record the two named exceptions. The
+Level 1 is passed. The next hardware gate is Level 2 on a fresh Debian 13 install, run with the
+setup token QR and the responsive UI. Do not repeat Level 1 as a gate. Level 2 uses the
+[clean-install runbook](../runbooks/gk41-clean-install.md) and records the two named exceptions. The
 camera UX work remains in
 [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) and
 [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing), which
-follow the near-term queue and do not preempt the QR, responsive, or hardware retry work. The
+follow the near-term queue and do not preempt the QR, responsive, or Level 2 work. The
 [findings note](2026-11-15-camera-wizard-ux-findings.md) is the input to those tickets.

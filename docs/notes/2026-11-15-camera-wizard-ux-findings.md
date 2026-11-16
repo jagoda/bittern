@@ -150,5 +150,5 @@ The consequence for the plan is two tickets:
   the BIT-028 flow, and makes the inventory work for several cameras.
 
 Neither ticket preempts the QEMU clean-install lifecycle, the setup token QR, the responsive work,
-or the hardware retry. They follow the near-term items because a clean install that still needs the
-owner to decode probe failures is not an owner-ready camera path.
+or the hardware Level 2 gate. They follow the near-term items because a clean install that still
+needs the owner to decode probe failures is not an owner-ready camera path.

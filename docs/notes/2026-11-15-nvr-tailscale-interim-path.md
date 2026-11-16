@@ -30,14 +30,11 @@ Frigate's UI is a support path.
 
 ## Near-term order
 
-1. Active `wizard-camera-adoption` (BIT-008) and the QEMU clean-install lifecycle remain the gate.
-2. BIT-019 setup token QR removes the USB token copy from every setup cycle.
-3. BIT-020 responsive and mobile-friendly UI lets the phone drive the wizard and status checks.
-4. Hardware Level 1 retry on the GK41.
-5. BIT-022 Tailscale remote access and the tailnet-only Frigate UI.
-6. BIT-023 live view, BIT-024 event list and review, BIT-025 playback and recording timeline, then
-   BIT-026 camera and detector configuration.
-7. BIT-021 camera native UI proxy and the remaining tickets follow.
+The queue is maintained in [the implementation plan](../plan/implementation-plan.md#near-term-queue).
+This note does not restate it. For this path, the order is: the active QEMU clean-install lifecycle,
+BIT-019 and BIT-020, the hardware Level 2 run, the release-critical lifecycle and BIT-014, then the
+setup gateway (BIT-028 and BIT-029) before the NVR surfaces. BIT-022 follows the hardware Level 2 run
+and depends on BIT-015, BIT-019 and BIT-020.
 
 Kiosk mode stays deferred under [OQ-25](../open-questions.md). The plan phases and MVP definition use
 the same order and acceptance.
