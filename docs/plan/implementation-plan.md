@@ -20,10 +20,11 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   There is still no image build, CI, update or reset path, or product container bundle.
 - The QEMU firstboot scenario is green as of 2026-11-14: first boot, TLS wizard, generation 2,
   healthy Frigate, one camera and a JPEG snapshot. The POC payload target and the
-  [GK41 POC runbook](../runbooks/gk41-poc.md) now exist; the first GK41 hardware run with the USB
-  Coral, 1 TB recording drive and real cameras is pending. The BIT-008 POC slice adopts a DHCP
-  camera through layered discovery, credentials, a reservation and a managed list in QEMU; the full
-  ticket remains open.
+  [GK41 POC runbook](../runbooks/gk41-poc.md) now exist; the GK41 hardware run and a Level 1 clean
+  install passed with one real camera, and the remaining UX findings are in
+  [the camera wizard UX findings note](../notes/2026-11-15-camera-wizard-ux-findings.md). The BIT-008
+  POC slice adopts a DHCP camera through layered discovery, credentials, a reservation and a managed
+  list in QEMU; the full ticket remains open.
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0019; the design session note;
   research docs; this plan; open questions; component READMEs; schema v2, its validator and
   migration; the Go config loader and renderer; read-only hardware detection; the apply transaction
@@ -35,8 +36,9 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   lifecycle in QEMU. The setup network and storage checks now read the live
   status builder. The QEMU harness and the Frigate fixture ran for the first time on 2026-11-14 on
   a KVM-enabled container; the measured numbers and what is still unverified are in
-  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). Nothing has run against live
-  hardware, and no live camera is onboarded. The NVR surfaces and the Tailscale support path are not
+  [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). The GK41 hardware run and Level 1
+  clean install have passed with one live camera; Level 2 on a fresh Debian install is still
+  unproven. The NVR surfaces and the Tailscale support path are not
   implemented yet; they are scoped in BIT-022 to BIT-026, with the robust ONVIF profile, PTZ, and
   interoperability work in BIT-027 and the interim path in
   [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
@@ -99,7 +101,9 @@ a BOM decision; OQ-09 still owns the shipping SKU.
 
 Status on 2026-11-14: the QEMU firstboot scenario meets the boot, network and TLS, provisioning, and
 owner criteria with one camera and a snapshot. The manual Debian path has a POC payload and the
-[GK41 POC runbook](../runbooks/gk41-poc.md); the hardware run is the next M2 test.
+[GK41 POC runbook](../runbooks/gk41-poc.md); the GK41 hardware run and Level 1 clean install have
+since passed with one live camera, and the camera UX findings are in
+[the camera wizard UX findings note](../notes/2026-11-15-camera-wizard-ux-findings.md).
 
 ## Near-term queue
 
@@ -120,11 +124,16 @@ clean-install lifecycle.
    UI is the interim review, event and live verification path.
 6. **BIT-023 to BIT-026 NVR surfaces.** Live view, event list and review, playback and recording
    timeline, then camera and detector configuration.
+7. **BIT-028 camera onboarding UX.** Make discovery first, show authentication-needed, unreachable,
+   and unsupported states, prefill discovered values, and show probe and apply progress.
+8. **BIT-021 camera native UI proxy.** Add the native camera UI action to the managed listing.
+9. **BIT-029 multi-camera inventory and add from listing.** Reuse the BIT-028 flow from the camera
+   list and support several cameras; it follows BIT-021 and BIT-028.
 
-BIT-021 camera native UI proxy and the remaining tickets follow the NVR surfaces. BIT-027 robust ONVIF
-profiles, PTZ, and field interoperability is a later stream after the NVR surfaces and does not
-preempt this queue. Kiosk mode stays deferred under [OQ-25](../open-questions.md). The interim path
-and its rationale are in
+Items 7 to 9 follow the near-term items and do not preempt the QEMU clean-install lifecycle, the QR
+and responsive work, or the hardware retry. BIT-027 robust ONVIF profiles, PTZ, and field
+interoperability is a later stream after the NVR surfaces and does not preempt this queue. Kiosk mode
+stays deferred under [OQ-25](../open-questions.md). The interim path and its rationale are in
 [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ## Workstreams
@@ -520,8 +529,7 @@ rename and networkd restart, and keep the failed transaction's journal for suppo
   black-holed.
 - A live rollback writes exactly one retained journal and leaves the active journal absent, so the
   next first-boot run can retry. A failed archive write leaves the active journal in place.
-- The hardware ledger records the GK41 failure and the clean-install runbook states that the current
-  payload cannot pass Level 1 without this fix.
+- The hardware ledger records the GK41 failure and the Level 1 run that passed with this fix.
 **Depends on.** BIT-011, BIT-016. **Size.** M.
 
 ### BIT-019 Setup token QR exchange
@@ -914,6 +922,93 @@ reference device is a recent Axis PTZ.
 **Depends on.** BIT-008, BIT-023, BIT-024, BIT-026, and the interoperability rules in ADR 0024 (ONVIF
 discovery levels and field interoperability). **Size.** L. It is a future stream after the NVR
 surfaces and does not preempt the near-term queue.
+
+### BIT-028 Camera onboarding UX
+**Goal.** Make camera onboarding discovery-first and understandable when a camera needs
+authentication, so the owner sees what was found, knows what to enter, and gets the values the camera
+can report instead of retyping defaults.
+
+**Scope.**
+- Run discovery before asking for credentials and probe without sending a camera password. Show one
+  explicit state per camera: found, authentication needed, unreachable, or unsupported. An
+  authentication-required ONVIF or RTSP answer is a found camera that needs a login, not a failed
+  device, and it must not be hidden or reported as unreachable.
+- After the owner selects a camera, collect the credentials in the adoption flow and validate the
+  selected camera with them. Re-probe the selected endpoint to fill its discovered profile, stream
+  URI, and snapshot URI where the camera reports them. Keep the manual address, RTSP path, and
+  credentials path working when every probe fails, and keep the credential in the existing
+  `credentials_ref` secret store.
+- Prefill the selected camera's discovered profile, stream URI, and snapshot URI into the form and
+  review. Show the source of each value, do not replace a discovered value with a form default, and
+  let the owner override it. Mark required fields visibly and move optional fields, including the
+  manual MAC and other fallback overrides, into an advanced disclosure.
+- Replace the radio button above a fully expanded card with a master-detail or stepwise flow. Show a
+  short selected-camera summary, keep the evidence available on demand, and keep the form and the
+  apply action reachable without scrolling through every candidate.
+- Show discovery, validation, and apply progress through the BIT-014 operation section and progress
+  page. Extend the operation kinds with a probe kind if the existing kinds cannot name discovery. A
+  refresh or reopened page resumes from the recorded state, and a failed probe or apply names the
+  failing step.
+- Meet BIT-020 at phone and desktop widths. The discovery list, selected-camera detail, credential
+  step, advanced disclosure, and review must work at 390 by 844 and 1280 by 800 with no horizontal
+  page scrolling, no clipped error text, and keyboard access.
+- Add tests for an authenticated camera, a camera with no authentication, an authentication-required
+  probe, an unreachable camera, and a partial or malformed ONVIF response. The partial response keeps
+  the camera adoptable through the manual path and records the missing evidence.
+
+**Acceptance.**
+- A camera that requires authentication is listed as found and authentication needed before any
+  password is entered. After credentials are entered, the selected camera is validated and adopted,
+  and the credential never appears in the page, status, logs, or discovery records.
+- A no-auth camera shows no credential requirement and completes adoption without a password. An
+  unreachable camera and an unsupported camera each show a distinct state and a next action that
+  does not claim the camera is absent.
+- The selected camera's discovered profile, stream URI, and snapshot URI are prefilled and visible
+  before apply. A missing or partial ONVIF response leaves the manual fields available and does not
+  silently show the `554` and `/` defaults as discovered values.
+- Required fields are visibly marked, optional fields are inside the advanced disclosure, and the
+  master-detail or stepwise flow passes the phone and desktop checks without horizontal scrolling.
+- Discovery, validation, and apply progress are visible through BIT-014, survive a reload, and name
+  the failing step on a failure. A second apply does not start while one is running.
+- The test suite covers the authenticated camera, no-auth camera, authentication-required probe,
+  unreachable camera, and partial ONVIF response, plus the BIT-020 phone and desktop checks.
+**Depends on.** BIT-008, BIT-014, BIT-020. **Size.** M.
+
+### BIT-029 Multi-camera inventory and add from listing
+**Goal.** Make the camera list a real inventory for several cameras and add a camera from that list
+without returning to the first-run wizard.
+
+**Scope.**
+- Keep the setup wizard as the first-run path. Add an add action to `/ui/cameras` that starts the
+  same adoption flow as BIT-028 for one camera and returns to the listing. The action must be
+  available when the list already has cameras, not only in the empty state.
+- Support several cameras in the inventory from `appliance.yaml` and the status contract, with each
+  camera's name, address, MAC, vendor or model, stream and snapshot health, recording state, last
+  seen, and enabled state. Keep the existing edit, remove, and test actions, and keep the BIT-021
+  native UI action when it lands.
+- Show offline and failed states per camera without hiding or disabling the rest of the inventory.
+  Add, edit, remove, and test each go through the same validated apply transaction and preserve the
+  other cameras and their secrets. A failed add changes nothing.
+- Do not repeat the network and storage wizard steps when adding a camera from the listing. Reuse
+  the camera adoption component and its validation, not a second wizard.
+- Add tests for adding a second camera from the listing, several cameras in the inventory, edit and
+  remove with other cameras present, test and offline states, a failed add leaving the inventory
+  unchanged, and duplicate or invalid addresses. Add phone and desktop checks for the inventory and
+  the add flow.
+
+**Acceptance.**
+- With one camera configured, the listing shows an add action. Adding a second camera uses the same
+  discovery and credential flow as setup, applies atomically, and returns to a listing that shows
+  both cameras with their own health and actions.
+- The inventory supports several cameras, and editing, removing, or testing one preserves the others
+  and their credentials. An offline camera shows its offline state while the other cameras remain
+  usable.
+- A failed add leaves the existing inventory, reservations, and secrets unchanged.
+- The listing and the add flow pass the BIT-020 phone and desktop checks with no horizontal page
+  scrolling and with keyboard access.
+- The test suite covers the multi-camera inventory, add from listing, per-camera offline state,
+  failed add atomicity, and duplicate or invalid address handling.
+**Depends on.** BIT-008, BIT-020, BIT-021, BIT-028. **Size.** M.
 
 ### BIT-021 Camera native UI proxy
 **Goal.** Add the "Open native UI" action to the managed-camera listing from BIT-008 and serve each

@@ -1,7 +1,8 @@
 # GK41 clean install
 
 - Date: 2026-11-15
-- Status: definition and checklist for the next hardware check, not a product install
+- Status: Level 1 passed on the GK41 with the named exceptions; this remains the checklist for the
+  Level 1 retry and the Level 2 release gate, not a product install
 - Hardware: Minisforum GK41, Celeron J4125, 8 GB, dual Realtek Gigabit Ethernet, UHD 600,
   USB Coral, 1 TB recording drive, Amcrest IP4M-1026EB camera on DHCP on `10.77.0.0/24`
 - Payload: `make poc-payload` from the commit under test
@@ -16,8 +17,8 @@
   [ADR 0018](../adr/0018-recording-capacity-pool.md)
 
 This runbook answers one question: what does "clean install" mean, and when is a fresh Debian
-install required? It defines two levels. Level 1 is the next check on the existing GK41. Level 2 is
-the release gate.
+install required? It defines two levels. Level 1 is the repeatable check on the existing GK41. Level
+2 is the release gate.
 
 The [GK41 POC runbook](gk41-poc.md) remains the full hardware checklist. This document is the
 clean-install definition, the Level 1 removal procedure, and the acceptance checks that decide
