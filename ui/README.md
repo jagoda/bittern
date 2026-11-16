@@ -112,6 +112,16 @@ keyboard order from the document order, visible `:focus-visible` styles, and a p
 against WCAG 2.2 AA contrast. The rendered HTML is parsed in tests, which fail on an input without a
 label.
 
+## Findings and principles
+
+Every finding from a run, review, incident, report, or research task is captured in a dated note
+under [docs/notes](../docs/notes/), triaged to a ticket, open question, ADR, research note, or
+documented no action, and distilled into the relevant [principles](../docs/principles.md) when it
+recurs. Every UI change applies the [UX review checklist](../docs/principles.md#ux-review-checklist).
+The loop is in
+[the findings and principles process](../docs/notes/2026-11-15-findings-and-principles-process.md).
+A repeated finding without a principle or regression test is a process failure.
+
 ## Responsive and mobile requirement
 
 Every web interface is responsive and mobile friendly. The same templates serve phones, desktops,

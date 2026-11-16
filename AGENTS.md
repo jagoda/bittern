@@ -71,6 +71,12 @@ around a decision.
 - All web interfaces are responsive and mobile friendly. Every UI change is checked at phone and
   desktop widths. A setup or control flow that requires copying a secret between devices is a
   defect unless no reasonable alternative exists.
+- Every finding from a run, review, incident, report, or research task is captured in a dated note
+  under [docs/notes](docs/notes/), triaged to a ticket, open question, ADR, research note, or
+  documented no action, and distilled into [principles](docs/principles.md) when it recurs. The loop
+  is in [the findings and principles process](docs/notes/2026-11-15-findings-and-principles-process.md).
+  Every UI change applies the [UX review checklist](docs/principles.md#ux-review-checklist); a
+  repeated finding without a principle or test is a process failure.
 - Do not add CI, dependencies, or release machinery that the implementation plan does not call for.
   A new significant choice needs an ADR, not a drive-by commit.
 
