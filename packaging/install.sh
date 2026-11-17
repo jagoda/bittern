@@ -15,7 +15,7 @@ set -eu
 # systemd-resolved is absent. The POC payload must install the resolver and let
 # it take its DNS servers from the lan0 DHCP lease; do not hard-code a public
 # resolver.
-PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved'
+PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode'
 RESOLV_CONF=/etc/resolv.conf
 RESOLV_CONF_BACKUP=/etc/resolv.conf.bittern-poc.bak
 RESOLVED_STUB_RESOLV_CONF='../run/systemd/resolve/stub-resolv.conf'
@@ -186,6 +186,11 @@ install_packages() {
     run env DEBIAN_FRONTEND=noninteractive apt-get install \
         --yes --no-install-recommends $PACKAGES ||
         die "package installation failed. On Debian 13 the compose package is docker-compose; docker-compose-v2 does not exist."
+
+    if [ "$DRY_RUN" -eq 0 ]; then
+        command -v qrencode >/dev/null 2>&1 ||
+            die "the qrencode command is missing after package installation; the setup QR would not work"
+    fi
 }
 
 package_installed() {
@@ -884,12 +889,17 @@ because accept is not final across base chains. A reboot removes the live rule.
 Do not persist it.
 
 SETUP TOKEN
-After the first boot and reboot, read the one-time token on the console or over
-the temporary SSH path:
+After the first boot, the console shows a QR for the setup URL with the token in
+the URL fragment, the same token in readable groups, and a short one-time code.
+Scan the QR with the phone or laptop that will run the wizard. If no local
+console is attached, read the same block on the appliance terminal or over the
+temporary SSH path:
 
-  sudo bittern setup-token
+  sudo bittern setup-token --qr
 
-The token is single use. Never redirect it into a file, log, or support bundle.
+The token and short code are single use. The short code expires after 10
+minutes. Never redirect the token or QR output into a file, log, or support
+bundle.
 
 NETWORK AND RESOLVER
 Before apt, the installer brings up the management Ethernet link with carrier,
@@ -928,6 +938,6 @@ remove_bootstrap_network
 if [ "$DRY_RUN" -eq 1 ]; then
     log "dry run complete: no packages, files, units, or services were changed"
 else
-    log "install complete: reboot, then read the setup token with sudo bittern setup-token"
+    log "install complete: reboot, then scan the setup QR on the local console"
 fi
 print_notes

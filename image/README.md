@@ -22,6 +22,13 @@ Out of scope:
 - Application bundle updates and their transactions (agent)
 - Fleet management and per-device config distribution (fleet)
 
+## Package set
+
+[packages.txt](packages.txt) is the provisional package set for the image and the POC payload. It
+includes `qrencode`, which renders the first-boot setup QR from standard input. The token is never a
+command argument or a file. Keep the list in step with `PACKAGES` in
+[packaging/install.sh](../packaging/install.sh) until BIT-032 creates the mkosi manifest.
+
 Status: not implemented yet.
 
 Related: [architecture](../docs/architecture.md), [ADR 0007](../docs/adr/README.md).

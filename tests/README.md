@@ -54,6 +54,12 @@ The responsive UI browser check is in [tests/browser](browser/README.md). It is 
 own `bitternd`, and drives Chromium at phone and desktop widths. It is not part of `make check`, and
 its screenshots stay under the gitignored `build/ui-screenshots/`.
 
+The QEMU firstboot scenario decodes the setup QR from `bittern setup-token --qr` with the test-only
+host `zbarimg` dependency, checks the grouped token and short code, completes setup from the decoded
+fragment, and scans the journal, status, and captured logs for the token and short code. The Go tests
+in `agent/internal/setupqr` add a qrencode-to-zbarimg roundtrip when those local tools exist and skip
+it otherwise.
+
 The first-boot goldens are in [tests/firstboot/minimal](firstboot/minimal/expected) and
 [tests/firstboot/camera](firstboot/camera/expected). Secret values are replaced with placeholders and
 the certificate body is omitted from the tree because it is not deterministic. The no-camera tree

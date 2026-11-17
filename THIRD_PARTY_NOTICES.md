@@ -15,6 +15,8 @@ still governs its use. This file is informational and does not replace the upstr
 | ffmpeg | GPL | Bundled in the upstream Frigate image; Bittern does not relicense or rebuild it, and distribution must honor the applicable source-offer obligations. |
 | MediaMTX | MIT | Test-only RTSP server fetched by the QEMU camera fixture at a pinned version and checksum; not shipped in the image or app bundle. |
 | HTMX 2.0.11 | Zero-Clause BSD (0BSD) | Vendored as `ui/static/htmx-2.0.11.min.js` with SHA-256 `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`; license text is in [ui/static/htmx-2.0.11.LICENSE](ui/static/htmx-2.0.11.LICENSE). Never loaded from the network. |
+| `qrencode` | LGPL-2.1-or-later | Debian package in the appliance image package set and the POC payload; the setup block pipes the URL to it on standard input and never passes or stores the token as an argument or file. The Debian package ships its own copyright file. |
+| `zbar-tools` (`zbarimg`) | LGPL-2.1-or-later | Test-only host dependency for the QEMU setup-token scenario, which decodes the terminal QR; not shipped in the appliance image or app bundle. |
 | Frigate+ models | Proprietary | Licensed only for cameras the licensee owns or operates; excluded from the default open distribution and never bundled by Bittern. |
 | Debian packages in the OS image | Per package | Each package keeps its own license; the image ships the corresponding copyright files. |
 | Go toolchain and runtime | BSD-3-Clause | Builds the agent; the Go runtime is linked into Bittern's static binaries. |

@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	secretstore "bittern.invalid/agent/internal/secrets"
+	"bittern.invalid/agent/internal/setupqr"
 )
 
 const (
@@ -40,6 +41,9 @@ const (
 	MinPasswordLength = 8
 	// DefaultSessionTTL is the absolute session lifetime.
 	DefaultSessionTTL = 12 * time.Hour
+	// ShortCodeTTL is the lifetime of the short setup fallback code. The code
+	// is separate from the setup token, single use and rate limited.
+	ShortCodeTTL = 10 * time.Minute
 )
 
 var (
@@ -185,9 +189,10 @@ func (s *Store) SetupRequired() bool {
 	return s.password == nil && s.setupToken != ""
 }
 
-// CompleteSetup validates the token, stores the password hash, removes the
-// token from secrets.yaml, and returns an authenticated session.
-func (s *Store) CompleteSetup(token, password, remote string) (*Session, error) {
+// CompleteSetup validates the setup token or short code, stores the password
+// hash, removes both credentials from secrets.yaml, and returns an
+// authenticated session.
+func (s *Store) CompleteSetup(credential, password, remote string) (*Session, error) {
 	address := remoteAddress(remote)
 	if !s.limiter.allow(address) {
 		return nil, ErrRateLimited
@@ -201,7 +206,22 @@ func (s *Store) CompleteSetup(token, password, remote string) (*Session, error) 
 	expected := s.setupToken
 	s.mu.Unlock()
 
-	if expected == "" || !secureEqual(token, expected) {
+	shortHash := ""
+	var shortExpires time.Time
+	if s.secrets != "" {
+		document, err := secretstore.Load(s.secrets)
+		if err != nil {
+			return nil, fmt.Errorf("auth: read setup credentials: %w", err)
+		}
+		expected = strings.TrimSpace(document.SetupToken)
+		shortHash = document.SetupShortCodeHash
+		shortExpires, _ = time.Parse(time.RFC3339, document.SetupShortCodeExpires)
+	}
+
+	normalized := setupqr.NormalizeToken(credential)
+	tokenValid := expected != "" && secureEqual(normalized, expected)
+	shortValid := setupqr.ShortCodeMatches(credential, shortHash, shortExpires, s.now())
+	if !tokenValid && !shortValid {
 		s.limiter.fail(address)
 		return nil, ErrInvalidSetupToken
 	}
@@ -237,6 +257,35 @@ func (s *Store) CompleteSetup(token, password, remote string) (*Session, error) 
 		return nil, err
 	}
 	return session, nil
+}
+
+// IssueShortCode creates a separate short fallback code and stores only its
+// hash and expiry in secrets.yaml. The caller prints the plaintext once.
+func IssueShortCode(secretsPath string, now time.Time, random io.Reader) (string, time.Time, error) {
+	if secretsPath == "" {
+		return "", time.Time{}, errors.New("auth: secrets path is required for a short code")
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	document, err := secretstore.Load(secretsPath)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("auth: read secrets for short code: %w", err)
+	}
+	if strings.TrimSpace(document.SetupToken) == "" {
+		return "", time.Time{}, errors.New("auth: setup is already complete; no short code is available")
+	}
+	code, err := setupqr.NewShortCode(random)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("auth: generate short code: %w", err)
+	}
+	expires := now.UTC().Add(ShortCodeTTL).Truncate(time.Second)
+	document.SetupShortCodeHash = setupqr.HashShortCode(code)
+	document.SetupShortCodeExpires = expires.Format(time.RFC3339)
+	if err := secretstore.Save(secretsPath, document); err != nil {
+		return "", time.Time{}, fmt.Errorf("auth: store short code: %w", err)
+	}
+	return code, expires, nil
 }
 
 // Login validates the administrator username and password. Unknown users and

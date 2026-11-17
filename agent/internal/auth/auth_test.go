@@ -15,6 +15,7 @@ import (
 	"time"
 
 	secretstore "bittern.invalid/agent/internal/secrets"
+	"bittern.invalid/agent/internal/setupqr"
 )
 
 const testPassword = "correct horse battery staple"
@@ -268,4 +269,108 @@ func TestOpenRefusesMissingPasswordAndToken(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "setup token") {
 		t.Fatalf("open error = %v", err)
 	}
+}
+
+func TestGroupedSetupTokenCompletesSetup(t *testing.T) {
+	const token = "setup-token-value-0123456789-abcdef"
+	store, _, _, _ := testStore(t, token, DefaultRateLimitPolicy())
+	grouped := setupqr.GroupToken(token)
+	if grouped == token {
+		t.Fatal("the test token was not grouped")
+	}
+	if _, err := store.CompleteSetup(grouped, testPassword, "192.0.2.1:1000"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShortCodeCompletesSetupOnceAndIsRemoved(t *testing.T) {
+	const token = "setup-token-value-0123456789"
+	store, secretsPath, statePath, clock := testStore(t, token, DefaultRateLimitPolicy())
+	code, expires, err := IssueShortCode(secretsPath, *clock, bytes.NewReader([]byte{0, 1, 2, 3, 4}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code == "" || strings.HasPrefix(token, code) || strings.Contains(token, code) {
+		t.Fatalf("the short code is not separate from the setup token: %q", code)
+	}
+	if !expires.After(*clock) || expires.After(clock.Add(ShortCodeTTL+time.Second)) {
+		t.Fatalf("short code expiry = %v", expires)
+	}
+	raw, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(code)) {
+		t.Fatal("the plaintext short code is stored in secrets.yaml")
+	}
+	document, err := secretstore.Load(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.SetupShortCodeHash == "" || document.SetupShortCodeExpires == "" {
+		t.Fatal("secrets.yaml does not carry the short code hash and expiry")
+	}
+
+	// A weak password does not consume the short code.
+	if _, err := store.CompleteSetup(code, "short", "192.0.2.1:1000"); !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("weak password error = %v", err)
+	}
+	// The grouped lower-case form is accepted once.
+	grouped := " " + strings.ToLower(setupqr.FormatShortCode(code)) + " "
+	session, err := store.CompleteSetup(grouped, testPassword, "192.0.2.1:1000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !session.Authenticated {
+		t.Fatal("the short code did not create an authenticated session")
+	}
+	if _, err := store.CompleteSetup(code, testPassword, "192.0.2.1:1000"); !errors.Is(err, ErrSetupComplete) {
+		t.Fatalf("reused short code error = %v", err)
+	}
+	document, err = secretstore.Load(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.SetupToken != "" || document.SetupShortCodeHash != "" || document.SetupShortCodeExpires != "" {
+		t.Fatalf("setup credentials remain after completion: %+v", document)
+	}
+	if _, err := os.Stat(secretstore.SetupTokenPath(filepath.Dir(statePath))); !os.IsNotExist(err) {
+		t.Fatalf("the setup token convenience file still exists: %v", err)
+	}
+	if _, _, err := IssueShortCode(secretsPath, *clock, nil); err == nil {
+		t.Fatal("a short code was issued after setup completed")
+	}
+}
+
+func TestShortCodeExpiryAndRateLimit(t *testing.T) {
+	t.Run("expiry", func(t *testing.T) {
+		store, secretsPath, _, clock := testStore(t, "setup-token-value-0123456789", DefaultRateLimitPolicy())
+		code, _, err := IssueShortCode(secretsPath, *clock, bytes.NewReader([]byte{5, 6, 7, 8, 9}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		*clock = clock.Add(ShortCodeTTL)
+		if _, err := store.CompleteSetup(code, testPassword, "192.0.2.1:1000"); !errors.Is(err, ErrInvalidSetupToken) {
+			t.Fatalf("expired short code error = %v", err)
+		}
+		if !store.SetupRequired() {
+			t.Fatal("an expired short code consumed setup")
+		}
+	})
+
+	t.Run("rate limit", func(t *testing.T) {
+		policy := RateLimitPolicy{PerAddress: 2, Global: 10, Window: time.Minute, Lockout: time.Minute}
+		store, secretsPath, _, clock := testStore(t, "setup-token-value-0123456789", policy)
+		if _, _, err := IssueShortCode(secretsPath, *clock, bytes.NewReader([]byte{10, 11, 12, 13, 14})); err != nil {
+			t.Fatal(err)
+		}
+		for attempt := 0; attempt < 2; attempt++ {
+			if _, err := store.CompleteSetup("WRONG123", testPassword, "192.0.2.20:1000"); !errors.Is(err, ErrInvalidSetupToken) {
+				t.Fatalf("attempt %d error = %v", attempt, err)
+			}
+		}
+		if _, err := store.CompleteSetup("WRONG123", testPassword, "192.0.2.20:1000"); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("locked short-code address error = %v", err)
+		}
+	})
 }

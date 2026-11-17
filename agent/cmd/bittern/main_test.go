@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bittern.invalid/agent/internal/auth"
 	secretstore "bittern.invalid/agent/internal/secrets"
+	"bittern.invalid/agent/internal/setupqr"
 )
 
 func repoRoot(t *testing.T) string {
@@ -198,6 +201,7 @@ func TestSetupTokenCommandRefusesAfterSetup(t *testing.T) {
 }
 
 func TestFirstBootOutputDoesNotContainTheSetupToken(t *testing.T) {
+	t.Setenv("BITTERN_CONSOLE", "")
 	root := t.TempDir()
 	stateRoot := filepath.Join(root, "state")
 	configRoot := filepath.Join(root, "etc")
@@ -242,5 +246,162 @@ func TestFirstBootOutputDoesNotContainTheSetupToken(t *testing.T) {
 	}
 	if !strings.Contains(string(output), "sudo bittern setup-token") {
 		t.Fatal("first-boot output does not tell the operator how to read the token")
+	}
+}
+
+func TestSetupTokenQRPayloadAndConsoleBlock(t *testing.T) {
+	stateRoot, configRoot, token := setupTokenFixture(t)
+	originalLAN, originalRender, originalIssue, originalNow := currentLANAddress, renderSetupQR, issueSetupShortCode, now
+	t.Cleanup(func() {
+		currentLANAddress, renderSetupQR, issueSetupShortCode, now = originalLAN, originalRender, originalIssue, originalNow
+	})
+	currentLANAddress = func() (string, error) { return "192.168.1.44", nil }
+	at := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	now = func() time.Time { return at }
+	var encoded string
+	renderSetupQR = func(w io.Writer, payload string) error {
+		encoded = payload
+		_, err := io.WriteString(w, "<QR>\n")
+		return err
+	}
+	issueSetupShortCode = func(string, time.Time, io.Reader) (string, time.Time, error) {
+		return "ABCD2345", at.Add(10 * time.Minute), nil
+	}
+
+	var output bytes.Buffer
+	if err := runSetupTokenTo([]string{
+		"--qr",
+		"--state-root", stateRoot,
+		"--config-root", configRoot,
+	}, &output, func() int { return 0 }); err != nil {
+		t.Fatal(err)
+	}
+	want := "https://192.168.1.44/ui/setup#token=" + token
+	if encoded != want {
+		t.Fatalf("QR payload = %q, want %q", encoded, want)
+	}
+	block := output.String()
+	if !strings.Contains(block, setupqr.GroupToken(token)) {
+		t.Fatalf("block does not contain the grouped token:\n%s", block)
+	}
+	if !strings.Contains(block, "ABCD-2345") {
+		t.Fatalf("block does not contain the short code:\n%s", block)
+	}
+	if strings.Contains(block, token) {
+		t.Fatal("the console block contains the raw token as one contiguous string")
+	}
+	if strings.Contains(block, "#token=") {
+		t.Fatal("the printed block repeats the token fragment")
+	}
+	if strings.Contains(block, "<QR>") == false {
+		t.Fatal("the console block does not contain the rendered QR")
+	}
+}
+
+func TestSetupTokenQRDoesNotRotateShortCodeWhenQRFails(t *testing.T) {
+	stateRoot, configRoot, _ := setupTokenFixture(t)
+	originalLAN, originalRender, originalIssue := currentLANAddress, renderSetupQR, issueSetupShortCode
+	t.Cleanup(func() {
+		currentLANAddress, renderSetupQR, issueSetupShortCode = originalLAN, originalRender, originalIssue
+	})
+	currentLANAddress = func() (string, error) { return "192.168.1.44", nil }
+	renderSetupQR = func(io.Writer, string) error {
+		return errors.New("qrencode is not installed")
+	}
+	issued := false
+	issueSetupShortCode = func(string, time.Time, io.Reader) (string, time.Time, error) {
+		issued = true
+		return "ABCD2345", time.Now().Add(time.Minute), nil
+	}
+	var output bytes.Buffer
+	if err := runSetupTokenTo([]string{
+		"--qr",
+		"--state-root", stateRoot,
+		"--config-root", configRoot,
+	}, &output, func() int { return 0 }); err == nil {
+		t.Fatal("a failed QR render was accepted")
+	}
+	if issued {
+		t.Fatal("the short code was rotated even though the QR failed")
+	}
+	if output.Len() != 0 {
+		t.Fatalf("a failed QR render printed output: %q", output.String())
+	}
+}
+
+func TestFirstBootConsoleBlockGoesOnlyToTheConsole(t *testing.T) {
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	configRoot := filepath.Join(root, "etc")
+	liveRoot := filepath.Join(root, "live")
+	consolePath := filepath.Join(root, "console")
+	if err := os.WriteFile(consolePath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BITTERN_CONSOLE", consolePath)
+	originalLAN, originalRender, originalIssue := currentLANAddress, renderSetupQR, issueSetupShortCode
+	t.Cleanup(func() {
+		currentLANAddress, renderSetupQR, issueSetupShortCode = originalLAN, originalRender, originalIssue
+	})
+	currentLANAddress = func() (string, error) { return "192.168.1.44", nil }
+	var encoded string
+	renderSetupQR = func(w io.Writer, payload string) error {
+		encoded = payload
+		_, err := io.WriteString(w, "<QR>\n")
+		return err
+	}
+	issueSetupShortCode = func(string, time.Time, io.Reader) (string, time.Time, error) {
+		return "ABCD2345", time.Now().Add(10 * time.Minute), nil
+	}
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalStdout := os.Stdout
+	os.Stdout = writer
+	runErr := make(chan error, 1)
+	go func() {
+		err := runFirstBoot([]string{
+			"--offline",
+			"--state-root", stateRoot,
+			"--config-root", configRoot,
+			"--live-root", liveRoot,
+		})
+		os.Stdout = originalStdout
+		_ = writer.Close()
+		runErr <- err
+	}()
+	journalOutput, readErr := io.ReadAll(reader)
+	_ = reader.Close()
+	if err := <-runErr; err != nil {
+		t.Fatal(err)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+
+	document, err := secretstore.Load(filepath.Join(configRoot, "secrets.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(journalOutput), document.SetupToken) {
+		t.Fatal("first-boot stdout contains the setup token")
+	}
+	if strings.Contains(string(journalOutput), setupqr.GroupToken(document.SetupToken)) {
+		t.Fatal("first-boot stdout contains the grouped setup token")
+	}
+	consoleOutput, err := os.ReadFile(consolePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if encoded != "https://192.168.1.44/ui/setup#token="+document.SetupToken {
+		t.Fatalf("console QR payload = %q", encoded)
+	}
+	if !strings.Contains(string(consoleOutput), setupqr.GroupToken(document.SetupToken)) {
+		t.Fatal("the local console block does not contain the grouped token")
+	}
+	if !strings.Contains(string(consoleOutput), "ABCD-2345") {
+		t.Fatal("the local console block does not contain the short code")
 	}
 }

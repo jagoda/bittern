@@ -12,7 +12,7 @@ any machine that cannot be reinstalled.
 
 | File | Purpose |
 | --- | --- |
-| `bittern` | Operator CLI: `detect`, `render`, `first-boot`, `setup-token` |
+| `bittern` | Operator CLI: `detect`, `render`, `first-boot`, `setup-token --qr` |
 | `bitternd` | Status API and TLS wizard daemon |
 | `bittern-first-boot.service` | Oneshot provisioning unit |
 | `bitternd.service` | Status and UI daemon unit |
@@ -43,11 +43,12 @@ does not install packages or claim success. It never writes a public resolver.
 A dry run prints the planned bootstrap actions and changes nothing.
 
 `install.sh` installs `docker.io`, `docker-cli`, `docker-compose`, `nftables`,
-`dnsmasq`, `chrony`, `curl`, `ca-certificates`, and `systemd-resolved` with
-`--no-install-recommends`. Debian 13 splits the Docker CLI (`/usr/bin/docker`)
-into `docker-cli`, which `docker.io` only recommends, so `docker-cli` is
-listed explicitly. The installer checks both `/usr/bin/docker` and
-`/usr/bin/docker-compose` after the package step.
+`dnsmasq`, `chrony`, `curl`, `ca-certificates`, `systemd-resolved`, and
+`qrencode` with `--no-install-recommends`. Debian 13 splits the Docker CLI
+(`/usr/bin/docker`) into `docker-cli`, which `docker.io` only recommends, so
+`docker-cli` is listed explicitly. The installer checks both `/usr/bin/docker` and
+`/usr/bin/docker-compose`, and checks that `qrencode` is on `PATH`, after the
+package step.
 
 The installer enables `nftables.service` after installing the packages, so a
 reboot cannot come up with the firewall unit disabled. It verifies
@@ -77,6 +78,15 @@ installer refuses to run while `resolvconf` or `openresolv` is installed,
 because both conflict with systemd-resolved. A package-started dnsmasq is
 stopped before the resolver starts if it still owns port 53; first boot starts
 it again with the rendered DHCP-only config.
+
+After first boot, the local console shows a QR for
+`https://<lan0-address>/ui/setup#token=<token>`, the grouped setup token, and a
+short one-time code. Scan the QR with the phone or laptop that will run the
+wizard; the setup page reads the fragment locally, clears it, and posts the
+token once. The short code expires after 10 minutes and is a fallback for a
+device that cannot scan the QR. If no local console is attached, run
+`sudo bittern setup-token --qr` on the appliance terminal or over the temporary
+SSH path. Never redirect that output into a file, log, or support bundle.
 
 `cleanup.sh` is a test and development tool, not the product factory reset. It
 removes the POC units and binaries, generated live config, `/etc/bittern`, state

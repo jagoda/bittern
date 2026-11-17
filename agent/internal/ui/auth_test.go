@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -13,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/auth"
 	secretstore "bittern.invalid/agent/internal/secrets"
+	"bittern.invalid/agent/internal/setupqr"
 )
 
 const testPassword = "correct horse battery staple"
@@ -176,7 +179,7 @@ func TestSetupRequiresTokenAndCreatesSession(t *testing.T) {
 		"password":         {testPassword},
 		"password_confirm": {testPassword},
 	})
-	if statusCode != http.StatusUnauthorized || !strings.Contains(body, "setup token is not valid") {
+	if statusCode != http.StatusUnauthorized || !strings.Contains(body, "setup token or short code is not valid") {
 		t.Fatalf("wrong setup token: %d\n%s", statusCode, body)
 	}
 	if strings.Contains(body, token) {
@@ -370,4 +373,82 @@ func TestAuthPagesKeepTheAccessibilityBaseline(t *testing.T) {
 	assertInputsLabelled(t, "login", login)
 	assertContains(t, setup, `class="skip-link"`, `href="#main"`, `id="main"`)
 	assertContains(t, login, `class="skip-link"`, `href="#main"`, `id="main"`)
+}
+
+func issueShortCode(t *testing.T, server *authServer) string {
+	t.Helper()
+	code, _, err := auth.IssueShortCode(server.secrets, testNow, bytes.NewReader([]byte{0, 1, 2, 3, 4}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+func TestSetupPageCarriesTheFragmentScriptAndShortCodeHint(t *testing.T) {
+	server := newAuthTestServer(t, "setup-token-value-0123456789", auth.DefaultRateLimitPolicy())
+	statusCode, body := requestPage(t, server.client, http.MethodGet, server.server.URL+"/ui/wizard", nil)
+	if statusCode != http.StatusOK {
+		t.Fatalf("setup page status: %d", statusCode)
+	}
+	assertContains(t, body,
+		"/ui/static/setup-fragment.js",
+		"Setup token or short code",
+		"short code is single use and expires",
+	)
+	script, err := assets.UI.ReadFile("ui/static/setup-fragment.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, string(script),
+		"window.location.hash",
+		"#token=",
+		"decodeURIComponent",
+		"history.replaceState",
+		"setup-token",
+	)
+}
+
+func TestShortCodeCompletesSetupAndCannotBeReused(t *testing.T) {
+	server := newAuthTestServer(t, "setup-token-value-0123456789", auth.DefaultRateLimitPolicy())
+	code := issueShortCode(t, server)
+
+	statusCode, body := requestPage(t, server.client, http.MethodGet, server.server.URL+"/ui/wizard", nil)
+	if statusCode != http.StatusOK || !strings.Contains(body, "Set up Bittern") {
+		t.Fatalf("setup page status: %d", statusCode)
+	}
+	csrf := csrfFromPage(t, body)
+	statusCode, body = requestPage(t, server.client, http.MethodPost, server.server.URL+"/ui/setup", url.Values{
+		auth.CSRFFormField: {csrf},
+		"setup_token":      {setupqr.FormatShortCode(strings.ToLower(code))},
+		"password":         {testPassword},
+		"password_confirm": {testPassword},
+	})
+	if statusCode != http.StatusOK || !strings.Contains(body, "Welcome to Bittern") {
+		t.Fatalf("short-code setup status: %d\n%s", statusCode, body)
+	}
+	if server.store.SetupRequired() {
+		t.Fatal("setup is still required after the short code was used")
+	}
+
+	// A second submission with the same code and CSRF token cannot set up again.
+	statusCode, body = requestPage(t, server.client, http.MethodPost, server.server.URL+"/ui/setup", url.Values{
+		auth.CSRFFormField: {csrf},
+		"setup_token":      {code},
+		"password":         {testPassword},
+		"password_confirm": {testPassword},
+	})
+	if statusCode != http.StatusOK || !strings.Contains(body, "Appliance status") {
+		t.Fatalf("reused short code status: %d\n%s", statusCode, body)
+	}
+	if strings.Contains(body, "Welcome to Bittern") {
+		t.Fatal("a reused short code completed setup again")
+	}
+
+	document, err := secretstore.Load(server.secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.SetupToken != "" || document.SetupShortCodeHash != "" || document.SetupShortCodeExpires != "" {
+		t.Fatal("setup credentials remain after the short-code flow")
+	}
 }

@@ -187,15 +187,16 @@ does not apply gets a one-line reason in the review.
 - Rule: First-run secrets reach the device that runs the wizard without being copied, typed from
   another screen, or placed in a request URL, page body, log, or status. Normal owner work does not
   require a console, shell, or config edit.
-- Evidence: [setup token QR](notes/2026-11-15-setup-token-qr.md) records the current copy step and the
-  fragment design. The [GK41 hardware run](notes/2026-11-15-gk41-hardware-run.md) records the token
-  copied from the appliance console as a named Level 1 exception.
-  [BIT-019](plan/implementation-plan.md#bit-019-setup-token-qr-exchange) owns the fix.
+- Evidence: [setup token QR](notes/2026-11-15-setup-token-qr.md) records the fragment design and
+  [the implementation note](notes/2026-11-17-setup-token-qr-implementation.md) records the console
+  block, short-code lifecycle and the tests. The
+  [GK41 hardware run](notes/2026-11-15-gk41-hardware-run.md) records the old copied-token exception
+  that [BIT-019](plan/implementation-plan.md#bit-019-setup-token-qr-exchange) removes.
 - Do: Show a console QR for `https://<lan0-address>/ui/setup#token=<token>`, read the fragment
   locally, clear it, post the token once, and keep the grouped token and short code as the
   no-JavaScript fallback.
-- Don't: Ask the owner to carry a token on USB or type it from the console, put it in a query string,
-  or render it in status, logs, or the support bundle.
+- Don't: Ask the owner to carry a token on USB or make typing it from the console the normal path,
+  put it in a query string, or render it in status, logs, or the support bundle.
 - Check: [BIT-019](plan/implementation-plan.md#bit-019-setup-token-qr-exchange) acceptance covers QR
   decode, one-time fragment use, short-code expiry and rate limiting, the no-JavaScript fallback, and
   a scan of the journal, logs, status, and support bundle for the token. The

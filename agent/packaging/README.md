@@ -15,9 +15,12 @@ runs the same idempotent provisioning path again. `StateDirectory=bittern` and
 `ConfigurationDirectory=bittern` create the state and config roots. The run
 writes the TLS certificate, the Frigate administrator password, and the
 authoritative one-time UI setup token into the config root. It writes the
-operator convenience copy to `/var/lib/bittern/setup-token` at mode 0600 and
-prints instructions only. Nothing prints the token to the journal. The operator
-reads it with `sudo bittern setup-token` on the terminal or over SSH.
+operator convenience copy to `/var/lib/bittern/setup-token` at mode 0600. The
+unit sets `BITTERN_CONSOLE=/dev/tty1`; the command then writes the setup QR, the
+grouped token and the short code directly to that local console, not to stdout
+or the journal. Without a local console it prints the existing instruction and
+`sudo bittern setup-token --qr` prints the block on the caller's terminal. Do
+not redirect that block into a file, log, or support bundle.
 
 The unit keeps the hardening baseline but must write more than the status
 daemon: `ReadWritePaths` grants `/etc` and `/var/lib/bittern`. The whole `/etc`

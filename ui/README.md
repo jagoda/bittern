@@ -25,14 +25,24 @@ read-only and bounded; every layer result is shown, and a camera that does not a
 entered by address with its credentials.
 
 First boot writes the authoritative one-time setup token to `/etc/bittern/secrets.yaml` and a mode
-0600 convenience copy to `/var/lib/bittern/setup-token`. It prints instructions only. Read the token
-on the appliance terminal or over SSH with `sudo bittern setup-token`. The first visit to `/ui/`
-redirects to `/ui/setup`, which requires that token and asks the owner to set the administrator
-password. The password is stored as a salted PBKDF2-HMAC-SHA256 hash with 600,000 iterations in
-`/var/lib/bittern/auth.json`; both token copies are removed and the token cannot be reused. Later
-visits use `/ui/login`. The current console read is temporary; BIT-019 adds a QR exchange so the
-token does not have to be copied between devices, and the setup page will accept the fragment token
-once.
+0600 convenience copy to `/var/lib/bittern/setup-token`. The local console shows a QR for
+`https://<lan0-address>/ui/setup#token=<token>`, the token in readable groups, and a separate short
+one-time code. Scan the QR with the device that opens the wizard; the setup page reads the fragment
+locally, clears it with `history.replaceState` before submitting, and posts the token once in the
+form body. The fragment never reaches the server, an access log, or a `Referer`.
+
+The first visit to `/ui/` redirects to `/ui/setup`, which accepts the token or short code and asks
+the owner to set the administrator password. The short code is a separate value, stored only as a
+hash and expiry in `/etc/bittern/secrets.yaml`, and expires after 10 minutes. Both credentials use
+the same per-address and global rate limit. The password is stored as a salted
+PBKDF2-HMAC-SHA256 hash with 600,000 iterations in `/var/lib/bittern/auth.json`; both token copies
+and the short-code material are removed and neither credential can be reused. Later visits use
+`/ui/login`. If no local console is available, `sudo bittern setup-token --qr` prints the same block
+on the appliance terminal or over SSH.
+
+The setup page keeps working with JavaScript disabled: the grouped token or short code is entered by
+hand. `ui/static/setup-fragment.js` only fills the field and clears the fragment when JavaScript is
+available. `sudo bittern setup-token` without `--qr` keeps the plain token output for scripts.
 
 Sessions are server-side, expire after 12 hours, and use a `Secure`, `HttpOnly`,
 `SameSite=Strict` cookie scoped to `/ui`. Every mutating form carries a per-session CSRF token. Login
@@ -169,7 +179,8 @@ and screenshot requirement are in
 ## Vendored assets
 
 HTMX is version 2.0.11, vendored as `static/htmx-2.0.11.min.js` with its license in
-`static/htmx-2.0.11.LICENSE`. The SHA-256 of the script is
+`static/htmx-2.0.11.LICENSE`. The setup fragment reader is `static/setup-fragment.js`, a local
+script allowed by the self-only CSP; there is no inline script. The SHA-256 of the script is
 `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`. Bittern never loads it from the
 network. Record the version and checksum in the app bundle manifest when that manifest exists.
 

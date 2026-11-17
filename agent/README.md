@@ -29,8 +29,8 @@ The config loader, the BIT-003 renderer including Frigate config, compose and un
 hardware detection, the resumable apply transaction from BIT-011, first-boot provisioning, the
 read-only status daemon from BIT-006, and the BIT-007 first-run wizard and status page skeleton are
 implemented. The `bittern` CLI
-has `detect`, `render`, `first-boot` and `setup-token`; it is still a local command, not a client of a
-daemon API.
+has `detect`, `render`, `first-boot`, `setup-token` and `setup-token --qr`; it is still a local
+command, not a client of a daemon API.
 `bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the authenticated
 UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The setup network and storage
 checks read the live status builder; `--ui-mock` selects mock status states and sample checks, while
@@ -47,9 +47,10 @@ daemon.
 | `internal/hardware/` | Read-only NIC, disk, accelerator, CPU and memory detection |
 | `internal/apply/` | Generation staging, native checks, atomic live writes, journal, rollback and `Inspect` |
 | `internal/firstboot/` | Identity, secrets, setup token, TLS certificate, minimal config, first apply and marker |
-| `internal/secrets/` | Mode 0600 `secrets.yaml` document, redaction values, token invalidation |
+| `internal/secrets/` | Mode 0600 `secrets.yaml` document, redaction values, token and short-code invalidation |
+| `internal/setupqr/` | Setup URL fragment, token grouping, short-code generation and hash, qrencode terminal QR |
 | `internal/tlsutil/` | UI certificate and private-key loading, SHA-256 fingerprint, TLS configuration |
-| `internal/auth/` | Setup token, PBKDF2 password hash, sessions, CSRF, rate limits |
+| `internal/auth/` | Setup token and short code, PBKDF2 password hash, sessions, CSRF, rate limits |
 | `internal/status/` | Status document, injected probes, state aggregation, in-memory render checks |
 | `internal/discovery/` | Layered lease, ARP, ONVIF WS-Discovery, ONVIF device and RTSP candidates on `cam0` |
 | `internal/ui/` | First-run wizard, login and setup pages, status pages, embedded templates and assets |
@@ -251,8 +252,14 @@ separate loopback listener and is not mounted on the UI listener.
 `<state-root>/first-boot.json` only after the apply commits. The TLS private key lives only in the
 `0600` secrets file, together with the generated Frigate admin password and the one-time setup
 token. First boot also writes the token to `<state-root>/setup-token` at mode 0600 for operator
-convenience. It prints instructions only. Read the token with `sudo bittern setup-token`; the first
-successful setup removes both copies. The certificate SANs contain the configured hostname and the
+convenience. On a local console it prints a QR for
+`https://<lan0-address>/ui/setup#token=<token>`, the grouped token, and a separate short code. The
+unit sets `BITTERN_CONSOLE=/dev/tty1`; the block is written directly to that device, so the service
+journal never contains the token. Without a local console, first boot prints the existing
+instruction and `sudo bittern setup-token --qr` prints the same block on the caller's terminal.
+`setup-token` without `--qr` keeps the plain token output for scripts. The first successful setup
+removes both token copies and the short-code material; the short code expires after 10 minutes and
+is single use. The certificate SANs contain the configured hostname and the
 current `lan0` address when one exists; a rerun keeps the fingerprint, and an identity reset
 regenerates it and the setup token.
 

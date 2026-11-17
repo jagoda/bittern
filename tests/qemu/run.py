@@ -69,6 +69,79 @@ def run_command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[s
     return subprocess.run(args, text=True, capture_output=True, **kwargs)
 
 
+ANSI_QR_ESCAPE = re.compile(r"\x1b\[([0-9;]*)m")
+
+
+def ansi_qr_pgm(output: str) -> bytes:
+    """Turn qrencode's ANSI terminal output into a PGM image for zbarimg."""
+    rows: list[list[int]] = []
+    for line in output.splitlines():
+        if "\x1b[" not in line:
+            continue
+        cells: list[int] = []
+        background = ""
+        index = 0
+        while index < len(line):
+            if line[index] == "\x1b":
+                match = ANSI_QR_ESCAPE.match(line, index)
+                if match is None:
+                    raise HarnessError("the setup QR has an unterminated ANSI escape")
+                code = match.group(1)
+                if code in ("40", "47"):
+                    background = code
+                elif code != "0":
+                    raise HarnessError(f"the setup QR has an unexpected ANSI code {code!r}")
+                index = match.end()
+                continue
+            if line[index] != " ":
+                raise HarnessError(f"the setup QR has an unexpected character {line[index]!r}")
+            if background not in ("40", "47"):
+                raise HarnessError("the setup QR has a character without a background colour")
+            cells.append(0 if background == "40" else 255)
+            index += 1
+        if not cells:
+            continue
+        if len(cells) % 2 != 0:
+            raise HarnessError("the setup QR row has an odd number of terminal cells")
+        row: list[int] = []
+        for offset in range(0, len(cells), 2):
+            if cells[offset] != cells[offset + 1]:
+                raise HarnessError("the setup QR module is not two terminal cells wide")
+            row.append(cells[offset])
+        rows.append(row)
+    if not rows:
+        raise HarnessError("the setup QR output has no ANSI rows")
+    width = len(rows[0])
+    if any(len(row) != width for row in rows):
+        raise HarnessError("the setup QR rows have different widths")
+    scale = 4
+    image = bytearray(f"P5\n{width * scale} {len(rows) * scale}\n255\n".encode("ascii"))
+    for row in rows:
+        line = bytearray()
+        for value in row:
+            line.extend(bytes([value]) * scale)
+        for _ in range(scale):
+            image.extend(line)
+    return bytes(image)
+
+
+def decode_ansi_qr(output: str) -> str:
+    """Decode the terminal QR with the test-only zbarimg command."""
+    if shutil.which("zbarimg") is None:
+        raise HarnessError(
+            "zbarimg is not installed; install zbar-tools on the host to decode the setup QR"
+        )
+    result = subprocess.run(
+        ["zbarimg", "-q", "--raw", "-"],
+        input=ansi_qr_pgm(output),
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()[:500]
+        raise HarnessError(f"zbarimg could not decode the setup QR: {detail}")
+    return result.stdout.decode("utf-8", "replace").strip()
+
+
 def load_config() -> dict[str, Any]:
     # The override keeps a second harness worktree from colliding with the
     # fixed host forwards in config.json. The committed defaults stay unchanged.
@@ -1691,6 +1764,8 @@ class FirstbootScenario:
         self.phases: list[dict[str, Any]] = []
         self.captured: list[str] = []
         self.token = ""
+        self.short_code = ""
+        self.setup_url = ""
         self.admin_password = ""
         self.camera_address = config["network"]["cam"]["camera_address"]
         self.camera_port = 8554
@@ -1709,7 +1784,17 @@ class FirstbootScenario:
         self.failed_phase = ""
 
     def redact(self, text: str) -> str:
-        values = [value for value in (self.token, self.admin_password, self.camera_url) if value]
+        values = [
+            value
+            for value in (
+                self.token,
+                self.short_code,
+                self.admin_password,
+                self.camera_url,
+                self.setup_url,
+            )
+            if value
+        ]
         for value in values:
             text = text.replace(value, "<redacted>")
         return text
@@ -1750,6 +1835,7 @@ class FirstbootScenario:
         self.run_phase("reboot", self.reboot_once)
         self.run_phase("resolver", self.assert_resolver_after_reboot)
         self.run_phase("setup-token", self.read_setup_token)
+        self.run_phase("setup-token-qr", self.read_setup_token_qr)
         self.run_phase("daemon", self.start_daemon)
         self.run_phase("cam0-down", self.assert_cam0_down_status)
         self.run_phase("dhcp-lease", self.assert_dhcp_lease)
@@ -1898,6 +1984,8 @@ class FirstbootScenario:
             raise HarnessError("installer package list does not name docker-cli")
         if "systemd-resolved" not in output:
             raise HarnessError("installer package list does not name systemd-resolved")
+        if "qrencode" not in output:
+            raise HarnessError("installer package list does not name qrencode")
         self.appliance.ssh("test -x /usr/bin/resolvectl", timeout=30)
         self.appliance.ssh(
             f'test "$(readlink {FIRSTBOOT_RESOLV_CONF})" = ../run/systemd/resolve/stub-resolv.conf',
@@ -1935,7 +2023,8 @@ class FirstbootScenario:
         self.appliance.ssh(
             "sudo -n sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
             "command -v docker; command -v docker-compose; command -v curl; command -v nft; "
-            "command -v dnsmasq; command -v chronyd; test -d /var/lib/bittern/media'",
+            "command -v dnsmasq; command -v chronyd; command -v qrencode; "
+            "test -d /var/lib/bittern/media'",
             timeout=60,
         )
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
@@ -2364,6 +2453,11 @@ class FirstbootScenario:
         if not token or any(char.isspace() for char in token):
             raise HarnessError("bittern setup-token did not return one token value")
         self.token = token
+        secrets = self.guest_file(FIRSTBOOT_SECRETS, secret=True)
+        if "setup_short_code_hash:" not in secrets:
+            raise HarnessError(
+                "first boot did not write the console short-code hash; the local console block may not have run"
+            )
         after = self.appliance.ssh(
             f"sudo -n stat -c '%a %U:%G' {FIRSTBOOT_TOKEN_PATH}", timeout=30
         ).stdout.strip()
@@ -2377,8 +2471,57 @@ class FirstbootScenario:
         ).stdout
         if token in journal:
             raise HarnessError("the setup token appears in the systemd journal")
+        if "setup QR not shown" in journal:
+            raise HarnessError("first boot could not write the setup block to the local console")
         self.capture("setup-token-journal.txt", journal)
         return "token read with mode 0600 and absent from the service journal"
+
+    def read_setup_token_qr(self) -> str:
+        output = self.appliance.ssh("sudo -n bittern setup-token --qr", timeout=30).stdout
+        decoded = decode_ansi_qr(output)
+        address = self.appliance.ssh(
+            "ip -4 -o addr show dev lan0", timeout=30
+        ).stdout.split()
+        if len(address) < 4 or "/" not in address[3]:
+            raise HarnessError("lan0 has no IPv4 address for the setup URL")
+        lan_address = address[3].split("/", 1)[0]
+        expected = f"https://{lan_address}/ui/setup#token={self.token}"
+        if decoded != expected:
+            raise HarnessError(
+                "the decoded QR URL is not the exact https://<lan0-address>/ui/setup "
+                "URL with the setup token in the fragment"
+            )
+        parsed = urllib.parse.urlsplit(decoded)
+        if parsed.fragment != "token=" + self.token:
+            raise HarnessError("the QR fragment is not the exact setup token")
+        self.setup_url = decoded
+
+        grouped_match = re.search(r"^Setup token:\s*(\S.*)$", output, re.MULTILINE)
+        if grouped_match is None:
+            raise HarnessError("the setup block does not print the grouped token")
+        grouped = grouped_match.group(1).replace(" ", "")
+        if grouped != self.token:
+            raise HarnessError("the grouped token does not decode to the setup token")
+
+        short_match = re.search(r"^Short code:\s*([0-9A-Za-z-]+)", output, re.MULTILINE)
+        if short_match is None:
+            raise HarnessError("the setup block does not print the short code")
+        short_code = short_match.group(1).replace("-", "").upper()
+        if not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{8}", short_code):
+            raise HarnessError("the short code has an unexpected format")
+        if short_code in self.token:
+            raise HarnessError("the short code is a prefix or truncation of the setup token")
+        self.short_code = short_code
+
+        secrets = self.guest_file(FIRSTBOOT_SECRETS, secret=True)
+        if short_code in secrets:
+            raise HarnessError("the plaintext short code appears in secrets.yaml")
+        if "setup_short_code_hash:" not in secrets:
+            raise HarnessError("secrets.yaml does not carry the short-code hash")
+        return (
+            "QR decodes to the lan0 setup URL with the token in the fragment; "
+            "the grouped token matches; a separate short code was issued"
+        )
 
     def start_daemon(self) -> str:
         loaded = self.appliance.ssh(
@@ -2431,14 +2574,58 @@ class FirstbootScenario:
         ).hexdigest()[:20]
         client = WizardClient(int(self.config["network"]["lan"]["hostfwd"]["ui"]))
         client.get_page("/ui/setup")
+
+        # The short code is a fallback credential. A weak password proves it is
+        # accepted without consuming it; the real setup below uses the token
+        # from the QR fragment.
+        if self.short_code:
+            client.post(
+                "/ui/setup",
+                {
+                    "setup_token": self.short_code,
+                    "password": "short",
+                    "password_confirm": "short",
+                },
+                expect=422,
+            )
+
+        fragment_token = self.token
+        if self.setup_url:
+            parsed = urllib.parse.urlsplit(self.setup_url)
+            if parsed.fragment != "token=" + self.token:
+                raise HarnessError("the setup URL fragment does not carry the setup token")
+            fragment_token = parsed.fragment[len("token=") :]
         client.post(
             "/ui/setup",
             {
-                "setup_token": self.token,
+                "setup_token": fragment_token,
                 "password": self.admin_password,
                 "password_confirm": self.admin_password,
             },
         )
+
+        # A second submission and a reload cannot reuse the token. The
+        # authenticated session is redirected away from the setup page.
+        status, location, _ = client._request(
+            "POST",
+            "/ui/setup",
+            {
+                "csrf_token": client.csrf,
+                "setup_token": fragment_token,
+                "password": self.admin_password,
+                "password_confirm": self.admin_password,
+            },
+        )
+        if status != 303 or location != "/ui/status":
+            raise HarnessError(
+                f"a second setup submission returned HTTP {status} Location {location!r}"
+            )
+        status, location, _ = client._request("GET", "/ui/setup")
+        if status != 303 or location != "/ui/status":
+            raise HarnessError(
+                f"a setup reload returned HTTP {status} Location {location!r}"
+            )
+
         body = client.get_page("/ui/wizard")
         if "Welcome to Bittern" not in body:
             raise HarnessError("wizard welcome page is missing after setup")
@@ -2866,6 +3053,8 @@ rm -f /tmp/bittern-frigate.cookies
         secrets = self.guest_file(FIRSTBOOT_SECRETS, secret=True)
         if re.search(r"^setup_token:\s*\S", secrets, re.MULTILINE):
             raise HarnessError("setup_token is still present in secrets.yaml after setup")
+        if re.search(r"^setup_short_code_(hash|expires_at):\s*\S", secrets, re.MULTILINE):
+            raise HarnessError("short-code material is still present in secrets.yaml after setup")
         if "tls:" not in secrets or "private_key_pem:" not in secrets:
             raise HarnessError("secrets.yaml does not carry the TLS private key")
         self.asserted_files.append("/etc/bittern/secrets.yaml")
@@ -2911,6 +3100,7 @@ rm -f /tmp/bittern-frigate.cookies
     def assert_logs_clean(self) -> str:
         forbidden = {
             "setup token": self.token,
+            "short code": self.short_code,
             "administrator password": self.admin_password,
             "camera URL": self.camera_url,
         }
@@ -2921,6 +3111,7 @@ rm -f /tmp/bittern-frigate.cookies
         if self.appliance.serial_log.exists():
             serial = self.appliance.serial_log.read_text(encoding="utf-8", errors="replace")
         captured = "".join(self.captured)
+        status_text = json.dumps(self.status, sort_keys=True) if self.status else ""
         for label, value in forbidden.items():
             if not value:
                 continue
@@ -2930,9 +3121,14 @@ rm -f /tmp/bittern-frigate.cookies
                 raise HarnessError(f"the appliance serial log contains the {label}")
             if value in captured:
                 raise HarnessError(f"a captured harness log contains the {label}")
+            if value in status_text:
+                raise HarnessError(f"the status document contains the {label}")
         (self.log_dir / "journal.txt").write_text(journal, encoding="utf-8")
         (self.log_dir / "harness-transcript.txt").write_text(captured, encoding="utf-8")
-        return "journal, serial log and harness transcript contain no token, admin password or camera URL"
+        return (
+            "journal, serial log, harness transcript and status contain no token, "
+            "short code, admin password or camera URL"
+        )
 
     def capture_failure(self) -> None:
         parts: list[str] = []
@@ -3815,6 +4011,7 @@ class AdoptionScenario(FirstbootScenario):
         self.run_phase("reboot", self.reboot_once)
         self.run_phase("resolver", self.assert_resolver_after_reboot)
         self.run_phase("setup-token", self.read_setup_token)
+        self.run_phase("setup-token-qr", self.read_setup_token_qr)
         self.run_phase("daemon", self.start_daemon)
         self.run_phase("cam0-down", self.assert_cam0_down_status)
         self.run_phase("dhcp-lease", self.assert_dhcp_lease)

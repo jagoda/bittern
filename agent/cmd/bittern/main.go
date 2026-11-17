@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/auth"
@@ -20,14 +23,25 @@ import (
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
 	secretstore "bittern.invalid/agent/internal/secrets"
+	"bittern.invalid/agent/internal/setupqr"
 )
 
 const usage = `usage:
   bittern detect
   bittern render --config PATH --out DIR
   bittern first-boot [--state-root DIR] [--config-root DIR] [--live-root DIR] [--offline]
-  bittern setup-token [--state-root DIR] [--config-root DIR] [--auth-state PATH]
+  bittern setup-token [--qr] [--state-root DIR] [--config-root DIR] [--auth-state PATH]
 `
+
+var (
+	now                 = time.Now
+	currentLANAddress   = firstboot.CurrentLANAddress
+	renderSetupQR       = setupqr.RenderQR
+	issueSetupShortCode = auth.IssueShortCode
+	openLocalConsole    = localConsole
+)
+
+var errNoLocalConsole = errors.New("no local console")
 
 func main() {
 	if len(os.Args) < 2 {
@@ -152,12 +166,17 @@ func runFirstBoot(args []string) error {
 	result, err := firstboot.Run(options)
 	if err != nil {
 		if result.SetupTokenPath != "" {
-			fmt.Println("first boot did not complete. Read the one-time setup token with:")
-			fmt.Println("  sudo bittern setup-token")
+			fmt.Println("first boot did not complete. Show the one-time setup block with:")
+			fmt.Println("  sudo bittern setup-token --qr")
 		}
 		return err
 	}
 	printFirstBootResult(result, *offline)
+	if result.Status == "complete" {
+		if err := printConsoleSetupBlock(*stateRoot, *configRoot); err != nil && !errors.Is(err, errNoLocalConsole) {
+			fmt.Fprintln(os.Stderr, "setup QR not shown:", err)
+		}
+	}
 	return nil
 }
 
@@ -171,6 +190,7 @@ func runSetupTokenTo(args []string, stdout io.Writer, effectiveUID func() int) e
 	stateRoot := flags.String("state-root", "/var/lib/bittern", "state root holding setup-token and auth state")
 	configRoot := flags.String("config-root", "/etc/bittern", "directory holding secrets.yaml")
 	authState := flags.String("auth-state", "", "authentication state file (default STATE_ROOT/auth.json)")
+	qr := flags.Bool("qr", false, "print a QR, the grouped setup token and a short one-time code")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -184,8 +204,81 @@ func runSetupTokenTo(args []string, stdout io.Writer, effectiveUID func() int) e
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(stdout, token)
+	if !*qr {
+		_, err = fmt.Fprintln(stdout, token)
+		return err
+	}
+	lanAddress, err := currentLANAddress()
+	if err != nil {
+		return fmt.Errorf("cannot show a setup QR: read lan0: %w", err)
+	}
+	if strings.TrimSpace(lanAddress) == "" {
+		return errors.New("cannot show a setup QR: lan0 has no IPv4 address; run without --qr for the plain token")
+	}
+	return writeSetupBlock(stdout, token, lanAddress, filepath.Join(*configRoot, "secrets.yaml"), now())
+}
+
+// writeSetupBlock renders the QR before it rotates the short code, so a missing
+// qrencode leaves the stored credentials untouched. The token is passed to
+// qrencode on standard input and is never an argument or a temporary file.
+func writeSetupBlock(w io.Writer, token, lanAddress, secretsPath string, at time.Time) error {
+	payload, err := setupqr.SetupURL(lanAddress, token)
+	if err != nil {
+		return err
+	}
+	var rendered bytes.Buffer
+	if err := renderSetupQR(&rendered, payload); err != nil {
+		return err
+	}
+	pageURL, err := setupqr.PageURL(lanAddress)
+	if err != nil {
+		return err
+	}
+	shortCode, expires, err := issueSetupShortCode(secretsPath, at, nil)
+	if err != nil {
+		return err
+	}
+	block := setupqr.Block{
+		PageURL:   pageURL,
+		Token:     token,
+		ShortCode: shortCode,
+		Expires:   expires,
+		Now:       at,
+	}
+	_, err = io.WriteString(w, setupqr.FormatBlock(block, rendered.String()))
 	return err
+}
+
+func printConsoleSetupBlock(stateRoot, configRoot string) error {
+	console, err := openLocalConsole()
+	if err != nil {
+		return err
+	}
+	defer console.Close()
+	token, err := loadSetupToken(stateRoot, configRoot, "")
+	if err != nil {
+		return err
+	}
+	lanAddress, err := currentLANAddress()
+	if err != nil {
+		return fmt.Errorf("read lan0: %w", err)
+	}
+	if strings.TrimSpace(lanAddress) == "" {
+		return errors.New("lan0 has no IPv4 address; run sudo bittern setup-token --qr after DHCP")
+	}
+	return writeSetupBlock(console, token, lanAddress, filepath.Join(configRoot, "secrets.yaml"), now())
+}
+
+func localConsole() (io.WriteCloser, error) {
+	path := strings.TrimSpace(os.Getenv("BITTERN_CONSOLE"))
+	if path == "" {
+		return nil, errNoLocalConsole
+	}
+	console, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open local console %s: %w", path, err)
+	}
+	return console, nil
 }
 
 func loadSetupToken(stateRoot, configRoot, authState string) (string, error) {
@@ -243,7 +336,7 @@ func printFirstBootResult(result firstboot.Result, offline bool) {
 	}
 	if result.SetupTokenPath != "" {
 		fmt.Printf("  setup token: %s (mode 0600, single use)\n", result.SetupTokenPath)
-		fmt.Println("  Read it on the appliance terminal or over SSH with: sudo bittern setup-token")
+		fmt.Println("  Show the setup QR on the appliance terminal with: sudo bittern setup-token --qr")
 	}
 	if result.RecordingConfigured {
 		fmt.Printf("  recording: %s (%s)\n", result.RecordingDisk, result.RecordingByID)

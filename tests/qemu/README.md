@@ -7,11 +7,16 @@ harness needs no TAP device, bridge, root network setup, or Docker socket on the
 
 Status: executed on a KVM-enabled container on 2026-11-14 and repeated on 2026-11-15. All four
 harness tests, the Frigate fixture smoke test, the firewall probe, the firstboot scenarios, and the
-BIT-008 adoption scenario pass on 2026-11-15. The measured cold-boot,
-snapshot, and restore times are in
-[the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot` scenario also passes
-with the camera link down through first boot and apply: generation 2, Frigate healthy, one camera,
-and a JPEG snapshot. The carrierless run and measured phase times are in
+BIT-008 adoption scenario pass on 2026-11-15. The firstboot and adoption scenarios with the
+setup-token QR phase passed again on 2026-11-17. The measured cold-boot, snapshot, and restore
+times are in [the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot`
+scenario also passes with the camera link down through first boot and apply: generation 2, Frigate
+healthy, one camera, and a JPEG snapshot. The same scenario reads `bittern setup-token --qr`,
+decodes the terminal QR to the exact `https://<lan0-address>/ui/setup#token=<token>` payload, checks
+the grouped token and short code, completes setup from the fragment, and scans the journal and
+status for either value.
+
+The carrierless run and measured phase times are in
 [the first-boot note](../../docs/notes/2026-11-14-qemu-firstboot.md).
 
 The guest lifecycle was exercised on 2026-11-15 with alternate host ports: default stop after a
@@ -41,7 +46,7 @@ management NIC; the host-side test forward is bound to `127.0.0.1` only.
 Host packages:
 
 ```sh
-sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client zbar-tools
 ```
 
 The camera guest installs `ffmpeg` with cloud-init. The appliance guest installs `docker.io`,
@@ -49,7 +54,8 @@ The camera guest installs `ffmpeg` with cloud-init. The appliance guest installs
 `/var/lib/bittern/media`. Debian 13 splits the Docker CLI (`/usr/bin/docker`) into `docker-cli`,
 which `docker.io` only recommends. Those installs happen inside the guests on first boot and need
 outbound access through QEMU user networking. The host does not need Docker. The `firstboot`
-scenario also needs a Go toolchain on the host to build the two static binaries.
+scenario also needs a Go toolchain on the host to build the two static binaries and `zbarimg` from
+`zbar-tools` to decode the terminal setup QR without writing the token or its image to disk.
 
 ## Usage
 
@@ -237,8 +243,12 @@ asserts the appliance's dnsmasq lease file records that MAC and address. This is
 a camera guest without `dhclient`: assert port 67 and a lease entry after a synthetic request.
 
 The scenario then reads the setup token with `sudo bittern setup-token`, asserts the token file is
-mode 0600 and absent from the service journal, starts `bitternd` on TLS, and reads the status API
-with `cam0` still down. It asserts `network.cam0.carrier` is false, the `10.77.0.1/24` address is
+mode 0600 and absent from the service journal, checks that first boot wrote the console short-code
+hash, and reads `sudo bittern setup-token --qr`. It decodes the terminal QR with the host `zbarimg`,
+checks the URL fragment, grouped token and short code, and completes the wizard from the fragment
+after proving the short code is accepted without being consumed. It rejects a second setup
+submission and a setup reload, starts `bitternd` on TLS, and reads the status API with `cam0` still
+down. It asserts `network.cam0.carrier` is false, the `10.77.0.1/24` address is
 present, and the network section is degraded for the unplugged camera. Only then does it raise the
 QEMU link and wait for the network section to return to ok. It drives the full wizard over HTTPS with
 cookies and CSRF tokens, asserts that the network and storage steps show the live status values

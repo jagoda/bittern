@@ -165,16 +165,30 @@ per [ADR 0016](adr/0016-bittern-owns-frigate-config.md).
 
 First boot generates a one-time setup token and stores the authoritative copy
 as `setup_token` in `/etc/bittern/secrets.yaml`. It also writes an operator
-convenience copy to `/var/lib/bittern/setup-token` at mode 0600. First boot
-prints instructions only, never the token. The owner reads it explicitly on the
-appliance terminal or over SSH with `sudo bittern setup-token`; that command is
-the only path that prints the value, and it is not a service log.
+convenience copy to `/var/lib/bittern/setup-token` at mode 0600. The local
+console shows the setup block: a QR for
+`https://<lan0-address>/ui/setup#token=<token>`, the token in readable groups,
+and a separate short one-time code. The token is in the URL fragment, so the
+browser never sends it in an HTTP request, access log, proxy log, or `Referer`.
 
-The token is excluded from first-boot results, the status document, and support
-output. The first UI visit requires it. On success the owner sets the
-administrator password, both token copies are removed, and an authenticated
-session is created. Later visits use the login page. The only interactive
-account name is `admin`.
+The setup page reads the fragment locally, clears it with
+`history.replaceState` before submitting, and posts the token once in the form
+body. With JavaScript disabled the grouped token or short code is entered by
+hand. The short code is a separate random value, never a prefix or truncation
+of the token. It is stored only as a domain-separated SHA-256 hash and expiry in
+`/etc/bittern/secrets.yaml`, expires after 10 minutes, is valid once, and uses
+the same per-address and global setup rate limit as the token.
+
+The token and short code are excluded from first-boot results, the status
+document, service logs, and support output. The first UI visit requires one of
+them. On success the owner sets the administrator password, both token copies
+and the short-code material are removed, and an authenticated session is
+created. Later visits use the login page. The only interactive account name is
+`admin`.
+
+If no local console is available, first boot prints the existing instruction
+and the owner runs `sudo bittern setup-token --qr`. That command prints the
+block to its caller and is not a service log.
 
 The password is stored in `/var/lib/bittern/auth.json` (mode 0600) as a salted
 PBKDF2-HMAC-SHA256 hash with 600,000 iterations, using only `crypto/hmac` and
@@ -216,11 +230,13 @@ as a secret. The status document never includes raw `appliance.yaml` content,
 rendered file bodies, secrets, or environment dumps. It never includes the setup
 token, the administrator password hash, a session identifier, or a CSRF token.
 
-The setup token is never printed by first boot or by the daemon. It joins the
-redactor's literal values as soon as first boot reads the secrets file, so a
-token value cannot appear in status output, a structured log line, or support
-output. The explicit `bittern setup-token` command writes only to the caller's
-terminal; under systemd nothing invokes it.
+The setup token is never printed by first boot's stdout or by the daemon. It
+joins the redactor's literal values as soon as first boot reads the secrets
+file, so a token value cannot appear in status output, a structured log line,
+or support output. The local console block is written directly to the console
+device, not to the service journal. The explicit `bittern setup-token --qr`
+command writes only to the caller's terminal; under systemd nothing invokes it.
+The short code is printed once in the same block and only its hash is stored.
 
 Logs are one JSON object per event on one line. The daemon logs
 `daemon.start`, `daemon.stopping`, `daemon.stopped`, `daemon.failed`,
@@ -245,8 +261,11 @@ is the oneshot that runs `bittern first-boot` after local filesystems and before
 grants `/etc` and `/var/lib/bittern` because the transaction atomically replaces
 `/etc/nftables.conf` and writes the generated network, DHCP and chrony files,
 plus `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c` and the firewall health probe, and
-`CAP_NET_RAW` for the camera discovery socket.
-The QEMU first-boot scenario installs and runs both units.
+`CAP_NET_RAW` for the camera discovery socket. It sets
+`BITTERN_CONSOLE=/dev/tty1` so `bittern first-boot` writes the setup QR, grouped
+token and short code directly to the local console instead of the journal. The
+image and POC package set installs `qrencode` for that block. The QEMU
+first-boot scenario installs and runs both units.
 
 Related: [architecture](architecture.md), [agent README](../agent/README.md),
 [ADR 0012](adr/0012-testing-and-release-gates.md),

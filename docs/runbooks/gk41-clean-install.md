@@ -40,17 +40,13 @@ Network and DNS are not runbook steps. The network and DNS steps are removed by
 and configures the resolver from that lease. The checks below verify the result, not an operator
 procedure.
 
-Two temporary exceptions are named below. They are not the normal procedure, they are allowed only
-while their ticket is open, and each result must record them.
+One temporary exception is named below. It is not the normal procedure, it is allowed only while its
+ticket is open, and the result must record it.
 
 - Preparing the dedicated recording drive before first boot. This is a temporary exception owned by
   [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation), which removes
   it with storage selection and preparation. The smallest input is an already formatted drive
   mounted at `/var/lib/bittern/media`.
-- Copying the setup token from the appliance console to the phone or laptop that opens the wizard,
-  including the USB copy workaround. This is a temporary setup exception owned by
-  [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange), which removes it with a
-  console QR that carries the token in the URL fragment.
 
 The camera is not an exception any more. Leave it on DHCP, connect it to `cam0` for the wizard, and
 let discovery adopt it. Bittern writes the `dhcp-host` reservation for the leased address; visiting
@@ -398,11 +394,11 @@ network: <name> obtained <address> from DHCP
 network: seeded /etc/resolv.conf from the DHCP lease on <name> (<dns>)
 network: getent hosts deb.debian.org resolved before apt
 network: install network bootstrap ready
-installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode
 docker: Docker version ...
 docker-compose: Docker Compose version ...
 resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
-install complete: reboot, then read the setup token with sudo bittern setup-token
+install complete: reboot, then scan the setup QR on the local console
 ```
 
 A dry run prints the planned package, network, Docker, resolver, dnsmasq, binary, and unit actions
@@ -507,47 +503,45 @@ that or the operator does.
 
 ### Setup token, TLS, and administrator password
 
-Read the token on the console. Do not redirect it into a file, a log, or a support bundle.
+The first boot writes the setup block to the local console. It shows a QR for
+`https://<lan0-address>/ui/setup#token=<token>`, the grouped token, and a short one-time code. Scan
+the QR with the phone or laptop that will open the wizard. The fragment never reaches the server;
+the setup page reads it locally, clears it from the address bar, and posts the token once.
 
-The current console token is temporary. Today it has to be carried from the appliance console to
-the phone or laptop that opens the wizard, including the USB copy workaround, and that manual copy
-is not the product path. [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange)
-replaces it with a console QR that opens the setup URL with the token in the fragment, plus the
-grouped token and a short one-time code fallback. Keep using the console read below until that
-ticket lands.
+If no local console is attached, read and print the same block on the appliance terminal or over the
+temporary SSH path. Do not redirect it into a file, a log, or a support bundle.
 
 ```sh
-sudo bittern setup-token
+sudo bittern setup-token --qr
 sudo stat -c '%a %U:%G %n' /var/lib/bittern/setup-token
 ```
 
-Expected: the command prints one token value and the file is `600 root:root`. Use the placeholder
-`<setup-token>` when writing the result.
+Expected: the command prints a QR, the grouped token, a short code that expires after 10 minutes,
+and the setup URL without the fragment. The file is `600 root:root`. Do not copy the token or short
+code into the run record.
 
-Get the LAN address and open the wizard:
-
-```sh
-ip -4 -br address show lan0
-```
-
-Open `https://<lan0-address>/ui/` from the house LAN and accept the self-signed certificate warning.
-Compare the browser fingerprint with the console:
+Open the wizard from the QR, or open `https://<lan0-address>/ui/` from the house LAN and accept the
+self-signed certificate warning. Compare the browser fingerprint with the console:
 
 ```sh
 sudo openssl x509 -in /etc/bittern/tls/server.crt -noout -fingerprint -sha256
 ```
 
-Expected: the fingerprints match. Enter `<setup-token>` once and set `<admin-password>`. Do not write
-either value into the run record.
+Expected: the fingerprints match. The setup page fills the token from the fragment. Set
+`<admin-password>` once. If the device cannot scan the QR or has JavaScript disabled, enter the
+grouped token or the short code by hand. The short code is single use, expires after 10 minutes, and
+is subject to the same per-address and global setup rate limit.
 
-Confirm setup removed both token copies:
+After setup, confirm the address bar has no fragment and a reload does not submit the token again.
+Confirm setup removed both token copies and the short-code material:
 
 ```sh
 sudo test ! -e /var/lib/bittern/setup-token && echo setup-token-file-removed
 sudo grep -q '^setup_token:' /etc/bittern/secrets.yaml && echo setup-token-still-present || echo setup-token-secret-removed
+sudo grep -Eq '^setup_short_code_(hash|expires_at):' /etc/bittern/secrets.yaml && echo short-code-still-present || echo short-code-removed
 ```
 
-Expected: `setup-token-file-removed` and `setup-token-secret-removed`.
+Expected: `setup-token-file-removed`, `setup-token-secret-removed`, and `short-code-removed`.
 
 ### Camera and apply
 
@@ -711,15 +705,13 @@ is the setup, not part of the Bittern acceptance path.
    address, reservation, or secret by hand.
 7. Run the install and verification section above without changes, then run the reboot checks.
 
-Level 2 passes only when every check passes and the only non-automatic inputs were the Debian
-install plus the two named temporary exceptions: the recording-drive preparation
-([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)) and copying
-the setup token from the appliance console
-([BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange)). The camera credentials
-are owner input, not an appliance bridge, and the wizard writes them. Network and DNS are automatic;
-no operator step configures them. If the run needs a manual `systemctl enable`,
-`.link`, `.network`, address, resolver, nftables load, dnsmasq reservation, camera UI change, compose
-override, or Docker policy, it is not a Level 2 pass.
+Level 2 passes only when every check passes and the only non-automatic input was the Debian install
+plus the one named temporary exception: the recording-drive preparation
+([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). The camera
+credentials are owner input, and the wizard writes them; scanning the setup QR is not a copy step.
+Network and DNS are automatic; no operator step configures them. If the run needs a manual
+`systemctl enable`, `.link`, `.network`, address, resolver, nftables load, dnsmasq reservation,
+camera UI change, compose override, or Docker policy, it is not a Level 2 pass.
 
 Common ways Level 1 can pass while Level 2 fails:
 
@@ -776,8 +768,8 @@ so the next first-boot run can start a new transaction. If the failure is
 `apply:health:lan0-address`, collect the networkd journal and both journal paths. The per-generation
 manifests carry the check and health results. The status document is already redacted. The Frigate
 log may contain an operator typed camera URL, so read it before sharing. Never include
-`/etc/bittern/secrets.yaml`, the setup token, the administrator password, or a camera URL with
-credentials.
+`/etc/bittern/secrets.yaml`, the setup token, the short code, the setup URL fragment, the
+administrator password, or a camera URL with credentials.
 
 Add the new symptom to the Bug ledger in the
 [GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md#bug-ledger) before trying a different

@@ -3,14 +3,16 @@
 - Date: 2026-11-15
 - Status: design note for [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange)
   and [BIT-020](../plan/implementation-plan.md#bit-020-responsive-and-mobile-friendly-web-ui);
-  no implementation on this branch
+  BIT-019 implementation is recorded in
+  [the setup token QR implementation note](2026-11-17-setup-token-qr-implementation.md)
 - Related: [ADR 0010](../adr/0010-security-and-privacy-posture.md),
   [ADR 0019](../adr/0019-ui-stack.md), [UI](../../ui/README.md),
   [clean-install runbook](../runbooks/gk41-clean-install.md),
   [status contract](../status.md), [implementation plan](../plan/implementation-plan.md)
 
-This note records the intended QR design and why the token travels in the URL fragment. The current
-console token and the USB copy workaround stay until the ticket is implemented.
+This note records the intended QR design and why the token travels in the URL fragment. BIT-019 now
+implements the QR, grouped token and short-code fallback; the implementation findings are in the
+linked note.
 
 ## Why change the current path
 

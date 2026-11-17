@@ -162,7 +162,7 @@ sudo ./install.sh
 
 ```text
 verifying bundled SHA256SUMS
-installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode
 docker: Docker version ...
 docker-compose: Docker Compose version ...
 resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
@@ -512,10 +512,16 @@ sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
 
 ## Setup token and TLS
 
-- [ ] Read the one-time token on the console, or over the temporary SSH rule:
+First boot writes the setup block to the local console. It carries a QR for
+`https://<lan0-address>/ui/setup#token=<token>`, the grouped token, and a short one-time code. Scan
+the QR with the phone or laptop that will run the wizard. The fragment stays in the browser and is
+cleared before the form is submitted.
+
+- [ ] If no local console is attached, print the same block on the console or over the temporary SSH
+      rule:
 
 ```sh
-sudo bittern setup-token
+sudo bittern setup-token --qr
 ```
 
 - [ ] Confirm the operator copy is root-owned mode 0600:
@@ -524,8 +530,9 @@ sudo bittern setup-token
 sudo stat -c '%a %U:%G %n' /var/lib/bittern/setup-token
 ```
 
-- [ ] Do not redirect the token into a file, a log, or a support bundle. The token is single use.
-- [ ] Get the `lan0` address and open the wizard from the house LAN:
+- [ ] Do not redirect the token, the QR block, or the short code into a file, a log, or a support
+      bundle. The token is single use; the short code expires after 10 minutes and is single use.
+- [ ] Open the wizard from the QR, or get the `lan0` address and open it from the house LAN:
 
 ```sh
 ip -4 -br address show lan0
@@ -545,12 +552,14 @@ systemctl status bitternd.service --no-pager
 sudo journalctl -u bitternd.service -b --no-pager
 ```
 
-- [ ] Enter the setup token once and set the administrator password.
-- [ ] Confirm setup removed both token copies:
+- [ ] Set the administrator password. If the device cannot scan the QR or has JavaScript disabled,
+      enter the grouped token or the short code once.
+- [ ] Confirm setup removed both token copies and the short-code material:
 
 ```sh
 sudo test ! -e /var/lib/bittern/setup-token && echo setup-token-file-removed
 sudo grep -q '^setup_token:' /etc/bittern/secrets.yaml && echo setup-token-still-present || echo setup-token-secret-removed
+sudo grep -Eq '^setup_short_code_(hash|expires_at):' /etc/bittern/secrets.yaml && echo short-code-still-present || echo short-code-removed
 ```
 
 - [ ] Remove the temporary SSH rule now that the UI answers on 443. List the handle and delete the
@@ -681,7 +690,7 @@ sudo systemctl restart bitternd.service
 ## Collect for debugging
 
 Collect only these files. Do not include `secrets.yaml`, `auth.json`, camera URLs with
-credentials, or the setup token.
+credentials, the setup token, the short code, or the setup URL fragment.
 
 - [ ] Full hardware inventory, no secrets:
 

@@ -10,6 +10,9 @@ RequiresMountsFor=/etc/bittern /var/lib/bittern
 
 [Service]
 Type=oneshot
+# The setup QR block goes directly to the local virtual console. The service's
+# stdout and stderr still go to the journal and never contain the token.
+Environment=BITTERN_CONSOLE=/dev/tty1
 RemainAfterExit=yes
 ExecStart=/usr/bin/bittern first-boot
 TimeoutStartSec=10min

@@ -556,6 +556,12 @@ func safeLANAddress(provider func() (string, error)) string {
 	return address
 }
 
+// CurrentLANAddress returns the first IPv4 address on lan0. The setup QR and
+// the certificate SAN both use it.
+func CurrentLANAddress() (string, error) {
+	return currentLANAddress()
+}
+
 func currentLANAddress() (string, error) {
 	iface, err := net.InterfaceByName("lan0")
 	if err != nil {
