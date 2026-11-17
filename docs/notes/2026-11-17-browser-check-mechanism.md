@@ -1,11 +1,12 @@
 # Browser check mechanism for the responsive UI
 
 - Date: 2026-11-17
-- Status: Accepted ADR, no implementation
+- Status: Accepted ADR, harness landed 2026-11-17
 - Related: [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md),
   [BIT-020](../plan/implementation-plan.md#bit-020-responsive-and-mobile-friendly-web-ui),
   [open questions](../open-questions.md), [principles](../principles.md),
-  [UI README](../../ui/README.md), [implementation plan](../plan/implementation-plan.md)
+  [UI README](../../ui/README.md), [implementation plan](../plan/implementation-plan.md),
+  [first browser-check run](2026-11-17-browser-check-first-run.md)
 
 This note records the recon finding that forced a decision and the provisional defaults that let
 BIT-020 continue while the open questions are answered. The decision itself is
@@ -91,5 +92,8 @@ recreated.
 
 ## Next step
 
-BIT-020 adds `tests/browser/`, the route manifest, the pinned package files, the `ui-browser-check`
-target, and the prerequisite documentation. No check is implemented by this note or by the ADR.
+The harness is implemented in [tests/browser](../../tests/browser/README.md), with the route
+manifest, pinned package files, prerequisite README, and `make ui-browser-check` target. The first
+run and the layout findings are in
+[the first browser-check note](2026-11-17-browser-check-first-run.md). Run the check again after the
+BIT-020 layout work lands.

@@ -1,0 +1,334 @@
+// Opt-in headless browser check for the Bittern UI (ADR 0025).
+//
+// Run it through `make ui-browser-check`, which provisions the daemon and the
+// pinned Node package. The harness starts its own bitternd, signs in through
+// the real auth flow, walks tests/browser/routes.json at both widths, writes
+// one screenshot per route and width under build/ui-screenshots, and fails on
+// page overflow, an unreachable control, or an overlapped control.
+
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { checkLayout } from "./assertions.mjs";
+import { startBitternd } from "./server.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "../..");
+const SCREENSHOT_DIR = path.join(ROOT, "build", "ui-screenshots");
+const WIDTHS = [
+  { name: "phone", width: 390, height: 844 },
+  { name: "desktop", width: 1280, height: 800 },
+];
+
+async function readJSON(file) {
+  return JSON.parse(await readFile(file, "utf8"));
+}
+
+function slugFor(entry) {
+  return entry.variant ? `${entry.route}-${entry.variant}` : entry.route;
+}
+
+async function waitForPage(page) {
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+}
+
+async function runEntry({ page, entry, width, baseURL, results }) {
+  const slug = slugFor(entry);
+  const label = `${width.name} ${slug} (${entry.path})`;
+  const target = `${baseURL}${entry.path}`;
+  const screenshot = path.join(
+    SCREENSHOT_DIR,
+    `${slug}-${width.width}x${width.height}.png`,
+  );
+  const result = {
+    index: entry.index,
+    label,
+    slug,
+    width: width.name,
+    failures: [],
+    warnings: [],
+    screenshot: false,
+  };
+
+  try {
+    await page.goto(target, { waitUntil: "load", timeout: 15_000 });
+    await waitForPage(page);
+    const expectedPath = new URL(target).pathname;
+    const actualPath = new URL(page.url()).pathname;
+    if (actualPath !== expectedPath) {
+      result.failures.push(
+        `landed on ${actualPath} instead of ${expectedPath}; the session or route state is wrong`,
+      );
+    }
+    await page.screenshot({ path: screenshot });
+    result.screenshot = true;
+    const layout = await checkLayout(page);
+    result.failures.push(...layout.failures);
+    result.warnings.push(...layout.warnings);
+  } catch (error) {
+    result.failures.push(`could not load the page: ${error.message}`);
+  }
+
+  results.push(result);
+}
+
+async function completeSetup(page, setupToken, adminPassword) {
+  try {
+    await page.fill("#setup-token", setupToken);
+    await page.fill("#setup-password", adminPassword);
+    await page.fill("#setup-password-confirm", adminPassword);
+    await Promise.all([
+      page.waitForURL("**/ui/wizard", { timeout: 15_000 }),
+      page.click("button[type='submit']"),
+    ]);
+  } catch (error) {
+    const alert = await page.locator(".alert").innerText().catch(() => "");
+    throw new Error(
+      `setup did not complete: ${error.message}${alert ? ` (${alert})` : ""}`,
+    );
+  }
+}
+
+async function signIn(page, adminPassword) {
+  try {
+    await page.fill("#login-username", "admin");
+    await page.fill("#login-password", adminPassword);
+    await Promise.all([
+      page.waitForURL("**/ui/status", { timeout: 15_000 }),
+      page.click("button[type='submit']"),
+    ]);
+  } catch (error) {
+    const alert = await page.locator(".alert").innerText().catch(() => "");
+    throw new Error(
+      `sign-in did not complete: ${error.message}${alert ? ` (${alert})` : ""}`,
+    );
+  }
+}
+
+async function ensureCameraReview(page, baseURL, state) {
+  if (state.review) {
+    return;
+  }
+  try {
+    await page.goto(`${baseURL}/ui/wizard/camera`, { waitUntil: "load" });
+    await page.fill("#camera-name", "Front door");
+    await page.fill("#camera-address", "10.77.0.20");
+    await page.fill("#camera-port", "554");
+    await page.fill("#camera-path", "/stream1");
+    await page.fill("#camera-username", "viewer");
+    await page.fill("#camera-password", "camera-password");
+    await Promise.all([
+      page.waitForURL("**/ui/wizard/review", { timeout: 15_000 }),
+      page.locator("#camera-form button[type='submit']").click(),
+    ]);
+    state.review = true;
+  } catch (error) {
+    const alert = await page.locator(".alert").innerText().catch(() => "");
+    throw new Error(
+      `the camera step did not reach review: ${error.message}${alert ? ` (${alert})` : ""}`,
+    );
+  }
+}
+
+async function ensureApplied(page, baseURL, state) {
+  await ensureCameraReview(page, baseURL, state);
+  if (state.applied) {
+    return;
+  }
+  try {
+    await Promise.all([
+      page.waitForURL("**/ui/wizard/done", { timeout: 15_000 }),
+      page.getByRole("button", { name: "Apply configuration" }).click(),
+    ]);
+    state.applied = true;
+  } catch (error) {
+    const alert = await page.locator(".alert").innerText().catch(() => "");
+    throw new Error(
+      `the apply step did not reach done: ${error.message}${alert ? ` (${alert})` : ""}`,
+    );
+  }
+}
+
+async function prepareEntry(page, entry, baseURL, state) {
+  if (entry.prepare === "review") {
+    await ensureCameraReview(page, baseURL, state);
+  } else if (entry.prepare === "applied") {
+    await ensureApplied(page, baseURL, state);
+  }
+}
+
+async function main() {
+  const packageJSON = await readJSON(path.join(HERE, "package.json"));
+  const pinnedPlaywright = packageJSON.devDependencies["@playwright/test"];
+
+  let playwright;
+  try {
+    playwright = await import("@playwright/test");
+  } catch {
+    console.error(
+      `ui-browser-check needs @playwright/test ${pinnedPlaywright}; ` +
+        "run: cd tests/browser && npm ci",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const { chromium } = playwright;
+
+  const manifest = await readJSON(path.join(HERE, "routes.json"));
+  manifest.forEach((entry, index) => {
+    entry.index = index;
+  });
+
+  const browserJSON = await readJSON(
+    path.join(HERE, "node_modules", "playwright-core", "browsers.json"),
+  );
+  const chromiumPin = browserJSON.browsers.find((browser) => browser.name === "chromium");
+  const executable = chromium.executablePath();
+  if (!existsSync(executable)) {
+    console.error(
+      `ui-browser-check needs the pinned Chromium ${chromiumPin.browserVersion} ` +
+        `(revision ${chromiumPin.revision}) at ${executable}; ` +
+        "run: cd tests/browser && npx playwright install --with-deps chromium",
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const binary = process.env.BITTERND_BIN
+    ? path.resolve(process.env.BITTERND_BIN)
+    : path.join(ROOT, "build", "browser", "bitternd");
+
+  await rm(SCREENSHOT_DIR, { recursive: true, force: true });
+  await mkdir(SCREENSHOT_DIR, { recursive: true });
+
+  let server;
+  let browser;
+  try {
+    server = await startBitternd({ binary });
+    browser = await chromium.launch({ headless: true });
+    const browserVersion = browser.version();
+
+    const manifestRoutes = [...new Set(manifest.map((entry) => entry.route))];
+    console.log("Bittern UI browser check (ADR 0025)");
+    console.log(
+      `Playwright ${pinnedPlaywright}, Chromium ${chromiumPin.revision} ` +
+        `(${chromiumPin.browserVersion}, running ${browserVersion})`,
+    );
+    console.log(`bitternd: ${binary}`);
+    console.log(
+      `routes: ${manifest.length} screens from ${manifestRoutes.length} routes ` +
+        `in tests/browser/routes.json`,
+    );
+    console.log(
+      `widths: ${WIDTHS.map((w) => `${w.width}x${w.height} (${w.name})`).join(", ")}`,
+    );
+    console.log(`screenshots: ${path.relative(ROOT, SCREENSHOT_DIR)}/`);
+    console.log("");
+
+    const results = [];
+    const setupEntries = manifest.filter((entry) => entry.flow === "setup");
+    const guestEntries = manifest.filter((entry) => entry.flow === "guest");
+    const authEntries = manifest.filter((entry) => entry.flow === "auth");
+
+    const setupPages = [];
+    for (const width of WIDTHS) {
+      const viewport = { width: width.width, height: width.height };
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      for (const entry of setupEntries) {
+        await runEntry({ page, entry, width, baseURL: server.baseURL, results });
+      }
+      setupPages.push({ width, page, context });
+    }
+    if (setupPages.length === 0) {
+      throw new Error("routes.json has no setup route; the auth state cannot be seeded");
+    }
+    await completeSetup(setupPages[0].page, server.setupToken, server.adminPassword);
+    for (const setupPage of setupPages) {
+      await setupPage.context.close();
+    }
+
+    for (const width of WIDTHS) {
+      const viewport = { width: width.width, height: width.height };
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      for (const entry of guestEntries) {
+        await runEntry({ page, entry, width, baseURL: server.baseURL, results });
+      }
+      await signIn(page, server.adminPassword);
+
+      const state = { review: false, applied: false };
+      for (const entry of authEntries) {
+        try {
+          await prepareEntry(page, entry, server.baseURL, state);
+          await runEntry({ page, entry, width, baseURL: server.baseURL, results });
+        } catch (error) {
+          results.push({
+            index: entry.index,
+            label: `${width.name} ${slugFor(entry)} (${entry.path})`,
+            slug: slugFor(entry),
+            width: width.name,
+            failures: [error.message],
+            warnings: [],
+            screenshot: false,
+          });
+        }
+      }
+      await context.close();
+    }
+
+    const widthOrder = new Map(WIDTHS.map((width, index) => [width.name, index]));
+    results.sort(
+      (left, right) =>
+        left.index - right.index || widthOrder.get(left.width) - widthOrder.get(right.width),
+    );
+
+    let failureCount = 0;
+    let warningCount = 0;
+    for (const result of results) {
+      if (result.failures.length > 0) {
+        failureCount += result.failures.length;
+        console.log(`FAIL ${result.label}`);
+        for (const failure of result.failures) {
+          console.log(`  - ${failure}`);
+        }
+      }
+      if (result.warnings.length > 0) {
+        warningCount += result.warnings.length;
+        console.log(`WARN ${result.label}`);
+        for (const warning of result.warnings) {
+          console.log(`  - ${warning}`);
+        }
+      }
+    }
+
+    const screenshotCount = results.filter((result) => result.screenshot).length;
+    const expectedScreens = manifest.length * WIDTHS.length;
+    console.log("");
+    console.log(
+      `checked ${results.length} of ${expectedScreens} route-width screens, ` +
+        `wrote ${screenshotCount} screenshots, ${manifestRoutes.length} routes at ` +
+        `${WIDTHS.length} widths`,
+    );
+    if (failureCount > 0) {
+      console.log(`browser check failed: ${failureCount} failure(s), ${warningCount} warning(s)`);
+      process.exitCode = 1;
+    } else {
+      console.log(`browser check passed: 0 failures, ${warningCount} warning(s)`);
+    }
+  } finally {
+    if (browser) {
+      await browser.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+}
+
+main().catch((error) => {
+  console.error(`ui-browser-check: ${error.message}`);
+  process.exitCode = 1;
+});

@@ -235,7 +235,9 @@ path. Existing keys are preserved unless the owner supplied a new credential. Th
 never a browser field. A camera that names a `credentials_ref` whose key is missing fails before
 `appliance.yaml` is written. When the adopted address is inside the DHCP pool, the camera carries
 the discovered MAC and the renderer writes the Bittern-owned reservation file. It is selected when the daemon runs with `--ui` and without `--ui-mock`; the mock mode and the UI
-tests keep `ui.StubApplier`, which writes nothing. The non-mock setup checks use `ui.AgentChecks`,
+tests keep `ui.StubApplier`, which writes nothing. The opt-in browser check adds
+`--ui-mock-apply`, which swaps that stub for a preview applier that returns success without writing
+files so the wizard-done route is reachable. The non-mock setup checks use `ui.AgentChecks`,
 which reads the status builder shared with the status page; `--ui-mock` keeps the sample
 `ui.MockChecks` data. The UI listener is TLS by default; `--ui-listen` overrides the address for
 tests, and `--ui-insecure-http` is a loopback-only development mode. The status API remains on its

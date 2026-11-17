@@ -1,0 +1,101 @@
+# browser
+
+`tests/browser/` is the opt-in Playwright check for the responsive Bittern UI. It loads every
+owner-facing route in a real Chromium layout engine at phone and desktop widths, fails on page-level
+horizontal overflow, an unreachable control, or an overlapped control, and writes one screenshot per
+route and width. The decision and its boundaries are in
+[ADR 0025](../../docs/adr/0025-browser-check-for-the-responsive-ui.md).
+
+This check is not part of `make check`, `make test`, `make schema`, `make style-check`,
+`make link-check`, or `make ui-test`. It needs Node, a downloaded browser, and network access once
+to install them, so it stays a deliberate developer step.
+
+## Provision
+
+The check is pinned to one pair: Playwright selects the Chromium revision, so there is no second
+version to keep in step. The current pair is:
+
+| Component | Version |
+| --- | --- |
+| Node.js | 24.22.3 |
+| npm | 11.19.1 |
+| `@playwright/test` | 1.65.1 (exact, no range) |
+| Chromium revision | 1255 |
+| Chromium build | 159.0.8154.6 (Chrome for Testing) |
+
+From the repository root:
+
+```sh
+cd tests/browser
+npm ci
+npx playwright install --with-deps chromium
+```
+
+`--with-deps` installs the system libraries and needs root or passwordless sudo. The browser lives
+in the container or user cache, so a recreated development container provisions it again. To change
+the pair, update `package.json`, run `npm install` to refresh `package-lock.json`, install the new
+Chromium, update this table, and run the check in the same change.
+
+If Node, the package, or the browser is missing, `make ui-browser-check` fails with the exact
+missing fact and the command above instead of a stack trace.
+
+## Run
+
+```sh
+make ui-browser-check
+```
+
+The target builds `bitternd` into the gitignored `build/browser/`, then the harness starts it with a
+throwaway config, secrets file, auth state, and state root. The daemon runs on two loopback ports
+with `--ui --ui-mock --ui-insecure-http`; `--ui-mock-apply` lets the preview wizard finish its apply
+page without writing any system file. The harness completes the real setup and login flow, walks
+`routes.json`, and removes the temporary root on exit.
+
+Screenshots go to `build/ui-screenshots/` and nowhere else. That directory is already covered by the
+repository's `/build/` ignore rule. No screenshot is committed while [OQ-28](../../docs/open-questions.md)
+is open.
+
+## What is checked
+
+The viewport pair is provisional under [OQ-26](../../docs/open-questions.md) and
+[OQ-27](../../docs/open-questions.md):
+
+| Name | CSS pixels |
+| --- | --- |
+| phone | 390 by 844 |
+| desktop | 1280 by 800 |
+
+For every route and width the harness asserts:
+
+- `document.documentElement.scrollWidth <= window.innerWidth + 1`.
+- Every visible link, button, input, select, textarea, and non-negative tab target can be scrolled
+  fully into the viewport and can be focused.
+- The centre of every such control is the control itself, or a descendant, rather than another
+  element covering it.
+- A control smaller than 24 by 24 CSS pixels fails. A control smaller than 44 by 44 CSS pixels
+  warns without failing. These are the provisional values from ADR 0025, not a design standard.
+
+A skip link that is deliberately off-screen until focused is measured after focus brings it into
+view. An off-screen control that does not appear on focus still fails.
+
+`routes.json` covers every `Responsive` row in `agent/internal/ui/routes.go`, plus all five status
+states. Each entry names the route, the concrete path, the auth flow (`setup`, `guest`, or `auth`),
+and any wizard preparation (`review` or `applied`).
+
+The Go test in `agent/internal/ui/ui_browser_manifest_test.go` fails when a responsive route is
+missing from the manifest or the manifest names a route that is not a responsive entry. Regenerate
+it with:
+
+```sh
+cd agent && go test ./internal/ui -run TestBrowserRouteManifest -update
+```
+
+The `-update` flag is shared with the generated route table in `ui/README.md`.
+
+## Limitations
+
+This is Chromium only, at fixed viewports. It does not test Firefox or WebKit, real touch input,
+device pixel ratio, dynamic viewport units, browser zoom, the self-signed TLS interstitial, or
+whether a physical camera can scan the setup QR. It is not a pixel-diff tool; a green run is
+geometry evidence, not a substitute for looking at the screenshots. There is no CI and no release
+gate here.

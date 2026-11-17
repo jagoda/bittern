@@ -1,0 +1,94 @@
+[
+  {
+    "route": "setup",
+    "path": "/ui/setup",
+    "flow": "setup"
+  },
+  {
+    "route": "login",
+    "path": "/ui/login",
+    "flow": "guest"
+  },
+  {
+    "route": "wizard",
+    "path": "/ui/wizard",
+    "flow": "auth"
+  },
+  {
+    "route": "wizard-network",
+    "path": "/ui/wizard/network",
+    "flow": "auth"
+  },
+  {
+    "route": "wizard-storage",
+    "path": "/ui/wizard/storage",
+    "flow": "auth"
+  },
+  {
+    "route": "wizard-camera",
+    "path": "/ui/wizard/camera",
+    "flow": "auth"
+  },
+  {
+    "route": "wizard-review",
+    "path": "/ui/wizard/review",
+    "flow": "auth",
+    "prepare": "review"
+  },
+  {
+    "route": "wizard-done",
+    "path": "/ui/wizard/done",
+    "flow": "auth",
+    "prepare": "applied"
+  },
+  {
+    "route": "cameras",
+    "path": "/ui/cameras",
+    "flow": "auth"
+  },
+  {
+    "route": "camera-edit",
+    "path": "/ui/cameras/front_door/edit",
+    "flow": "auth"
+  },
+  {
+    "route": "camera-remove",
+    "path": "/ui/cameras/front_door/remove",
+    "flow": "auth"
+  },
+  {
+    "route": "status",
+    "path": "/ui/status",
+    "flow": "auth",
+    "variant": "ready"
+  },
+  {
+    "route": "status",
+    "path": "/ui/status?state=booting",
+    "flow": "auth",
+    "variant": "booting"
+  },
+  {
+    "route": "status",
+    "path": "/ui/status?state=degraded",
+    "flow": "auth",
+    "variant": "degraded"
+  },
+  {
+    "route": "status",
+    "path": "/ui/status?state=updating",
+    "flow": "auth",
+    "variant": "updating"
+  },
+  {
+    "route": "status",
+    "path": "/ui/status?state=failed",
+    "flow": "auth",
+    "variant": "failed"
+  },
+  {
+    "route": "not-found",
+    "path": "/ui/missing",
+    "flow": "auth"
+  }
+]

@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-IGNORED_DIRS = {".git", ".hg", ".svn", ".worktrees", "vendor"}
+IGNORED_DIRS = {".git", ".hg", ".svn", ".worktrees", "node_modules", "vendor"}
 EM_DASH = "\u2014"
 SETEXT_UNDERLINE_RE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 ATX_RE = re.compile(r"^(#{1,6})(.*)$")

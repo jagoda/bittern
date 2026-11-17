@@ -21,3 +21,7 @@ __pycache__/
 /agent/internal/assets/*
 !/agent/internal/assets/assets.go
 !/agent/internal/assets/assets_test.go
+
+# Opt-in browser check dependencies. The lockfile is committed; node_modules is
+# installed with npm ci and is never part of the repository or the appliance.
+/tests/browser/node_modules/

@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
-IGNORED_DIRS = {".git", ".hg", ".svn", ".worktrees", "vendor"}
+IGNORED_DIRS = {".git", ".hg", ".svn", ".worktrees", "node_modules", "vendor"}
 COMPONENT_DIRS = ("agent", "ui", "schema", "templates", "defaults", "image", "tests", "fleet")
 
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")

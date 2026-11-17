@@ -49,6 +49,11 @@ The renderer contract is the golden suite in [tests/render](render/README.md). I
 dual-NIC, IPv6-off, four-camera CPU, POC, Hailo plus QSV, no-camera, and overlap cases, the native
 validation hooks, the `.link` outputs, the Frigate config and compose files, and the exact expected
 files.
+
+The responsive UI browser check is in [tests/browser](browser/README.md). It is opt-in, starts its
+own `bitternd`, and drives Chromium at phone and desktop widths. It is not part of `make check`, and
+its screenshots stay under the gitignored `build/ui-screenshots/`.
+
 The first-boot goldens are in [tests/firstboot/minimal](firstboot/minimal/expected) and
 [tests/firstboot/camera](firstboot/camera/expected). Secret values are replaced with placeholders and
 the certificate body is omitted from the tree because it is not deterministic. The no-camera tree

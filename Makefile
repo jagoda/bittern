@@ -17,7 +17,7 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check bundle-check cleanup-test qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check bundle-check cleanup-test qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -39,6 +39,7 @@ help:
 		'  make render      Run the golden render suite' \
 		'  make status      Run the status contract and golden tests' \
 		'  make ui-test     Run the first-run wizard and status page tests' \
+		'  make ui-browser-check  Run the opt-in Playwright UI check at phone and desktop widths' \
 		'  make detect      Print the read-only hardware inventory and proposal' \
 		'  make render-poc  Render CONFIG=... into OUT=...' \
 		'  make apply-test  Run the apply and first-boot tests' \
@@ -49,7 +50,9 @@ help:
 		'  make help        Show this help' \
 		'' \
 		'Checks run offline. make check needs Python 3, PyYAML, jsonschema, make and Go;' \
-		'make test and make render need the Go toolchain.'
+		'make test and make render need the Go toolchain.' \
+		'make ui-browser-check is opt-in and needs Node, the pinned Playwright package,' \
+		'and its Chromium; it is not part of make check.'
 
 schema:
 	@$(PYTHON) $(SCHEMA_VALIDATOR) schema/examples/four-cameras.yaml
@@ -155,6 +158,26 @@ status: assets
 
 ui-test: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) test -count=1 ./internal/ui
+
+# Opt-in Playwright check for the responsive UI (ADR 0025). It is deliberately
+# not a dependency of check, test, schema, style-check, link-check, or ui-test.
+# The browser and Node package are provisioned by hand; see tests/browser/README.md.
+ui-browser-check: assets
+	@command -v node >/dev/null 2>&1 || { \
+		printf '%s\n' 'ui-browser-check needs Node.js 20 or newer; install Node, then run: cd tests/browser && npm ci && npx playwright install --with-deps chromium' >&2; \
+		exit 2; \
+	}
+	@node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' >/dev/null 2>&1 || { \
+		printf '%s\n' "ui-browser-check needs Node.js 20 or newer (found $$(node --version)); install Node, then run: cd tests/browser && npm ci && npx playwright install --with-deps chromium" >&2; \
+		exit 2; \
+	}
+	@test -d tests/browser/node_modules/@playwright/test || { \
+		printf '%s\n' 'ui-browser-check needs the pinned Playwright package; run: cd tests/browser && npm ci' >&2; \
+		exit 2; \
+	}
+	@mkdir -p build/browser
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) build -trimpath -o ../build/browser/bitternd ./cmd/bitternd
+	@BITTERND_BIN="$(abspath build/browser/bitternd)" node tests/browser/check.mjs
 
 detect: assets
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) run ./cmd/bittern detect

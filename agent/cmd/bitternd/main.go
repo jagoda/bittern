@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -42,6 +43,15 @@ const (
 // version is set at build time with -ldflags="-X main.version=...".
 var version = "dev"
 
+// mockApplyApplier lets the browser check finish the wizard's apply page in the
+// preview build. It writes nothing; the real applier is never selected with
+// --ui-mock.
+type mockApplyApplier struct{}
+
+func (mockApplyApplier) Apply(context.Context, bitternui.ApplyRequest) error {
+	return nil
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "bitternd:", err)
@@ -56,6 +66,7 @@ func run() error {
 	configPath := flags.String("config", defaultConfigPath, "appliance.yaml path to load and validate")
 	uiEnabled := flags.Bool("ui", false, "serve the first-run wizard and status pages")
 	uiMock := flags.Bool("ui-mock", false, "serve mock status states and setup checks (requires --ui)")
+	uiMockApply := flags.Bool("ui-mock-apply", false, "let --ui-mock complete an apply without writing files")
 	uiListen := flags.String("ui-listen", defaultUIListen, "address for the TLS UI listener")
 	uiInsecureHTTP := flags.Bool("ui-insecure-http", false, "serve the UI over plain HTTP; local development only")
 	uiCertificate := flags.String("ui-certificate", defaultCertificatePath, "TLS certificate for the UI")
@@ -69,6 +80,9 @@ func run() error {
 	}
 	if *uiMock && !*uiEnabled {
 		return fmt.Errorf("--ui-mock requires --ui")
+	}
+	if *uiMockApply && !*uiMock {
+		return fmt.Errorf("--ui-mock-apply requires --ui-mock")
 	}
 	if *uiInsecureHTTP && !*uiEnabled {
 		return fmt.Errorf("--ui-insecure-http requires --ui")
@@ -122,7 +136,11 @@ func run() error {
 		if *uiMock {
 			statusProvider = bitternui.MockStatusProvider{Now: time.Now}
 			checksProvider = bitternui.MockChecks{}
-			applier = bitternui.StubApplier{}
+			if *uiMockApply {
+				applier = mockApplyApplier{}
+			} else {
+				applier = bitternui.StubApplier{}
+			}
 			cameraDiscovery = bitternui.MockDiscovery{}
 			cameraSnapshot = bitternui.MockSnapshotChecker{}
 		}
@@ -133,6 +151,7 @@ func run() error {
 			Discovery:              cameraDiscovery,
 			Snapshot:               cameraSnapshot,
 			ConfigPath:             *configPath,
+			StateRoot:              filepath.Dir(*uiAuthState),
 			Now:                    time.Now,
 			MockPreview:            *uiMock,
 			Auth:                   authStore,

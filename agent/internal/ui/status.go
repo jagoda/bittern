@@ -238,6 +238,23 @@ func mockBase(now time.Time) status.Document {
 			},
 			Updates: status.UpdatesSection{State: status.SectionUnknown},
 			Reset:   status.ResetSection{State: status.SectionUnknown},
+			Cameras: status.CamerasSection{
+				State: status.SectionOK,
+				Items: []status.CameraSection{{
+					ID:         "front_door",
+					Name:       "Front door",
+					Address:    "10.77.0.20",
+					MAC:        "aa:bb:cc:dd:ee:20",
+					Vendor:     "ACME",
+					Model:      "Door Cam",
+					Enabled:    true,
+					Stream:     status.SectionOK,
+					Snapshot:   status.SectionOK,
+					Recording:  status.SectionOK,
+					LastSeen:   &lastRender,
+					SnapshotAt: &lastRender,
+				}},
+			},
 			Hardware: &status.HardwareSection{
 				State: status.SectionOK,
 				CPU: status.HardwareCPU{
