@@ -136,11 +136,12 @@ scenario also passed on 2026-11-15, as recorded in
 [the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md#verification).
 The next hardware gate is Level 2, item 3.
 
-1. **BIT-019 setup token QR.** Remove the USB token copy from every setup cycle before the next
-   hardware run. It is a prerequisite of BIT-020 because the responsive check must cover the QR, the
-   grouped token and the short code.
-2. **BIT-020 responsive and mobile-friendly UI.** Let the phone drive the wizard and status checks
-   before the next hardware cycle. It depends on BIT-019.
+1. **BIT-019 setup token QR.** Landed on 2026-11-17; the USB token copy is gone from every setup
+   cycle. It is a prerequisite of BIT-020 because the responsive check must cover the QR,
+   the grouped token and the short code. The numbers are kept, not renumbered, so every item
+   still matches its ticket.
+2. **BIT-020 responsive and mobile-friendly UI.** In progress and now the head of the queue. Let the
+   phone drive the wizard and status checks before the next hardware cycle. It depends on BIT-019.
 3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 1 has
    passed; the next hardware gate is the Level 2 release gate in the
    [clean-install runbook](../runbooks/gk41-clean-install.md). Run it with the QR and responsive UI,
@@ -612,6 +613,12 @@ rename and networkd restart, and keep the failed transaction's journal for suppo
 **Depends on.** BIT-011, BIT-016. **Size.** M.
 
 ### BIT-019 Setup token QR exchange
+**Status.** Implemented and verified on 2026-11-17: `setup-token --qr`, the first-boot console
+block, the fragment reader, the short-code lifecycle and the package/runbook changes are in place.
+The Go suite, including the qrencode-to-zbarimg roundtrip, and the QEMU firstboot and adoption
+scenarios pass. The QEMU run decoded the QR, completed setup from the fragment, rejected a second
+submission and reload, and scanned the journal, status and logs for the token and short code. A real
+phone scan and the BIT-020 phone/desktop layout check remain.
 **Goal.** Remove the manual copy of the one-time setup token between the appliance console and the
 phone or laptop that opens the wizard. The console shows a QR for the setup URL with the token in
 the fragment, the same token in readable groups, and a short one-time code fallback.
