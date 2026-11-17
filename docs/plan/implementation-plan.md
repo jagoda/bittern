@@ -668,9 +668,10 @@ mobile UI or an app.
 - Cover the setup token QR and short code, login, wizard welcome, network, storage, camera, review
   and done, status and every status state, updates, logs, support, reset, and error pages. The
   future kiosk reuses these pages rather than forking the templates.
-- Add a repeatable browser check that loads every route at phone width, around 390 by 844, and at
-  desktop width, at least 1280 by 800, fails on horizontal page overflow or a control outside the
-  viewport, and saves a screenshot for each screen.
+- Add a repeatable browser check, `make ui-browser-check` per
+  [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md), that loads every route at phone
+  width, around 390 by 844, and at desktop width, at least 1280 by 800, fails on horizontal page
+  overflow or a control outside the viewport, and saves a screenshot for each screen.
 **Acceptance.**
 - Every screen has a phone-width screenshot and a desktop check, with no page-level horizontal
   scrolling, clipped text, overlapping controls, or unreachable form action. Tables may scroll

@@ -1,7 +1,7 @@
 # Browser check mechanism for the responsive UI
 
 - Date: 2026-11-17
-- Status: Proposed ADR, no implementation
+- Status: Accepted ADR, no implementation
 - Related: [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md),
   [BIT-020](../plan/implementation-plan.md#bit-020-responsive-and-mobile-friendly-web-ui),
   [open questions](../open-questions.md), [principles](../principles.md),
@@ -81,9 +81,15 @@ a pass and fail condition. Neither may be cited as the answer to the open questi
 The ADR also leaves out the screenshot policy and the touch-target number on purpose. It fixes the
 mechanism, the offline boundary, the pinning rule, and the manual prerequisite, and nothing else.
 
+## Acceptance
+
+[ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md) was accepted on 2026-11-17. All
+development runs in a container, so the harness must run fully headless. There,
+`npx playwright install --with-deps chromium` needs root or preinstalled system libraries, and the
+container filesystem is ephemeral, so the browser is provisioned again after the container is
+recreated.
+
 ## Next step
 
-Review and accept or reject [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md). If it is
-accepted, BIT-020 adds `tests/browser/`, the route manifest, the pinned package files, the
-`ui-browser-check` target, and the prerequisite documentation. No check is implemented by this note
-or by the ADR.
+BIT-020 adds `tests/browser/`, the route manifest, the pinned package files, the `ui-browser-check`
+target, and the prerequisite documentation. No check is implemented by this note or by the ADR.

@@ -3,7 +3,7 @@
 *The responsive UI check is an opt-in Playwright harness under `tests/browser/`, run by its own make
 target and never by the offline `make check`.*
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-17
 - Deciders: maintainer, frontend
 - Related: [ADR-0012](./0012-testing-and-release-gates.md),
@@ -145,6 +145,10 @@ the evidence for OQ-26. Neither value is a design standard until its question is
 - **A browser on the developer machine is a manual prerequisite.** It is a few hundred megabytes on
   disk, `npm ci` and the browser download need network once, and `--with-deps` needs root or
   preinstalled system libraries. A contributor without that setup cannot run the check.
+- **Development runs in a container, so the harness must run fully headless.** The browser has no
+  display there, and `npx playwright install --with-deps chromium` needs root or preinstalled system
+  libraries. The container filesystem is ephemeral, so the browser must be provisioned again after
+  the container is recreated.
 - **The harness is not reproducible from a bare offline clone.** That is the opposite of the Go
   vendoring rule ([ADR 0015](./0015-agent-language.md)) and is accepted only because the harness is
   test-only and opt-in.
@@ -166,6 +170,8 @@ the evidence for OQ-26. Neither value is a design standard until its question is
 
 - BIT-020 adds `tests/browser/` with the harness, the route manifest, the pinned package files, a
   README with the prerequisite commands and the current versions, and the `ui-browser-check` target.
+- Preinstalling the browser in the development container image would remove the per-container
+  provision step. That is a separate change, not part of this ADR.
 - Add Playwright to [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) as test-only, with its
   license and the Chromium license noted as not distributed.
 - Answer [OQ-26](../open-questions.md) (touch-target floor), [OQ-27](../open-questions.md) (360 or
