@@ -1,6 +1,6 @@
 # Session brief: P0 config compiler
 
-- Status: ready
+- Status: done ([current state](../implementation-plan.md#current-state))
 - Tickets: BIT-001, BIT-002, BIT-003
 - Branch: `p0/config-compiler`
 - Plan: [implementation plan](../implementation-plan.md)

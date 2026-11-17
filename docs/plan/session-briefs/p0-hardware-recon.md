@@ -1,6 +1,6 @@
 # Session brief: P0 hardware reconnaissance
 
-- Status: proposed
+- Status: proposed; not started
 - Tickets: none; feeds OQ-09 and OQ-10
 - Branch: `recon/hardware`
 - Plan: [implementation plan](../implementation-plan.md)

@@ -8,12 +8,37 @@ context to start without reading the whole repository. A brief points at the ADR
 
 | Brief | Tickets | Branch | Status |
 | --- | --- | --- | --- |
-| [P0 config compiler](p0-config-compiler.md) | BIT-001, BIT-002, BIT-003 | `p0/config-compiler` | ready |
-| [P0 runtime harness](p0-runtime-harness.md) | BIT-004, BIT-005 | `p0/runtime-harness` | ready |
-| [P0 hardware reconnaissance](p0-hardware-recon.md) | OQ-09, OQ-10 (no ticket) | `recon/hardware` | proposed |
+| [P0 config compiler](p0-config-compiler.md) | BIT-001, BIT-002, BIT-003 | `p0/config-compiler` | done |
+| [P0 runtime harness](p0-runtime-harness.md) | BIT-004, BIT-005 | `p0/runtime-harness` | done |
+| [P0 hardware reconnaissance](p0-hardware-recon.md) | OQ-09, OQ-10 (no ticket) | `recon/hardware` | not started |
 
-Status values: `ready` means the brief can be started now. `proposed` means the brief is a draft
-that needs a priority decision before a branch is opened.
+Status values: `done` means the plan records the work as complete. `in progress` means work has
+started and the plan still lists it as unfinished. `not started` means no work has started. A brief
+that is still `proposed` has no priority decision; it remains `not started` until one is recorded.
+
+Evidence for the statuses:
+
+- **P0 config compiler: done.** The [current state](../implementation-plan.md#current-state) records
+  schema version 2 with its migration and the Go renderer with golden tests. The
+  [plan truth pass](../../notes/2026-11-16-plan-truth-pass.md#what-retires-it) states that BIT-002
+  and BIT-003 are done.
+- **P0 runtime harness: done.** The [current state](../implementation-plan.md#current-state) records
+  the BIT-004 QEMU harness and the BIT-005 Frigate fixture bundle, and neither appears in its
+  Missing list. The fixture remains a fixture, not the product bundle.
+- **P0 hardware reconnaissance: not started.** The brief is still `proposed` and has no priority
+  decision, and OQ-09 remains open in the [open questions](../../open-questions.md). The
+  [BOM note](../../research/bom-2026-11-14.md) is research input, not this brief's deliverable.
+
+## Next work
+
+The near-term queue starts at BIT-019 (setup token QR), then BIT-020 (responsive and mobile-friendly
+UI), then the hardware Level 2 gate on a fresh Debian 13 install. No brief in this directory covers
+those items; use the [near-term queue](../implementation-plan.md#near-term-queue) and the
+[suggested next-session prompts](../implementation-plan.md#suggested-next-session-prompts) for the
+work orders. The hardware reconnaissance brief is not the Level 2 gate: it stays proposed and feeds
+OQ-09 and OQ-10.
+
+The completed P0 briefs stay listed as records. They are not open work orders.
 
 ## Rules
 

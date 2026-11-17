@@ -1,6 +1,6 @@
 # Session brief: P0 runtime harness
 
-- Status: ready
+- Status: done ([current state](../implementation-plan.md#current-state))
 - Tickets: BIT-004, BIT-005
 - Branch: `p0/runtime-harness`
 - Plan: [implementation plan](../implementation-plan.md)
