@@ -27,9 +27,9 @@ func TestEveryInputHasALabel(t *testing.T) {
 
 func TestAccessibilityBaseline(t *testing.T) {
 	pages := accessibilityPages(t)
-	welcome, ok := pages["welcome"]
+	welcome, ok := pages["wizard"]
 	if !ok {
-		t.Fatal("welcome page was not rendered")
+		t.Fatal("wizard page was not rendered")
 	}
 	assertContains(t, welcome, `class="skip-link"`, `href="#main"`, `id="main"`)
 
@@ -96,33 +96,37 @@ func TestPaletteMeetsWCAGAA(t *testing.T) {
 	}
 }
 
+func findRoute(t *testing.T, name string) route {
+	t.Helper()
+	for _, route := range uiRoutes {
+		if route.Name == name {
+			return route
+		}
+	}
+	t.Fatalf("route %q is not in uiRoutes", name)
+	return route{}
+}
+
 func accessibilityPages(t *testing.T) map[string]string {
 	t.Helper()
-	applier := &fakeApplier{}
-	server, client := newTestServer(t, Options{Applier: applier, MockPreview: true})
 	pages := make(map[string]string)
-	for name, path := range map[string]string{
-		"welcome": "/ui/wizard",
-		"network": "/ui/wizard/network",
-		"storage": "/ui/wizard/storage",
-		"camera":  "/ui/wizard/camera",
-		"cameras": "/ui/cameras",
-		"status":  "/ui/status",
-		"error":   "/ui/missing",
-	} {
-		_, pages[name] = getPage(t, client, server.URL+path)
+	for _, route := range uiRoutes {
+		if route.Responsive {
+			pages[route.Name] = routePageBody(t, route)
+		}
 	}
-	pages["review"] = completeToReview(t, client, server.URL)
-	_, pages["done"] = postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
-	_, pages["camera-error"] = postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+	cameraRoute := findRoute(t, "wizard-camera")
+	server, client := newTestServer(t, Options{Applier: &fakeApplier{}, MockPreview: true})
+	_, pages["wizard-camera-error"] = postPage(t, client, server.URL+routeRequestPath(cameraRoute), url.Values{
 		"name":      {""},
 		"address":   {"not-an-address"},
 		"rtsp_port": {"70000"},
 		"rtsp_path": {"stream1"},
 	})
+	statusRoute := findRoute(t, "status")
 	for _, state := range []string{"booting", "ready", "degraded", "updating", "failed"} {
 		_, pages["status-"+state] = getPage(t, client,
-			fmt.Sprintf("%s/ui/status?state=%s", server.URL, state))
+			fmt.Sprintf("%s%s?state=%s", server.URL, routeRequestPath(statusRoute), state))
 	}
 	return pages
 }

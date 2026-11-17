@@ -40,25 +40,44 @@ and setup attempts are limited per remote address and globally, with a short loc
 page returns the same message for an unknown user and a wrong password. Every flow works without
 JavaScript.
 
-| Path | Purpose |
-| --- | --- |
-| `/ui/setup` | One-time token and administrator password, first visit only |
-| `/ui/login` | Administrator sign-in after setup |
-| `/ui/logout` | Ends the server-side session |
-| `/ui/wizard` | Welcome and the first-run path |
-| `/ui/wizard/network` | Network check against the live status document |
-| `/ui/wizard/storage` | Storage check against the live status document |
-| `/ui/wizard/camera` | Discovered cameras on `cam0`, manual IPv4 fallback, camera name, RTSP details, username and password |
-| `/ui/wizard/camera/discover` | Runs discovery again after the rate-limit interval |
-| `/ui/wizard/review` | Readable list of the configuration the apply step would receive |
-| `/ui/wizard/done` | Completion page after a successful apply call |
-| `/ui/cameras` | Managed camera list from the status contract with edit, test snapshot, and remove |
-| `/ui/cameras/{id}/edit` | Camera edit form; the change goes through the same apply transaction |
-| `/ui/cameras/{id}/snapshot` | Explicit snapshot test; records health without calling the camera on every render |
-| `/ui/cameras/{id}/remove` | Confirmation, apply without the camera, and secret deletion |
-| `/ui/status` | Read-only status on the BIT-006 contract |
-| `/ui/status/fragment` | HTMX-only status refresh; the full page is the no-JavaScript fallback |
-| `/ui/static/` | Embedded stylesheet and the pinned HTMX file |
+## Routes
+
+`agent/internal/ui/routes.go` is the route inventory. The mux, the route tests, and the later
+BIT-020 browser check read this table. A handler that is not in the table fails the guard test.
+
+| Method | Path | Template | Auth | BIT-020 | Purpose |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/ui` | - | Yes | No | Redirect to `/ui/` |
+| GET | `/ui/{$}` | - | Yes | No | Redirect to the wizard |
+| GET | `/ui/login` | `login` | No | Yes | Administrator sign-in after setup |
+| POST | `/ui/login` | `login` | No | No | Sign in, or show the sign-in error |
+| GET | `/ui/setup` | `setup` | No | Yes | One-time token and administrator password, first visit only |
+| POST | `/ui/setup` | `setup` | No | No | Complete setup, or show the setup error |
+| POST | `/ui/logout` | - | Yes | No | Ends the server-side session |
+| GET | `/ui/wizard` | `welcome` | Yes | Yes | Welcome and the first-run path |
+| GET | `/ui/wizard/network` | `network` | Yes | Yes | Network check against the live status document |
+| POST | `/ui/wizard/network` | - | Yes | No | Continue to storage |
+| GET | `/ui/wizard/storage` | `storage` | Yes | Yes | Storage check against the live status document |
+| POST | `/ui/wizard/storage` | - | Yes | No | Continue to the camera step |
+| GET | `/ui/wizard/camera` | `camera` | Yes | Yes | Discovered cameras on `cam0`, manual IPv4 fallback, camera name, RTSP details, username and password |
+| POST | `/ui/wizard/camera/continue` | - | Yes | No | Continue to the camera step |
+| POST | `/ui/wizard/camera/discover` | - | Yes | No | Runs discovery again after the rate-limit interval |
+| POST | `/ui/wizard/camera` | `camera` | Yes | No | Validate the camera, then review or show the form error |
+| GET | `/ui/wizard/review` | `review` | Yes | Yes | Readable list of the configuration the apply step would receive |
+| POST | `/ui/wizard/apply` | `review` | Yes | No | Apply, then done or show the apply error |
+| GET | `/ui/wizard/done` | `done` | Yes | Yes | Completion page after a successful apply call |
+| POST | `/ui/wizard/cancel` | - | Yes | No | Clear the wizard session and return to welcome |
+| GET | `/ui/cameras` | `cameras` | Yes | Yes | Managed camera list from the status contract with edit, test snapshot, and remove |
+| GET | `/ui/cameras/{id}/edit` | `camera` | Yes | Yes | Camera edit form; the change goes through the same apply transaction |
+| POST | `/ui/cameras/{id}/edit` | `camera` | Yes | No | Apply the camera change, or show the form error |
+| POST | `/ui/cameras/{id}/discover` | - | Yes | No | Runs discovery again for the camera edit form |
+| POST | `/ui/cameras/{id}/snapshot` | - | Yes | No | Explicit snapshot test; records health without calling the camera on every render |
+| GET | `/ui/cameras/{id}/remove` | `camera-remove` | Yes | Yes | Confirmation, apply without the camera, and secret deletion |
+| POST | `/ui/cameras/{id}/remove` | `camera-remove` | Yes | No | Remove the camera, or show the apply error |
+| GET | `/ui/status` | `status` | Yes | Yes | Read-only status on the BIT-006 contract |
+| GET | `/ui/status/fragment` | `status-panel` | Yes | No | HTMX-only status refresh; the full page is the no-JavaScript fallback |
+| GET | `/ui/static/` | - | No | No | Embedded stylesheet and the pinned HTMX file |
+| * | `/ui/` | `error` | Yes | Yes | 404 fallback for anything else under `/ui/` |
 
 `--ui-mock` selects the mock status provider, which makes every documented overall state
 (`booting`, `ready`, `degraded`, `updating`, and `failed`) selectable from the status page. Without

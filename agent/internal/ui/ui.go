@@ -68,6 +68,14 @@ type CameraDiscovery interface {
 // NewHandler builds the UI routes on their own handler so the status API stays
 // independent. Callers mount BasePath to serve it.
 func NewHandler(options Options) (http.Handler, error) {
+	handler, mux, err := newHandler(options)
+	if err != nil {
+		return nil, err
+	}
+	return securityHeaders(handler.authenticate(mux)), nil
+}
+
+func newHandler(options Options) (*handler, *routeMux, error) {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
@@ -83,12 +91,12 @@ func NewHandler(options Options) (http.Handler, error) {
 
 	templates, err := parseTemplates()
 	if err != nil {
-		return nil, fmt.Errorf("parse UI templates: %w", err)
+		return nil, nil, fmt.Errorf("parse UI templates: %w", err)
 	}
 
 	staticFS, err := fs.Sub(assets.UI, "ui/static")
 	if err != nil {
-		return nil, fmt.Errorf("open embedded UI static assets: %w", err)
+		return nil, nil, fmt.Errorf("open embedded UI static assets: %w", err)
 	}
 
 	handler := &handler{
@@ -108,43 +116,9 @@ func NewHandler(options Options) (http.Handler, error) {
 		stateRoot:   options.StateRoot,
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ui", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, BasePath+"/", http.StatusSeeOther)
-	})
-	mux.HandleFunc("GET /ui/{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, BasePath+"/wizard", http.StatusSeeOther)
-	})
-	mux.HandleFunc("GET /ui/login", handler.showLogin)
-	mux.HandleFunc("POST /ui/login", handler.login)
-	mux.HandleFunc("GET /ui/setup", handler.showSetup)
-	mux.HandleFunc("POST /ui/setup", handler.setup)
-	mux.HandleFunc("POST /ui/logout", handler.logout)
-	mux.HandleFunc("GET /ui/wizard", handler.welcome)
-	mux.HandleFunc("GET /ui/wizard/network", handler.showNetwork)
-	mux.HandleFunc("POST /ui/wizard/network", handler.enterNetwork)
-	mux.HandleFunc("GET /ui/wizard/storage", handler.showStorage)
-	mux.HandleFunc("POST /ui/wizard/storage", handler.enterStorage)
-	mux.HandleFunc("GET /ui/wizard/camera", handler.showCamera)
-	mux.HandleFunc("POST /ui/wizard/camera/continue", handler.enterCamera)
-	mux.HandleFunc("POST /ui/wizard/camera/discover", handler.refreshDiscovery)
-	mux.HandleFunc("POST /ui/wizard/camera", handler.submitCamera)
-	mux.HandleFunc("GET /ui/wizard/review", handler.showReview)
-	mux.HandleFunc("POST /ui/wizard/apply", handler.apply)
-	mux.HandleFunc("GET /ui/wizard/done", handler.showDone)
-	mux.HandleFunc("POST /ui/wizard/cancel", handler.cancel)
-	mux.HandleFunc("GET /ui/cameras", handler.showCameras)
-	mux.HandleFunc("GET /ui/cameras/{id}/edit", handler.showCameraEdit)
-	mux.HandleFunc("POST /ui/cameras/{id}/edit", handler.submitCameraEdit)
-	mux.HandleFunc("POST /ui/cameras/{id}/discover", handler.refreshCameraEditDiscovery)
-	mux.HandleFunc("POST /ui/cameras/{id}/snapshot", handler.testCameraSnapshot)
-	mux.HandleFunc("GET /ui/cameras/{id}/remove", handler.showCameraRemove)
-	mux.HandleFunc("POST /ui/cameras/{id}/remove", handler.removeCamera)
-	mux.HandleFunc("GET /ui/status", handler.showStatus)
-	mux.HandleFunc("GET /ui/status/fragment", handler.showStatusFragment)
-	mux.Handle("GET /ui/static/", handler.staticFiles())
-	mux.HandleFunc("/ui/", handler.notFound)
-	return securityHeaders(handler.authenticate(mux)), nil
+	mux := newRouteMux()
+	handler.registerRoutes(mux)
+	return handler, mux, nil
 }
 
 type handler struct {

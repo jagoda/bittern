@@ -505,28 +505,26 @@ func TestNoTemplateReferencesAnExternalURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server, client := newTestServer(t, Options{MockPreview: true})
-	pages := []string{
-		"/ui/wizard",
-		"/ui/wizard/network",
-		"/ui/wizard/storage",
-		"/ui/wizard/camera",
-		"/ui/status",
-		"/ui/status?state=booting",
-		"/ui/status?state=ready",
-		"/ui/status?state=degraded",
-		"/ui/status?state=updating",
-		"/ui/status?state=failed",
-		"/ui/missing",
-	}
-	for _, page := range pages {
-		_, body := getPage(t, client, server.URL+page)
+	checkBody := func(name, body string) {
+		t.Helper()
 		lower := strings.ToLower(body)
 		for _, marker := range []string{"http://", "https://", `src="//`, `href="//`} {
 			if strings.Contains(lower, marker) {
-				t.Errorf("%s references an external URL: %s", page, marker)
+				t.Errorf("%s references an external URL: %s", name, marker)
 			}
 		}
+	}
+	for _, route := range uiRoutes {
+		if route.Responsive {
+			checkBody(route.Name, routePageBody(t, route))
+		}
+	}
+	statusRoute := findRoute(t, "status")
+	server, client := newTestServer(t, Options{MockPreview: true})
+	for _, state := range []string{"booting", "ready", "degraded", "updating", "failed"} {
+		name := "status-" + state
+		_, body := getPage(t, client, server.URL+routeRequestPath(statusRoute)+"?state="+state)
+		checkBody(name, body)
 	}
 
 	css, err := assets.UI.ReadFile("ui/static/bittern.css")
