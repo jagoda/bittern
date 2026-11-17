@@ -18,6 +18,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
 const SCREENSHOT_DIR = path.join(ROOT, "build", "ui-screenshots");
 const WIDTHS = [
+  { name: "phone-narrow", width: 360, height: 800 },
   { name: "phone", width: 390, height: 844 },
   { name: "desktop", width: 1280, height: 800 },
 ];

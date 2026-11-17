@@ -1,9 +1,9 @@
 # browser
 
 `tests/browser/` is the opt-in Playwright check for the responsive Bittern UI. It loads every
-owner-facing route in a real Chromium layout engine at phone and desktop widths, fails on page-level
-horizontal overflow, an unreachable control, or an overlapped control, and writes one screenshot per
-route and width. The decision and its boundaries are in
+owner-facing route in a real Chromium layout engine at two phone widths and a desktop width, fails
+on page-level horizontal overflow, an unreachable control, or an overlapped control, and writes one
+screenshot per route and width. The decision and its boundaries are in
 [ADR 0025](../../docs/adr/0025-browser-check-for-the-responsive-ui.md).
 
 This check is not part of `make check`, `make test`, `make schema`, `make style-check`,
@@ -57,13 +57,19 @@ is open.
 
 ## What is checked
 
-The viewport pair is provisional under [OQ-26](../../docs/open-questions.md) and
+The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 [OQ-27](../../docs/open-questions.md):
 
 | Name | CSS pixels |
 | --- | --- |
+| phone-narrow | 360 by 800 |
 | phone | 390 by 844 |
 | desktop | 1280 by 800 |
+
+The manifest has 17 screens from 13 routes, so each run checks 51 route-width screens and writes 51
+screenshots. The 360 width is the BIT-020 scope floor and the 390 width is the current acceptance
+width. Measuring both is evidence for [OQ-27](../../docs/open-questions.md), not a decision between
+them.
 
 For every route and width the harness asserts:
 

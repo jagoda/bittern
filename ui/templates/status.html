@@ -4,5 +4,5 @@
 <div id="status-panel" hx-get="{{.StatusFragmentURL}}" hx-trigger="every 15s" hx-target="this" hx-swap="innerHTML">
 {{template "status-panel" .}}
 </div>
-<p><a href="/ui/status{{.StatusQuery}}">Refresh now</a> <a href="/ui/cameras">Manage cameras</a> <a href="/ui/wizard">Back to setup</a></p>
+<p class="action-links"><a href="/ui/status{{.StatusQuery}}">Refresh now</a> <a href="/ui/cameras">Manage cameras</a> <a href="/ui/wizard">Back to setup</a></p>
 {{template "foot" .}}{{end}}
