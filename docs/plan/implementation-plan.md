@@ -140,8 +140,12 @@ The next hardware gate is Level 2, item 3.
    cycle. It is a prerequisite of BIT-020 because the responsive check must cover the QR,
    the grouped token and the short code. The numbers are kept, not renumbered, so every item
    still matches its ticket.
-2. **BIT-020 responsive and mobile-friendly UI.** In progress and now the head of the queue. Let the
-   phone drive the wizard and status checks before the next hardware cycle. It depends on BIT-019.
+2. **BIT-020 responsive and mobile-friendly UI.** Landed on 2026-11-17 for the 13 routes that exist:
+   `make ui-browser-check` checked 51 of 51 route-width screens at 360 by 800, 390 by 844 and
+   1280 by 800, and passed with 0 failures and 171 warnings, 57 per width. It depends on BIT-019.
+   Updates, logs, support and reset have no routes yet (BIT-010, BIT-030, BIT-031), so the check
+   cannot cover them until they exist; the ticket's status paragraph records the rest of the open
+   coverage. The head of the queue is now item 3, the hardware Level 2 gate.
 3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 1 has
    passed; the next hardware gate is the Level 2 release gate in the
    [clean-install runbook](../runbooks/gk41-clean-install.md). Run it with the QR and responsive UI,
@@ -208,8 +212,8 @@ The next hardware gate is Level 2, item 3.
 
 The old order put BIT-028 after the NVR surfaces and did not include BIT-014, BIT-009, BIT-010 or the
 image. It also called for a Level 1 retry after Level 1 passed. Those are corrected here. The queue is
-a dependency order, not a promise that every item is parallel-safe; BIT-019 and BIT-020 are the next
-two items, and BIT-020 depends on BIT-019.
+a dependency order, not a promise that every item is parallel-safe; BIT-019 and BIT-020 landed on
+2026-11-17, and BIT-020 depended on BIT-019.
 The hidden dependencies that changed the order are BIT-014 to BIT-013 to BIT-009, BIT-031 to the
 BIT-010 support-bundle slice, BIT-028 to the remaining BIT-008 evidence and BIT-014, BIT-029 to
 BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stays deferred under
@@ -660,6 +664,24 @@ the fragment, the same token in readable groups, and a short one-time code fallb
 **Depends on.** BIT-007, BIT-011. **Size.** M.
 
 ### BIT-020 Responsive and mobile-friendly web UI
+**Status.** Landed on 2026-11-17 for the routes that exist, not a blanket done.
+`make ui-browser-check`, the check from
+[ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md), checked 51 of 51 route-width
+screens, wrote 51 screenshots, and covered 13 routes at three widths: 360 by 800, 390 by 844
+and 1280 by 800. It passed with 0 failures: no page-level horizontal overflow, no control outside
+the viewport, no overlapped or unfocusable control, and nothing below the 24 by 24 floor. It
+reported 171 warnings, 57 per width, all below 44 by 44: the 25 to 31 pixel links (status
+navigation, "Refresh now", "Manage cameras", "Back to setup", "Open status") and the header
+controls. That warning list is the evidence for [OQ-26](../open-questions.md) and does not answer
+it. The route manifest drift test, the generated README route table test and the stylesheet layout
+invariants test keep the check from drifting silently.
+
+Three things keep this from a blanket done. Updates, logs, support and reset have no routes yet
+(BIT-010, BIT-030, BIT-031), so the check covers 13 routes and cannot cover them until they exist;
+[OQ-29](../open-questions.md) makes each UI ticket add its routes in the same change. Screenshots go
+to the gitignored `build/ui-screenshots/` because [OQ-28](../open-questions.md) is open, so the
+ticket's "linked from the UI README" acceptance path is what is currently satisfied. A real phone
+scan of the console QR is not proved by a desktop Chromium and stays a hardware-run item.
 **Goal.** Make every browser surface usable at phone and desktop widths with the same templates,
 so the wizard, status, update, log, support, reset, camera, and QR screens do not need a separate
 mobile UI or an app.
