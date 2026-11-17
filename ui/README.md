@@ -165,6 +165,16 @@ and the future kiosk view; there is no separate mobile UI. The base layout keeps
 declaration, uses fluid widths, keeps tables readable at narrow widths, keeps forms usable without
 zoom, and gives controls touch-friendly targets.
 
+The touch-target floor is provisional until [OQ-26](../docs/open-questions.md) is answered. As
+recorded in [ADR 0025](../docs/adr/0025-browser-check-for-the-responsive-ui.md), the browser check
+fails a control below 24 by 24 CSS pixels and warns below 44 by 44. Header, navigation and body
+links carry a hit area of at least 24 by 24 without changing the type scale; the brand, sign-out and
+primary buttons reach 44 where the header still fits at phone width, and a camera discovery
+candidate is tappable across its whole label. Inline links inside a sentence can stay below 44 by
+44 because enlarging them would distort the surrounding text; their warning list is the evidence
+for deciding OQ-26. Long unbreakable strings such as the TLS certificate fingerprint wrap inside
+the footer instead of widening the page.
+
 Every UI change is checked at phone width, around 360 to 390 CSS pixels, and at desktop width, at
 least 1280 CSS pixels, before merge. The setup token QR and short code, login, wizard, status,
 updates, logs, support, reset, camera, and error screens all count. A setup or control flow that

@@ -21,6 +21,8 @@
   --color-info-background: #e8f0f8;
   --radius: 0.5rem;
   --spacing: 1rem;
+  --touch-target: 44px;
+  --touch-target-min: 24px;
 }
 
 *,
@@ -48,6 +50,8 @@ a {
   color: var(--color-link);
   text-decoration-thickness: 0.08em;
   text-underline-offset: 0.16em;
+  /* Inline padding enlarges the hit area without stopping prose links from wrapping. */
+  padding-block: 0.2rem;
 }
 
 a:hover {
@@ -99,10 +103,15 @@ a:hover {
   font-size: 1.2rem;
   font-weight: 700;
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  min-inline-size: var(--touch-target);
 }
 
 .site-header nav ul {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
   margin: 0;
@@ -110,11 +119,23 @@ a:hover {
   list-style: none;
 }
 
+.site-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  padding-inline: 0.25rem;
+}
+
 .inline-form {
   display: inline;
 }
 
 .link-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--touch-target);
+  min-inline-size: var(--touch-target);
   padding: 0;
   border: 0;
   background: none;
@@ -375,6 +396,8 @@ fieldset legend {
 .button,
 button {
   display: inline-block;
+  min-block-size: var(--touch-target);
+  min-inline-size: var(--touch-target);
   border: 1px solid var(--color-primary);
   border-radius: 0.35rem;
   padding: 0.65rem 1rem;
@@ -489,6 +512,16 @@ button:hover {
   margin-block: 1rem;
 }
 
+.site-footer code {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 44rem) {
+  .site-header nav ul {
+    gap: 0.5rem;
+  }
+}
+
 @media (max-width: 38rem) {
   .facts {
     grid-template-columns: 1fr;
@@ -523,10 +556,14 @@ button:hover {
 .candidate-list label {
   display: grid;
   gap: 0.2rem;
+  min-block-size: var(--touch-target);
   cursor: pointer;
 }
 
 .candidate-list input[type="radio"] {
+  inline-size: var(--touch-target-min);
+  block-size: var(--touch-target-min);
+  margin: 0;
   margin-inline-end: 0.5rem;
 }
 
