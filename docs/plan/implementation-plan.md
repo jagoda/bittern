@@ -117,53 +117,59 @@ since passed with one live camera, and the camera UX findings are in
 
 ## Near-term queue
 
-Revised 2026-11-15 after the camera adoption POC slice, the camera wizard UX findings, the findings
-and principles process, and the status-page tickets. The order is dependency-first: finish the active
-clean-install cycle, put the setup token QR and the responsive UI before the next hardware gate, then
-land the release-critical lifecycle and the shared operation view, then the support-bundle slice,
-power actions and diagnostics, then the setup gateway, then the remaining release-critical storage
-and image work, then the NVR product surfaces. The change and its evidence are recorded in
-[the backlog grooming note](../notes/2026-11-15-backlog-grooming.md).
+Revised 2026-11-16 after the Level 1 clean-install pass, the camera adoption POC slice, the camera
+wizard UX findings, the findings and principles process, and the status-page tickets. The order is
+dependency-first: the QEMU clean-install lifecycle is complete, so the queue starts with the setup
+token QR and the responsive UI before the next hardware gate, then lands the release-critical
+lifecycle and the shared operation view, then the support-bundle slice, power actions and
+diagnostics, then the setup gateway, then the remaining release-critical storage and image work,
+then the NVR product surfaces. The change and its evidence are recorded in
+[the backlog grooming note](../notes/2026-11-15-backlog-grooming.md) and
+[the plan truth pass note](../notes/2026-11-16-plan-truth-pass.md).
 
-1. **Active QEMU clean-install lifecycle, not preempted.** The clean-network firstboot path, the
-   stock-name rename and rollback checks, and the remaining BIT-016, BIT-017 and BIT-018 follow-ups
-   are the current gate. The BIT-008 POC slice has landed; the remaining BIT-008 ONVIF Media,
-   stream, snapshot and re-probe evidence is part of the setup gateway below, because BIT-028
-   depends on it. Do not start a second clean-install stream while this is active.
-2. **BIT-019 setup token QR.** Remove the USB token copy from every setup cycle before the next
+The QEMU clean-install lifecycle is complete. The Level 1 clean install passed on 2026-11-15 with the
+two named BIT-012 and BIT-019 exceptions; the cleanup, resolver, stock-name and rollback fixes are
+recorded as passed in
+[the GK41 hardware run's Level 1 section](../notes/2026-11-15-gk41-hardware-run.md#level-1-clean-install)
+and its [bug ledger](../notes/2026-11-15-gk41-hardware-run.md#bug-ledger). The clean-network QEMU
+scenario also passed on 2026-11-15, as recorded in
+[the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md#verification).
+The next hardware gate is Level 2, item 3.
+
+1. **BIT-019 setup token QR.** Remove the USB token copy from every setup cycle before the next
    hardware run. It is a prerequisite of BIT-020 because the responsive check must cover the QR, the
    grouped token and the short code.
-3. **BIT-020 responsive and mobile-friendly UI.** Let the phone drive the wizard and status checks
+2. **BIT-020 responsive and mobile-friendly UI.** Let the phone drive the wizard and status checks
    before the next hardware cycle. It depends on BIT-019.
-4. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 1 has
+3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 1 has
    passed; the next hardware gate is the Level 2 release gate in the
    [clean-install runbook](../runbooks/gk41-clean-install.md). Run it with the QR and responsive UI,
    and record the named BIT-012 storage exception and any cold-pull failure until BIT-013 lands. Do
    not schedule another Level 1 retry as a gate.
-5. **BIT-009 app bundle update transaction with rollback.** Release-critical and the first lifecycle
+4. **BIT-009 app bundle update transaction with rollback.** Release-critical and the first lifecycle
    item that cannot be skipped. It unlocks BIT-013 and therefore BIT-014, and it stays ahead of the
    NVR surfaces.
-6. **BIT-013 Frigate image prewarm and offline path.** Release-critical for the first-camera apply
+5. **BIT-013 Frigate image prewarm and offline path.** Release-critical for the first-camera apply
    and a declared dependency of BIT-014. It keeps the cold image pull out of the first apply and out
    of the Level 2 failure path once it lands.
-7. **BIT-014 long-running operation progress.** The shared dependency for BIT-028 (probe and apply
+6. **BIT-014 long-running operation progress.** The shared dependency for BIT-028 (probe and apply
    progress), BIT-030 and BIT-031. It must land before any of them; it is not optional polish. Its
    declared dependency on BIT-013 puts BIT-009 and BIT-013 on the critical path to the setup
    gateway, not only on the release path.
-8. **BIT-010 support-bundle slice.** The support bundle is the blocker for BIT-031. The minimal
+7. **BIT-010 support-bundle slice.** The support bundle is the blocker for BIT-031. The minimal
    slice is the collector, the path and field allowlist, the redaction report, the manifest and
    SHA256SUMS, the bounded size defaults, and the fixture tests. The reset levels are not required
    for BIT-031. BIT-010 remains open until the reset levels land.
-9. **BIT-010 reset levels.** The remaining release-critical half of BIT-010. It follows the support
+8. **BIT-010 reset levels.** The remaining release-critical half of BIT-010. It follows the support
    bundle, which BIT-031 needs, and it stays ahead of the image and the NVR surfaces.
-10. **BIT-030 status-page power actions.** Reboot and shutdown from the status page, with the
-    BIT-014 operation view, confirmation, audit and reconnect state. It depends on BIT-014 and
-    BIT-020.
-11. **BIT-031 diagnostics packet download.** It is blocked until the BIT-010 support-bundle slice
+9. **BIT-030 status-page power actions.** Reboot and shutdown from the status page, with the
+   BIT-014 operation view, confirmation, audit and reconnect state. It depends on BIT-014 and
+   BIT-020.
+10. **BIT-031 diagnostics packet download.** It is blocked until the BIT-010 support-bundle slice
     lands; it also depends on BIT-014 and BIT-020. Do not start it against a second shell collector.
     Once the slice lands, the packet adds the authenticated download, the archive contents, the
     redaction report, the size bounds and the audit event.
-12. **BIT-028 camera onboarding UX after the remaining BIT-008 evidence.** This is the setup
+11. **BIT-028 camera onboarding UX after the remaining BIT-008 evidence.** This is the setup
     gateway: discovery-first states, prefilled profile, stream and snapshot URI, required markers,
     advanced disclosure, master-detail flow, and BIT-014 progress. The remaining BIT-008 ONVIF Media
     and re-probe work is a prerequisite, not a parallel nice-to-have. BIT-028 is ahead of the NVR
@@ -172,37 +178,37 @@ and image work, then the NVR product surfaces. The change and its evidence are r
     current setup path costs every test cycle and blocks the MVP's four-camera target. If the next
     runs show setup is no longer the bottleneck, the NVR surfaces can move ahead of BIT-029; until
     then, the setup gateway stays first.
-13. **BIT-021 camera native UI proxy.** It is not setup-critical, but BIT-029 declares it as a
+12. **BIT-021 camera native UI proxy.** It is not setup-critical, but BIT-029 declares it as a
     dependency. It is scheduled here only to unblock BIT-029. If the proxy is not ready, revisit the
     BIT-029 dependency rather than silently dropping the native UI action.
-14. **BIT-029 multi-camera inventory and add from listing.** Complete the setup gateway: add from
+13. **BIT-029 multi-camera inventory and add from listing.** Complete the setup gateway: add from
     the listing, several cameras, per-camera offline state, atomic add, and no return to the
     first-run wizard. It depends on BIT-021 and BIT-028.
-15. **BIT-012 storage selection and preparation.** It removes the remaining Level 2 storage
+14. **BIT-012 storage selection and preparation.** It removes the remaining Level 2 storage
     exception and is a declared dependency of BIT-025 and BIT-026. The Level 2 run above can use the
     named exception; the product path must not. It is release-critical for a literal no-manual-step
     install.
-16. **BIT-032 mkosi image build and boot.** A new ticket for the image work that had no ticket. The
+15. **BIT-032 mkosi image build and boot.** A new ticket for the image work that had no ticket. The
     image is release-critical and wraps the first-boot code that Level 2 validates. Build it after
     the setup gateway, BIT-010 and BIT-012 so the image carries the fixed setup, reset and storage
     path. It must not decide OQ-04, OQ-05 or OQ-09; the A/B mechanism and the shipping SKU remain
     open.
-17. **BIT-015 Frigate administrator password reconciliation.** It is a declared dependency of
+16. **BIT-015 Frigate administrator password reconciliation.** It is a declared dependency of
     BIT-022 and is not implemented. The tailnet-only Frigate UI has no usable login without it.
-18. **BIT-022 Tailscale remote access and Frigate UI support path.** The interim review, event and
+17. **BIT-022 Tailscale remote access and Frigate UI support path.** The interim review, event and
     live verification path. It follows the hardware Level 2 run and depends on BIT-015, BIT-019,
     BIT-020 and the clean-install fixes.
-19. **BIT-023 live view, BIT-024 event list and review, BIT-025 playback and timeline, BIT-026
+18. **BIT-023 live view, BIT-024 event list and review, BIT-025 playback and timeline, BIT-026
     camera and detector configuration.** These are the NVR product surfaces. BIT-023 needs the OQ-23
     ADR before implementation. BIT-025 and BIT-026 wait for BIT-012. They do not preempt any item
     above.
-20. **BIT-027 robust ONVIF profiles, PTZ and field interoperability.** A later stream after the NVR
+19. **BIT-027 robust ONVIF profiles, PTZ and field interoperability.** A later stream after the NVR
     surfaces; it does not preempt this queue.
 
 The old order put BIT-028 after the NVR surfaces and did not include BIT-014, BIT-009, BIT-010 or the
 image. It also called for a Level 1 retry after Level 1 passed. Those are corrected here. The queue is
-a dependency order, not a promise that every item is parallel-safe; BIT-019 and BIT-020 can start
-once the active lifecycle does not need the same files, but the active lifecycle is not preempted.
+a dependency order, not a promise that every item is parallel-safe; BIT-019 and BIT-020 are the next
+two items, and BIT-020 depends on BIT-019.
 The hidden dependencies that changed the order are BIT-014 to BIT-013 to BIT-009, BIT-031 to the
 BIT-010 support-bundle slice, BIT-028 to the remaining BIT-008 evidence and BIT-014, BIT-029 to
 BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stays deferred under
@@ -1535,10 +1541,17 @@ hardware Level 2 manual Debian gate. **Size.** L. The A/B mechanism and the ship
 ## Suggested next-session prompts
 
 ```text
-Implement BIT-002. Decide no OQ. Deliver schema v1, example, validator contract and tests.
+Implement BIT-019. Decide no OQ. Deliver the setup token QR, the grouped token and the short code,
+remove the USB copy, and prove the token and short code never reach the server, logs, status or
+support bundle.
 
-Implement BIT-003 against the BIT-002 schema. Add golden fixtures for dual NIC, overlap and IPv6-off,
-plus validation hooks. Output must be byte-identical.
+Implement BIT-020 against the BIT-019 QR. Decide no OQ. Add the phone and desktop browser check at
+390 by 844 and 1280 by 800, cover every route, and fail on horizontal overflow or an unreachable
+control.
+
+Run the hardware Level 2 gate on a fresh Debian 13 install with the BIT-019 QR and BIT-020 responsive
+UI. Use the clean-install runbook, and record the named BIT-012 storage exception and any cold-pull
+failure until BIT-013 lands.
 ```
 
 Before starting a session, pick a one-page work order from [session briefs](session-briefs/README.md),

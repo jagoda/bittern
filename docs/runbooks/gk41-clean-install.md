@@ -1,9 +1,10 @@
 # GK41 clean install
 
 - Date: 2026-11-15
-- Status: Level 1 passed on the GK41 with the named exceptions; the next gate is Level 2 on a fresh
-  Debian 13 install, not another Level 1 retry. This remains the checklist for the Level 2 release
-  gate, not a product install
+- Status: Level 1 passed on the GK41 on 2026-11-15 with the named exceptions; the next gate is Level
+  2 on a fresh Debian 13 install, not another Level 1 retry. The evidence is the
+  [GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md#level-1-clean-install). This remains
+  the checklist for the Level 2 release gate, not a product install
 - Hardware: Minisforum GK41, Celeron J4125, 8 GB, dual Realtek Gigabit Ethernet, UHD 600,
   USB Coral, 1 TB recording drive, Amcrest IP4M-1026EB camera on DHCP on `10.77.0.0/24`
 - Payload: `make poc-payload` from the commit under test

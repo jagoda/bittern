@@ -1,7 +1,9 @@
 # Install network bootstrap
 
 - Date: 2026-11-15
-- Status: fix branch, pending the next hardware clean install
+- Status: merged; Level 1 passed on 2026-11-15; Level 2 on a fresh Debian install is the next gate.
+- Updates after the note: 2026-11-16. The evidence is the
+  [GK41 hardware run's Level 1 section](2026-11-15-gk41-hardware-run.md#level-1-clean-install).
 - Related: [GK41 clean install runbook](../runbooks/gk41-clean-install.md),
   [GK41 hardware run](2026-11-15-gk41-hardware-run.md),
   [POC cleanup note](2026-11-15-poc-cleanup.md),
@@ -78,6 +80,8 @@ marker records that and the stock-name checks still prove the mapping.
   DNS server is black-holed.
 - `python3 tests/qemu/run.py firstboot` and `firstboot --stock-names` also pass unchanged.
 
-The next hardware step is the Level 1 clean install in the runbook. Do not configure the NIC or
-`/etc/resolv.conf` by hand; if the preflight fails, collect the network evidence in the runbook's
-failure-handling section and fix the script or the local DHCP service.
+Level 1 passed on 2026-11-15, so Level 2 on a fresh Debian install is the next gate in the
+[clean-install runbook](../runbooks/gk41-clean-install.md). Level 2 invokes the same payload cleanup
+and install scripts, not a list of operator network commands. Do not configure the NIC or
+`/etc/resolv.conf` by hand; if the preflight fails, the script fails with the missing fact and the
+runbook's failure-handling section collects the network evidence.
