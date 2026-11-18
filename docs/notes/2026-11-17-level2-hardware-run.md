@@ -25,6 +25,8 @@
   [BIT-030](../plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions),
   [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop),
   [OQ-30](../open-questions.md).
+- Follow-up: the later post-reboot report, the networkd defect and its fix are in
+  [networkd disabled after reboot](2026-11-18-networkd-disabled-after-reboot.md).
 
 ## What ran and what it proved
 

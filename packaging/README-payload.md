@@ -68,6 +68,12 @@ firewall rules. Docker therefore does not create `docker0`. If a different
 overwriting it; merge the three keys or move the file aside, then rerun. A
 rerun with the same file leaves it unchanged and starts Docker normally.
 
+The installer also enables `systemd-networkd.service` after the package step and verifies
+`systemctl is-enabled systemd-networkd.service`. The preflight start is session-only: a fresh Debian
+install can have the unit disabled, so without the enable the generated `.network` files would not
+apply after a reboot and the appliance would lose `lan0`, `cam0` and DNS. The enable is idempotent
+on a system that already had networkd enabled.
+
 The installer enables `systemd-resolved.service` and points `/etc/resolv.conf`
 at `/run/systemd/resolve/stub-resolv.conf`. Debian's systemd-networkd does not
 write the resolver file without systemd-resolved, so this is what keeps DNS

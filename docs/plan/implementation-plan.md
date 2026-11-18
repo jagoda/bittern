@@ -584,6 +584,11 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
   `/run/systemd/resolve/stub-resolv.conf`, and preserve a pre-existing regular file at
   `/etc/resolv.conf.bittern-poc.bak`. Stop a package-started dnsmasq if it still holds port 53; first
   boot restarts it with the rendered `port=0` config.
+- Enable `systemd-networkd.service` in `install.sh` after the package step. The preflight start is
+  session-only, and the generated `.network` files apply only when the unit starts at boot. Verify
+  `systemctl is-enabled` and fail with the specific missing fact; a system that already had the unit
+  enabled converges. Do not use a new unit or a drop-in to replace the package unit's own
+  `[Install]` section.
 - Take the DNS servers from the `lan0` DHCP lease through networkd and systemd-resolved. Do not
   hard-code `1.1.1.1`, `9.9.9.9`, or another public resolver.
 - Extend the QEMU firstboot scenario: remove `systemd-resolved` and the resolver file before the
@@ -596,6 +601,11 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
 - `install.sh --dry-run` prints the resolver package and the resolver configuration actions without
   changing the host. A real install leaves `systemd-resolved.service` enabled and active and
   `/etc/resolv.conf` a symlink to the resolved stub file.
+- The install leaves `systemd-networkd.service` enabled. A QEMU firstboot run that starts with the
+  unit disabled, as a fresh Debian install can, reaches the post-reboot state with every unit in the
+  runbook's check `enabled`, and nftables, bitternd, dnsmasq, chrony, networkd and resolved `active`.
+  The harness issues no `systemctl enable` of its own; a test-created enabled state is not evidence.
+  Evidence: [networkd disabled after reboot note](../notes/2026-11-18-networkd-disabled-after-reboot.md).
 - A host with `resolvconf` or `openresolv` installed fails before the package step with a clear
   message naming the package to remove.
 - After the QEMU firstboot reboot, `/etc/resolv.conf` is non-empty, `resolvectl status` names the DNS

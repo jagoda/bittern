@@ -1427,6 +1427,25 @@ FIRSTBOOT_DOCKER_POLICY = '{"iptables": false, "ip-forward": false, "bridge": "n
 FIRSTBOOT_RESOLV_CONF = "/etc/resolv.conf"
 FIRSTBOOT_RESOLVED_UNIT = "systemd-resolved.service"
 FIRSTBOOT_RESOLVED_STUB = "/run/systemd/resolve/stub-resolv.conf"
+# The clean-install runbook's post-reboot unit checks. The harness must never
+# enable these itself: install.sh and the Debian package postinst own enablement.
+REBOOT_ENABLED_UNITS = (
+    "nftables.service",
+    "bittern-first-boot.service",
+    "bitternd.service",
+    "dnsmasq.service",
+    "chrony.service",
+    "systemd-networkd.service",
+    "systemd-resolved.service",
+)
+REBOOT_ACTIVE_UNITS = (
+    "nftables.service",
+    "bitternd.service",
+    "dnsmasq.service",
+    "chrony.service",
+    "systemd-networkd.service",
+    "systemd-resolved.service",
+)
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
 CLEAN_INSTALL_UNIT = "bittern-install.service"
@@ -1833,6 +1852,7 @@ class FirstbootScenario:
         self.run_phase("first-boot", self.run_first_boot)
         self.run_phase("installer-rerun", self.reinstall_after_firewall)
         self.run_phase("reboot", self.reboot_once)
+        self.run_phase("reboot-units", self.assert_units_after_reboot)
         self.run_phase("resolver", self.assert_resolver_after_reboot)
         self.run_phase("setup-token", self.read_setup_token)
         self.run_phase("setup-token-qr", self.read_setup_token_qr)
@@ -1994,6 +2014,14 @@ class FirstbootScenario:
         self.appliance.ssh(
             f"systemctl is-enabled --quiet {FIRSTBOOT_RESOLVED_UNIT}", timeout=30
         )
+        networkd_enabled = self.appliance.ssh(
+            "systemctl is-enabled systemd-networkd.service", timeout=30, check=False
+        ).stdout.strip()
+        if networkd_enabled != "enabled":
+            raise HarnessError(
+                "install.sh left systemd-networkd.service "
+                f"{networkd_enabled!r}, expected enabled"
+            )
         daemon_config = self.appliance.ssh(
             f"sudo -n cat {FIRSTBOOT_DOCKER_DAEMON}", timeout=30
         ).stdout.strip()
@@ -2030,16 +2058,36 @@ class FirstbootScenario:
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
         return docker_version, compose_version
 
+    def disable_networkd_enablement(self) -> str:
+        # Level 1 inherited an enabled networkd; Level 2 does not. Remove the
+        # static enablement while the unit keeps running. enabled-runtime is
+        # accepted because netplan's generator can trigger the service from
+        # /run on this cloud image; only a static enablement can survive a boot.
+        self.appliance.ssh(
+            "sudo -n systemctl disable systemd-networkd.service", timeout=60
+        )
+        state = self.appliance.ssh(
+            "systemctl is-enabled systemd-networkd.service", timeout=30, check=False
+        ).stdout.strip()
+        if state not in ("disabled", "enabled-runtime"):
+            raise HarnessError(
+                "systemd-networkd.service is still statically enabled after "
+                f"the test disabled it: {state!r}"
+            )
+        return state
+
     def install_components(self) -> str:
         self.stage_installer()
         self.strip_baseline_packages()
         self.seed_static_resolver()
+        networkd_state = self.disable_networkd_enablement()
         output = self.run_installer_commands()
         docker_version, compose_version = self.assert_installer_result(output)
         self.appliance.ssh(f"rm -f {shlex.quote(self.installer_archive)}", timeout=30)
         return (
-            "clean guest without docker-cli or systemd-resolved; installer restored "
-            f"{docker_version}; {compose_version}; resolver uses the DHCP DNS "
+            "clean guest without docker-cli or systemd-resolved; networkd was "
+            f"{networkd_state} before install and is enabled after it; installer "
+            f"restored {docker_version}; {compose_version}; resolver uses the DHCP DNS "
             f"{self.resolver_dns}; Docker policy disables iptables and docker0"
         )
 
@@ -2053,7 +2101,7 @@ class FirstbootScenario:
         self.appliance.write_remote_file(HARNESS_DNSMASQ_DROPIN, HARNESS_DNSMASQ_CONFIG, mode="0644")
         self.appliance.ssh(
             "sudo -n systemctl reset-failed dnsmasq.service chrony.service 2>/dev/null || true; "
-            "sudo -n systemctl enable --now dnsmasq.service chrony.service",
+            "sudo -n systemctl start dnsmasq.service chrony.service",
             timeout=120,
         )
         before_units = self.appliance.ssh(
@@ -2304,6 +2352,46 @@ class FirstbootScenario:
             "active, and docker0 is absent"
         )
 
+    def assert_units_after_reboot(self) -> str:
+        enabled = self.appliance.ssh(
+            "systemctl is-enabled " + " ".join(REBOOT_ENABLED_UNITS),
+            timeout=30,
+            check=False,
+        )
+        active = self.appliance.ssh(
+            "systemctl is-active " + " ".join(REBOOT_ACTIVE_UNITS),
+            timeout=30,
+            check=False,
+        )
+        enabled_states = enabled.stdout.split()
+        active_states = active.stdout.split()
+        if enabled.returncode != 0 or enabled_states != ["enabled"] * len(REBOOT_ENABLED_UNITS):
+            raise HarnessError(
+                "the runbook units are not all enabled after reboot:\n"
+                f"$ systemctl is-enabled {' '.join(REBOOT_ENABLED_UNITS)}\n"
+                f"{enabled.stdout}{enabled.stderr}"
+            )
+        if active.returncode != 0 or active_states != ["active"] * len(REBOOT_ACTIVE_UNITS):
+            raise HarnessError(
+                "the runbook units are not all active after reboot:\n"
+                f"$ systemctl is-active {' '.join(REBOOT_ACTIVE_UNITS)}\n"
+                f"{active.stdout}{active.stderr}"
+            )
+        evidence = (
+            f"$ systemctl is-enabled {' '.join(REBOOT_ENABLED_UNITS)}\n"
+            f"{enabled.stdout}"
+            f"$ systemctl is-active {' '.join(REBOOT_ACTIVE_UNITS)}\n"
+            f"{active.stdout}"
+        )
+        (self.log_dir / "units-after-reboot.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("units-after-reboot.txt", evidence)
+        return (
+            "every runbook unit is enabled after reboot and nftables, bitternd, "
+            "dnsmasq, chrony, networkd and resolved are active"
+        )
+
     def reboot_once(self) -> str:
         # The guest NICs are already named lan0 and cam0 by cloud-init, so this
         # reboot exercises the marker skip and networkd reading the generated
@@ -2319,21 +2407,12 @@ class FirstbootScenario:
         # systemd-resolved's DHCP data. The installer's resolver configuration
         # is what makes that possible.
         self.appliance.ssh(f"sudo -n rm -f {FIRSTBOOT_RESOLV_CONF}", timeout=30)
-        self.appliance.ssh(
-            "sudo -n systemctl enable dnsmasq.service chrony.service "
-            "systemd-networkd.service bittern-first-boot.service bitternd.service",
-            timeout=120,
-        )
+        # Do not enable any unit here. The installer and the Debian package
+        # postinst own enablement; a test-issued enable would hide exactly the
+        # failure this reboot must catch.
         self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
         time.sleep(5)
         self.wait_for_ssh(self.appliance, self.limits["boot"])
-        nft_enabled = self.appliance.ssh(
-            "systemctl is-enabled nftables.service", timeout=15, check=False
-        ).stdout.strip()
-        if nft_enabled != "enabled":
-            raise HarnessError(
-                f"nftables.service is not enabled after reboot: {nft_enabled!r}"
-            )
         nft_table = self.appliance.ssh(
             "sudo -n nft list table inet bittern", timeout=30
         ).stdout
@@ -2345,15 +2424,13 @@ class FirstbootScenario:
             "sudo -n sh -c 'test -s /var/lib/bittern/first-boot.json; "
             "test \"$(cat /sys/class/net/cam0/carrier)\" = 0; "
             "ip -4 addr show dev cam0 | grep -q 10.77.0.1/24; "
-            "ip route show default | grep -q \"dev lan0\"; "
-            "systemctl is-enabled nftables.service dnsmasq.service chrony.service "
-            "systemd-networkd.service bitternd.service >/dev/null'",
+            "ip route show default | grep -q \"dev lan0\"'",
             timeout=60,
         )
-        self.capture("nftables-after-reboot.txt", f"$ systemctl is-enabled nftables.service\n{nft_enabled}\n$ nft list table inet bittern\n{nft_table}")
+        self.capture("nftables-after-reboot.txt", f"$ nft list table inet bittern\n{nft_table}")
         return (
             "rebooted once with cam0 still down; marker survived, the generated cam0 "
-            "address is present, nftables is enabled and inet bittern is loaded"
+            "address is present and inet bittern is loaded"
         )
 
     def assert_resolver_after_reboot(self) -> str:
@@ -3466,6 +3543,7 @@ class CleanNetworkScenario(StockNameScenario):
         self.run_phase("clean-network", self.remove_clean_network_state)
         self.run_phase("install", self.install_clean_network)
         self.run_phase("first-boot", self.reboot_into_first_boot)
+        self.run_phase("reboot-units", self.assert_units_after_reboot)
         self.run_phase("generated-network", self.assert_generated_network)
         self.run_phase("stock-name-checks", self.assert_stock_name_result)
         self.run_phase("resolver", self.assert_clean_network_dns)
@@ -3501,6 +3579,7 @@ ip -4 addr flush dev {self.cam_stock} scope global || true
 ip link set dev {self.cam_stock} down || true
 """
         self.appliance.ssh("sudo -n sh -s", input_text=script, timeout=120)
+        networkd_state = self.disable_networkd_enablement()
         # Keep the management lease alive until the detached install unit
         # flushes it. SSH needs that address to start the installer.
         self.blackhole_external_dns()
@@ -3537,8 +3616,8 @@ ip link set dev {self.cam_stock} down || true
         self.capture("clean-network-before.txt", evidence)
         return (
             "removed every .network and .link file, emptied /etc/resolv.conf, "
-            f"removed systemd-resolved, and black-holed every DNS server except "
-            f"the local DHCP resolver {self.resolver_dns}; "
+            f"removed systemd-resolved, left networkd {networkd_state}, and black-holed "
+            f"every DNS server except the local DHCP resolver {self.resolver_dns}; "
             f"stock names {self.lan_stock}/{self.cam_stock} remain"
         )
 

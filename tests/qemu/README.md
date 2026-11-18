@@ -147,15 +147,19 @@ apt run, then runs the packaged `install.sh` exactly as written. The test payloa
 `docker-cli` and `systemd-resolved` under `--no-install-recommends`, and the scenario checks that
 `/usr/bin/docker` and Debian's `/usr/bin/docker-compose` report versions and that `/etc/resolv.conf`
 points at the systemd-resolved stub. It asserts the installer wrote the Docker daemon policy that
-disables iptables and the default bridge, and that it enabled `nftables.service`. After first boot
-has loaded the firewall, the scenario reruns `install.sh`, restarts Docker, and asserts the daemon
-is active with no `docker0`. It then starts `bittern-first-boot.service` and reboots once to exercise the marker skip
-and systemd-networkd reading the generated `.network` files. The resolver file is removed before
-that reboot; after it, the scenario asserts that `/etc/resolv.conf` is non-empty and resolves to the
+disables iptables and the default bridge, and that it enabled `nftables.service` and
+`systemd-networkd.service`. The scenario disables networkd while it keeps running before the
+install, because a Level 1 machine inherited an enabled unit and a fresh Debian can have it disabled.
+After first boot has loaded the firewall, the scenario reruns `install.sh`, restarts Docker, and
+asserts the daemon is active with no `docker0`. It then starts `bittern-first-boot.service` and
+reboots once to exercise the marker skip and systemd-networkd reading the generated `.network` files.
+The resolver file is removed before that reboot. The test issues no `systemctl enable` before the
+reboot; the installer and the package postinst own enablement. After the reboot, `reboot-units`
+asserts every unit in the runbook's enabled list and active list, including networkd and resolved.
+`resolver-after-reboot.txt` records that `/etc/resolv.conf` is non-empty and resolves to the
 systemd-resolved stub, `resolvectl status` names the DHCP-provided DNS, and
-`getent hosts deb.debian.org` resolves. The evidence is in `resolver-after-reboot.txt` in the
-scenario log. The reboot phase does not enable nftables by hand and asserts that the unit is still
-enabled and `inet bittern` is loaded.
+`getent hosts deb.debian.org` resolves. `units-after-reboot.txt` records the unit evidence. The
+scenario also asserts that `inet bittern` is loaded.
 
 The default guest NICs are already named `lan0` and `cam0` by cloud-init, so `firstboot` alone does
 not exercise the rename from stock names. Run `run.py firstboot --stock-names` for that path. It
@@ -172,20 +176,23 @@ test for that race.
 
 `run.py firstboot --clean-network` extends the stock-name path to the Level 1 sequencing failure.
 After removing `docker-cli` and `systemd-resolved`, it deletes `/etc/systemd/network` and
-`/run/systemd/network`, renames the NICs to stock names, empties `/etc/resolv.conf`, and adds a
-harness-only nftables table that accepts DNS only to the local DHCP resolver and drops every other
-DNS query. It asserts the empty state, then starts the packaged `install.sh` in a detached systemd
-unit after flushing the stale management address. The installer must find the link, reacquire DHCP
-through networkd, seed `/etc/resolv.conf` from the local lease, resolve `deb.debian.org`, and finish
-apt while external DNS is black-holed. The unit journal must contain the preflight evidence. The
-scenario then reboots, as the runbook does, and lets the enabled first-boot unit run from the clean
-boot. First boot creates the network directory with mode 0755 (the unit's `UMask=0077` would
-otherwise hide it from the `systemd-network` user), reloads networkd, brings the configured links
-up, and reconfigures them before the address probes. The scenario asserts the four generated
-`10-lan0` and `10-cam0` files, reruns the stock-name checks, and proves DNS still resolves through
-the local DHCP resolver with external DNS blocked. Evidence is in `clean-network-before.txt`,
-`clean-install-journal.txt` on failure, `installer-output.txt`, `clean-network-firstboot.txt`,
-`clean-network-generated.txt`, and `clean-network-after.txt`.
+`/run/systemd/network`, renames the NICs to stock names, empties `/etc/resolv.conf`, disables
+`systemd-networkd.service` while it keeps running, and adds a harness-only nftables table that
+accepts DNS only to the local DHCP resolver and drops every other DNS query. It asserts the empty
+state, then starts the packaged `install.sh` in a detached systemd unit after flushing the stale
+management address. The installer must find the link, reacquire DHCP through networkd, seed
+`/etc/resolv.conf` from the local lease, resolve `deb.debian.org`, and finish apt while external DNS
+is black-holed. The unit journal must contain the preflight evidence, and the installer must leave
+networkd enabled. The scenario then reboots, as the runbook does, and lets the enabled first-boot
+unit run from the clean boot. After that reboot, `reboot-units` checks the runbook's full enabled and
+active lists, including networkd. First boot creates the network directory with mode 0755 (the
+unit's `UMask=0077` would otherwise hide it from the `systemd-network` user), reloads networkd,
+brings the configured links up, and reconfigures them before the address probes. The scenario
+asserts the four generated `10-lan0` and `10-cam0` files, reruns the stock-name checks, and proves
+DNS still resolves through the local DHCP resolver with external DNS blocked. Evidence is in
+`clean-network-before.txt`, `clean-install-journal.txt` on failure, `installer-output.txt`,
+`clean-network-firstboot.txt`, `clean-network-generated.txt`, `units-after-reboot.txt`, and
+`clean-network-after.txt`.
 
 ## Adoption scenario
 

@@ -211,6 +211,11 @@ The apply path is in `internal/apply`. It never edits a live file in place and n
 | Health | Probe links, addresses with a bounded wait for the DHCP lease after a rename, the DHCP listener on `cam0`, chrony with the rendered config, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
 | Commit | Mark the generation applied and move `<state-root>/current` |
 
+Unit enablement is not part of apply. The installer enables networkd, nftables, resolved and the
+Bittern units, and the Debian package postinst enables dnsmasq and chrony. Apply only starts or
+restarts a unit whose config changed, so a disabled unit becomes active for the current boot but
+still does not survive a reboot.
+
 The active journal at `<state-root>/journal.json` records the last completed step. A rerun continues
 from that step. On a live failure the previous generation is written back and its units restarted;
 when either generation has `.link` files, rollback also reloads udev, triggers another add event,

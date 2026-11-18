@@ -395,6 +395,7 @@ network: seeded /etc/resolv.conf from the DHCP lease on <name> (<dns>)
 network: getent hosts deb.debian.org resolved before apt
 network: install network bootstrap ready
 installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode
+networkd: systemd-networkd.service is enabled for the next boot
 docker: Docker version ...
 docker-compose: Docker Compose version ...
 resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
@@ -414,7 +415,7 @@ Check the installed policy and unit enablement:
 
 ```sh
 sudo cat /etc/docker/daemon.json
-systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service systemd-resolved.service
+systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service systemd-networkd.service systemd-resolved.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 systemctl is-active docker systemd-resolved
 readlink /etc/resolv.conf
@@ -424,13 +425,15 @@ test ! -e /sys/class/net/docker0 && echo no-docker0
 
 Expected: `/etc/docker/daemon.json` is exactly
 `{"iptables": false, "ip-forward": false, "bridge": "none"}`, `nftables.service`, both Bittern
-units, and `systemd-resolved.service` are `enabled`, `/etc/bittern` and `/var/lib/bittern` are
-`750 root:root`, Docker and systemd-resolved are `active`, `readlink` prints
+units, `systemd-networkd.service`, and `systemd-resolved.service` are `enabled`, `/etc/bittern` and
+`/var/lib/bittern` are `750 root:root`, Docker and systemd-resolved are `active`, `readlink` prints
 `../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present` and `no-docker0` print. The
-installer enables nftables before first boot and fails clearly if it cannot. It fails before the
-package step if `resolvconf` or `openresolv` is installed, and it fails before `apt-get` if the
-management link, DHCP lease, or local resolver cannot be obtained. Do not work around a preflight
-failure by writing a `.network` file, assigning an address, or editing `/etc/resolv.conf`.
+installer enables nftables before first boot and fails clearly if it cannot. It also enables
+`systemd-networkd.service`: the preflight start lasts only for the install session, and the generated
+`.network` files apply only when the unit starts at boot. It fails before the package step if
+`resolvconf` or `openresolv` is installed, and it fails before `apt-get` if the management link,
+DHCP lease, or local resolver cannot be obtained. Do not work around a preflight failure by writing
+a `.network` file, assigning an address, or editing `/etc/resolv.conf`.
 
 ### First boot
 
@@ -723,7 +726,7 @@ Common ways Level 1 can pass while Level 2 fails:
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
 | Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager, or have no `.network` file at all; `install-network-bootstrap` detects the NIC roles and bootstraps DHCP through networkd before apt, and first boot makes networkd own the links. There is no operator network step |
 | Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename from the stock names must still complete |
-| Service enablement | Prior enablement can persist | Package defaults and apply must produce the enabled state |
+| Service enablement | Prior enablement can persist | Package defaults and the installer must produce the enabled state; apply only starts or restarts, so it cannot make a disabled unit survive reboot |
 | Network sequencing | Cleanup keeps the live generated network files by default | Cleanup must keep them, and `install.sh` must still bootstrap link, DHCP, and resolver if they are absent |
 | Firewall | The old table is deleted during cleanup | The payload must create and enable the table from empty state |
 | Storage | The existing fstab mount is retained | The mount and fstab line must be recreated manually until BIT-012 |

@@ -625,6 +625,35 @@ configure_docker() {
     DOCKER_CONFIG_CHANGED=1
 }
 
+enable_networkd() {
+    # The install preflight starts networkd from a transient /run .network
+    # file. That start only lasts for the install session. First boot writes
+    # the persistent files under /etc/systemd/network, so the unit must be
+    # enabled or a fresh Debian boot comes up with networkd off and no lan0,
+    # cam0 or DNS. A system that already had it enabled converges here.
+    run systemctl reset-failed systemd-networkd.service || true
+    if ! run systemctl enable systemd-networkd.service; then
+        _fragment=$(systemctl show -p FragmentPath --value systemd-networkd.service 2>/dev/null || true)
+        if [ -z "$_fragment" ] || [ ! -f "$_fragment" ]; then
+            die "could not enable systemd-networkd.service: the unit is missing. The generated network would not apply after reboot; check that the systemd package installed /lib/systemd/system/systemd-networkd.service."
+        fi
+        die "could not enable systemd-networkd.service. The appliance would lose lan0, cam0 and DNS after reboot; check systemctl status systemd-networkd.service and $_fragment."
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "would verify: systemctl is-enabled systemd-networkd.service"
+        return 0
+    fi
+    _enabled=$(systemctl is-enabled systemd-networkd.service 2>/dev/null || true)
+    case "$_enabled" in
+        enabled|enabled-runtime)
+            ;;
+        *)
+            die "systemd-networkd.service is not enabled after installation ($_enabled). The appliance would lose lan0, cam0 and DNS after reboot."
+            ;;
+    esac
+    log "networkd: systemd-networkd.service is enabled for the next boot"
+}
+
 enable_nftables() {
     # The rendered firewall is loaded by nftables.service. Enable it now so a
     # reboot cannot come up without the firewall. The first boot apply starts
@@ -927,6 +956,7 @@ else
 fi
 
 install_packages
+enable_networkd
 enable_nftables
 configure_docker
 enable_docker
