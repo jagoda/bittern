@@ -54,13 +54,18 @@ page without writing any system file. The harness completes the real setup and l
 `routes.json`, and removes the temporary root on exit.
 
 Screenshots go to `build/ui-screenshots/` and nowhere else, named
-`<screen>-<width>x<height>.png`. Each is a full-page capture (`fullPage: true`): the whole document
-at that viewport width, however tall it is, with no scaling, cropping, or tiling. The image for a
-screen is written before that screen's assertions run, so a failing screen still leaves its
-screenshot. What the assertions measure is unchanged: the 360 by 800, 390 by 844, 1280 by 800, and
-1920 by 1080 viewport, not the full-page image. That directory is already covered by the
-repository's `/build/` ignore rule. No screenshot is committed while
-[OQ-28](../../docs/open-questions.md) is open.
+`<screen>-<width>x<height>.png`. A screen whose loaded page contains a closed `<details>`
+disclosure also gets `<screen>-<width>x<height>-expanded.png`, written after the default state has
+been measured, with every closed disclosure opened. The `-expanded` image is written only when at
+least one disclosure opens; a page with no disclosures, or with every disclosure already open, gets
+none. Each image is a full-page capture (`fullPage: true`): the whole document at that viewport
+width, however tall it is, with no scaling, cropping, or tiling. The default image for a screen is
+written before that screen's assertions run, so a failing screen still leaves its screenshot. The
+expanded image is a review artifact only: the assertions still measure the default state at the 360
+by 800, 390 by 844, 1280 by 800, and 1920 by 1080 viewport, never the expanded state or the
+full-page image. A disclosure that throws or disappears while opening produces a warning for that
+screen and never fails the check. That directory is already covered by the repository's `/build/`
+ignore rule. No screenshot is committed while [OQ-28](../../docs/open-questions.md) is open.
 
 ## What is checked
 
@@ -75,7 +80,8 @@ The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 | desktop-wide | 1920 by 1080 |
 
 The manifest has 17 screens from 13 routes, so each run checks 68 route-width screens and writes 68
-full-page screenshots. Each form factor has two sizes so a layout that only breaks at one end of
+default full-page screenshots, plus an `-expanded` copy for each screen with a closed disclosure.
+Each form factor has two sizes so a layout that only breaks at one end of
 its range is caught: two phone widths for the narrow end and two desktop widths for the wide end.
 The 360 width is the BIT-020 scope floor and the 390 width is the current acceptance width.
 Measuring both is evidence for [OQ-27](../../docs/open-questions.md), not a decision between them.

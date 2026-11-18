@@ -4,8 +4,9 @@
 // pinned Node package. The harness starts its own bitternd, signs in through
 // the real auth flow, walks tests/browser/routes.json at every width, writes
 // one full-page screenshot per route and width under build/ui-screenshots for
-// visual review, and fails on page overflow, an unreachable control, or an
-// overlapped control measured in the viewport.
+// visual review, plus a second image with every closed disclosure opened, and
+// fails on page overflow, an unreachable control, or an overlapped control
+// measured in the viewport.
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
@@ -37,6 +38,49 @@ async function waitForPage(page) {
   await page.evaluate(() => document.fonts.ready.then(() => true));
 }
 
+// Open every closed <details> after the default state has been measured, so a
+// reviewer can see the expanded content too. This is a review artifact only:
+// any failure here becomes a warning and never fails the check.
+async function captureExpandedDisclosures({ page, screenshot, result }) {
+  const expandedScreenshot = screenshot.replace(/\.png$/, "-expanded.png");
+  try {
+    const report = await page.evaluate(() => {
+      const closed = Array.from(document.querySelectorAll("details:not([open])"));
+      const warnings = [];
+      let opened = 0;
+      for (const details of closed) {
+        try {
+          if (!details.isConnected) {
+            throw new Error("element disappeared before it could be opened");
+          }
+          details.open = true;
+          if (!details.open) {
+            throw new Error("element did not open");
+          }
+          if (!details.isConnected) {
+            throw new Error("element disappeared while it was being opened");
+          }
+          opened += 1;
+        } catch (error) {
+          const label = details.id ? `details#${details.id}` : "details";
+          warnings.push(`could not open ${label}: ${error.message}`);
+        }
+      }
+      return { opened, warnings };
+    });
+    result.warnings.push(...report.warnings);
+    if (report.opened === 0) {
+      return;
+    }
+    await page.screenshot({ path: expandedScreenshot, fullPage: true });
+    result.expanded = true;
+  } catch (error) {
+    result.warnings.push(
+      `could not capture the expanded disclosure state: ${error.message}`,
+    );
+  }
+}
+
 async function runEntry({ page, entry, width, baseURL, results }) {
   const slug = slugFor(entry);
   const label = `${width.name} ${slug} (${entry.path})`;
@@ -53,6 +97,7 @@ async function runEntry({ page, entry, width, baseURL, results }) {
     failures: [],
     warnings: [],
     screenshot: false,
+    expanded: false,
   };
 
   try {
@@ -73,6 +118,7 @@ async function runEntry({ page, entry, width, baseURL, results }) {
     const layout = await checkLayout(page);
     result.failures.push(...layout.failures);
     result.warnings.push(...layout.warnings);
+    await captureExpandedDisclosures({ page, screenshot, result });
   } catch (error) {
     result.failures.push(`could not load the page: ${error.message}`);
   }
@@ -279,6 +325,7 @@ async function main() {
             failures: [error.message],
             warnings: [],
             screenshot: false,
+            expanded: false,
           });
         }
       }
@@ -311,12 +358,13 @@ async function main() {
     }
 
     const screenshotCount = results.filter((result) => result.screenshot).length;
+    const expandedCount = results.filter((result) => result.expanded).length;
     const expectedScreens = manifest.length * WIDTHS.length;
     console.log("");
     console.log(
       `checked ${results.length} of ${expectedScreens} route-width screens, ` +
-        `wrote ${screenshotCount} screenshots, ${manifestRoutes.length} routes at ` +
-        `${WIDTHS.length} widths`,
+        `wrote ${screenshotCount} screenshots (${expandedCount} with expanded ` +
+        `disclosures), ${manifestRoutes.length} routes at ${WIDTHS.length} widths`,
     );
     if (failureCount > 0) {
       console.log(`browser check failed: ${failureCount} failure(s), ${warningCount} warning(s)`);
