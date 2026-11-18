@@ -1,6 +1,6 @@
 # Principles
 
-- Last reviewed: 2026-11-15
+- Last reviewed: 2026-11-17
 - Process: [Findings and principles process](notes/2026-11-15-findings-and-principles-process.md)
 - Applies to: every finding and every change, as recorded in [AGENTS.md](../AGENTS.md) and the
   [UI README](../ui/README.md)
@@ -28,6 +28,8 @@ tracker.
 | UX-8 | One responsive UI serves phone and desktop | BIT-020 |
 | UX-9 | Destructive actions name the effect and require confirmation | Camera remove flow, BIT-010 |
 | UX-10 | Editing keeps unchanged secrets and never echoes them | Camera edit tests |
+| UX-11 | Show a visual progress indicator after about 250ms | Level 2 hardware run |
+| UX-12 | A passing geometric check is not proof a screen looks right | Level 2 hardware run, BIT-020 |
 | EN-1 | A bug fix carries the regression test that reproduces it | GK41 bug ledger, ADR 0012 |
 | OP-1 | A repeated manual bridge becomes an idempotent script | GK41 manual bridges, BIT-016 |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
@@ -54,9 +56,12 @@ does not apply gets a one-line reason in the review.
 - **One clear primary action.** Give each step one primary action, keep it reachable, and reveal
   supporting evidence on demand rather than in front of the action.
 - **Progress for anything slow.** Show the current step and elapsed time, survive a refresh or a
-  reopened tab, and refuse a second operation while one runs.
+  reopened tab, and refuse a second operation while one runs. Start a visible indicator after about
+  250ms; do not flash it for instant work.
 - **Mobile and desktop.** Check the screen at phone width, around 390 by 844, and at desktop width, at
   least 1280 by 800, with no page-level horizontal scrolling, clipped text, or unreachable controls.
+- **Visual quality, not only geometry.** Check wrapping, sizing, spacing, hierarchy, density, and
+  readable line length at both widths. A green browser check is a floor, not a visual sign-off.
 - **No console requirement.** The normal owner path runs from the browser. Do not require a shell, a
   config edit, or a value copied between devices.
 - **No secret in the browser.** Do not render a saved secret, put a token in a request URL or log, or
@@ -262,6 +267,48 @@ does not apply gets a one-line reason in the review.
   [ui_test.go](../agent/internal/ui/ui_test.go) and
   [applier_test.go](../agent/internal/ui/applier_test.go) enforce the keep, re-entry, remove, and
   byte-for-byte secret behavior.
+
+### UX-11 Show a visual progress indicator after 250ms
+
+- Date: 2026-11-17
+- Rule: Any operation that takes longer than about 250ms shows a visible progress indicator. Start the
+  indicator after about 250ms, not before, so an instant operation does not flash. The indicator
+  covers download, discovery, apply, reboot and update. For work that lasts longer than a moment, it
+  becomes the resumable operation view in [UX-6](#ux-6-slow-work-shows-resumable-progress-one-operation-at-a-time);
+  the 250ms rule is the threshold, not a replacement for the operation state.
+- Evidence: [Level 2 hardware run findings](notes/2026-11-17-level2-hardware-run.md) findings 6, 7 and
+  8 record a cold Frigate pull at apply and a slow camera discovery with no visible step, and the
+  maintainer set the rule. [BIT-014](plan/implementation-plan.md#bit-014-long-running-operation-progress)
+  owns the operation view; [BIT-030](plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions)
+  applies it to reboot and shutdown.
+- Do: Show "Pulling the Frigate image, 40s" or "Looking for cameras on cam0, 12s" after about 250ms,
+  and show an instant result without a flash when the operation finishes in 50ms.
+- Don't: Leave a multi-second discovery or apply with no visible state, or flash a spinner for an
+  operation that completes instantly.
+- Check: The [UX review checklist](#ux-review-checklist) asks for the 250ms indicator on every UI
+  change, and [BIT-014](plan/implementation-plan.md#bit-014-long-running-operation-progress) owns the
+  operation view that carries it. The discovery and cold-pull waits in the Level 2 note are the
+  evidence that the rule is needed.
+
+### UX-12 A passing geometric check is not proof a screen looks right
+
+- Date: 2026-11-17
+- Rule: A browser check that passes overflow, viewport, overlap, focus and touch-target geometry is a
+  floor, not a visual sign-off. Every UI change also gets a visual review at phone and desktop widths
+  for wrapping, sizing, spacing, hierarchy, density and readable line length.
+- Evidence: [Level 2 hardware run findings](notes/2026-11-17-level2-hardware-run.md) finding 2 records
+  the BIT-020 browser check reporting 0 failures at 360 by 800 and 390 by 844 while the maintainer saw
+  poor wrapping and sizing on a phone. [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md)
+  says the check is not a visual diff tool, and
+  [BIT-033](plan/implementation-plan.md#bit-033-mobile-visual-quality-pass) owns the visual pass.
+- Do: Treat a green `make ui-browser-check` as the floor, then review the screenshots and the live
+  screen at both widths and record the visual result.
+- Don't: Accept a screen because it has no horizontal overflow, or add a pixel-diff tool and call that
+  a visual review.
+- Check: [BIT-033](plan/implementation-plan.md#bit-033-mobile-visual-quality-pass) acceptance requires
+  a reviewed screenshot and a visual checklist per route, and the [UX review checklist](#ux-review-checklist)
+  adds the visual-quality item to every UI change. [UX-8](#ux-8-one-responsive-ui-serves-phone-and-desktop)
+  remains the width and geometry rule.
 
 ## Engineering
 

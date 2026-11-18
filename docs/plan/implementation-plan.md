@@ -367,7 +367,15 @@ install reach the wizard without console input. **Scope.**
 ### BIT-012 Storage selection and preparation
 **Goal.** Select and prepare recording disks through the owner-facing flow, then render and mount
 the pool without manual formatting or an fstab entry. Schedule this after M2; it is not part of the
-M2 exit criteria. **Scope.**
+M2 exit criteria.
+
+**Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket: it exercised the named
+recording-drive exception. The drive was prepared and mounted by hand at `/var/lib/bittern/media`
+before the payload, and the maintainer reported the manual preparation as tedious. The run does not
+remove the exception. See
+[the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#the-recorded-exceptions).
+
+**Scope.**
 - Use the existing read-only hardware detection to list whole disks with model, serial, size and
   transport, excluding the root disk and the boot disk, mounted devices, and read-only devices.
 - The wizard storage step presents the candidates and lets the owner choose one or more. Never
@@ -392,7 +400,15 @@ M2 exit criteria. **Scope.**
 ### BIT-013 Frigate image prewarm and offline image path
 **Goal.** Keep the first camera apply out of the multi-GB Frigate image download. The image is
 prewarmed at setup or during first boot, and an offline payload can supply it for an air-gapped
-appliance. **Scope.**
+appliance.
+
+**Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket: the first camera apply on a
+fresh Debian install pulled and initialised the pinned Frigate image cold; the maintainer reported
+the wait as a bad experience. The pull completed, so this is not a cold-pull failure, but it is
+direct evidence that this ticket has not removed the cold-pull path. See
+[the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#findings).
+
+**Scope.**
 - The payload manifest and the OS image metadata carry the pinned Frigate reference, tag plus digest,
   generated from the same value as `defaults/frigate.yaml` at build time. The installer and prewarm
   unit do not hard-code a reference. BIT-009 keeps ownership of the bundle reference for updates.
@@ -430,7 +446,16 @@ appliance. **Scope.**
 ### BIT-014 Long-running operation progress
 **Goal.** Make a multi-second or multi-minute apply, update, reset or image prewarm observable from the
 browser without a blocking request, and land this before BIT-007's owner flow is called complete,
-because a silent multi-minute apply is a real UX defect. **Scope.**
+because a silent multi-minute apply is a real UX defect.
+
+**Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket: camera discovery and the
+first apply both took long enough to need feedback. Discovery was tolerable but had no progress
+indicator, and the cold-pull apply held the browser with no visible step. The run's 250ms progress
+rule ([UX-11](../principles.md#ux-11-show-a-visual-progress-indicator-after-250ms)) applies to both.
+See
+[the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#findings).
+
+**Scope.**
 - Add an `operation` section to the status contract with `kind` (`apply`, `update`, `reset`,
   `prewarm`), `state` (`idle`, `running`, `succeeded`, `failed`, `rolled-back`), `current_step`,
   `started_at`, `updated_at`, a redacted human `message`, and a `log_ref`. The section carries no
@@ -682,6 +707,13 @@ Three things keep this from a blanket done. Updates, logs, support and reset hav
 to the gitignored `build/ui-screenshots/` because [OQ-28](../open-questions.md) is open, so the
 ticket's "linked from the UI README" acceptance path is what is currently satisfied. A real phone
 scan of the console QR is not proved by a desktop Chromium and stays a hardware-run item.
+
+**Level 2 evidence (2026-11-17).** The check's 0 failures at 360 by 800 and 390 by 844 did not prove
+the screens look right; the Level 2 run reported poor wrapping and sizing on a phone. Geometry is
+the check's contract, so the visual pass is
+[BIT-033](#bit-033-mobile-visual-quality-pass) and the rule is
+[UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right).
+
 **Goal.** Make every browser surface usable at phone and desktop widths with the same templates,
 so the wizard, status, update, log, support, reset, camera, and QR screens do not need a separate
 mobile UI or an app.
@@ -712,6 +744,48 @@ mobile UI or an app.
 - The screenshots and the route list are checked in with the browser test or linked from the UI
   README, and a UI change without both widths is not accepted.
 **Depends on.** BIT-007, BIT-019. **Size.** M.
+
+### BIT-033 Mobile visual quality pass
+**Status.** New from the [Level 2 hardware run](../notes/2026-11-17-level2-hardware-run.md) on
+2026-11-17. Unqueued: the note recommends it for discussion, and this change does not reorder the
+near-term queue. The BIT-020 geometric check passes at 360 by 800 and 390 by 844; this ticket covers
+what that check cannot see.
+**Goal.** Make the screens that pass the BIT-020 geometric check look intentional on a phone and a
+desktop, with wrapping, sizing, spacing, hierarchy, density and line length that a reviewer signs
+off, without adding a second mobile UI or weakening the check.
+**Scope.**
+- Review the existing routes at the widths the check already measures: 360 by 800, 390 by 844 and
+  1280 by 800. Do not decide [OQ-27](../open-questions.md); measure both phone widths and leave the
+  acceptance width open.
+- Fix the visual defects the run reported: poor wrapping and sizing, controls stranded on their own
+  line, uneven spacing, cramped or overlong cards, unreadable line lengths, and primary actions that
+  separate from their content. Long camera names, error text and every status state are part of the
+  review.
+- Keep the camera card's content and disclosure changes in
+  [BIT-028](#bit-028-camera-onboarding-ux). This ticket covers the surrounding layout and the other
+  routes, and it reviews the camera screens after BIT-028 so the work is not repeated.
+- Record a short visual review checklist in the [UI README](../../ui/README.md) or
+  [tests/browser](../../tests/browser/README.md): hierarchy, wrapping, spacing, density, readable
+  line length, primary-action placement, long strings and empty states. Apply it at phone and
+  desktop widths.
+- Keep `make ui-browser-check` as the regression floor. Do not add a pixel-diff tool, a second
+  browser engine, or a second mobile UI. Follow whichever screenshot-retention option
+  [OQ-28](../open-questions.md) settles; until it is answered, do not commit screenshots.
+- Do not change the provisional touch-floor constants or the measured widths while
+  [OQ-26](../open-questions.md) and [OQ-27](../open-questions.md) are open.
+**Acceptance.**
+- Every existing route has a reviewed phone and desktop screenshot and a recorded visual checklist
+  result. The review signs off wrapping, sizing, spacing, hierarchy, density and line length.
+- `make ui-browser-check` stays green at the measured widths, with no new failures and no new
+  warnings beyond the recorded OQ-26 list.
+- A long camera name, a long error message and every documented status state wrap without clipped
+  text or a control separated from its label.
+- The camera card, optional fields and advanced disclosure remain BIT-028's scope; this ticket does
+  not duplicate them.
+- No page-level horizontal scrolling, no second mobile UI, and no route added outside the ticket
+  that owns that surface.
+**Depends on.** BIT-020 (landed). The camera-screen review follows
+[BIT-028](#bit-028-camera-onboarding-ux); the other routes can start earlier. **Size.** M.
 
 ### BIT-022 Tailscale remote access and Frigate UI support path
 **Goal.** Make Tailscale remote access an owner-managed, audited feature of the Bittern UI, and use a
@@ -1037,6 +1111,13 @@ surfaces and does not preempt the near-term queue.
 authentication, so the owner sees what was found, knows what to enter, and gets the values the camera
 can report instead of retyping defaults.
 
+**Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket: the camera card is better but
+still odd. The radio select is left justified and sits alone above the rest of the card, the full
+card is shown by default, and optional fields still need hiding or auto-populating. The maintainer
+asked for a card that shows just enough to identify the camera and expands for details. This is the
+ticket's master-detail, advanced-disclosure and prefill scope, not a new ticket. See
+[the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#findings).
+
 **Scope.**
 - Run discovery before asking for credentials and probe without sending a camera password. Show one
   explicit state per camera: found, authentication needed, unreachable, or unsupported. An
@@ -1087,6 +1168,12 @@ re-probe evidence is required for the prefilled values. **Size.** M.
 ### BIT-029 Multi-camera inventory and add from listing
 **Goal.** Make the camera list a real inventory for several cameras and add a camera from that list
 without returning to the first-run wizard.
+
+**Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket for the sequential path: it
+confirmed the current one-camera-at-a-time flow will not support adding many cameras at once, and
+the maintainer said bulk add will be needed. This ticket remains the sequential add-from-listing
+path. The batch scope is [OQ-30](../open-questions.md), not this ticket. See
+[the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#findings).
 
 **Scope.**
 - Keep the setup wizard as the first-run path. Add an add action to `/ui/cameras` that starts the
