@@ -16,37 +16,58 @@
   <li class="camera-card">
     <div class="camera-head">
       <h2>{{.Name}}</h2>
-      <span class="badge">{{if .Enabled}}Enabled{{else}}Disabled{{end}}</span>
+      <span class="badge{{if not .Enabled}} badge-disabled{{end}}">{{if .Enabled}}Enabled{{else}}Disabled{{end}}</span>
     </div>
-    <dl class="facts">
-      <dt>Address</dt>
-      <dd>{{.Address}}</dd>
-      <dt>MAC</dt>
-      <dd>{{if .MAC}}{{.MAC}}{{else}}Not recorded{{end}}</dd>
-      <dt>Vendor or model</dt>
-      <dd>{{if .Vendor}}{{.Vendor}}{{if .Model}} {{.Model}}{{end}}{{else}}{{if .Model}}{{.Model}}{{else}}Not reported{{end}}{{end}}</dd>
-      <dt>Stream</dt>
-      <dd>{{cameraStreamLabel .Stream}}</dd>
-      <dt>Snapshot</dt>
-      <dd>{{cameraSnapshotLabel .Snapshot}}{{if .SnapshotAt}} <span class="hint">last test {{datetimePtr .SnapshotAt}}</span>{{end}}</dd>
-      <dt>Recording</dt>
-      <dd>{{cameraRecordingLabel .Recording}}</dd>
-      <dt>Last seen</dt>
-      <dd>{{datetimePtr .LastSeen}}</dd>
-    </dl>
-    {{if .Detail}}<p class="hint">{{.Detail}}</p>{{end}}
+    <p class="camera-ident">
+      <span>{{.Address}}</span>
+      <span class="camera-seen">{{if .LastSeen}}Last seen {{datetimePtr .LastSeen}}{{else}}Not seen yet{{end}}</span>
+    </p>
+    {{if .Enabled}}
+    {{if and (eq .Stream "ok") (eq .Snapshot "ok") (eq .Recording "ok")}}
+    <p class="camera-checks"><span class="state-badge state-ok">All checks passing</span></p>
+    {{else if and (eq .Stream "unknown") (eq .Snapshot "unknown") (eq .Recording "unknown")}}
+    <p class="camera-checks"><span class="state-badge state-unknown">Not checked yet</span></p>
+    {{else}}
+    <p class="camera-checks">
+      {{if eq .Stream "failed"}}<span class="state-badge state-failed">Not streaming</span>{{end}}
+      {{if eq .Snapshot "failed"}}<span class="state-badge state-failed">Snapshot failed</span>{{else if eq .Snapshot "unknown"}}<span class="state-badge state-unknown">Snapshot untested</span>{{end}}
+      {{if eq .Recording "failed"}}<span class="state-badge state-failed">Not recording</span>{{else if eq .Recording "degraded"}}<span class="state-badge state-degraded">Frigate degraded</span>{{else if eq .Recording "unknown"}}<span class="state-badge state-unknown">Recording unknown</span>{{end}}
+    </p>
+    {{end}}
+    {{else}}
+    <p class="camera-checks"><span class="state-badge state-unknown">Not checked while disabled</span></p>
+    {{end}}
     <div class="camera-actions">
       <a class="button" href="/ui/cameras/{{.ID}}/edit">Edit</a>
       <form method="post" action="/ui/cameras/{{.ID}}/snapshot" class="inline-form">
-        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}" />
-        <button type="submit">Test snapshot</button>
+        {{template "csrf" $}}
+        <button type="submit" class="button secondary">Test snapshot</button>
       </form>
-      <a href="/ui/cameras/{{.ID}}/remove">Remove</a>
+      <a class="camera-remove" href="/ui/cameras/{{.ID}}/remove">Remove</a>
     </div>
+    <details class="camera-details">
+      <summary>Details<span class="visually-hidden"> for {{.Name}}</span></summary>
+      <dl class="facts">
+        <dt class="camera-checks-row">Checks</dt>
+        <dd class="camera-checks-row">
+          <ul class="camera-checks">
+            <li><span class="state-badge state-{{.Stream}}">{{if eq .Stream "unknown"}}Stream unknown{{else}}{{cameraStreamLabel .Stream}}{{end}}</span></li>
+            <li><span class="state-badge state-{{.Snapshot}}">{{if eq .Snapshot "unknown"}}Snapshot untested{{else}}{{cameraSnapshotLabel .Snapshot}}{{end}}</span></li>
+            <li><span class="state-badge state-{{.Recording}}">{{if eq .Recording "unknown"}}Recording unknown{{else}}{{cameraRecordingLabel .Recording}}{{end}}</span></li>
+          </ul>
+        </dd>
+        <dt>Last snapshot</dt>
+        <dd>{{if .SnapshotAt}}{{datetimePtr .SnapshotAt}}{{else}}No test yet{{end}}</dd>
+        <dt>MAC</dt>
+        <dd>{{if .MAC}}{{.MAC}}{{else}}Not recorded{{end}}</dd>
+        <dt>Vendor or model</dt>
+        <dd>{{if .Vendor}}{{.Vendor}}{{if .Model}} {{.Model}}{{end}}{{else}}{{if .Model}}{{.Model}}{{else}}Not reported{{end}}{{end}}</dd>
+      </dl>
+      {{if .Detail}}<p class="hint">{{.Detail}}</p>{{end}}
+    </details>
   </li>
   {{end}}
 </ul>
 {{end}}
-<p class="hint">Native camera UI is not opened from this page yet. It arrives with the camera proxy ticket, so Bittern keeps its own authenticated surface for now.</p>
 <p><a href="/ui/status">Back to status</a> <a href="/ui/wizard">Back to setup</a></p>
 {{template "foot" .}}{{end}}

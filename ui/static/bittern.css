@@ -694,12 +694,20 @@ button:hover {
   color: var(--color-muted);
 }
 
+.badge-disabled {
+  border-color: var(--color-degraded-text);
+  background: var(--color-degraded-background);
+  color: var(--color-degraded-text);
+  font-weight: 700;
+}
+
 .camera-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 24rem));
+  justify-content: start;
   gap: 1rem;
 }
 
@@ -714,7 +722,6 @@ button:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 0.5rem;
 }
 
@@ -723,12 +730,82 @@ button:hover {
   font-size: 1.2rem;
 }
 
+.camera-ident {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.6rem;
+  margin-block: 0.35rem 0;
+  font-size: 0.95rem;
+}
+
+.camera-seen {
+  color: var(--color-muted);
+}
+
+.camera-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.camera-checks .state-badge {
+  font-size: 0.82rem;
+  letter-spacing: normal;
+  padding: 0.15rem 0.6rem;
+  text-transform: none;
+}
+
 .camera-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.6rem;
+  margin-block-start: 0.9rem;
+}
+
+.camera-remove {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  margin-inline-start: auto;
+  color: var(--color-muted);
+}
+
+.camera-remove:hover {
+  color: var(--color-failed-text);
+}
+
+.camera-details {
   margin-block-start: 0.75rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.camera-details > summary {
+  padding-block: 0.55rem;
+  min-block-size: var(--touch-target);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.camera-details[open] > summary {
+  padding-block-end: 0;
+}
+
+.camera-details .facts {
+  margin-block: 0.5rem 0.4rem;
+}
+
+.camera-details .camera-checks {
+  margin: 0;
+}
+
+.camera-details .facts .camera-checks-row {
+  grid-column: 1 / -1;
 }
 
 @media (max-width: 38rem) {

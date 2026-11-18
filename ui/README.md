@@ -130,11 +130,13 @@ shows success or a specific failure.
 
 `/ui/cameras` is the managed list. It reads the status document's `cameras` section, which combines
 `appliance.yaml` with the non-secret `<state-root>/camera-health.json` written by adoption, an edit,
-and the explicit Test snapshot action. The page never calls a camera to render. Each row shows name,
-address, MAC, vendor/model, stream and snapshot health, recording state, last seen, and enabled
-state, with Edit, Test snapshot, and Remove. Edit and remove call the same `Applier`; remove also
-deletes the camera's secret. The native camera UI action is deliberately absent until the proxy
-ticket, and the page says so. A failed snapshot is shown as failed and degrades the camera section.
+and the explicit Test snapshot action. The page never calls a camera to render. Each card shows the
+name, enabled state, address, last seen time, and either one compact check summary or the checks
+that are failing, with Edit, Test snapshot, and Remove. MAC, vendor/model, the per-check states, the
+last snapshot test, and the check detail sit behind a no-script Details disclosure. Edit and remove
+call the same `Applier`; remove also deletes the camera's secret. The native camera UI action is
+deliberately absent until the proxy ticket. A failed snapshot is shown as failed and degrades the
+camera section.
 
 The TLS certificate is loaded from `/etc/bittern/tls/server.crt` and the private key from
 `tls.private_key_pem` in `/etc/bittern/secrets.yaml`. A missing certificate or key stops the daemon

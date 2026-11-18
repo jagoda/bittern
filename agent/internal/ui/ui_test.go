@@ -628,7 +628,6 @@ func TestCameraListShowsManagedFieldsAndActions(t *testing.T) {
 		"/ui/cameras/front_door/edit",
 		"/ui/cameras/front_door/snapshot",
 		"/ui/cameras/front_door/remove",
-		"Native camera UI is not opened from this page yet",
 	)
 }
 
