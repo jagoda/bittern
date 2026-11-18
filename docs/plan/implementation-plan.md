@@ -805,6 +805,46 @@ wrapping and sizing are off, and controls sit stranded on their own line, while 
 **Depends on.** BIT-020 (landed). The camera-screen review follows
 [BIT-028](#bit-028-camera-onboarding-ux); the other routes can start earlier. **Size.** M.
 
+### BIT-034 Remove the HTMX inline-style CSP console error
+**Status.** New from the [HTMX CSP note](../notes/2026-11-18-htmx-inline-style-csp.md) on
+2026-11-18. Unqueued; this ticket records the defect and does not change the policy or the HTMX
+configuration.
+**Goal.** Remove the console error caused by HTMX injecting indicator styles, without weakening the
+content security policy beyond what the rendered UI needs, and prove the result with the browser
+check instead of accepting a blank policy exception.
+**Evidence.** [The note](../notes/2026-11-18-htmx-inline-style-csp.md) records the observed Chromium
+message, the `style-src 'self'` directive, the HTMX `<style>` injection, and the two candidate
+remedies with their trade-offs. The error is pre-existing on every page that loads HTMX. It does not
+break the status refresh today because no template uses an HTMX indicator, but it is console noise
+and it would silently suppress a future indicator style.
+**Scope.**
+- Choose one remedy from the note: allow inline styles for `style-src`, including a narrower hash or
+  nonce variant when it can be kept correct, or configure HTMX to stop injecting indicator styles
+  and own the equivalent indicator CSS in `ui/static/bittern.css`.
+- If the HTMX configuration path is chosen, set `includeIndicatorStyles` to false in the shared head
+  template before the HTMX script loads, and add the `.htmx-indicator` and `.htmx-request` rules the
+  UI actually uses.
+- If the policy path is chosen, add only the narrowest style allowance that clears the error. Do not
+  add `'unsafe-inline'` to `script-src`, do not relax another directive, and keep the rest of the
+  self-only policy unchanged.
+- Add a regression check that loads an HTMX page through the browser check's Chromium and fails when
+  the HTMX inline-style CSP message appears. Keep the check opt-in and inside the existing browser
+  harness; do not add a second browser, dependency or CI workflow.
+- Record the chosen remedy and its trade-off in the note or the UI README, and keep the reason for
+  any remaining allowance explicit.
+**Acceptance.**
+- Loading a page that includes HTMX through the browser check produces no CSP console error for the
+  HTMX style injection.
+- `script-src` remains `'self'`, and any `style-src` allowance is the narrowest one that clears the
+  error. No other security header changes.
+- The status `#status-panel` refresh still swaps correctly, and any HTMX indicator still displays
+  while a slow request is in flight.
+- `make ui-browser-check` stays at 0 failures at every measured width, with no new warnings beyond
+  the recorded OQ-26 list.
+- The fix adds no dependency and does not touch the route manifest, widths, thresholds or layout
+  assertions.
+**Depends on.** BIT-020 (landed). **Size.** S.
+
 ### BIT-022 Tailscale remote access and Frigate UI support path
 **Goal.** Make Tailscale remote access an owner-managed, audited feature of the Bittern UI, and use a
 tailnet-only `tailscale serve` endpoint for the loopback Frigate UI as the interim review, event and

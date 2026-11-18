@@ -13,7 +13,7 @@
   <h2>Appliance settings</h2>
   <dl class="facts">
     <dt>Configuration file</dt>
-    <dd>{{.Plan.ConfigPath}}</dd>
+    <dd>{{if .Preview}}Preview configuration, not written to disk{{else}}{{.Plan.ConfigPath}}{{end}}</dd>
     <dt>Hostname</dt>
     <dd>{{.Plan.Hostname}}</dd>
     <dt>House LAN (lan0)</dt>

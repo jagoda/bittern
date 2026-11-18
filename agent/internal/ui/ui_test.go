@@ -185,6 +185,15 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 	}
 }
 
+func TestReviewInPreviewNamesAPreviewConfiguration(t *testing.T) {
+	server, client := newTestServer(t, Options{MockPreview: true})
+	review := completeToReview(t, client, server.URL)
+	assertContains(t, review, "Preview configuration, not written to disk")
+	if strings.Contains(review, "/tmp/") {
+		t.Fatal("the preview review page leaked a temporary configuration path")
+	}
+}
+
 type fakeDiscovery struct {
 	result discovery.Result
 	err    error
@@ -539,7 +548,7 @@ func TestStatusFragmentIsASinglePanel(t *testing.T) {
 	if statusCode != http.StatusOK {
 		t.Fatalf("fragment status: %d", statusCode)
 	}
-	assertContains(t, body, "Overall state", "Frigate API is unreachable")
+	assertContains(t, body, `class="status-grid"`, `class="card status-wide"`, "Overall state", "Frigate API is unreachable")
 	if strings.Contains(body, "<!DOCTYPE html>") || strings.Contains(body, "<main") {
 		t.Fatal("status fragment is a full page")
 	}

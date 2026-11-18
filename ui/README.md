@@ -100,8 +100,13 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 (`booting`, `ready`, `degraded`, `updating`, and `failed`) selectable from the status page. Without
 that flag the status page uses the real BIT-006 builder, and the setup network and storage checks
 read the same builder through `ui.AgentChecks`. `--ui-mock` keeps the sample `ui.MockChecks` data.
-The apply boundary is an `Applier` interface: `AgentApplier` writes the validated config and calls
-the apply transaction, `StubApplier` returns `apply is not implemented`, and tests use a fake.
+The status page is one column at phone width and a two-column card grid from 60rem. The overall
+state, configuration, render checks, network interfaces and hardware cards span both columns; the
+remaining cards pair up. The fragment carries the same grid wrapper, so the HTMX refresh keeps the
+layout. A preview build names the review configuration as a preview instead of showing the temporary
+preview path; a real appliance shows the configured path. The apply boundary is an `Applier`
+interface: `AgentApplier` writes the validated config and calls the apply transaction, `StubApplier`
+returns `apply is not implemented`, and tests use a fake.
 
 The camera form collects a username and password. The wizard builds the complete RTSP URL with
 percent-encoded credentials, keeps the password out of every rendered page, and passes the URL to the
@@ -147,7 +152,12 @@ The TLS certificate is loaded from `/etc/bittern/tls/server.crt` and the private
 instead of falling back to HTTP. The `--ui-certificate`, `--ui-secrets`, and `--ui-auth-state` flags
 override the paths for tests. Security headers are a self-only CSP, `nosniff`,
 `X-Frame-Options: DENY`, `frame-ancestors 'none'`, and `Referrer-Policy: no-referrer`. HSTS is not
-set because the certificate is self-signed.
+set because the certificate is self-signed. HTMX injects an indicator `<style>` element that
+`style-src 'self'` blocks, which logs a console error on every HTMX page. The defect and the two
+remedies are recorded in
+[the HTMX CSP note](../docs/notes/2026-11-18-htmx-inline-style-csp.md) and
+[BIT-034](../docs/plan/implementation-plan.md#bit-034-remove-the-htmx-inline-style-csp-console-error);
+this change does not alter the policy.
 
 The pages provide labels for every input, fieldsets and legends for grouped fields, a skip link,
 keyboard order from the document order, visible `:focus-visible` styles, and a palette checked
