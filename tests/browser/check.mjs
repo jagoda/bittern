@@ -3,8 +3,9 @@
 // Run it through `make ui-browser-check`, which provisions the daemon and the
 // pinned Node package. The harness starts its own bitternd, signs in through
 // the real auth flow, walks tests/browser/routes.json at both widths, writes
-// one screenshot per route and width under build/ui-screenshots, and fails on
-// page overflow, an unreachable control, or an overlapped control.
+// one full-page screenshot per route and width under build/ui-screenshots for
+// visual review, and fails on page overflow, an unreachable control, or an
+// overlapped control measured in the viewport.
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
@@ -56,6 +57,11 @@ async function runEntry({ page, entry, width, baseURL, results }) {
   try {
     await page.goto(target, { waitUntil: "load", timeout: 15_000 });
     await waitForPage(page);
+    // Full-page capture is a review artifact, not a measurement change: the
+    // layout assertions below still measure the viewport. Write the image
+    // before any assertion so a failing screen still produces its screenshot.
+    await page.screenshot({ path: screenshot, fullPage: true });
+    result.screenshot = true;
     const expectedPath = new URL(target).pathname;
     const actualPath = new URL(page.url()).pathname;
     if (actualPath !== expectedPath) {
@@ -63,8 +69,6 @@ async function runEntry({ page, entry, width, baseURL, results }) {
         `landed on ${actualPath} instead of ${expectedPath}; the session or route state is wrong`,
       );
     }
-    await page.screenshot({ path: screenshot });
-    result.screenshot = true;
     const layout = await checkLayout(page);
     result.failures.push(...layout.failures);
     result.warnings.push(...layout.warnings);
