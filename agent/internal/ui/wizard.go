@@ -202,11 +202,13 @@ func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	candidates, discoveryError, rateLimited := h.discover(r.Context())
+	form := formFromCamera(session.Camera)
+	form = formFromSelectedCandidate(form, candidates, r.URL.Query().Get("selected"))
 	h.render(w, r, http.StatusOK, "camera", pageData{
 		Title:                "Add a camera",
 		Step:                 4,
 		Preview:              h.preview,
-		Form:                 formFromCamera(session.Camera),
+		Form:                 form,
 		Errors:               map[string]string{},
 		Candidates:           candidates,
 		DiscoveryError:       discoveryError,
@@ -451,6 +453,24 @@ func formFromCamera(camera *config.Camera) cameraForm {
 	}
 }
 
+// formFromSelectedCandidate fills the address and MAC only when discovery
+// reported that exact address. An unknown query value is ignored, and an
+// empty reported MAC stays empty rather than being invented.
+func formFromSelectedCandidate(form cameraForm, candidates []discovery.Candidate, selected string) cameraForm {
+	selected = strings.TrimSpace(selected)
+	if selected == "" {
+		return form
+	}
+	for _, candidate := range candidates {
+		if candidate.Address == selected {
+			form.Address = candidate.Address
+			form.MAC = candidate.MAC
+			break
+		}
+	}
+	return form
+}
+
 func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, knownMAC string) (config.Camera, map[string]string) {
 	validationErrors := make(map[string]string)
 	name := strings.TrimSpace(f.Name)
@@ -519,7 +539,7 @@ func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, known
 	if pool != nil && len(validationErrors) == 0 {
 		if parsed, err := netip.ParseAddr(address); err == nil && pool.contains(parsed) {
 			if knownMAC == "" {
-				validationErrors["address"] = "This address is inside the DHCP pool, so Bittern needs its MAC for a reservation. Enter the camera MAC below, choose a discovered camera, or use a static address outside the pool."
+				validationErrors["address"] = "This address is inside the DHCP pool, so Bittern needs its MAC for a reservation. Enter the camera MAC in advanced stream settings, choose a discovered camera, or use a static address outside the pool."
 			} else {
 				mac := strings.ToLower(strings.TrimSpace(knownMAC))
 				camera.MAC = &mac

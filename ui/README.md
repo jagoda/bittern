@@ -112,14 +112,17 @@ the camera address, port and path are unchanged, or records a no-auth camera. A 
 key which is missing fails before the config is written. No password is ever returned to the
 browser or written to a log.
 
-The discovery list shows every candidate's address, MAC, vendor and model when the ONVIF scopes or
-the unauthenticated device response report them, and each layer's result. The sources are shown
-separately: `dhcp lease`, `arp`, `ws-discovery`, `onvif-device`, and `rtsp`. A failed probe is
-evidence, not a dead end; the page says the manual address and credentials always work. When the
-address is inside the pool and discovery has no MAC, the optional MAC field lets the owner finish
-the reservation by hand. The chosen camera's vendor and model are stored as display metadata in its
-`appliance.yaml` entry. Discovery never sends credentials, refuses an XAddr outside `cam0`, and
-refuses redirects.
+The discovery list shows one compact row per candidate: the radio, address and seen state, with
+MAC, vendor, model and sources on one line below. Each candidate's layer results stay behind a
+no-script evidence disclosure. Selecting a candidate and choosing Use this camera issues a GET for
+the same page with `selected=<address>`; the handler fills the address and MAC only from a candidate
+discovery actually reported, keeps the wizard session untouched, and never invents either value. A
+failed probe is evidence, not a dead end, so manual entry always remains available. The optional MAC,
+RTSP port, path and sign-in fields sit in one collapsed Advanced stream settings disclosure, already
+filled with port `554` and path `/`. When the address is inside the pool and discovery has no MAC,
+the owner can open that disclosure and finish the reservation by hand. The chosen camera's vendor and
+model are stored as display metadata in its `appliance.yaml` entry. Discovery never sends
+credentials, refuses an XAddr outside `cam0`, and refuses redirects.
 
 If the selected address is inside the `cam0` dynamic pool, the wizard uses the MAC from its own
 discovery result (never from the form) and writes a reservation. The renderer emits the Bittern-owned

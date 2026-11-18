@@ -147,7 +147,8 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 		"/stream1",
 		"camera_1",
 		"/etc/bittern/appliance.yaml",
-		"Stored in /etc/bittern/secrets.yaml",
+		"Stored on the appliance",
+		"never shown again",
 	)
 	if strings.Contains(review, `type="password"`) {
 		t.Fatal("review page contains a password input")
@@ -246,8 +247,7 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		"Cameras found on cam0",
 		"10.77.0.50",
 		"aa:bb:cc:dd:ee:50",
-		"ACME",
-		"Model Camera",
+		"ACME Camera",
 		"Online",
 		"dhcp lease: active dnsmasq lease",
 		"onvif-device: No ONVIF XAddr; WS-Discovery did not answer",
@@ -297,6 +297,88 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 	if got := request.CameraCredentials["camera_1"]; got != wantURL {
 		t.Fatalf("camera credential URL = %q, want %q", got, wantURL)
 	}
+}
+
+func TestWizardPrefillsSelectedCameraAndKeepsSessionState(t *testing.T) {
+	discovered := fakeDiscovery{result: discovery.Result{Candidates: []discovery.Candidate{
+		{
+			Address: "10.77.0.50",
+			MAC:     "aa:bb:cc:dd:ee:50",
+			Sources: []string{"dhcp lease"},
+			Status:  "online",
+		},
+		{
+			Address: "10.77.0.51",
+			MAC:     "aa:bb:cc:dd:ee:51",
+			Sources: []string{"arp"},
+			Status:  "seen",
+		},
+	}}}
+	server, client := newTestServer(t, Options{Discovery: discovered})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	_, body := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.50")
+	assertContains(t, body,
+		`name="selected" value="10.77.0.50" required="required" checked="checked"`,
+		`id="camera-address" name="address" type="text" value="10.77.0.50"`,
+		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:50"`,
+		`id="camera-port" name="rtsp_port" type="number" value="554"`,
+		`id="camera-path" name="rtsp_path" type="text" value="/"`,
+		"Use this camera",
+	)
+
+	statusCode, review := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+		"name":      {"Front door"},
+		"address":   {"10.77.0.50"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("review status: %d\n%s", statusCode, review)
+	}
+
+	_, body = getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.51")
+	assertContains(t, body,
+		`value="Front door"`,
+		`id="camera-address" name="address" type="text" value="10.77.0.51"`,
+		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:51"`,
+	)
+}
+
+func TestWizardIgnoresSelectedCameraThatDiscoveryDidNotReport(t *testing.T) {
+	discovered := fakeDiscovery{result: discovery.Result{Candidates: []discovery.Candidate{{
+		Address: "10.77.0.50",
+		MAC:     "aa:bb:cc:dd:ee:50",
+		Sources: []string{"dhcp lease"},
+	}}}}
+	server, client := newTestServer(t, Options{Discovery: discovered})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	_, body := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.99")
+	assertContains(t, body,
+		"Cameras found on cam0",
+		`id="camera-address" name="address" type="text" value=""`,
+		`id="camera-mac" name="camera_mac" type="text" value=""`,
+	)
+	if strings.Contains(body, "10.77.0.99") {
+		t.Fatal("an address discovery did not report reached the form")
+	}
+}
+
+func TestWizardDoesNotInventMACForSelectedCamera(t *testing.T) {
+	discovered := fakeDiscovery{result: discovery.Result{Candidates: []discovery.Candidate{{
+		Address: "10.77.0.51",
+		Sources: []string{"arp"},
+	}}}}
+	server, client := newTestServer(t, Options{Discovery: discovered})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	_, body := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.51")
+	assertContains(t, body,
+		`id="camera-address" name="address" type="text" value="10.77.0.51"`,
+		`id="camera-mac" name="camera_mac" type="text" value=""`,
+		"MAC not seen",
+	)
 }
 
 func TestWizardRefusesInPoolAddressWithoutDiscoveryEvidence(t *testing.T) {
@@ -390,6 +472,7 @@ func TestCameraValidationKeepsValuesAndExplainsFix(t *testing.T) {
 		"Start the RTSP path with a slash",
 		`value="not-an-address"`,
 		`value="stream1"`,
+		`class="disclosure advanced-settings" open="open"`,
 	)
 }
 
@@ -629,6 +712,33 @@ func TestCameraListShowsManagedFieldsAndActions(t *testing.T) {
 		"/ui/cameras/front_door/snapshot",
 		"/ui/cameras/front_door/remove",
 	)
+}
+
+func TestCameraEditDoesNotShowTheWizardSelectionFlow(t *testing.T) {
+	configPath, secretsPath := writeCameraFixture(t)
+	discovered := fakeDiscovery{result: discovery.Result{Candidates: []discovery.Candidate{{
+		Address: "10.77.0.50",
+		MAC:     "aa:bb:cc:dd:ee:50",
+	}}}}
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		Discovery:   discovered,
+	})
+
+	body := getPageBody(t, client, server.URL+"/ui/cameras/front_door/edit")
+	assertContains(t, body,
+		"Edit camera",
+		"Apply camera change",
+		`value="Front door"`,
+		`value="10.77.0.20"`,
+		"Advanced stream settings",
+	)
+	for _, unwanted := range []string{"Cameras found on cam0", "Use this camera", "Discover cameras again", "Setup progress"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("edit page contains the wizard-only text %q", unwanted)
+		}
+	}
 }
 
 func TestCameraEditKeepsCredentialAndRunsSnapshot(t *testing.T) {

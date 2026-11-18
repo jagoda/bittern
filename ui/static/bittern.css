@@ -378,6 +378,77 @@ fieldset legend {
   margin-block-end: 0.3rem;
 }
 
+.field-required {
+  margin-inline-start: 0.35rem;
+  color: var(--color-muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.disclosure {
+  margin-block: 0 1.5rem;
+  padding-inline: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+details:not([open]) > :not(summary) {
+  display: none;
+}
+
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: var(--touch-target);
+  padding-block: 0.55rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.disclosure > summary::before,
+.candidate-evidence > summary::before {
+  content: "";
+  flex: none;
+  inline-size: 0;
+  block-size: 0;
+  border-inline-start: 0.38rem solid currentColor;
+  border-block-start: 0.33rem solid transparent;
+  border-block-end: 0.33rem solid transparent;
+}
+
+.disclosure[open] > summary::before,
+.candidate-evidence[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.disclosure[open] > summary {
+  margin-block-end: 0.8rem;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.disclosure > :last-child {
+  margin-block-end: 1rem;
+}
+
+.disclosure fieldset {
+  border: 0;
+  padding: 0;
+  margin-block: 0 1rem;
+  background: none;
+}
+
+.disclosure fieldset legend {
+  padding-inline: 0;
+}
+
+.disclosure fieldset:last-child {
+  margin-block-end: 0;
+}
+
 .field input {
   width: 100%;
   max-width: 30rem;
@@ -664,27 +735,89 @@ button:hover {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 0.75rem;
+  gap: 0.5rem;
 }
 
 .candidate-list li {
   border: 1px solid var(--color-border);
   border-radius: 0.4rem;
-  padding: 0.75rem;
+  padding: 0.5rem 0.75rem;
 }
 
-.candidate-list label {
-  display: grid;
-  gap: 0.2rem;
+.candidate-list li:focus-within {
+  border-color: var(--color-primary);
+}
+
+.candidate-list li:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-info-background);
+}
+
+.candidate-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.6rem;
   min-block-size: var(--touch-target);
   cursor: pointer;
 }
 
-.candidate-list input[type="radio"] {
+.candidate-row input[type="radio"] {
+  flex: none;
   inline-size: var(--touch-target-min);
   block-size: var(--touch-target-min);
   margin: 0;
-  margin-inline-end: 0.5rem;
+}
+
+.candidate-address {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.candidate-row .badge {
+  margin-inline-start: auto;
+}
+
+.candidate-meta {
+  margin: 0.1rem 0 0 1.85rem;
+  color: var(--color-muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.candidate-meta span + span::before {
+  content: " \00b7 ";
+}
+
+.candidate-evidence {
+  margin-block-start: 0.25rem;
+  margin-inline-start: 1.85rem;
+}
+
+.candidate-evidence > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  color: var(--color-link);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.candidate-evidence[open] > summary {
+  margin-block-end: 0.25rem;
+}
+
+.candidate-evidence .hint {
+  margin-block-start: 0;
+}
+
+.candidate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 0.85rem;
 }
 
 .discovery-actions {

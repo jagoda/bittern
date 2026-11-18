@@ -165,6 +165,11 @@ async function ensureCameraReview(page, baseURL, state) {
   }
   try {
     await page.goto(`${baseURL}/ui/wizard/camera`, { waitUntil: "load" });
+    // The stream and sign-in fields sit in a closed disclosure. Open it before
+    // filling, the same step a keyboard user takes.
+    await page
+      .locator("details.advanced-settings")
+      .evaluate((details) => { details.open = true; });
     await page.fill("#camera-name", "Front door");
     await page.fill("#camera-address", "10.77.0.20");
     await page.fill("#camera-port", "554");

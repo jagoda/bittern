@@ -256,27 +256,22 @@ func setOptional(target **string, value string) {
 }
 
 func (h *handler) renderCameraEdit(w http.ResponseWriter, r *http.Request, camera *config.Camera, form cameraForm, validationErrors map[string]string, applyError string) {
-	candidates, discoveryError, rateLimited := h.discover(r.Context())
 	code := http.StatusOK
 	if len(validationErrors) != 0 {
 		code = http.StatusUnprocessableEntity
 	}
 	h.render(w, r, code, "camera", pageData{
-		Title:                "Edit camera",
-		Preview:              h.preview,
-		Form:                 form,
-		Errors:               validationErrors,
-		ErrorList:            orderedCameraErrors(validationErrors),
-		Candidates:           candidates,
-		DiscoveryError:       discoveryError,
-		DiscoveryRateLimited: rateLimited,
-		Editing:              true,
-		CameraID:             camera.ID,
-		CameraAction:         BasePath + "/cameras/" + camera.ID + "/edit",
-		DiscoveryAction:      BasePath + "/cameras/" + camera.ID + "/discover",
-		BackURL:              BasePath + "/cameras",
-		BackLabel:            "Back to cameras",
-		ApplyError:           applyError,
+		Title:        "Edit camera",
+		Preview:      h.preview,
+		Form:         form,
+		Errors:       validationErrors,
+		ErrorList:    orderedCameraErrors(validationErrors),
+		Editing:      true,
+		CameraID:     camera.ID,
+		CameraAction: BasePath + "/cameras/" + camera.ID + "/edit",
+		BackURL:      BasePath + "/cameras",
+		BackLabel:    "Back to cameras",
+		ApplyError:   applyError,
 	})
 }
 
