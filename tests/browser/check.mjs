@@ -2,7 +2,7 @@
 //
 // Run it through `make ui-browser-check`, which provisions the daemon and the
 // pinned Node package. The harness starts its own bitternd, signs in through
-// the real auth flow, walks tests/browser/routes.json at both widths, writes
+// the real auth flow, walks tests/browser/routes.json at every width, writes
 // one full-page screenshot per route and width under build/ui-screenshots for
 // visual review, and fails on page overflow, an unreachable control, or an
 // overlapped control measured in the viewport.
@@ -22,6 +22,7 @@ const WIDTHS = [
   { name: "phone-narrow", width: 360, height: 800 },
   { name: "phone", width: 390, height: 844 },
   { name: "desktop", width: 1280, height: 800 },
+  { name: "desktop-wide", width: 1920, height: 1080 },
 ];
 
 async function readJSON(file) {
