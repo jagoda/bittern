@@ -8,14 +8,6 @@
 </div>
 {{end}}
 <div class="card">
-  <h2>About the certificate warning</h2>
-  <p>The appliance uses a self-signed certificate, so the browser will show a warning before this page loads. That warning is expected. Compare the certificate fingerprint shown by the browser with this value before you continue.</p>
-  <dl class="facts">
-    <dt>SHA-256 fingerprint</dt>
-    <dd><code>{{.CertificateFingerprint}}</code></dd>
-  </dl>
-</div>
-<div class="card">
   <form method="post" action="/ui/setup">
     {{template "csrf" .}}
     <fieldset>
@@ -42,6 +34,14 @@
       <button type="submit">Finish setup</button>
     </div>
   </form>
+</div>
+<div class="card">
+  <h2>About the certificate warning</h2>
+  <p>The appliance uses a self-signed certificate, so the browser will show a warning before this page loads. That warning is expected. Compare the certificate fingerprint shown by the browser with this value before you continue.</p>
+  <dl class="facts">
+    <dt>SHA-256 fingerprint</dt>
+    <dd><code>{{.CertificateFingerprint}}</code></dd>
+  </dl>
 </div>
 <script src="/ui/static/setup-fragment.js" defer="defer"></script>
 {{template "foot" .}}{{end}}

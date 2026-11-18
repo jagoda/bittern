@@ -44,17 +44,17 @@
 
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRFToken}}" />{{end}}
 
-{{define "preview-notice"}}{{if .Preview}}<p class="notice" role="status">Preview build: setup checks use sample data and no system files are written. Run without --ui-mock for live checks.</p>{{end}}{{end}}
+{{define "preview-notice"}}{{if .Preview}}<p class="preview-notice" role="status"><strong>Preview build:</strong> sample data only, no system files are written.</p>{{end}}{{end}}
 
 {{define "wizard-progress"}}
 <nav class="steps" aria-label="Setup progress">
   <ol>
-    <li{{if eq .Step 1}} class="current" aria-current="step"{{end}}>Welcome</li>
-    <li{{if eq .Step 2}} class="current" aria-current="step"{{end}}>Network</li>
-    <li{{if eq .Step 3}} class="current" aria-current="step"{{end}}>Storage</li>
-    <li{{if eq .Step 4}} class="current" aria-current="step"{{end}}>Camera</li>
-    <li{{if eq .Step 5}} class="current" aria-current="step"{{end}}>Review</li>
-    <li{{if eq .Step 6}} class="current" aria-current="step"{{end}}>Done</li>
+    <li data-step="1"{{if eq .Step 1}} class="current" aria-current="step"{{end}}>Welcome</li>
+    <li data-step="2"{{if eq .Step 2}} class="current" aria-current="step"{{end}}>Network</li>
+    <li data-step="3"{{if eq .Step 3}} class="current" aria-current="step"{{end}}>Storage</li>
+    <li data-step="4"{{if eq .Step 4}} class="current" aria-current="step"{{end}}>Camera</li>
+    <li data-step="5"{{if eq .Step 5}} class="current" aria-current="step"{{end}}>Review</li>
+    <li data-step="6"{{if eq .Step 6}} class="current" aria-current="step"{{end}}>Done</li>
   </ol>
 </nav>
 {{end}}
