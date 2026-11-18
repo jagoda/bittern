@@ -433,6 +433,12 @@ fieldset legend {
   gap: 0.5rem 0.25rem;
 }
 
+.page-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+}
+
 .button,
 button {
   display: inline-block;
@@ -772,7 +778,6 @@ button:hover {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--touch-target);
-  margin-inline-start: auto;
   color: var(--color-muted);
 }
 
