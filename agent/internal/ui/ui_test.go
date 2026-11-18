@@ -732,7 +732,10 @@ func TestCameraEditDoesNotShowTheWizardSelectionFlow(t *testing.T) {
 		"Apply camera change",
 		`value="Front door"`,
 		`value="10.77.0.20"`,
-		"Advanced stream settings",
+		"Advanced settings",
+		"Camera identity",
+		"Stream",
+		"Camera sign-in",
 	)
 	for _, unwanted := range []string{"Cameras found on cam0", "Use this camera", "Discover cameras again", "Setup progress"} {
 		if strings.Contains(body, unwanted) {

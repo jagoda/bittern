@@ -118,8 +118,9 @@ no-script evidence disclosure. Selecting a candidate and choosing Use this camer
 the same page with `selected=<address>`; the handler fills the address and MAC only from a candidate
 discovery actually reported, keeps the wizard session untouched, and never invents either value. A
 failed probe is evidence, not a dead end, so manual entry always remains available. The optional MAC,
-RTSP port, path and sign-in fields sit in one collapsed Advanced stream settings disclosure, already
-filled with port `554` and path `/`. When the address is inside the pool and discovery has no MAC,
+RTSP port, path and sign-in fields sit in one collapsed Advanced settings disclosure, grouped as
+camera identity, stream and camera sign-in, already filled with port `554` and path `/`. When the
+address is inside the pool and discovery has no MAC,
 the owner can open that disclosure and finish the reservation by hand. The chosen camera's vendor and
 model are stored as display metadata in its `appliance.yaml` entry. Discovery never sends
 credentials, refuses an XAddr outside `cam0`, and refuses redirects.
