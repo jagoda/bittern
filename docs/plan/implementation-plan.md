@@ -710,9 +710,11 @@ scan of the console QR is not proved by a desktop Chromium and stays a hardware-
 
 **Level 2 evidence (2026-11-17).** The check's 0 failures at 360 by 800 and 390 by 844 did not prove
 the screens look right; the Level 2 run reported poor wrapping and sizing on a phone. Geometry is
-the check's contract, so the visual pass is
-[BIT-033](#bit-033-mobile-visual-quality-pass) and the rule is
-[UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right).
+the check's contract, and reading the 1920 by 1080 screenshots found desktop defects as well. The
+visual pass is [BIT-033](#bit-033-visual-quality-pass-across-phone-and-desktop) and the rule is
+[UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right), with
+[UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review) naming who reads
+the screenshots.
 
 **Goal.** Make every browser surface usable at phone and desktop widths with the same templates,
 so the wizard, status, update, log, support, reset, camera, and QR screens do not need a separate
@@ -745,37 +747,53 @@ mobile UI or an app.
   README, and a UI change without both widths is not accepted.
 **Depends on.** BIT-007, BIT-019. **Size.** M.
 
-### BIT-033 Mobile visual quality pass
+### BIT-033 Visual quality pass across phone and desktop
 **Status.** New from the [Level 2 hardware run](../notes/2026-11-17-level2-hardware-run.md) on
-2026-11-17. Unqueued: the note recommends it for discussion, and this change does not reorder the
-near-term queue. The BIT-020 geometric check passes at 360 by 800 and 390 by 844; this ticket covers
-what that check cannot see.
-**Goal.** Make the screens that pass the BIT-020 geometric check look intentional on a phone and a
-desktop, with wrapping, sizing, spacing, hierarchy, density and line length that a reviewer signs
-off, without adding a second mobile UI or weakening the check.
+2026-11-17, and widened the same day from a mobile-only pass to both form factors after the 1920 by
+1080 screenshots were read. Unqueued: the note recommends it for discussion, and this change does
+not reorder the near-term queue. The BIT-020 geometric check now measures 360 by 800, 390 by 844,
+1280 by 800 and 1920 by 1080; this ticket covers what that check cannot see.
+**Goal.** Make the screens that pass the BIT-020 geometric check look intentional on a phone and on
+a desktop, with wrapping, sizing, spacing, hierarchy, density, line length and layout width that a
+reviewer signs off, without adding a second mobile UI or weakening the check.
+**Evidence.** [Finding 2 of the Level 2 hardware run](../notes/2026-11-17-level2-hardware-run.md)
+records the phone report: the web app renders at phone width but the layout does not look right, the
+wrapping and sizing are off, and controls sit stranded on their own line, while the check reports
+0 failures at both phone widths. Reading the 1920 by 1080 screenshots found desktop defects too:
+- Fact rows stretch their label column so a label and its value sit at opposite ends of a 1088
+  pixel card, turning each row into a left-right eye sweep.
+- The status page stays a single narrow column at 1920 by 1080, leaving roughly half the width empty
+  while the page runs about 2866 pixels tall, so a multi-column layout could halve the scrolling.
 **Scope.**
-- Review the existing routes at the widths the check already measures: 360 by 800, 390 by 844 and
-  1280 by 800. Do not decide [OQ-27](../open-questions.md); measure both phone widths and leave the
-  acceptance width open.
-- Fix the visual defects the run reported: poor wrapping and sizing, controls stranded on their own
+- Review every existing route at both form factors and at the four widths the check measures: phone
+  at 360 by 800 and 390 by 844, desktop at 1280 by 800 and 1920 by 1080. Do not decide
+  [OQ-27](../open-questions.md); measure both phone widths and leave the acceptance width open.
+- Fix the phone defects the run reported: poor wrapping and sizing, controls stranded on their own
   line, uneven spacing, cramped or overlong cards, unreadable line lengths, and primary actions that
   separate from their content. Long camera names, error text and every status state are part of the
   review.
+- Fix the desktop defects the 1920 by 1080 review found: fact rows that push a label and its value
+  to opposite edges of a wide card, and single-column pages that leave half the width empty and
+  scroll to about three screens. Let a wide page use the width it has, with a bounded reading
+  column and a second column where the content allows it, without shrinking text to fill space.
 - Keep the camera card's content and disclosure changes in
   [BIT-028](#bit-028-camera-onboarding-ux). This ticket covers the surrounding layout and the other
   routes, and it reviews the camera screens after BIT-028 so the work is not repeated.
 - Record a short visual review checklist in the [UI README](../../ui/README.md) or
   [tests/browser](../../tests/browser/README.md): hierarchy, wrapping, spacing, density, readable
-  line length, primary-action placement, long strings and empty states. Apply it at phone and
-  desktop widths.
+  line length, primary-action placement, long strings, empty states, and the fact-row and wide-page
+  layout at desktop width. Apply it at phone and desktop widths.
 - Keep `make ui-browser-check` as the regression floor. Do not add a pixel-diff tool, a second
   browser engine, or a second mobile UI. Follow whichever screenshot-retention option
   [OQ-28](../open-questions.md) settles; until it is answered, do not commit screenshots.
 - Do not change the provisional touch-floor constants or the measured widths while
   [OQ-26](../open-questions.md) and [OQ-27](../open-questions.md) are open.
 **Acceptance.**
-- Every existing route has a reviewed phone and desktop screenshot and a recorded visual checklist
-  result. The review signs off wrapping, sizing, spacing, hierarchy, density and line length.
+- Every existing route has a reviewed phone and desktop screenshot, read by the implementing agent
+  at every measured width, and a recorded visual checklist result. The review signs off wrapping,
+  sizing, spacing, hierarchy, density, line length and the use of wide-page layout.
+- A fact row keeps its label and value together at desktop width, and a page that fits in two
+  columns at 1920 by 1080 uses them rather than leaving half the width empty.
 - `make ui-browser-check` stays green at the measured widths, with no new failures and no new
   warnings beyond the recorded OQ-26 list.
 - A long camera name, a long error message and every documented status state wrap without clipped

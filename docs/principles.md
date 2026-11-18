@@ -30,6 +30,7 @@ tracker.
 | UX-10 | Editing keeps unchanged secrets and never echoes them | Camera edit tests |
 | UX-11 | Show a visual progress indicator after about 250ms | Level 2 hardware run |
 | UX-12 | A passing geometric check is not proof a screen looks right | Level 2 hardware run, BIT-020 |
+| UX-13 | Read every changed screen's full-page screenshots before human review | Level 2 hardware run, BIT-033 |
 | EN-1 | A bug fix carries the regression test that reproduces it | GK41 bug ledger, ADR 0012 |
 | OP-1 | A repeated manual bridge becomes an idempotent script | GK41 manual bridges, BIT-016 |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
@@ -62,6 +63,10 @@ does not apply gets a one-line reason in the review.
   least 1280 by 800, with no page-level horizontal scrolling, clipped text, or unreachable controls.
 - **Visual quality, not only geometry.** Check wrapping, sizing, spacing, hierarchy, density, and
   readable line length at both widths. A green browser check is a floor, not a visual sign-off.
+- **Screenshots read before human review.** Open the full-page screenshots for every changed screen
+  at phone and desktop width and read them yourself. Fix what is visibly wrong or name it as a known
+  gap. Do not hand the images to a human to find the defects, and do not treat a green check as the
+  sign-off.
 - **No console requirement.** The normal owner path runs from the browser. Do not require a shell, a
   config edit, or a value copied between devices.
 - **No secret in the browser.** Do not render a saved secret, put a token in a request URL or log, or
@@ -300,15 +305,39 @@ does not apply gets a one-line reason in the review.
   the BIT-020 browser check reporting 0 failures at 360 by 800 and 390 by 844 while the maintainer saw
   poor wrapping and sizing on a phone. [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md)
   says the check is not a visual diff tool, and
-  [BIT-033](plan/implementation-plan.md#bit-033-mobile-visual-quality-pass) owns the visual pass.
+  [BIT-033](plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop) owns
+  the visual pass.
 - Do: Treat a green `make ui-browser-check` as the floor, then review the screenshots and the live
   screen at both widths and record the visual result.
 - Don't: Accept a screen because it has no horizontal overflow, or add a pixel-diff tool and call that
   a visual review.
-- Check: [BIT-033](plan/implementation-plan.md#bit-033-mobile-visual-quality-pass) acceptance requires
-  a reviewed screenshot and a visual checklist per route, and the [UX review checklist](#ux-review-checklist)
-  adds the visual-quality item to every UI change. [UX-8](#ux-8-one-responsive-ui-serves-phone-and-desktop)
-  remains the width and geometry rule.
+- Check: [BIT-033](plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop)
+  acceptance requires a reviewed screenshot and a visual checklist per route, and the
+  [UX review checklist](#ux-review-checklist) adds the visual-quality item to every UI change.
+  [UX-8](#ux-8-one-responsive-ui-serves-phone-and-desktop) remains the width and geometry rule.
+
+### UX-13 Read the full-page screenshots before human review
+
+- Date: 2026-11-17
+- Rule: A UI change is not ready for human review until the agent implementing it has read the
+  full-page screenshots for every screen it changed, at phone and desktop width, and has either fixed
+  what is visibly wrong or named it as a known gap. The agent reads the images itself and does not ask
+  a human to find the defects. A passing geometric check is the floor, not the sign-off.
+- Evidence: [Level 2 hardware run findings](notes/2026-11-17-level2-hardware-run.md) finding 2 records
+  a phone report of poor wrapping and sizing beside a 0-failure BIT-020 check, and reading the 1920 by
+  1080 screenshots for
+  [BIT-033](plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop) found
+  fact rows split across a 1088 pixel card and a single narrow column on the status page.
+  [UX-12](#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right) says geometry is not a
+  visual sign-off; this principle says who reads the screenshots and when.
+- Do: Open `build/ui-screenshots/<screen>-390x844.png` and
+  `build/ui-screenshots/<screen>-1920x1080.png` for every changed screen, fix the defects you can see,
+  and record any remaining gap in the change.
+- Don't: Ask the maintainer to review the screenshots for you, or hand off a green
+  `make ui-browser-check` with the images unread.
+- Check: The [UX review checklist](#ux-review-checklist) asks for the screenshots to be read at every
+  width before human review, and [tests/browser/README.md](../tests/browser/README.md) names the
+  screenshots as the implementing agent's review artifact.
 
 ## Engineering
 

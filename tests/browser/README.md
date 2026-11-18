@@ -3,8 +3,9 @@
 `tests/browser/` is the opt-in Playwright check for the responsive Bittern UI. It loads every
 owner-facing route in a real Chromium layout engine at two phone widths and two desktop widths, fails
 on page-level horizontal overflow, an unreachable control, or an overlapped control, and writes one
-full-page screenshot per route and width. The screenshots are review artifacts for a human or a
-multimodal reviewer; the assertions still measure the viewport. The decision and its boundaries are
+full-page screenshot per route and width. The screenshots exist for the agent implementing a change
+to read at every width before human review, not only for a human reviewer; the assertions still
+measure the viewport. The decision and its boundaries are
 in [ADR 0025](../../docs/adr/0025-browser-check-for-the-responsive-ui.md).
 
 This check is not part of `make check`, `make test`, `make schema`, `make style-check`,

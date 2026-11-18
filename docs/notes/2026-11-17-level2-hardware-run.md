@@ -23,7 +23,7 @@
   [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux),
   [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
   [BIT-030](../plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions),
-  [BIT-033](../plan/implementation-plan.md#bit-033-mobile-visual-quality-pass),
+  [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop),
   [OQ-30](../open-questions.md).
 
 ## What ran and what it proved
@@ -86,7 +86,7 @@ cause and the cause is read from the current code and tickets; it is not a prove
 | # | Observed fact | Maintainer's words | Cause | Disposition |
 | --- | --- | --- | --- | --- |
 | 1 | Preparing and mounting the recording drive by hand was the one named exception and was tedious. | "Manual disk prep is tedious." | Known: the apply transaction does not format, mount or create mount units for the recording drive. [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) is open. | Existing [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation). |
-| 2 | The web app renders at phone width but the layout does not look right. Wrapping and sizing are off. | "renders on mobile but does not look good"; "wrapping and sizing are off." | Inferred: the layout and card sizing were not reviewed at phone width, and the BIT-020 check asserts geometry only, so it did not catch the visual defect. See [assertions.mjs](../../tests/browser/assertions.mjs) and [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md). | New [BIT-033](../plan/implementation-plan.md#bit-033-mobile-visual-quality-pass). |
+| 2 | The web app renders at phone width but the layout does not look right. Wrapping and sizing are off. | "renders on mobile but does not look good"; "wrapping and sizing are off." | Inferred: the layout and card sizing were not reviewed at phone width, and the BIT-020 check asserts geometry only, so it did not catch the visual defect. See [assertions.mjs](../../tests/browser/assertions.mjs) and [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md). | New [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop). |
 | 3 | The camera card is better than before but still odd. The radio select is left justified and appears by itself above the rest of the content, and the full card is shown by default. | "better than before but still odd"; "the radio select is left justified and appears by itself above the rest of the content"; "showing the full card by default is overwhelming"; "show just enough to identify the camera, with the ability to expand for details." | Inferred: the candidate is still one large label with the radio as a grid row above the evidence and every layer shown. [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) has not landed. See [camera.html](../../ui/templates/camera.html) and [bittern.css](../../ui/static/bittern.css). | Existing [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux). |
 | 4 | The current flow will not support adding many cameras at once. | "Bulk add will be needed." | Known: [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) is scoped to adding one camera from the listing; no batch adoption flow is designed. | Open question [OQ-30](../open-questions.md). |
 | 5 | Optional camera fields are still in the main form and are not auto-populated from discovery. | "Optional camera fields should be hidden or auto-populated." | Inferred: the [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) advanced disclosure and discovered prefill have not landed; the remaining [BIT-008](../plan/implementation-plan.md#bit-008-camera-discovery-and-adoption-on-cam0) Media and re-probe evidence is missing. See [camera.html](../../ui/templates/camera.html). | Existing [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux). |
@@ -136,7 +136,7 @@ new evidence, so the next agent does not repeat the pass.
 | Finding | Triage | Destination | Reason |
 | --- | --- | --- | --- |
 | 1 | Existing ticket | [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) | The ticket owns storage selection and preparation and removes the named exception. The run is evidence that the exception is still needed and still tedious. |
-| 2 | New ticket | [BIT-033](../plan/implementation-plan.md#bit-033-mobile-visual-quality-pass) | BIT-020 landed as a geometric check with 0 failures at both phone widths. Its acceptance is overflow, viewport, overlap, focus and the touch floor; it does not require a visual review of hierarchy, wrapping, sizing, spacing or density, and no existing ticket owns that pass. |
+| 2 | New ticket | [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop) | BIT-020 landed as a geometric check with 0 failures at both phone widths. Its acceptance is overflow, viewport, overlap, focus and the touch floor; it does not require a visual review of hierarchy, wrapping, sizing, spacing or density, and no existing ticket owns that pass. |
 | 3 | Existing ticket | [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) | BIT-028 already owns the master-detail or stepwise flow, the short selected-camera summary, the evidence on demand and the advanced disclosure. A camera-card ticket would duplicate it. |
 | 4 | Open question | [OQ-30](../open-questions.md) | Bulk add is a scope decision, not obvious work. BIT-029 covers sequential add from the listing only. |
 | 5 | Existing ticket | [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) | BIT-028 already owns visible required markers, optional fields in an advanced disclosure, and discovered values prefilled with their source. |
@@ -192,9 +192,10 @@ unchanged, and this note does not answer OQ-26, OQ-27 or OQ-28.
    the optional fields and the missing discovered prefill are still owner friction; consider it
    ahead of the status-page tickets because setup is the gateway to every camera test, and it needs
    BIT-014 and the remaining BIT-008 evidence first.
-6. **[BIT-033](../plan/implementation-plan.md#bit-033-mobile-visual-quality-pass).** Rationale: the
-   phone screens pass geometry but look wrong, and a visual pass is the only check that catches it;
-   review the camera screens after BIT-028 to avoid rework.
+6. **[BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop).**
+   Rationale: the phone screens pass geometry but look wrong, and the 1920 by 1080 screenshots show
+   desktop defects too, so a visual pass is the only check that catches either; review the camera
+   screens after BIT-028 to avoid rework.
 7. **[BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
    then answer [OQ-30](../open-questions.md).** Rationale: sequential add may meet the four-camera
    budget, and the bulk-add decision should use measured time rather than assumed need.
@@ -210,7 +211,8 @@ unchanged, and this note does not answer OQ-26, OQ-27 or OQ-28.
   still open.
 - The setup token cleanup and the no-JavaScript fallback. The console QR was used; the run did not
   report the fragment, short code, token removal or a second setup attempt.
-- The mobile visual quality of every screen. That is finding 2 and BIT-033, not a pass.
+- The visual quality of every screen at phone and desktop width. That is finding 2 and BIT-033,
+  not a pass.
 - Updates, reset, the signed image, live view, playback, and the camera compatibility matrix. They
   are later work.
 
