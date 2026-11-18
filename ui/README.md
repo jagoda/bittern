@@ -197,8 +197,9 @@ and screenshot requirement are in
 ## Vendored assets
 
 HTMX is version 2.0.11, vendored as `static/htmx-2.0.11.min.js` with its license in
-`static/htmx-2.0.11.LICENSE`. The setup fragment reader is `static/setup-fragment.js`, a local
-script allowed by the self-only CSP; there is no inline script. The SHA-256 of the script is
+`static/htmx-2.0.11.LICENSE`. The setup fragment reader is `static/setup-fragment.js`, and the
+slow-action busy state is `static/form-busy.js`. Both are local scripts allowed by the self-only
+CSP, and there is no inline script. The SHA-256 of the HTMX script is
 `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`. Bittern never loads it from the
 network. Record the version and checksum in the app bundle manifest when that manifest exists.
 

@@ -39,7 +39,7 @@
     {{end}}
     <div class="camera-actions">
       <a class="button" href="/ui/cameras/{{.ID}}/edit">Edit</a>
-      <form method="post" action="/ui/cameras/{{.ID}}/snapshot" class="inline-form">
+      <form method="post" action="/ui/cameras/{{.ID}}/snapshot" class="inline-form" data-busy="true" data-busy-label="Testing...">
         {{template "csrf" $}}
         <button type="submit" class="button secondary">Test snapshot</button>
       </form>

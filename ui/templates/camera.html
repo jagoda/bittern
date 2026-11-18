@@ -24,7 +24,7 @@
 </div>
 {{end}}
 {{if not .Editing}}
-<form method="post" action="{{.DiscoveryAction}}" class="discovery-actions">
+<form method="post" action="{{.DiscoveryAction}}" class="discovery-actions" data-busy="true" data-busy-label="Discovering...">
   {{template "csrf" .}}
   <button type="submit">Discover cameras again</button>
 </form>

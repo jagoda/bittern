@@ -51,7 +51,8 @@
 <div class="card">
   <h2>Apply the configuration</h2>
   <p>Applying asks the appliance agent to validate, render, and write this configuration. The preview build stops at the apply interface and writes no files.</p>
-  <form method="post" action="/ui/wizard/apply">
+  <p class="hint">The first apply can take several minutes because it downloads the Frigate container image. The page will change when it finishes.</p>
+  <form method="post" action="/ui/wizard/apply" data-busy="true" data-busy-label="Applying...">
     {{template "csrf" .}}
     <div class="form-actions">
       <button type="submit">Apply configuration</button>
