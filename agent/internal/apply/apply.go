@@ -28,6 +28,8 @@ const (
 	stepUdevWait     = "udev-wait"
 	stepDaemonReload = "daemon-reload"
 	stepStop         = "stop"
+	stepEnable       = "enable"
+	stepDisable      = "disable"
 	stepStart        = "start"
 	stepRestart      = "restart"
 	stepHealth       = "health"
@@ -368,6 +370,10 @@ func (r *runner) executeStep(step Step) error {
 			return stopper.StopUnit(step.Unit)
 		}
 		return nil
+	case stepEnable:
+		return r.options.System.EnableUnit(step.Unit)
+	case stepDisable:
+		return r.options.System.DisableUnit(step.Unit)
 	case stepStart:
 		return r.options.System.StartUnit(step.Unit)
 	case stepRestart:
@@ -738,6 +744,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	}
 
 	var removals []Step
+	managedRemoved := make(map[string]bool)
 	for _, record := range previous.Files {
 		if currentDestinations[record.Destination] {
 			continue
@@ -751,6 +758,9 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		if record.Unit != "" {
 			changedUnits[record.Unit] = true
 			removedUnits[record.Unit] = true
+			if strings.HasPrefix(record.Destination, "etc/systemd/system/") {
+				managedRemoved[record.Unit] = true
+			}
 		}
 	}
 	var stops []string
@@ -762,8 +772,13 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	sortStopUnits(stops)
 	// Stop a unit before removing its unit file or reloading systemd. A stop
 	// step is the last-camera transition; it is not followed by a restart.
+	// A rendered unit is also disabled so no wants symlink survives the unit
+	// file it points at.
 	for _, unit := range stops {
 		steps = append(steps, Step{Key: "stop:" + unit, Kind: stepStop, Unit: unit})
+		if managedRemoved[unit] {
+			steps = append(steps, Step{Key: "disable:" + unit, Kind: stepDisable, Unit: unit})
+		}
 	}
 	steps = append(steps, removals...)
 
@@ -782,6 +797,20 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 
 	if len(changedUnits) > 0 || len(stops) > 0 {
 		steps = append(steps, Step{Key: "daemon-reload", Kind: stepDaemonReload})
+	}
+
+	// Apply owns enablement for a unit file it renders. It does not rely on a
+	// package postinst or on the unit being active for this boot. Enable every
+	// rendered unit in the current generation, not only a changed one, so a
+	// repeat apply repairs a unit that was started but never enabled.
+	managed := manifestManagedUnits(manifest)
+	managedNames := make([]string, 0, len(managed))
+	for unit := range managed {
+		managedNames = append(managedNames, unit)
+	}
+	sortUnits(managedNames)
+	for _, unit := range managedNames {
+		steps = append(steps, Step{Key: "enable:" + unit, Kind: stepEnable, Unit: unit})
 	}
 
 	units := make([]string, 0, len(changedUnits))
@@ -818,6 +847,8 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 
 	previousUnits := manifestUnits(previous)
 	newUnits := manifestUnits(newManifest)
+	previousManaged := manifestManagedUnits(previous)
+	newManaged := manifestManagedUnits(newManifest)
 	previousHasLinks := manifestHasLinkFiles(previous)
 	newHasLinks := manifestHasLinkFiles(newManifest)
 	var previousLinkNames []string
@@ -840,6 +871,9 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	var steps []Step
 	for _, unit := range stopUnits {
 		steps = append(steps, Step{Key: "rollback:stop:" + unit, Kind: stepStop, Unit: unit})
+		if newManaged[unit] {
+			steps = append(steps, Step{Key: "rollback:disable:" + unit, Kind: stepDisable, Unit: unit})
+		}
 	}
 	previousDestinations := make(map[string]bool, len(previous.Files))
 	for _, record := range previous.Files {
@@ -886,6 +920,15 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 		steps = append(steps, Step{Key: "rollback:daemon-reload", Kind: stepDaemonReload})
 	}
 
+	enableUnits := make([]string, 0, len(previousManaged))
+	for unit := range previousManaged {
+		enableUnits = append(enableUnits, unit)
+	}
+	sortUnits(enableUnits)
+	for _, unit := range enableUnits {
+		steps = append(steps, Step{Key: "rollback:enable:" + unit, Kind: stepEnable, Unit: unit})
+	}
+
 	units := make([]string, 0, len(previousUnits))
 	for unit := range previousUnits {
 		units = append(units, unit)
@@ -912,6 +955,19 @@ func manifestUnits(manifest *Manifest) map[string]bool {
 	units := make(map[string]bool)
 	for _, record := range manifest.Files {
 		if record.Unit != "" {
+			units[record.Unit] = true
+		}
+	}
+	return units
+}
+
+// manifestManagedUnits returns the units whose unit file this project renders.
+// Package units such as nftables and networkd are enabled by the installer,
+// not by apply; the rendered Frigate unit does not exist until apply writes it.
+func manifestManagedUnits(manifest *Manifest) map[string]bool {
+	units := make(map[string]bool)
+	for _, record := range manifest.Files {
+		if record.Unit != "" && strings.HasPrefix(record.Destination, "etc/systemd/system/") {
 			units[record.Unit] = true
 		}
 	}

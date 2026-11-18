@@ -50,11 +50,16 @@ A dry run prints the planned bootstrap actions and changes nothing.
 `/usr/bin/docker-compose`, and checks that `qrencode` is on `PATH`, after the
 package step.
 
-The installer enables `nftables.service` after installing the packages, so a
-reboot cannot come up with the firewall unit disabled. It verifies
-`systemctl is-enabled nftables.service` and stops with a clear error if the
-unit is missing or cannot be enabled. If a Debian unit has no `[Install]`
-section, the installer adds a
+The installer enables every unit it installs in one verified step after the packages and unit files
+are in place: `docker.service`, `nftables.service`, `systemd-networkd.service`,
+`systemd-resolved.service`, `dnsmasq.service`, `chrony.service`,
+`bittern-first-boot.service`, and `bitternd.service`. It clears failed state, enables each unit,
+checks `systemctl is-enabled`, and stops with a clear error naming the reboot consequence. It does
+not rely on the Debian package postinst for dnsmasq or chrony. The rendered
+`bittern-frigate.service` does not exist until the first camera apply, so apply owns its enablement
+and verifies it before starting the stack.
+
+If a Debian unit has no `[Install]` section, the installer adds a
 `/etc/systemd/system/nftables.service.d/10-bittern-enable.conf` drop-in with
 `WantedBy=multi-user.target`, runs `systemctl daemon-reload`, and enables the
 unit again. It says so in its output.
@@ -68,22 +73,20 @@ firewall rules. Docker therefore does not create `docker0`. If a different
 overwriting it; merge the three keys or move the file aside, then rerun. A
 rerun with the same file leaves it unchanged and starts Docker normally.
 
-The installer also enables `systemd-networkd.service` after the package step and verifies
-`systemctl is-enabled systemd-networkd.service`. The preflight start is session-only: a fresh Debian
-install can have the unit disabled, so without the enable the generated `.network` files would not
-apply after a reboot and the appliance would lose `lan0`, `cam0` and DNS. The enable is idempotent
-on a system that already had networkd enabled.
+The install preflight starts `systemd-networkd.service` for the install session only. The verified
+enablement step makes that start persist, so a fresh Debian install cannot come back with networkd
+off and no `lan0`, `cam0` or DNS. The enable is idempotent on a system that already had networkd
+enabled.
 
-The installer enables `systemd-resolved.service` and points `/etc/resolv.conf`
-at `/run/systemd/resolve/stub-resolv.conf`. Debian's systemd-networkd does not
-write the resolver file without systemd-resolved, so this is what keeps DNS
-after the first boot and reboot. The DNS servers come from the `lan0` DHCP
-lease; the payload never writes a public resolver. A pre-existing regular
-`/etc/resolv.conf` is preserved at `/etc/resolv.conf.bittern-poc.bak`. The
-installer refuses to run while `resolvconf` or `openresolv` is installed,
-because both conflict with systemd-resolved. A package-started dnsmasq is
-stopped before the resolver starts if it still owns port 53; first boot starts
-it again with the rendered DHCP-only config.
+The installer points `/etc/resolv.conf` at `/run/systemd/resolve/stub-resolv.conf` and restarts
+`systemd-resolved.service` so the stub exists for the rest of the install. Debian's
+systemd-networkd does not write the resolver file without systemd-resolved, so the verified
+enablement is what keeps DNS after the first boot and reboot. The DNS servers come from the `lan0`
+DHCP lease; the payload never writes a public resolver. A pre-existing regular `/etc/resolv.conf` is
+preserved at `/etc/resolv.conf.bittern-poc.bak`. The installer refuses to run while `resolvconf` or
+`openresolv` is installed, because both conflict with systemd-resolved. A package-started dnsmasq is
+stopped before the resolver starts if it still owns port 53; first boot starts it again with the
+rendered DHCP-only config.
 
 After first boot, the local console shows a QR for
 `https://<lan0-address>/ui/setup#token=<token>`, the grouped setup token, and a

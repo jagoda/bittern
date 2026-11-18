@@ -1,9 +1,10 @@
 # Level 2 hardware run findings
 
 - Date: 2026-11-17
-- Status: Incomplete Level 2 run; not signed off. Documentation only; no code change.
+- Status: Incomplete Level 2 run; not signed off. Documentation only; no code change in this note.
 - Run: Fresh Debian install, payload, first boot, console QR setup, camera adoption, and apply.
-  Reboot, no-manual-step, Frigate snapshot, and post-reboot checks were not reported.
+  The later report added a reboot after apply: networkd was disabled (fixed) and Frigate was
+  disabled, inactive, with no container (fixed). The run remains a release-gate failure.
 - Hardware: Minisforum GK41 as in the [Level 1 run](2026-11-15-gk41-hardware-run.md); the run did not
   re-report the inventory.
 - Debian: Fresh Debian install. The Level 2 definition is Debian 13 trixie; the installer build and
@@ -25,8 +26,9 @@
   [BIT-030](../plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions),
   [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop),
   [OQ-30](../open-questions.md).
-- Follow-up: the later post-reboot report, the networkd defect and its fix are in
-  [networkd disabled after reboot](2026-11-18-networkd-disabled-after-reboot.md).
+- Follow-up: the later post-reboot report found two failures, networkd and Frigate, in
+  [networkd disabled after reboot](2026-11-18-networkd-disabled-after-reboot.md) and
+  [Frigate not after reboot](2026-11-18-frigate-not-after-reboot.md).
 
 ## What ran and what it proved
 
@@ -48,14 +50,16 @@ This note records the run. It does not sign off Level 2.
 | Camera discovery and adoption | Confirmed as run. Discovery and adoption ran and reached the apply. The run did not report the discovery layers, reservation or credential result. |
 | Apply and Frigate initialisation | Confirmed as run. The apply ran and pulled and initialised Frigate cold. The Frigate snapshot was not reported. |
 | Status generation, render state, Coral, Frigate API | Not confirmed. The run did not report these checks. |
-| Reboot and no-manual-step checks | Not confirmed. The run did not report the reboot or any post-reboot check. |
-| Post-reboot firewall, resolver, network, camera and snapshot | Not confirmed. The run did not report the post-reboot state. |
+| Reboot and no-manual-step checks | Failed. The later report found two reboot failures: networkd was disabled (fixed in b3b7174), and `bittern-frigate.service` was disabled, inactive, with no container and a Degraded status (fixed by this change). The run did not become a pass. |
+| Post-reboot firewall, resolver, network, camera and snapshot | Not confirmed. The later report covered the networkd state and the Frigate status; the firewall, camera and snapshot checks after reboot were not reported. |
 | Only the named storage exception | Not confirmed. The storage exception was exercised; the no-manual-step checks that decide the rest were not reported. |
 | No manual appliance bridge | Not confirmed. The run did not report the no-manual-step checks, and the named storage bridge was used. |
 
-The maintainer did not report the reboot or no-manual-step checks, the Frigate snapshot, or the
-post-reboot state. Those rows are not confirmed, and this note does not infer them from the earlier
-Level 1 pass. The Level 1 pass does not carry over to a fresh Debian install.
+The maintainer did not report the Frigate snapshot or the complete post-reboot checks. The later
+report added the reboot and two specific failures, networkd and Frigate, both fixed in the payload.
+That report does not turn the run into a pass: the post-reboot firewall, camera and snapshot checks
+were still not reported, and this note does not infer them from the earlier Level 1 pass. The Level 1
+pass does not carry over to a fresh Debian install.
 
 A Level 2 pass needs every check in the runbook to pass. The unchecked rows are not passes. The run
 proves that a fresh Debian install reached first boot, QR setup, camera adoption and a cold apply on
@@ -80,6 +84,27 @@ The setup token QR was used, so the old copied-token exception did not appear. T
 result for [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange), not a Level 2
 pass: the run did not report the fragment behaviour, the short code or the token-cleanup checks.
 
+## Second reboot failure
+
+The later post-reboot report found a second failure on the same fresh install. Frigate was healthy
+and recording before the reboot. After the reboot the status page reported:
+
+```text
+Frigate API is unreachable: version: Get "http://127.0.0.1:5000/api/version":
+  dial tcp 127.0.0.1:5000: connect: connection refused
+```
+
+On the appliance, `systemctl is-enabled bittern-frigate` printed `disabled`, `systemctl is-active`
+printed `inactive`, and `sudo docker ps -a` listed no containers at all. The unit had been started
+by the first camera apply but never enabled, and its `ExecStop=... compose down` had removed the
+container during the clean shutdown. The rendered `restart: unless-stopped` policy therefore had no
+container to restore. This is the same enablement class as the networkd failure, not a Frigate
+defect. The cause, audit and fix are in
+[Frigate not after reboot](2026-11-18-frigate-not-after-reboot.md).
+
+This is a second release-gate failure, not a pass. The run still lacks the post-reboot firewall,
+camera and snapshot evidence.
+
 ## Findings
 
 The findings are in the order the run exposed them. "Inferred" means the run did not report the
@@ -95,6 +120,7 @@ cause and the cause is read from the current code and tickets; it is not a prove
 | 6 | The first camera apply downloaded and initialised Frigate and took a long time. | "Apply downloaded and initialised Frigate and took a long time. Not a good experience." | Known: [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path) has not landed, so the first apply performs the multi-GB cold pull. | Existing [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path). |
 | 7 | Camera discovery completed but took long enough to need a progress indicator. | "Camera discovery took a long time"; "tolerable but too long without a progress indicator." | Known: discovery runs synchronously before the camera page renders and [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) has not landed. See [wizard.go](../../agent/internal/ui/wizard.go). | Existing [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
 | 8 | The maintainer set a new product rule for visible progress after the long waits. | "any operation longer than about 250ms needs a visual progress indicator." | Known: no threshold rule existed. [UX-6](../principles.md#ux-6-slow-work-shows-resumable-progress-one-operation-at-a-time) covers slow work but does not set a visible-indicator threshold. | Principle [UX-11](../principles.md#ux-11-show-a-visual-progress-indicator-after-250ms). |
+| 9 | After the apply, the next reboot left Frigate down: `bittern-frigate.service` disabled and inactive, no containers, status Degraded with `dial tcp 127.0.0.1:5000: connect: connection refused`. | The status page reported "Frigate API is unreachable"; the appliance showed `systemctl is-enabled bittern-frigate` as `disabled` and `docker ps -a` listed no containers. | Known: apply started or restarted the rendered unit but never enabled it. The unit's `ExecStop=... compose down` removed the container on clean shutdown, so the rendered `restart: unless-stopped` policy had nothing to restore. See [Frigate not after reboot](2026-11-18-frigate-not-after-reboot.md). | Existing [BIT-011](../plan/implementation-plan.md#bit-011-apply-pipeline-and-first-boot-provisioning) follow-up; fixed by the enablement change. |
 
 ### Finding detail where it matters
 
@@ -145,6 +171,7 @@ new evidence, so the next agent does not repeat the pass.
 | 6 | Existing ticket | [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path) | BIT-013 owns the prewarm and offline path that removes the cold pull and names the apply refusal when the image is absent. The run is direct evidence for the ticket. |
 | 7 | Existing ticket | [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) | BIT-014 owns the operation section and the resumable view; BIT-028 wires the camera probe into it. |
 | 8 | Principle | [UX-11](../principles.md#ux-11-show-a-visual-progress-indicator-after-250ms) | The rule applies beyond this run: every operation over about 250ms, across download, discovery, apply, reboot and update. A ticket would be too narrow. |
+| 9 | Existing ticket evidence | [BIT-011](../plan/implementation-plan.md#bit-011-apply-pipeline-and-first-boot-provisioning) | BIT-011 owns the apply pipeline and first-boot provisioning, including unit start and restart. The failure is an enablement gap in that lifecycle, not a Frigate or compose-policy defect, so the evidence belongs there. [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path) was checked and owns image prewarm, not enablement; the Frigate tickets were checked and none owns the unit lifecycle. |
 
 Tickets checked with no new finding:
 
@@ -204,9 +231,9 @@ unchanged, and this note does not answer OQ-26, OQ-27 or OQ-28.
 
 ## What this does not prove
 
-- The reboot and no-manual-step checks. The run did not report them, so the firewall, resolver,
-  network, dnsmasq, chrony, nftables, first-boot marker, camera and snapshot after reboot are all
-  unproven.
+- The complete reboot and no-manual-step checks. The later report covered the two failures,
+  networkd and Frigate, so the firewall, resolver, camera and snapshot after reboot remain
+  unproven. The two reported failures are fixed in the payload, but the run is still not a pass.
 - The Frigate snapshot, the status generation, the render state and the Coral. The run did not
   report them.
 - A literal no-manual-step Level 2. The recording-drive exception was exercised, and BIT-012 is
@@ -220,8 +247,9 @@ unchanged, and this note does not answer OQ-26, OQ-27 or OQ-28.
 
 ## Next concrete step
 
-Complete the Level 2 checks on the same install, starting with the reboot and the post-reboot
-checks in the
+Rebuild the payload from the branch with the networkd and Frigate enablement fixes, then run the
+full Level 2 checks on a fresh Debian install, starting with the reboot and the post-reboot checks
+in the
 [clean-install runbook](../runbooks/gk41-clean-install.md#reboot-and-no-manual-step-checks).
 Record the snapshot, status generation and no-manual-step result in this note or a follow-up dated
 note. Do not claim Level 2 until every check passes. Then use the triage table and the prioritized

@@ -184,13 +184,18 @@ install complete
 - [ ] Confirm the units are enabled and the directories have the expected modes:
 
 ```sh
-systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service
+systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.service \
+  systemd-networkd.service systemd-resolved.service \
+  bittern-first-boot.service bitternd.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 ```
 
-- [ ] `nftables.service` is `enabled`. The installer enables it before first boot and fails with a
-      clear message if it cannot. If it reports that the unit has no `[Install]` section, it adds the
-      explicit `WantedBy=multi-user.target` drop-in named in the output.
+- [ ] Every unit prints `enabled`. The installer enables all of them in one verified step after the
+      packages and unit files are in place and fails with a clear message naming the reboot
+      consequence if one cannot be enabled. It does not rely on the Debian package postinst for
+      dnsmasq or chrony. The rendered `bittern-frigate.service` does not exist yet; apply enables it
+      on the first camera apply. If the installer reports that nftables has no `[Install]` section,
+      it adds the explicit `WantedBy=multi-user.target` drop-in named in the output.
 
 ## Prewarm the Frigate image
 

@@ -194,6 +194,14 @@ func (s *applierTestSystem) WaitForInterfaces([]string, time.Duration) error {
 	return nil
 }
 
+func (s *applierTestSystem) EnableUnit(string) error {
+	return nil
+}
+
+func (s *applierTestSystem) DisableUnit(string) error {
+	return nil
+}
+
 func (s *applierTestSystem) StartUnit(string) error {
 	return nil
 }

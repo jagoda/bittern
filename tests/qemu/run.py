@@ -1428,17 +1428,35 @@ FIRSTBOOT_RESOLV_CONF = "/etc/resolv.conf"
 FIRSTBOOT_RESOLVED_UNIT = "systemd-resolved.service"
 FIRSTBOOT_RESOLVED_STUB = "/run/systemd/resolve/stub-resolv.conf"
 # The clean-install runbook's post-reboot unit checks. The harness must never
-# enable these itself: install.sh and the Debian package postinst own enablement.
-REBOOT_ENABLED_UNITS = (
+# enable these itself: install.sh enables every unit it installs, and apply
+# enables the rendered Frigate unit. The baseline is disabled before install so
+# the scenario cannot inherit an enabled unit from the QEMU image.
+BASELINE_UNITS = (
+    "docker.service",
     "nftables.service",
+    "systemd-networkd.service",
+    "systemd-resolved.service",
+    "dnsmasq.service",
+    "chrony.service",
+)
+INSTALL_ENABLED_UNITS = (
+    "docker.service",
+    "nftables.service",
+    "systemd-networkd.service",
+    "systemd-resolved.service",
+    "dnsmasq.service",
+    "chrony.service",
     "bittern-first-boot.service",
     "bitternd.service",
-    "dnsmasq.service",
-    "chrony.service",
-    "systemd-networkd.service",
-    "systemd-resolved.service",
 )
+BITTERN_UNITS = (
+    "bittern-first-boot.service",
+    "bitternd.service",
+    "bittern-frigate.service",
+)
+REBOOT_ENABLED_UNITS = INSTALL_ENABLED_UNITS
 REBOOT_ACTIVE_UNITS = (
+    "docker.service",
     "nftables.service",
     "bitternd.service",
     "dnsmasq.service",
@@ -1446,6 +1464,8 @@ REBOOT_ACTIVE_UNITS = (
     "systemd-networkd.service",
     "systemd-resolved.service",
 )
+POST_APPLY_ENABLED_UNITS = INSTALL_ENABLED_UNITS + ("bittern-frigate.service",)
+POST_APPLY_ACTIVE_UNITS = REBOOT_ACTIVE_UNITS + ("bittern-frigate.service",)
 FIRSTBOOT_HARNESS_SCRIPT = "/usr/local/sbin/bittern-harness-firewall"
 FIRSTBOOT_HARNESS_DROPIN = "/etc/systemd/system/nftables.service.d/50-bittern-harness.conf"
 CLEAN_INSTALL_UNIT = "bittern-install.service"
@@ -1794,6 +1814,7 @@ class FirstbootScenario:
         self.rendered_tree: list[str] = []
         self.snapshot: dict[str, Any] = {}
         self.status: dict[str, Any] = {}
+        self.post_apply_reboot: dict[str, str] = {}
         self.asserted_files: list[str] = []
         self.installer_path = ""
         self.installer_archive = ""
@@ -1860,6 +1881,8 @@ class FirstbootScenario:
         self.run_phase("cam0-down", self.assert_cam0_down_status)
         self.run_phase("dhcp-lease", self.assert_dhcp_lease)
         self.run_phase("wizard", self.drive_wizard)
+        self.run_phase("post-apply-reboot", self.reboot_after_apply)
+        self.run_phase("post-reboot", self.assert_appliance_units_after_reboot)
         self.run_phase("docker-frigate", self.restart_docker_with_frigate)
         self.run_phase("assertions", self.assert_applied)
         self.run_phase("cleanup", self.assert_cleanup)
@@ -2011,17 +2034,10 @@ class FirstbootScenario:
             f'test "$(readlink {FIRSTBOOT_RESOLV_CONF})" = ../run/systemd/resolve/stub-resolv.conf',
             timeout=30,
         )
-        self.appliance.ssh(
-            f"systemctl is-enabled --quiet {FIRSTBOOT_RESOLVED_UNIT}", timeout=30
+        enabled = self.assert_units_enabled(
+            INSTALL_ENABLED_UNITS, "install.sh did not enable every appliance unit"
         )
-        networkd_enabled = self.appliance.ssh(
-            "systemctl is-enabled systemd-networkd.service", timeout=30, check=False
-        ).stdout.strip()
-        if networkd_enabled != "enabled":
-            raise HarnessError(
-                "install.sh left systemd-networkd.service "
-                f"{networkd_enabled!r}, expected enabled"
-            )
+        self.capture("installer-units-enabled.txt", enabled)
         daemon_config = self.appliance.ssh(
             f"sudo -n cat {FIRSTBOOT_DOCKER_DAEMON}", timeout=30
         ).stdout.strip()
@@ -2058,35 +2074,64 @@ class FirstbootScenario:
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
         return docker_version, compose_version
 
-    def disable_networkd_enablement(self) -> str:
-        # Level 1 inherited an enabled networkd; Level 2 does not. Remove the
-        # static enablement while the unit keeps running. enabled-runtime is
-        # accepted because netplan's generator can trigger the service from
-        # /run on this cloud image; only a static enablement can survive a boot.
-        self.appliance.ssh(
-            "sudo -n systemctl disable systemd-networkd.service", timeout=60
-        )
-        state = self.appliance.ssh(
-            "systemctl is-enabled systemd-networkd.service", timeout=30, check=False
-        ).stdout.strip()
-        if state not in ("disabled", "enabled-runtime"):
-            raise HarnessError(
-                "systemd-networkd.service is still statically enabled after "
-                f"the test disabled it: {state!r}"
+    def disable_baseline_enablement(self) -> dict[str, str]:
+        # Reproduce a fresh Debian install where the payload cannot inherit an
+        # enabled unit. `disable` removes the static wants symlink without
+        # stopping the running service, so SSH, networkd and the pre-apply
+        # services stay up. A runtime-enabled networkd is accepted because only
+        # the static enablement can survive a boot.
+        for unit in BASELINE_UNITS:
+            self.appliance.ssh(
+                f"sudo -n systemctl disable {unit} 2>/dev/null || true", timeout=60
             )
-        return state
+        states: dict[str, str] = {}
+        for unit in BASELINE_UNITS:
+            result = self.appliance.ssh(
+                f"systemctl is-enabled {unit}", timeout=30, check=False
+            )
+            state = (result.stdout or result.stderr).strip()
+            if "No such file or directory" in state:
+                state = "not-found"
+            if state not in ("disabled", "enabled-runtime", "not-found"):
+                raise HarnessError(
+                    f"{unit} is still statically enabled before install: {state!r}"
+                )
+            states[unit] = state
+        for unit in BITTERN_UNITS:
+            present = self.appliance.ssh(
+                f"sudo -n test -e /etc/systemd/system/{unit}",
+                timeout=30,
+                check=False,
+            )
+            if present.returncode == 0:
+                raise HarnessError(f"{unit} exists before the payload install")
+        return states
+
+    def assert_units_enabled(self, units: tuple[str, ...], context: str) -> str:
+        result = self.appliance.ssh(
+            "systemctl is-enabled " + " ".join(units), timeout=30, check=False
+        )
+        states = result.stdout.split()
+        if result.returncode != 0 or states != ["enabled"] * len(units):
+            raise HarnessError(
+                f"{context}: every appliance unit must be enabled:\n"
+                f"$ systemctl is-enabled {' '.join(units)}\n"
+                f"{result.stdout}{result.stderr}"
+            )
+        return result.stdout
 
     def install_components(self) -> str:
         self.stage_installer()
         self.strip_baseline_packages()
         self.seed_static_resolver()
-        networkd_state = self.disable_networkd_enablement()
+        baseline_states = self.disable_baseline_enablement()
         output = self.run_installer_commands()
         docker_version, compose_version = self.assert_installer_result(output)
         self.appliance.ssh(f"rm -f {shlex.quote(self.installer_archive)}", timeout=30)
         return (
-            "clean guest without docker-cli or systemd-resolved; networkd was "
-            f"{networkd_state} before install and is enabled after it; installer "
+            "clean guest without docker-cli or systemd-resolved; every baseline unit "
+            f"was disabled before install ({json.dumps(baseline_states, sort_keys=True)}) "
+            "and all installed units are enabled after it; installer "
             f"restored {docker_version}; {compose_version}; resolver uses the DHCP DNS "
             f"{self.resolver_dns}; Docker policy disables iptables and docker0"
         )
@@ -2104,6 +2149,12 @@ class FirstbootScenario:
             "sudo -n systemctl start dnsmasq.service chrony.service",
             timeout=120,
         )
+        # This pre-apply start is a fixture, not an enablement shortcut: it
+        # reproduces a Debian install where the package postinst already started
+        # these units, so the first apply must restart the active dnsmasq and
+        # chrony rather than issue a no-op start. The harness does not enable
+        # either unit and does not start or restart anything after the
+        # post-apply reboot.
         before_units = self.appliance.ssh(
             "systemctl is-active dnsmasq.service chrony.service", timeout=30, check=False
         )
@@ -2139,9 +2190,18 @@ class FirstbootScenario:
             raise HarnessError(
                 f"{self.camera_iface} carrier is {carrier!r} after set_link down, expected 0"
             )
-        # Start the oneshot without blocking and wait for first boot to write
-        # appliance.yaml. Detection is complete at that point; do not restore
-        # the QEMU link, because the apply still has to run with cam0 down.
+        # The installer enabled the unit. This scenario starts the oneshot
+        # directly instead of rebooting, so the active dnsmasq and chrony
+        # restart path stays deterministic; the post-apply reboot later is the
+        # strict no-harness-start check. The harness does not enable any unit.
+        first_boot_enabled = self.appliance.ssh(
+            "systemctl is-enabled bittern-first-boot.service", timeout=30, check=False
+        ).stdout.strip()
+        if first_boot_enabled != "enabled":
+            raise HarnessError(
+                "bittern-first-boot.service is "
+                f"{first_boot_enabled!r} after install, expected enabled"
+            )
         self.appliance.ssh(
             "sudo -n systemctl reset-failed bittern-first-boot.service 2>/dev/null || true; "
             "sudo -n systemctl start --no-block bittern-first-boot.service",
@@ -2184,6 +2244,7 @@ class FirstbootScenario:
         if status not in ("success", "exit-code"):
             raise HarnessError(f"bittern-first-boot.service Result is {status!r}")
         raw = self.appliance.ssh(f"sudo -n cat {FIRSTBOOT_MARKER}", timeout=30).stdout
+        self.appliance.ssh("sudo -n test -s /etc/bittern/appliance.yaml", timeout=30)
         self.marker = json.loads(raw)
         if self.marker.get("generation", 0) < 1:
             raise HarnessError(f"first-boot marker has no applied generation: {raw}")
@@ -2388,8 +2449,154 @@ class FirstbootScenario:
         )
         self.capture("units-after-reboot.txt", evidence)
         return (
-            "every runbook unit is enabled after reboot and nftables, bitternd, "
+            "every runbook unit is enabled after reboot and docker, nftables, bitternd, "
             "dnsmasq, chrony, networkd and resolved are active"
+        )
+
+    def reboot_after_apply(self) -> str:
+        # Apply must have enabled the rendered unit before this point. Record
+        # the pre-reboot state for the failure message, then reboot without any
+        # harness enable or start. The post-reboot assertion is the acceptance:
+        # a unit that was only started for the current boot does not come back.
+        pre_enabled = self.appliance.ssh(
+            "systemctl is-enabled bittern-frigate.service", timeout=30, check=False
+        ).stdout.strip()
+        pre_active = self.appliance.ssh(
+            "systemctl is-active bittern-frigate.service", timeout=30, check=False
+        ).stdout.strip()
+        pre_container = self.appliance.ssh(
+            "sudo -n docker inspect --format '{{.State.Status}}' frigate",
+            timeout=30,
+            check=False,
+        ).stdout.strip()
+        self.post_apply_reboot = {
+            "enabled": pre_enabled,
+            "active": pre_active,
+            "container": pre_container,
+        }
+        self.appliance.set_link("bittern-cam0", True)
+        self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
+        time.sleep(5)
+        self.appliance.set_link("bittern-cam0", True)
+        self.wait_for_ssh(self.appliance, self.limits["boot"])
+        time.sleep(2)
+        return (
+            "rebooted after the camera apply without enabling or starting a unit; "
+            f"pre-reboot Frigate enabled={pre_enabled!r} active={pre_active!r} "
+            f"container={pre_container!r}"
+        )
+
+    def wait_for_status_ready(self) -> dict[str, Any]:
+        deadline = time.monotonic() + 300
+        last = "no attempt"
+        while time.monotonic() < deadline:
+            try:
+                document = self.status_payload()
+            except (HarnessError, json.JSONDecodeError) as exc:
+                last = str(exc)
+                time.sleep(3)
+                continue
+            sections = document.get("sections", {})
+            frigate = sections.get("frigate", {})
+            if document.get("state") == "ready" and frigate.get("state") == "ok":
+                self.status = document
+                self.capture(
+                    "status-after-reboot.json",
+                    json.dumps(document, indent=2, sort_keys=True) + "\n",
+                )
+                return document
+            last = json.dumps(
+                {
+                    "state": document.get("state"),
+                    "reason": document.get("reason"),
+                    "frigate": frigate,
+                },
+                sort_keys=True,
+            )
+            time.sleep(3)
+        raise HarnessError(
+            "the status document did not become ready with Frigate ok after the "
+            f"post-apply reboot: {last}"
+        )
+
+    def assert_appliance_units_after_reboot(self) -> str:
+        enabled = self.appliance.ssh(
+            "systemctl is-enabled " + " ".join(POST_APPLY_ENABLED_UNITS),
+            timeout=30,
+            check=False,
+        )
+        active = self.appliance.ssh(
+            "systemctl is-active " + " ".join(POST_APPLY_ACTIVE_UNITS),
+            timeout=30,
+            check=False,
+        )
+        enabled_states = enabled.stdout.split()
+        active_states = active.stdout.split()
+        if enabled.returncode != 0 or enabled_states != ["enabled"] * len(POST_APPLY_ENABLED_UNITS):
+            raise HarnessError(
+                "the post-apply reboot did not leave every appliance unit enabled; "
+                "apply must enable the rendered Frigate unit, not only start it:\n"
+                f"pre-reboot: {json.dumps(self.post_apply_reboot, sort_keys=True)}\n"
+                f"$ systemctl is-enabled {' '.join(POST_APPLY_ENABLED_UNITS)}\n"
+                f"{enabled.stdout}{enabled.stderr}"
+            )
+        if active.returncode != 0 or active_states != ["active"] * len(POST_APPLY_ACTIVE_UNITS):
+            raise HarnessError(
+                "the post-apply reboot did not leave every active appliance unit active; "
+                "Frigate must start from the enabled unit without a harness start:\n"
+                f"pre-reboot: {json.dumps(self.post_apply_reboot, sort_keys=True)}\n"
+                f"$ systemctl is-active {' '.join(POST_APPLY_ACTIVE_UNITS)}\n"
+                f"{active.stdout}{active.stderr}"
+            )
+        container = self.appliance.ssh(
+            "sudo -n docker inspect --format '{{.State.Status}}' frigate",
+            timeout=30,
+            check=False,
+        ).stdout.strip()
+        if container != "running":
+            raise HarnessError(
+                "the Frigate container is not running after the post-apply reboot: "
+                f"{container!r}\n"
+                f"pre-reboot: {json.dumps(self.post_apply_reboot, sort_keys=True)}"
+            )
+        document = self.wait_for_status_ready()
+        sections = document.get("sections", {})
+        frigate = sections.get("frigate", {})
+        render = sections.get("render", {})
+        if frigate.get("camera_count") != 1:
+            raise HarnessError(
+                f"the post-reboot status does not report one camera: {json.dumps(frigate, sort_keys=True)}"
+            )
+        if render.get("apply_state") != "applied":
+            raise HarnessError(
+                f"the post-reboot status is not applied: {json.dumps(render, sort_keys=True)}"
+            )
+        status = self.appliance.ssh(
+            "sudo -n systemctl status bittern-frigate.service --no-pager -l",
+            timeout=60,
+            check=False,
+        ).stdout
+        journal = self.appliance.ssh(
+            "sudo -n journalctl -xeu bittern-frigate.service -b --no-pager -n 200",
+            timeout=60,
+            check=False,
+        ).stdout
+        evidence = (
+            f"pre-reboot: {json.dumps(self.post_apply_reboot, sort_keys=True)}\n"
+            f"$ systemctl is-enabled {' '.join(POST_APPLY_ENABLED_UNITS)}\n{enabled.stdout}"
+            f"$ systemctl is-active {' '.join(POST_APPLY_ACTIVE_UNITS)}\n{active.stdout}"
+            f"$ docker inspect --format '{{{{.State.Status}}}}' frigate\n{container}\n"
+            f"$ systemctl status bittern-frigate.service --no-pager -l\n{status}\n"
+            f"$ journalctl -xeu bittern-frigate.service -b --no-pager -n 200\n{journal}\n"
+            f"$ GET /api/status\n{json.dumps(document, indent=2, sort_keys=True)}\n"
+        )
+        (self.log_dir / "frigate-after-reboot.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("frigate-after-reboot.txt", evidence)
+        return (
+            "post-apply reboot: every appliance unit enabled, every active unit "
+            "active, Frigate container running, and status ready with Frigate ok"
         )
 
     def reboot_once(self) -> str:
@@ -2407,9 +2614,10 @@ class FirstbootScenario:
         # systemd-resolved's DHCP data. The installer's resolver configuration
         # is what makes that possible.
         self.appliance.ssh(f"sudo -n rm -f {FIRSTBOOT_RESOLV_CONF}", timeout=30)
-        # Do not enable any unit here. The installer and the Debian package
-        # postinst own enablement; a test-issued enable would hide exactly the
-        # failure this reboot must catch.
+        # Do not enable or start any unit here. install.sh owns enablement for
+        # the units it installs and apply owns the rendered units; a
+        # test-issued enable or start would hide exactly the failure this
+        # reboot must catch.
         self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
         time.sleep(5)
         self.wait_for_ssh(self.appliance, self.limits["boot"])
@@ -2767,6 +2975,12 @@ class FirstbootScenario:
                 f"the Docker daemon configuration changed before the Frigate restart: {daemon_config!r}"
             )
 
+        # This phase deliberately restarts the Docker daemon, not the Bittern
+        # unit. The post-apply reboot already proved that apply enabled the unit
+        # and the boot path started the stack. A daemon restart must bring the
+        # container back from its rendered `restart: unless-stopped` policy;
+        # that policy is a container-level fallback, not a substitute for
+        # enabling the unit after a clean shutdown.
         self.appliance.ssh("sudo -n systemctl restart docker", timeout=90)
         self.appliance.ssh("sudo -n systemctl is-active --quiet docker", timeout=30)
         self.appliance.ssh("test ! -e /sys/class/net/docker0", timeout=30)
@@ -2780,7 +2994,6 @@ class FirstbootScenario:
                 "docker run --network none did not complete after the Docker restart:\n"
                 f"{none.stdout}{none.stderr}"
             )
-        self.appliance.ssh("sudo -n systemctl restart bittern-frigate.service", timeout=900)
         self.wait_for_frigate_health()
         status = self.appliance.ssh(
             "sudo -n systemctl status docker bittern-frigate.service --no-pager -l",
@@ -2800,7 +3013,7 @@ class FirstbootScenario:
         self.capture("docker-frigate-restart.txt", evidence)
         return (
             "Docker restarted with the firewall active, --network none worked, and "
-            "Frigate restarted healthy without docker0"
+            "the Frigate container returned from its restart policy without a unit restart"
         )
 
     def status_payload(self) -> dict[str, Any]:
@@ -3579,7 +3792,7 @@ ip -4 addr flush dev {self.cam_stock} scope global || true
 ip link set dev {self.cam_stock} down || true
 """
         self.appliance.ssh("sudo -n sh -s", input_text=script, timeout=120)
-        networkd_state = self.disable_networkd_enablement()
+        baseline_states = self.disable_baseline_enablement()
         # Keep the management lease alive until the detached install unit
         # flushes it. SSH needs that address to start the installer.
         self.blackhole_external_dns()
@@ -3616,7 +3829,8 @@ ip link set dev {self.cam_stock} down || true
         self.capture("clean-network-before.txt", evidence)
         return (
             "removed every .network and .link file, emptied /etc/resolv.conf, "
-            f"removed systemd-resolved, left networkd {networkd_state}, and black-holed "
+            f"removed systemd-resolved, left every baseline unit disabled "
+            f"({json.dumps(baseline_states, sort_keys=True)}), and black-holed "
             f"every DNS server except the local DHCP resolver {self.resolver_dns}; "
             f"stock names {self.lan_stock}/{self.cam_stock} remain"
         )

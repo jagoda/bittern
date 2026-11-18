@@ -113,6 +113,10 @@ type ProbeResult struct {
 // ExecSystem. No other package calls systemctl, udevadm or a native checker
 // directly.
 //
+// EnableUnit and DisableUnit own the rendered unit's boot lifecycle. The
+// installer owns enablement for the units it installs; apply owns it for a
+// unit file it renders, because that unit does not exist at install time.
+//
 // UnitActive is deliberately optional. A System that implements it lets apply
 // restart a changed unit only when it is already active and start it when it
 // is not. When it is absent, apply uses restart, which also starts an inactive
@@ -123,6 +127,8 @@ type System interface {
 	UdevReload() error
 	UdevTriggerNetwork() error
 	WaitForInterfaces(names []string, timeout time.Duration) error
+	EnableUnit(unit string) error
+	DisableUnit(unit string) error
 	StartUnit(unit string) error
 	RestartUnit(unit string) error
 	RunCheck(check Check) CheckResult

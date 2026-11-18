@@ -358,6 +358,15 @@ install reach the wizard without console input. **Scope.**
   dnsmasq, chrony, nftables, networkd and Frigate on the first generation. The health gate checks the
   DHCP listener on `cam0`, chrony with the rendered config, and the firewall table. See
   [the apply unit lifecycle note](../notes/2026-11-15-apply-unit-restart.md).
+- Unit enablement has two lifecycle owners, and each verifies `systemctl is-enabled` and names the
+  reboot consequence on failure. `packaging/install.sh` enables every unit it installs in one
+  `enable_units` step: docker, nftables, networkd, resolved, dnsmasq, chrony, bittern-first-boot and
+  bitternd. Apply enables the rendered `bittern-frigate.service` before it starts it, because that
+  unit does not exist at install time, and disables it when the last camera removes it. The QEMU
+  firstboot scenario disables every baseline unit before install, asserts every installed unit is
+  enabled, and reboots after the camera apply without a harness enable or start; it requires every
+  unit enabled, the active set active, and status `ready` with Frigate `ok`. Evidence:
+  [Frigate after reboot note](../notes/2026-11-18-frigate-not-after-reboot.md).
 - First boot writes detector and video decode fields from detection. The renderer consumes them for
   Frigate's detector, decode and compose device policy. The generated camera env file, pinned config
   check, `systemctl daemon-reload`, start, restart and stop lifecycle, and health rollback are wired;

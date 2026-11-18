@@ -51,6 +51,16 @@ func (f *fakeSystem) RemoveFile(path string) error {
 	return nil
 }
 
+func (f *fakeSystem) EnableUnit(unit string) error {
+	f.calls = append(f.calls, "enable:"+unit)
+	return nil
+}
+
+func (f *fakeSystem) DisableUnit(unit string) error {
+	f.calls = append(f.calls, "disable:"+unit)
+	return nil
+}
+
 func (f *fakeSystem) StartUnit(unit string) error {
 	f.calls = append(f.calls, "start:"+unit)
 	return nil

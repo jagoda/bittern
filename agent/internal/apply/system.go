@@ -59,6 +59,35 @@ func (s *ExecSystem) RemoveFile(path string) error {
 	return err
 }
 
+func (s *ExecSystem) EnableUnit(unit string) error {
+	if s.Offline {
+		return nil
+	}
+	if err := s.unitCommand("enable", unit); err != nil {
+		return err
+	}
+	state, err := s.command("systemctl", "is-enabled", unit)
+	state = strings.TrimSpace(state)
+	switch state {
+	case "enabled", "enabled-runtime":
+		return nil
+	}
+	if state == "" && err != nil {
+		state = err.Error()
+	}
+	if unit == "bittern-frigate.service" {
+		return fmt.Errorf("systemctl is-enabled %s: %s; Frigate would not start after a reboot and the status page would report degraded", unit, state)
+	}
+	return fmt.Errorf("systemctl is-enabled %s: %s; the unit would not start after a reboot", unit, state)
+}
+
+func (s *ExecSystem) DisableUnit(unit string) error {
+	if s.Offline {
+		return nil
+	}
+	return s.unitCommand("disable", unit)
+}
+
 func (s *ExecSystem) StartUnit(unit string) error {
 	if s.Offline {
 		return nil

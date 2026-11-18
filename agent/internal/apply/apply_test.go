@@ -46,6 +46,7 @@ type fakeSystem struct {
 	probes        map[string]ProbeResult
 	active        map[string]bool
 	failNextProbe int
+	enableErr     error
 	waitErr       error
 	waitErrNames  string
 	waitTimeout   time.Duration
@@ -73,6 +74,19 @@ func (f *fakeSystem) WriteFile(path string, data []byte, mode fs.FileMode) error
 func (f *fakeSystem) RemoveFile(path string) error {
 	f.calls = append(f.calls, "remove:"+path)
 	delete(f.files, path)
+	return nil
+}
+
+func (f *fakeSystem) EnableUnit(unit string) error {
+	f.calls = append(f.calls, "enable:"+unit)
+	if f.enableErr != nil {
+		return f.enableErr
+	}
+	return nil
+}
+
+func (f *fakeSystem) DisableUnit(unit string) error {
+	f.calls = append(f.calls, "disable:"+unit)
 	return nil
 }
 
@@ -1118,14 +1132,15 @@ func TestFrigateUnitStartRestartAndStop(t *testing.T) {
 	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
 
 	applySucceeds(t, cfg, options)
+	enable := callIndex(system.calls, "enable:bittern-frigate.service")
 	start := callIndex(system.calls, "start:bittern-frigate.service")
 	reload := callIndex(system.calls, "daemon-reload")
 	networkd := callIndex(system.calls, "restart:systemd-networkd.service")
-	if start == -1 || reload == -1 || networkd == -1 {
-		t.Fatalf("initial apply did not start Frigate in order: %v", system.calls)
+	if enable == -1 || start == -1 || reload == -1 || networkd == -1 {
+		t.Fatalf("initial apply did not enable and start Frigate in order: %v", system.calls)
 	}
-	if !(reload < start && networkd < start) {
-		t.Fatalf("Frigate did not start after daemon-reload and networkd: %v", system.calls)
+	if !(reload < enable && enable < start && networkd < start) {
+		t.Fatalf("Frigate was not enabled after daemon-reload and before start: %v", system.calls)
 	}
 
 	if err := os.WriteFile(secretsPath, []byte(cameraSecret("side_door", "rtsp://viewer:side@10.77.0.21:554/stream1")), 0o600); err != nil {
@@ -1134,6 +1149,9 @@ func TestFrigateUnitStartRestartAndStop(t *testing.T) {
 	system.calls = nil
 	second := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("side_door", "10.77.0.21"))
 	applySucceeds(t, second, options)
+	if !contains(system.calls, "enable:bittern-frigate.service") {
+		t.Fatalf("repeat Frigate apply did not re-assert enablement: %v", system.calls)
+	}
 	if !contains(system.calls, "restart:bittern-frigate.service") {
 		t.Fatalf("changed Frigate config did not restart the unit: %v", system.calls)
 	}
@@ -1146,6 +1164,9 @@ func TestFrigateUnitStartRestartAndStop(t *testing.T) {
 	applySucceeds(t, lastRemoved, options)
 	if !contains(system.calls, "stop:bittern-frigate.service") {
 		t.Fatalf("removing the last camera did not stop the unit: %v", system.calls)
+	}
+	if !contains(system.calls, "disable:bittern-frigate.service") {
+		t.Fatalf("removing the last camera did not disable the unit: %v", system.calls)
 	}
 	if contains(system.calls, "restart:bittern-frigate.service") ||
 		contains(system.calls, "start:bittern-frigate.service") {
@@ -1161,6 +1182,33 @@ func TestFrigateUnitStartRestartAndStop(t *testing.T) {
 		if _, ok := system.files[path]; ok {
 			t.Fatalf("last-camera apply left %s live", relative)
 		}
+	}
+}
+
+func TestFrigateEnableFailureRollsBackFilesAndUnit(t *testing.T) {
+	system := newFakeSystem()
+	system.enableErr = errors.New("unit is not enabled after apply")
+	options := testOptions(t, system)
+	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
+	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+
+	result, err := Apply(cfg, options)
+	if err == nil {
+		t.Fatal("a failed Frigate enable was reported as success")
+	}
+	if result.Status != StatusRolledBack || result.FailingStep != "enable:bittern-frigate.service" {
+		t.Fatalf("unexpected enable failure result: %+v", result)
+	}
+	if !contains(system.calls, "disable:bittern-frigate.service") {
+		t.Fatalf("failed enable did not disable the rendered unit during rollback: %v", system.calls)
+	}
+	if contains(system.calls, "start:bittern-frigate.service") ||
+		contains(system.calls, "restart:bittern-frigate.service") {
+		t.Fatalf("a unit that could not be enabled was started: %v", system.calls)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("failed enable left live files: %v", system.files)
 	}
 }
 

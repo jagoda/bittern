@@ -147,19 +147,34 @@ apt run, then runs the packaged `install.sh` exactly as written. The test payloa
 `docker-cli` and `systemd-resolved` under `--no-install-recommends`, and the scenario checks that
 `/usr/bin/docker` and Debian's `/usr/bin/docker-compose` report versions and that `/etc/resolv.conf`
 points at the systemd-resolved stub. It asserts the installer wrote the Docker daemon policy that
-disables iptables and the default bridge, and that it enabled `nftables.service` and
-`systemd-networkd.service`. The scenario disables networkd while it keeps running before the
-install, because a Level 1 machine inherited an enabled unit and a fresh Debian can have it disabled.
+disables iptables and the default bridge, and that it enabled every unit it installs: docker,
+nftables, networkd, resolved, dnsmasq, chrony, `bittern-first-boot.service` and `bitternd.service`.
+Before the install the scenario disables every baseline package unit while it keeps it running, so
+an inherited enabled unit cannot make the test pass. It also asserts that none of the Bittern units
+exists yet. The installer is the only thing that enables the installed units, and the harness never
+issues `systemctl enable`.
 After first boot has loaded the firewall, the scenario reruns `install.sh`, restarts Docker, and
-asserts the daemon is active with no `docker0`. It then starts `bittern-first-boot.service` and
-reboots once to exercise the marker skip and systemd-networkd reading the generated `.network` files.
-The resolver file is removed before that reboot. The test issues no `systemctl enable` before the
-reboot; the installer and the package postinst own enablement. After the reboot, `reboot-units`
-asserts every unit in the runbook's enabled list and active list, including networkd and resolved.
-`resolver-after-reboot.txt` records that `/etc/resolv.conf` is non-empty and resolves to the
-systemd-resolved stub, `resolvectl status` names the DHCP-provided DNS, and
-`getent hosts deb.debian.org` resolves. `units-after-reboot.txt` records the unit evidence. The
-scenario also asserts that `inet bittern` is loaded.
+asserts the daemon is active with no `docker0`. It then starts `bittern-first-boot.service` as the
+scenario fixture; the installer must already have enabled the unit, and the post-apply reboot below
+is the strict no-harness-start check. It reboots once to exercise the marker skip and
+systemd-networkd reading the generated `.network` files. The resolver file is removed before that
+reboot. After the reboot, `reboot-units` asserts every unit in the runbook's enabled list and active
+list, including docker, networkd and resolved. `resolver-after-reboot.txt` records that
+`/etc/resolv.conf` is non-empty and resolves to the systemd-resolved stub, `resolvectl status` names
+the DHCP-provided DNS, and `getent hosts deb.debian.org` resolves. `units-after-reboot.txt` records
+the unit evidence. The scenario also asserts that `inet bittern` is loaded.
+
+After the camera wizard applies the first camera, the scenario reboots a second time without
+enabling or starting anything. `post-reboot` requires every appliance unit enabled, the active set
+active, the Frigate container running, and the status document `ready` with Frigate `ok`. This is
+the regression for the field failure where `bittern-frigate.service` was started but never enabled.
+The next phase restarts the Docker daemon, not the Bittern unit, and proves the container returns
+from its rendered `restart: unless-stopped` policy. That policy is a daemon-restart fallback, not a
+substitute for enablement: the unit's `ExecStop` removes the container during a clean shutdown.
+
+The QEMU appliance disk is 64G (`tests/qemu/config.json`) so the fixture's free space exceeds the
+product's 50GB recording reserve. The earlier 20G disk left about 12GB free, which made the status
+document degraded on storage even when Frigate was healthy and prevented a `ready` assertion.
 
 The default guest NICs are already named `lan0` and `cam0` by cloud-init, so `firstboot` alone does
 not exercise the rename from stock names. Run `run.py firstboot --stock-names` for that path. It
@@ -261,9 +276,11 @@ QEMU link and wait for the network section to return to ok. It drives the full w
 cookies and CSRF tokens, asserts that the network and storage steps show the live status values
 instead of sample data, fetches the status API again, checks the applied render and one enabled
 camera, fetches a JPEG from Frigate's loopback API, and asserts the generated network, firewall,
-Frigate, compose, env, unit, certificate and secrets files. It then restarts Docker with the
-firewall still active, runs a container with `--network none`, restarts the Frigate unit, and waits
-for Frigate to become healthy again. Before finishing it checks that both
+Frigate, compose, env, unit, certificate and secrets files. It reboots after the apply with no
+enable or start, requires every unit enabled and the status document ready with Frigate ok, then
+restarts Docker with the firewall still active, runs a container with `--network none`, and waits
+for the container to return from its restart policy without restarting the Frigate unit. Before
+finishing it checks that both
 setup token copies are gone and that no captured journal, serial or harness log contains the token,
 administrator password or camera RTSP URL.
 

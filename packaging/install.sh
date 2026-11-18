@@ -625,79 +625,102 @@ configure_docker() {
     DOCKER_CONFIG_CHANGED=1
 }
 
-enable_networkd() {
-    # The install preflight starts networkd from a transient /run .network
-    # file. That start only lasts for the install session. First boot writes
-    # the persistent files under /etc/systemd/network, so the unit must be
-    # enabled or a fresh Debian boot comes up with networkd off and no lan0,
-    # cam0 or DNS. A system that already had it enabled converges here.
-    run systemctl reset-failed systemd-networkd.service || true
-    if ! run systemctl enable systemd-networkd.service; then
-        _fragment=$(systemctl show -p FragmentPath --value systemd-networkd.service 2>/dev/null || true)
-        if [ -z "$_fragment" ] || [ ! -f "$_fragment" ]; then
-            die "could not enable systemd-networkd.service: the unit is missing. The generated network would not apply after reboot; check that the systemd package installed /lib/systemd/system/systemd-networkd.service."
-        fi
-        die "could not enable systemd-networkd.service. The appliance would lose lan0, cam0 and DNS after reboot; check systemctl status systemd-networkd.service and $_fragment."
-    fi
-    if [ "$DRY_RUN" -eq 1 ]; then
-        log "would verify: systemctl is-enabled systemd-networkd.service"
-        return 0
-    fi
-    _enabled=$(systemctl is-enabled systemd-networkd.service 2>/dev/null || true)
-    case "$_enabled" in
-        enabled|enabled-runtime)
+unit_reboot_consequence() {
+    case "$1" in
+        docker.service)
+            printf '%s' "Docker would not start after reboot, so Frigate could not run and the status page would report Degraded."
+            ;;
+        nftables.service)
+            printf '%s' "The rendered firewall would not load after reboot."
+            ;;
+        systemd-networkd.service)
+            printf '%s' "The appliance would lose lan0, cam0 and DNS after reboot."
+            ;;
+        systemd-resolved.service)
+            printf '%s' "DNS would not survive a reboot."
+            ;;
+        dnsmasq.service)
+            printf '%s' "The camera segment would lose DHCP after reboot."
+            ;;
+        chrony.service)
+            printf '%s' "Time sync and the camera NTP server would not start after reboot."
+            ;;
+        bittern-first-boot.service)
+            printf '%s' "First boot would not run on the next boot, so setup would not complete."
+            ;;
+        bitternd.service)
+            printf '%s' "The status API and UI would not start after reboot."
             ;;
         *)
-            die "systemd-networkd.service is not enabled after installation ($_enabled). The appliance would lose lan0, cam0 and DNS after reboot."
+            printf '%s' "The unit would not start after reboot."
             ;;
     esac
-    log "networkd: systemd-networkd.service is enabled for the next boot"
 }
 
-enable_nftables() {
-    # The rendered firewall is loaded by nftables.service. Enable it now so a
-    # reboot cannot come up without the firewall. The first boot apply starts
-    # it with the rendered table; this only makes that start survive reboots.
-    run systemctl reset-failed nftables.service || true
-    if run systemctl enable nftables.service; then
+enable_unit() {
+    # Enable a unit and prove the enablement took. The caller names the reboot
+    # consequence that the shared helper prints on failure. The nftables case
+    # keeps the existing no-[Install] drop-in fallback because some Debian
+    # builds ship that unit without an install section.
+    _eu_unit=$1
+    _eu_consequence=$(unit_reboot_consequence "$_eu_unit")
+    run systemctl reset-failed "$_eu_unit" || true
+    if run systemctl enable "$_eu_unit"; then
         :
     else
-        _fragment=$(systemctl show -p FragmentPath --value nftables.service 2>/dev/null || true)
+        _fragment=$(systemctl show -p FragmentPath --value "$_eu_unit" 2>/dev/null || true)
         if [ -z "$_fragment" ] || [ ! -f "$_fragment" ]; then
-            die "could not enable nftables.service: the unit is missing. The firewall would not load after reboot; check that the nftables package installed /lib/systemd/system/nftables.service."
+            die "could not enable $_eu_unit: the unit is missing. $_eu_consequence"
         fi
-        if grep -q '^\[Install\]' "$_fragment"; then
-            die "could not enable nftables.service. The firewall would not load after reboot; check systemctl status nftables.service and $_fragment."
+        if [ "$_eu_unit" = nftables.service ] && ! grep -q '^\[Install\]' "$_fragment"; then
+            warn "$_eu_unit has no [Install] section; adding an explicit WantedBy=multi-user.target drop-in at $NFTABLES_ENABLE_DROPIN"
+            run install -d -o root -g root -m 0755 "${NFTABLES_ENABLE_DROPIN%/*}" ||
+                die "could not create the nftables.service drop-in directory"
+            _tmp=$(mktemp "${NFTABLES_ENABLE_DROPIN}.bittern.XXXXXX") ||
+                die "could not create a temporary nftables.service drop-in"
+            printf '%s\n' '[Install]' 'WantedBy=multi-user.target' > "$_tmp"
+            chmod 0644 "$_tmp"
+            chown root:root "$_tmp"
+            if ! mv -f "$_tmp" "$NFTABLES_ENABLE_DROPIN"; then
+                rm -f "$_tmp"
+                die "could not install $NFTABLES_ENABLE_DROPIN"
+            fi
+            run systemctl daemon-reload || die "systemctl daemon-reload failed after the nftables drop-in"
+            run systemctl enable "$_eu_unit" ||
+                die "could not enable $_eu_unit after adding $NFTABLES_ENABLE_DROPIN. $_eu_consequence"
+        else
+            die "could not enable $_eu_unit. $_eu_consequence Check systemctl status $_eu_unit and $_fragment."
         fi
-        warn "nftables.service has no [Install] section; adding an explicit WantedBy=multi-user.target drop-in at $NFTABLES_ENABLE_DROPIN"
-        run install -d -o root -g root -m 0755 "${NFTABLES_ENABLE_DROPIN%/*}" ||
-            die "could not create the nftables.service drop-in directory"
-        _tmp=$(mktemp "${NFTABLES_ENABLE_DROPIN}.bittern.XXXXXX") ||
-            die "could not create a temporary nftables.service drop-in"
-        printf '%s\n' '[Install]' 'WantedBy=multi-user.target' > "$_tmp"
-        chmod 0644 "$_tmp"
-        chown root:root "$_tmp"
-        if ! mv -f "$_tmp" "$NFTABLES_ENABLE_DROPIN"; then
-            rm -f "$_tmp"
-            die "could not install $NFTABLES_ENABLE_DROPIN"
-        fi
-        run systemctl daemon-reload || die "systemctl daemon-reload failed after the nftables drop-in"
-        run systemctl enable nftables.service ||
-            die "could not enable nftables.service after adding $NFTABLES_ENABLE_DROPIN. The firewall would not load after reboot."
     fi
     if [ "$DRY_RUN" -eq 1 ]; then
-        log "would verify: systemctl is-enabled nftables.service"
+        log "would verify: systemctl is-enabled $_eu_unit"
         return 0
     fi
-    _enabled=$(systemctl is-enabled nftables.service 2>/dev/null || true)
+    _enabled=$(systemctl is-enabled "$_eu_unit" 2>/dev/null || true)
     case "$_enabled" in
         enabled|enabled-runtime)
             ;;
         *)
-            die "nftables.service is not enabled after installation ($_enabled). The firewall would not load after reboot."
+            die "$_eu_unit is not enabled after installation ($_enabled). $_eu_consequence"
             ;;
     esac
-    log "nftables: nftables.service is enabled for the next boot"
+    log "$_eu_unit: enabled for the next boot"
+}
+
+enable_units() {
+    # One owner for every unit the payload installs. Debian may enable some of
+    # these from a package postinst, but Bittern does not rely on that: a clean
+    # install, a rerun after a failure, or a system where an operator disabled a
+    # unit must converge here. Apply owns the rendered Frigate unit because it
+    # does not exist until the first camera apply.
+    enable_unit docker.service
+    enable_unit nftables.service
+    enable_unit systemd-networkd.service
+    enable_unit systemd-resolved.service
+    enable_unit dnsmasq.service
+    enable_unit chrony.service
+    enable_unit bittern-first-boot.service
+    enable_unit bitternd.service
 }
 
 configure_resolver() {
@@ -711,29 +734,19 @@ configure_resolver() {
         log "dnsmasq: stopped until first boot writes the rendered DHCP-only config"
     fi
 
-    # The package postinst may already have enabled and started the unit. Repeat
-    # both so a rerun after a failed first attempt converges.
+    # The package postinst may already have enabled and started the unit. This
+    # function only restarts it so the stub resolver file exists for the rest of
+    # the install; enable_units owns the persistent enablement.
     run systemctl reset-failed "$RESOLVED_UNIT" || true
-    run systemctl enable "$RESOLVED_UNIT" ||
-        die "could not enable $RESOLVED_UNIT; DNS would not survive a reboot"
     run systemctl restart "$RESOLVED_UNIT" ||
         die "could not start $RESOLVED_UNIT; DNS would not work after installation"
 
     if [ "$DRY_RUN" -eq 1 ]; then
         log "would point $RESOLV_CONF at the systemd-resolved stub resolver if needed"
-        log "would verify: systemctl is-enabled $RESOLVED_UNIT"
         log "would verify: systemctl is-active $RESOLVED_UNIT"
         return 0
     fi
 
-    _enabled=$(systemctl is-enabled "$RESOLVED_UNIT" 2>/dev/null || true)
-    case "$_enabled" in
-        enabled|enabled-runtime)
-            ;;
-        *)
-            die "$RESOLVED_UNIT is not enabled after installation ($_enabled). DNS would not survive a reboot."
-            ;;
-    esac
     systemctl is-active --quiet "$RESOLVED_UNIT" ||
         die "$RESOLVED_UNIT is not active after installation. DNS would be lost until the next boot."
 
@@ -761,11 +774,13 @@ configure_resolver() {
     log "resolver: $RESOLVED_UNIT owns $RESOLV_CONF and takes DNS from the lan0 DHCP lease"
 }
 
-enable_docker() {
-    # A failed docker unit from an earlier install must be cleared before the
-    # daemon is started with the new configuration.
+start_docker() {
+    # enable_units owns the persistent enablement. This starts the daemon with
+    # the policy written by configure_docker and restarts it when the policy
+    # changed. A failed docker unit from an earlier install must be cleared
+    # before the daemon is started.
     run systemctl reset-failed docker.service || true
-    run systemctl enable --now docker || die "could not enable the Docker service"
+    run systemctl start docker || die "could not start the Docker service"
     if [ "$DOCKER_CONFIG_CHANGED" -eq 1 ]; then
         run systemctl restart docker ||
             die "could not restart Docker after writing $DOCKER_DAEMON_JSON"
@@ -887,8 +902,6 @@ install_files() {
         die "could not create /etc/bittern and /var/lib/bittern"
 
     run systemctl daemon-reload || die "systemctl daemon-reload failed"
-    run systemctl enable bittern-first-boot.service bitternd.service ||
-        die "could not enable the Bittern units"
 }
 
 print_notes() {
@@ -956,13 +969,12 @@ else
 fi
 
 install_packages
-enable_networkd
-enable_nftables
 configure_docker
-enable_docker
+start_docker
 configure_resolver
 ensure_dnsmasq_include
 install_files
+enable_units
 remove_bootstrap_network
 
 if [ "$DRY_RUN" -eq 1 ]; then

@@ -11,7 +11,7 @@
   "vm": {
     "cpus": 4,
     "memory_mb": 4096,
-    "disk_size": "20G",
+    "disk_size": "64G",
     "ssh_user": "bittern"
   },
   "network": {

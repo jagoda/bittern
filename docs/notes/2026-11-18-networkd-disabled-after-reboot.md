@@ -115,6 +115,13 @@ the reboot. With the fix, the unit is enabled and the post-reboot check proves i
 - The scenario logs are under `build/qemu/logs/` and are gitignored; `units-after-reboot.txt` records
   the post-reboot unit evidence.
 
+## Follow-up
+
+The Frigate reboot failure found the same class in a rendered unit. Apply now enables a unit whose
+unit file it renders, because that unit does not exist at install time. This note's decision is
+unchanged: the installer still owns networkd's enablement because networkd is a package unit. See
+[Frigate not after reboot](2026-11-18-frigate-not-after-reboot.md).
+
 ## What remains unverified
 
 - A Level 2 rerun on a fresh Debian 13 install has not been done. The fix is in the installer that

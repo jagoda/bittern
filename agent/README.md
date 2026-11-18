@@ -207,14 +207,16 @@ The apply path is in `internal/apply`. It never edits a live file in place and n
 | Validate | Run `nft -c`, `dnsmasq --test`, `chronyd -p`, and the pinned Frigate config check with `--env-file` when cameras need URL substitution |
 | Write | Atomically replace only live files whose content, mode or owning unit changed, including the live camera env file |
 | Udev | When the generation has `.link` files, run `udevadm control --reload`, trigger an add event for network devices, and wait up to 10 seconds for every parsed `Name=` |
-| Units | Stop units whose files disappear, run `systemctl daemon-reload` when a unit or its config changed, then restart an active changed unit or start an inactive one in firewall, DHCP, time, network, Frigate order |
+| Units | Stop units whose files disappear, run `systemctl daemon-reload` when a unit or its config changed, enable every rendered unit and verify `is-enabled`, then restart an active changed unit or start an inactive one in firewall, DHCP, time, network, Frigate order |
 | Health | Probe links, addresses with a bounded wait for the DHCP lease after a rename, the DHCP listener on `cam0`, chrony with the rendered config, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
 | Commit | Mark the generation applied and move `<state-root>/current` |
 
-Unit enablement is not part of apply. The installer enables networkd, nftables, resolved and the
-Bittern units, and the Debian package postinst enables dnsmasq and chrony. Apply only starts or
-restarts a unit whose config changed, so a disabled unit becomes active for the current boot but
-still does not survive a reboot.
+Unit enablement has two lifecycle owners. The installer enables every unit it installs through one
+verified step. Apply enables a unit whose unit file it renders, which is currently
+`bittern-frigate.service`; that unit does not exist at install time. Apply verifies `is-enabled`
+before it starts the unit and disables the rendered unit when its files disappear. A disabled
+rendered unit fails the apply with the reboot consequence named; it is never made active only for
+the current boot.
 
 The active journal at `<state-root>/journal.json` records the last completed step. A rerun continues
 from that step. On a live failure the previous generation is written back and its units restarted;
@@ -290,8 +292,8 @@ The renderer emits the Frigate `config.yml`, `compose/compose.yaml`, and
 `/etc/systemd/system/bittern-frigate.service`. It reads the camera RTSP URLs from
 `/etc/bittern/secrets.yaml`, stages `/var/lib/bittern/frigate/cameras.env` with mode 0600, passes the
 pinned image and staged env file to the config check, writes the live env file only after validation,
-reloads systemd, and restarts an active unit, starts an inactive one, or stops a unit whose files
-disappear. A missing secret
+reloads systemd, enables the rendered unit and verifies `is-enabled`, then restarts an active unit,
+starts an inactive one, or stops and disables a unit whose files disappear. A missing secret
 names the camera and fails the apply. The renderer never reads a secret; a camera with
 `credentials_ref` renders a `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholder, and the compose file points
 at the generated env file. The first-boot unit is a packaging sample; systemd, the real boot ordering,

@@ -395,10 +395,14 @@ network: seeded /etc/resolv.conf from the DHCP lease on <name> (<dns>)
 network: getent hosts deb.debian.org resolved before apt
 network: install network bootstrap ready
 installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode
-networkd: systemd-networkd.service is enabled for the next boot
 docker: Docker version ...
 docker-compose: Docker Compose version ...
 resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
+docker.service: enabled for the next boot
+nftables.service: enabled for the next boot
+systemd-networkd.service: enabled for the next boot
+...
+bitternd.service: enabled for the next boot
 install complete: reboot, then scan the setup QR on the local console
 ```
 
@@ -415,7 +419,8 @@ Check the installed policy and unit enablement:
 
 ```sh
 sudo cat /etc/docker/daemon.json
-systemctl is-enabled nftables.service bittern-first-boot.service bitternd.service systemd-networkd.service systemd-resolved.service
+systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.service \
+  bittern-first-boot.service bitternd.service systemd-networkd.service systemd-resolved.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 systemctl is-active docker systemd-resolved
 readlink /etc/resolv.conf
@@ -424,16 +429,18 @@ test ! -e /sys/class/net/docker0 && echo no-docker0
 ```
 
 Expected: `/etc/docker/daemon.json` is exactly
-`{"iptables": false, "ip-forward": false, "bridge": "none"}`, `nftables.service`, both Bittern
-units, `systemd-networkd.service`, and `systemd-resolved.service` are `enabled`, `/etc/bittern` and
-`/var/lib/bittern` are `750 root:root`, Docker and systemd-resolved are `active`, `readlink` prints
-`../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present` and `no-docker0` print. The
-installer enables nftables before first boot and fails clearly if it cannot. It also enables
-`systemd-networkd.service`: the preflight start lasts only for the install session, and the generated
-`.network` files apply only when the unit starts at boot. It fails before the package step if
-`resolvconf` or `openresolv` is installed, and it fails before `apt-get` if the management link,
-DHCP lease, or local resolver cannot be obtained. Do not work around a preflight failure by writing
-a `.network` file, assigning an address, or editing `/etc/resolv.conf`.
+`{"iptables": false, "ip-forward": false, "bridge": "none"}`, every unit in the list prints
+`enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, Docker and systemd-resolved
+are `active`, `readlink` prints `../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present`
+and `no-docker0` print. The installer enables all installed units in one verified step before first
+boot and fails clearly with the reboot consequence if one cannot be enabled. The rendered
+`bittern-frigate.service` does not exist yet; apply enables it on the first camera apply. The
+installer keeps the nftables no-`[Install]` drop-in fallback and says so in its output.
+The preflight start of `systemd-networkd.service` lasts only for the install session; the verified
+enablement is what makes the generated `.network` files apply at boot. The installer fails before
+the package step if `resolvconf` or `openresolv` is installed, and it fails before `apt-get` if the
+management link, DHCP lease, or local resolver cannot be obtained. Do not work around a preflight
+failure by writing a `.network` file, assigning an address, or editing `/etc/resolv.conf`.
 
 ### First boot
 
@@ -501,8 +508,9 @@ are `active`, `chrony-rendered`, `dnsmasq-rendered`, and `nftables-rendered` pri
 `inet bittern` exists. Apply restarts every changed active unit, so do not restart dnsmasq or chrony
 by hand.
 
-Do not run `systemctl enable nftables` here. The post-reboot check decides whether the payload owns
-that or the operator does.
+Do not run `systemctl enable` for any unit here. The payload owns enablement: `install.sh` enables
+the units it installs and apply enables the rendered Frigate unit on the first camera apply. The
+post-reboot check decides whether it took; a manual enable would hide the failure.
 
 ### Setup token, TLS, and administrator password
 
@@ -641,6 +649,9 @@ After the reboot, run every check below. None of them may be preceded by a manua
 systemctl is-enabled nftables.service
 systemctl is-active nftables.service
 sudo nft list table inet bittern
+systemctl is-enabled docker.service bittern-frigate.service
+systemctl is-active docker.service bittern-frigate.service
+sudo docker inspect --format '{{.State.Status}}' frigate
 systemctl is-enabled bittern-first-boot.service bitternd.service
 systemctl is-active bitternd.service
 systemctl is-enabled dnsmasq.service chrony.service systemd-networkd.service systemd-resolved.service
@@ -673,6 +684,11 @@ Expected:
   branch.
 - `nftables.service` is `active` and `nft list table inet bittern` shows the table. No manual load
   is allowed.
+- `docker.service` is `enabled` and `active`. `bittern-frigate.service` is `enabled` and `active`,
+  and `docker inspect` prints `running` for the `frigate` container. Apply enables the rendered
+  Frigate unit before it starts the stack; a payload built before this fix leaves the unit
+  `disabled`, no container exists after reboot, and the status page reports Degraded. Do not enable
+  it by hand; rebuild from the fixed branch.
 - `bittern-first-boot.service` and `bitternd.service` are `enabled`, and `bitternd` is `active`.
 - dnsmasq, chrony, systemd-networkd, and systemd-resolved are `enabled` and `active`.
 - `resolv-conf-present` prints, `readlink -f /etc/resolv.conf` prints
@@ -726,7 +742,7 @@ Common ways Level 1 can pass while Level 2 fails:
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
 | Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager, or have no `.network` file at all; `install-network-bootstrap` detects the NIC roles and bootstraps DHCP through networkd before apt, and first boot makes networkd own the links. There is no operator network step |
 | Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename from the stock names must still complete |
-| Service enablement | Prior enablement can persist | Package defaults and the installer must produce the enabled state; apply only starts or restarts, so it cannot make a disabled unit survive reboot |
+| Service enablement | Prior enablement can persist | `install.sh` enables every unit it installs through one verified step; apply enables the rendered Frigate unit before starting it. A disabled unit is a release-gate failure, not a manual step |
 | Network sequencing | Cleanup keeps the live generated network files by default | Cleanup must keep them, and `install.sh` must still bootstrap link, DHCP, and resolver if they are absent |
 | Firewall | The old table is deleted during cleanup | The payload must create and enable the table from empty state |
 | Storage | The existing fstab mount is retained | The mount and fstab line must be recreated manually until BIT-012 |
