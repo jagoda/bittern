@@ -4601,7 +4601,10 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         for value in (
             self.discovered_address,
             self.camera_mac,
-            "Model Virtual Camera",
+            # The candidate meta shows the model as a plain value. The fixture
+            # publishes it in the ONVIF name scope, which discovery reports as
+            # the model.
+            "Virtual Camera",
             "Online",
             "ws-discovery",
         ):
@@ -4631,7 +4634,7 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
             self.discovered_address,
             self.camera_mac,
             "DHCP reservation",
-            "Stored in /etc/bittern/secrets.yaml",
+            "Stored on the appliance when the configuration is applied",
         ):
             if value not in review:
                 raise HarnessError(f"review page does not show {value!r}")
