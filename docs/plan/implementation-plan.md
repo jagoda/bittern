@@ -864,6 +864,38 @@ and it would silently suppress a future indicator style.
   assertions.
 **Depends on.** BIT-020 (landed). **Size.** S.
 
+### BIT-035 Decouple QEMU assertions from rendered copy
+**Status.** New from the [QEMU adoption fixture note](../notes/2026-11-18-qemu-adoption-fixture.md) on
+2026-11-18. Unqueued; this ticket records the harness coupling and does not change the product path.
+**Goal.** Make the QEMU scenarios assert stable structure and values instead of sentences rendered
+from the UI templates, so an editorial copy change does not fail the suite or look like a product
+regression.
+**Evidence.** The note records two failures from one editorial commit, `cfe24d2`: `Model Virtual
+Camera` and `Stored in /etc/bittern/secrets.yaml` were template prose, not discovery or product
+contracts. The fixture and discovery were correct, and the harness could only be repaired by
+updating the strings.
+**Scope.**
+- Add stable ids or `data-` attributes to the elements the QEMU harness reads, starting with the
+  discovery candidate model, the review credential and reservation facts, and the managed-camera
+  state values. Keep the attributes semantic and local to the templates that need them.
+- Change the assertions to locate those elements and compare their values instead of searching the
+  whole page for a label-plus-value string. Use one short helper in `tests/qemu/run.py` for the
+  lookup so a copy change does not require editing several assertions.
+- Cover the strings asserted by the adoption and firstboot scenarios; do not convert unrelated
+  content checks or add a general UI testing framework.
+- Keep the change in `tests/qemu/run.py` and the template attributes it needs. Do not change product
+  behaviour, discovery, the browser check, the route manifest, or add a dependency or CI workflow.
+**Acceptance.**
+- A copy-only edit to the asserted template prose does not require a harness edit and leaves the
+  adoption and firstboot scenarios green.
+- The harness still proves the discovery model, the review reservation and credential summary, and
+  the managed-camera states from stable elements and exact values.
+- The helper fails with the missing selector or value, not a mismatched sentence, when a fixture or
+  product value is genuinely wrong.
+- `make check` and the QEMU adoption and firstboot scenarios pass without a new dependency or
+  framework.
+**Depends on.** BIT-004, BIT-008 (landed). **Size.** S.
+
 ### BIT-022 Tailscale remote access and Frigate UI support path
 **Goal.** Make Tailscale remote access an owner-managed, audited feature of the Bittern UI, and use a
 tailnet-only `tailscale serve` endpoint for the loopback Frigate UI as the interim review, event and

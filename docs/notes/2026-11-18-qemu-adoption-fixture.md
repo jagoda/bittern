@@ -62,6 +62,19 @@ what the [camera adoption note](2026-11-15-camera-adoption.md) and
 [ADR 0024](../adr/0024-onvif-discovery-levels.md) describe: the ONVIF name scope is display evidence,
 and the manual address plus RTSP path remains the baseline.
 
+## Why this will recur
+
+Both failures came from one editorial commit, `cfe24d2`. The assertions were written against the
+template prose that existed on 2026-11-15: `Model {{.Model}}` on the discovery card and the old
+`Stored in /etc/bittern/secrets.yaml` credential copy. Neither string was a product contract, so the
+next editorial pass will break another assertion in the same way unless the harness reads stable
+elements and values.
+
+[BIT-035](../plan/implementation-plan.md#bit-035-decouple-qemu-assertions-from-rendered-copy)
+decouples the QEMU assertions from rendered copy. It is scoped to the harness and the template
+attributes it needs, and the new engineering principle
+[EN-2](../principles.md#en-2-tests-assert-structure-and-values-not-user-facing-copy) records the rule.
+
 ## Fix
 
 `tests/qemu/run.py` now checks the model value the fixture actually publishes and the current review

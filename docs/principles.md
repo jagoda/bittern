@@ -1,6 +1,6 @@
 # Principles
 
-- Last reviewed: 2026-11-17
+- Last reviewed: 2026-11-18
 - Process: [Findings and principles process](notes/2026-11-15-findings-and-principles-process.md)
 - Applies to: every finding and every change, as recorded in [AGENTS.md](../AGENTS.md) and the
   [UI README](../ui/README.md)
@@ -32,6 +32,7 @@ tracker.
 | UX-12 | A passing geometric check is not proof a screen looks right | Level 2 hardware run, BIT-020 |
 | UX-13 | Read every changed screen's full-page screenshots before human review | Level 2 hardware run, BIT-033 |
 | EN-1 | A bug fix carries the regression test that reproduces it | GK41 bug ledger, ADR 0012 |
+| EN-2 | Tests assert structure and values, not user-facing copy, because copy is expected to change | QEMU adoption fixture note, BIT-035 |
 | OP-1 | A repeated manual bridge becomes an idempotent script | GK41 manual bridges, BIT-016 |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
 | RES-1 | External facts are dated and sourced before they are relied on | Frigate assessment, AGENTS rule |
@@ -359,6 +360,26 @@ does not apply gets a one-line reason in the review.
 - Check: `make check` runs the unit and contract tests, and the relevant QEMU scenario in the
   [test harness](../tests/) covers a live path. The review requires the test or the named missing
   test.
+
+### EN-2 Tests assert structure and values, not user-facing copy
+
+- Date: 2026-11-18
+- Rule: A test asserts a stable element, identifier, attribute, or value, not a sentence rendered
+  from a template. Treat user-facing copy as expected to change; when a test needs a displayed
+  value, match the value through a stable hook rather than a label-plus-value string.
+- Evidence: [the QEMU adoption fixture note](notes/2026-11-18-qemu-adoption-fixture.md) records two
+  QEMU failures from one editorial commit, `cfe24d2`, because assertions searched for
+  `Model Virtual Camera` and `Stored in /etc/bittern/secrets.yaml`. The fixture, discovery and
+  product were correct.
+  [BIT-035](plan/implementation-plan.md#bit-035-decouple-qemu-assertions-from-rendered-copy) owns
+  the harness and template attribute change.
+- Do: Address a stable candidate-model element and assert its value is `Virtual Camera`.
+- Don't: Search the whole page for `Model Virtual Camera`, or fail when an editorial pass rewrites
+  the label around an unchanged value.
+- Check: [BIT-035](plan/implementation-plan.md#bit-035-decouple-qemu-assertions-from-rendered-copy)
+  acceptance requires a copy-only template edit to leave the adoption and firstboot scenarios green
+  without a harness edit. The review rejects a new UI assertion that matches rendered prose when a
+  stable element is available.
 
 ## Operations
 
