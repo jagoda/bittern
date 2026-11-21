@@ -18,6 +18,7 @@ any machine that cannot be reinstalled.
 | `bitternd.service` | Status and UI daemon unit |
 | `install.sh` | Checksum-verified POC installer |
 | `cleanup.sh` | Idempotent test-device cleanup, not the product reset |
+| `storage-setup.sh` | Idempotent recording-drive setup, list and interactive choice |
 | `SHA256SUMS` | Checksums for every file above and this README |
 
 ## Install
@@ -97,6 +98,17 @@ device that cannot scan the QR. If no local console is attached, run
 `sudo bittern setup-token --qr` on the appliance terminal or over the temporary
 SSH path. Never redirect that output into a file, log, or support bundle.
 
+`install.sh` also runs `storage-setup.sh` in its non-destructive mode after the package step,
+with stdin from `/dev/null` so it never prompts. A drive labelled `bittern-media` that already
+carries ext4 is mounted at `/var/lib/bittern/media`, its fstab line is repaired if needed, and the
+end state is verified. A blank, unlabelled, or ambiguous drive is never formatted by the installer.
+The install continues with a clear warning when no recording drive is mounted, because the
+appliance can install and boot without recordings and the wizard reports storage. Run
+`storage-setup.sh` before first boot to choose a drive or approve formatting. It selects one
+device labelled `bittern-media` that already carries ext4 automatically, lists partitions and whole
+disks, asks on a terminal, and refuses to guess without one. `storage-setup.sh --list --json` is the
+stable inventory for the later BIT-012 wizard.
+
 `cleanup.sh` is a test and development tool, not the product factory reset. It
 removes the POC units and binaries, generated live config, `/etc/bittern`, state
 except the media recordings, the Bittern firewall table, and the Frigate
@@ -123,9 +135,11 @@ planned include action. In a real run, if the dnsmasq package does not provide
 
 ## Before first boot
 
-- Format and mount the dedicated recording drive at
-  `/var/lib/bittern/media` by UUID. The mount must be present before first
-  boot, or first boot leaves storage unconfigured.
+- Run `storage-setup.sh` if the installer did not mount a recording drive. A drive labelled
+  `bittern-media` that already carries ext4 is mounted without formatting; a blank or unlabelled
+  drive needs the list and the exact `--format` or `--device` command the script prints. The mount
+  must be present before first boot, or first boot leaves storage unconfigured. BIT-012 replaces
+  this POC path with wizard storage selection and rendered pool mount units.
 - Plug in the USB Coral before first boot so detection records it.
 - Connect the house LAN to one NIC and leave the camera NIC unplugged until
   the first boot has proposed the roles.

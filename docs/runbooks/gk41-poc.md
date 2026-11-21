@@ -70,77 +70,10 @@ sudo systemctl restart ssh
       the apply as well.
 - [ ] Reboot into the installed system.
 
-## Prepare the recording drive
+## Copy the payload
 
-This section is the POC workaround. The product path selects and prepares recording members in the
-wizard and renders the mount units and pool assembly
-([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). Keep these
-commands for the hardware run.
-
-This is destructive. Confirm the serial and the transport before running `mkfs`.
-
-- [ ] List every block device and its stable identifier:
-
-```sh
-lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,MOUNTPOINTS
-ls -l /dev/disk/by-id
-```
-
-- [ ] Set a shell variable for the candidate, then inspect that exact device:
-
-```sh
-DISK=/dev/disk/by-id/usb-USB_SATA_Recording_Disk_USB-GK41-0:0
-lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,MOUNTPOINTS "$DISK"
-sudo blkid "$DISK"
-```
-
-- [ ] Confirm the by-id path points at the 1 TB recording drive and not the OS drive. Do not
-      continue if the serial or size is wrong.
-- [ ] Format the whole drive only after the confirmation. Answer the `mkfs` prompt explicitly:
-
-```sh
-sudo mkfs.ext4 -L bittern-media "$DISK"
-```
-
-- [ ] Create the mount point, mount once, and set the mode:
-
-```sh
-sudo mkdir -p /var/lib/bittern/media
-sudo mount "$DISK" /var/lib/bittern/media
-sudo chmod 0755 /var/lib/bittern/media
-findmnt -T /var/lib/bittern/media
-```
-
-- [ ] Read the filesystem UUID and add one `/etc/fstab` line by UUID. Do not use `nofail`: a
-      missing recording drive is a hard failure, not a silent fallback to the OS drive.
-
-```sh
-UUID=$(sudo blkid -s UUID -o value "$DISK")
-printf '%s\n' "UUID=$UUID /var/lib/bittern/media ext4 defaults,noatime 0 2"
-sudoedit /etc/fstab
-```
-
-- [ ] Apply the fstab entry and confirm the mount survives a remount:
-
-```sh
-sudo systemctl daemon-reload
-sudo mount -a
-findmnt -T /var/lib/bittern/media
-```
-
-- [ ] Confirm the media path is not on the root filesystem:
-
-```sh
-findmnt -n -o SOURCE /
-findmnt -n -o SOURCE /var/lib/bittern/media
-```
-
-- [ ] If the drive is in the internal 2.5-inch slot, use the SATA by-id path with the same steps.
-- [ ] Pool mount units and mergerfs are product work
-      ([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). This
-      single fstab mount is the POC workaround only.
-
-## Copy and install the payload
+The recording-drive script ships inside the payload, so copy and unpack the payload before preparing
+the drive.
 
 - [ ] Compare the SHA-256 on the appliance with the value printed on the development machine:
 
@@ -148,12 +81,107 @@ findmnt -n -o SOURCE /var/lib/bittern/media
 sha256sum bittern-poc-*.tar.gz
 ```
 
-- [ ] Unpack, inspect the contents, and run the installer. The installer verifies `SHA256SUMS`
-      before changing anything:
+- [ ] Unpack and inspect the contents:
 
 ```sh
 tar -xzf bittern-poc-*.tar.gz
 cd bittern-poc-*/
+ls -l
+```
+
+## Prepare the recording drive
+
+This section is the POC workaround. The product path selects and prepares recording members in the
+wizard and renders the mount units and pool assembly
+([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). Run
+`storage-setup.sh` from the unpacked payload (the repository path is
+`packaging/storage-setup.sh`); it owns the mount, the mode, the UUID, the fstab line and the
+verification.
+
+The script treats whole disks and partitions as candidates, so a hand-prepared `/dev/sdb1` with the
+label works the same as a whole-disk `/dev/sdb`. It never uses transport or the removable flag to
+reject a drive: the reference recording drive is a USB SATA enclosure. It refuses a disk that backs
+`/`, `/boot`, or the ESP, a mounted disk, a RAID or LVM member, read-only media, and installer
+media.
+
+- [ ] Print the inventory. This is read-only and also accepts `--json` for the later BIT-012 wizard:
+
+```sh
+sudo ./storage-setup.sh --list
+```
+
+- [ ] Print the plan without changing anything:
+
+```sh
+sudo ./storage-setup.sh --dry-run
+```
+
+- [ ] Prepare the drive:
+
+```sh
+sudo ./storage-setup.sh
+```
+
+Exactly one device labelled `bittern-media` that already carries ext4 is selected automatically with
+no prompt. That is the re-install case. Otherwise the script prints a numbered list on a terminal
+and asks which device to use. It shows what will be destroyed, asks whether to format a device
+without ext4, defaulting to no, and then requires a second typed confirmation: the device path or
+`--format`. A bare `y` is not enough. An existing ext4 filesystem is reused and its data is kept.
+The script rewrites any fstab line for the mountpoint instead of appending a duplicate, and verifies
+the mount, the UUID, the single fstab line and a write before it exits 0.
+
+Without a terminal, an unlabelled or ambiguous drive is not chosen: the script prints the inventory,
+says why, and exits non-zero. The installer treats that as a warning and continues. Review the
+device, size and model, then choose from the list:
+
+```sh
+sudo ./storage-setup.sh --device /dev/sdb1
+```
+
+If the chosen device has no ext4 filesystem, the script shows what will be destroyed and asks for a
+format decision. It requires the device path or `--format` typed at the prompt; `--yes` and a bare
+`y` are not enough. A non-interactive refusal prints the exact `--format` command, which is the
+explicit approval when a person runs it. `--device` still runs every safety check. Do not use `mkfs`
+by hand unless the manual fallback below is required. Do not use `nofail`: a missing recording drive
+is a hard failure, not a silent fallback to the OS drive.
+
+### Manual fallback
+
+Use this only when detection cannot identify a valid drive, and record why. Confirm the by-id path,
+serial, size and transport before running `mkfs`. This is destructive.
+
+```sh
+lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,MOUNTPOINTS
+ls -l /dev/disk/by-id
+DISK=/dev/disk/by-id/usb-USB_SATA_Recording_Disk_USB-GK41-0:0
+lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,MOUNTPOINTS "$DISK"
+sudo blkid "$DISK"
+sudo mkfs.ext4 -L bittern-media "$DISK"
+sudo install -d -m 0755 /var/lib/bittern/media
+sudo mount "$DISK" /var/lib/bittern/media
+sudo chmod 0755 /var/lib/bittern/media
+UUID=$(sudo blkid -s UUID -o value "$DISK")
+printf '%s\n' "UUID=$UUID /var/lib/bittern/media ext4 defaults,noatime 0 2"
+sudoedit /etc/fstab
+sudo mount -a
+findmnt -T /var/lib/bittern/media
+findmnt -n -o SOURCE /
+findmnt -n -o SOURCE /var/lib/bittern/media
+```
+
+- [ ] Confirm the media source is the recording device and not the root source.
+- [ ] Pool mount units and mergerfs are product work
+      ([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). This
+      single fstab mount and `storage-setup.sh` are the POC workaround only. BIT-012 replaces the
+      manual format decision, the fstab line and the script with wizard selection and rendered pool
+      mount units.
+
+## Install the payload
+
+- [ ] Run the installer from the unpacked payload. The installer verifies `SHA256SUMS` before
+      changing anything and runs the non-destructive storage step after the packages:
+
+```sh
 sudo ./install.sh --dry-run
 sudo ./install.sh
 ```

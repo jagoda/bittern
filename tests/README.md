@@ -49,7 +49,13 @@ QEMU harness is documented in [qemu/README.md](qemu/README.md) and the Frigate f
 with fake systemd, Docker, nftables, apt-get and mount commands. It proves plan-only mode, the chrony
 and nftables stock conffile restores, binary removal, conffile restore failure, the first cleanup,
 the mount guard, the media purge confirmation, ownership refusal, and that a second run reports
-already clean and changes nothing.
+already clean and changes nothing. The storage test in
+[storage/test_storage_setup.py](storage/test_storage_setup.py) runs
+`packaging/storage-setup.sh` against captured `lsblk` fixtures and fake mount, findmnt, blkid and
+mkfs commands. It proves disk and partition discovery, zero-touch selection for one ext4 device
+labelled `bittern-media`, interactive and non-interactive selection, typed format confirmation, the
+fstab rewrite and verification, the optional `blkid` cross-check, and the stable `--list --json`
+inventory. It never touches a real block device or runs a real mkfs.
 
 The renderer contract is the golden suite in [tests/render](render/README.md). It holds the
 dual-NIC, IPv6-off, four-camera CPU, POC, Hailo plus QSV, no-camera, and overlap cases, the native

@@ -384,6 +384,15 @@ before the payload, and the maintainer reported the manual preparation as tediou
 remove the exception. See
 [the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#the-recorded-exceptions).
 
+**Field request (2026-11-21).** The maintainer asked for the recording-drive setup to be automated
+after repeating it by hand across several installs and getting it wrong on the latest one. The
+stopgap is `packaging/storage-setup.sh`, run non-destructively by `packaging/install.sh`: it detects
+whole disks and partitions, reuses labelled ext4 automatically, lists and asks otherwise, writes the
+fstab line by UUID and verifies the mount. It does not remove this ticket. A drive that is not an
+ext4 device labelled `bittern-media` still needs an explicit choice, and a blank one needs a format
+decision. The wizard does not select storage, and the renderer does not emit pool mount units. The
+`--list --json` inventory is the contract the wizard should render.
+
 **Scope.**
 - Use the existing read-only hardware detection to list whole disks with model, serial, size and
   transport, excluding the root disk and the boot disk, mounted devices, and read-only devices.

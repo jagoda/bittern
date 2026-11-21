@@ -43,10 +43,16 @@ procedure.
 One temporary exception is named below. It is not the normal procedure, it is allowed only while its
 ticket is open, and the result must record it.
 
-- Preparing the dedicated recording drive before first boot. This is a temporary exception owned by
+- The explicit device choice and format decision for a dedicated recording drive that is not an
+  ext4 device labelled `bittern-media`. This is a temporary exception owned by
   [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation), which removes
-  it with storage selection and preparation. The smallest input is an already formatted drive
-  mounted at `/var/lib/bittern/media`.
+  it with wizard storage selection and preparation. `packaging/storage-setup.sh` detects whole disks
+  and partitions, reuses an existing ext4 filesystem without formatting, mounts it, writes one fstab
+  line by UUID and verifies the result. `install.sh` runs its non-destructive mode after the
+  packages, so a drive labelled `bittern-media` that already carries ext4 needs no manual storage
+  step. A blank, unlabelled or ambiguous drive needs the operator to choose the device and, when it
+  has no ext4 filesystem, approve `--format` once. The script prints the inventory and, when a
+  format command is refused, the exact command.
 
 The camera is not an exception any more. Leave it on DHCP, connect it to `cam0` for the wizard, and
 let discovery adopt it. Bittern writes the `dhcp-host` reservation for the leased address; visiting
@@ -104,24 +110,33 @@ The checks below verify the bootstrap result through cleanup, install, first boo
 
 ### Storage (temporary exception, BIT-012)
 
-This is a temporary named exception, not the normal procedure.
-[BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) owns storage
-selection and preparation and removes it.
+This is a temporary named exception for a drive that is not a labelled ext4 device, not the normal
+procedure. [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)
+owns storage selection and preparation and removes it.
 
-The apply transaction does not format, mount, or create mount units for the recording drive. It
+The apply transaction does not format, mount, or create mount units for the recording pool. It
 renders Frigate `config.yml`, compose, and the Frigate unit, all of which reference
 `/var/lib/bittern/media`, but the drive must already be mounted there before the camera apply. First
 boot can record a detected non-root disk in `appliance.yaml`, but it does not create the media path,
-format a filesystem, write an fstab entry, mount the drive, or assemble a pool. The POC runbook
-mounts the drive before first boot so the same path is present for the first-boot marker, the camera
-apply, and Frigate.
+format a filesystem, write an fstab entry, mount the drive, or assemble a pool.
+
+`packaging/storage-setup.sh` is the temporary bridge. It treats whole disks and partitions as
+candidates, selects one ext4 device labelled `bittern-media` automatically for the re-install case,
+and otherwise lists the eligible devices and asks on a terminal. Without a terminal it refuses to
+guess and exits non-zero. It reuses existing ext4 data, rewrites any fstab line for the mountpoint
+instead of appending a duplicate, mounts at `/var/lib/bittern/media`, sets mode 0755 and verifies
+the mount, UUID, single fstab line and a write. A blank, unlabelled or ambiguous device needs an
+explicit choice, and a device without ext4 also needs `--format` approval. `install.sh` runs the
+script in non-destructive mode with no terminal after the packages, so it mounts a labelled
+preformatted drive automatically and continues with a warning when no drive is available.
 
 The single ext4 mount and fstab line are still the POC workaround described in the
 [POC runbook](gk41-poc.md#prepare-the-recording-drive). [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)
 owns the product path and removes this exception. Therefore the clean-install claim in this runbook
-covers the appliance software path, not storage preparation. A Level 2 run today still needs the
-named BIT-012 storage exception, and the result must record it. A literal no-manual-steps Level 2 is
-not achievable until BIT-012 lands.
+covers the appliance software path, not product storage preparation. A Level 2 run today still needs
+the named BIT-012 device choice for an unlabelled drive and format decision for a blank drive, and
+the result must record them. A literal no-manual-steps Level 2 is not achievable until BIT-012
+lands.
 
 ### Camera (automatic, BIT-008 POC slice)
 
@@ -194,12 +209,13 @@ identity, or wipe the recording filesystem.
 ### Preconditions
 
 - The payload is built, copied, its SHA-256 is recorded, and the extracted payload contains
-  `cleanup.sh`.
+  `cleanup.sh` and `storage-setup.sh`.
 - The camera is on DHCP and its camera username and password are available. Do not configure a
   static address, reservation, or secret by hand; the wizard owns those.
-- The recording drive is the named BIT-012 temporary exception: formatted, present in `/etc/fstab`,
-  and mounted at `/var/lib/bittern/media`. BIT-012 has not made this automatic. The default cleanup
-  keeps that mount and its recordings.
+- The recording drive is mounted at `/var/lib/bittern/media` or is ready for
+  `storage-setup.sh`. A prepared ext4 drive labelled `bittern-media` is mounted without formatting;
+  an unlabelled drive needs the named BIT-012 device choice, and a blank drive also needs its format
+  decision. The default cleanup keeps that mount and its recordings.
 - Debian package access or a package cache is available because the script restores the stock
   `chrony` and `nftables` conffiles with `apt-get install --reinstall`. It keeps the rendered file as
   a temporary fallback. If either restore fails, it puts the rendered file back so the conffile is
@@ -330,8 +346,8 @@ first, then remove or reconcile it by hand.
 ## Install and verify the payload
 
 Run this section unchanged at Level 1 and Level 2. At Level 2 it follows a fresh Debian install and
-the named BIT-012 recording-drive exception. At Level 1 it follows the cleanup above. Network and
-DNS are configured by `install-network-bootstrap`, not by an operator step.
+the named BIT-012 recording-drive choice and format decision. At Level 1 it follows the cleanup
+above. Network and DNS are configured by `install-network-bootstrap`, not by an operator step.
 
 ### Build the payload and verify the copy
 
@@ -717,18 +733,28 @@ is the setup, not part of the Bittern acceptance path.
    detects and configures them.
 4. Install no Bittern unit, binary, container, package, daemon policy, firewall table, network file,
    or DHCP reservation. The payload owns all of those.
-5. Prepare the recording drive exactly as the POC runbook describes, including the fstab line, and
-   mount it at `/var/lib/bittern/media`. This is the named BIT-012 temporary exception, not the
-   normal procedure. Record it with the result.
+5. Leave the recording drive to the payload. `install.sh` runs `storage-setup.sh` in
+   non-destructive mode after the packages, so a drive labelled `bittern-media` that already carries
+   ext4 is mounted without a manual step. If the drive is blank, unlabelled or ambiguous, run
+   `sudo ./storage-setup.sh --list` from the unpacked payload and choose the device with `--device`
+   from the list. If it has no ext4 filesystem, run the printed `--format` command only after
+   checking the size and model. The explicit device choice for an unlabelled drive and the format
+   decision for a blank drive are the named BIT-012 temporary exception; the mount, mode, UUID,
+   fstab line and verification are scripted. Record the choice and decision with the result. Until
+   BIT-012 lands, a literal
+   no-manual-steps Level 2 is not achievable.
 6. Leave the camera on DHCP with its camera username and password available. Do not set a static
    address, reservation, or secret by hand.
 7. Run the install and verification section above without changes, then run the reboot checks.
 
 Level 2 passes only when every check passes and the only non-automatic input was the Debian install
-plus the one named temporary exception: the recording-drive preparation
-([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). The camera
-credentials are owner input, and the wizard writes them; scanning the setup QR is not a copy step.
-Network and DNS are automatic; no operator step configures them. If the run needs a manual
+plus the one named temporary exception: the explicit device choice for an unlabelled recording
+drive and the format decision for a blank one
+([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). A prepared
+ext4 drive labelled `bittern-media` is detected and mounted by `storage-setup.sh` through
+`install.sh`, with no manual mount, chmod, UUID or fstab line. The camera credentials are owner
+input, and the wizard writes them; scanning the setup QR is not a copy step. Network and DNS are
+automatic; no operator step configures them. If the run needs a manual
 `systemctl enable`, `.link`, `.network`, address, resolver, nftables load, dnsmasq reservation,
 camera UI change, compose override, or Docker policy, it is not a Level 2 pass.
 
@@ -745,7 +771,7 @@ Common ways Level 1 can pass while Level 2 fails:
 | Service enablement | Prior enablement can persist | `install.sh` enables every unit it installs through one verified step; apply enables the rendered Frigate unit before starting it. A disabled unit is a release-gate failure, not a manual step |
 | Network sequencing | Cleanup keeps the live generated network files by default | Cleanup must keep them, and `install.sh` must still bootstrap link, DHCP, and resolver if they are absent |
 | Firewall | The old table is deleted during cleanup | The payload must create and enable the table from empty state |
-| Storage | The existing fstab mount is retained | The mount and fstab line must be recreated manually until BIT-012 |
+| Storage | The existing fstab mount is retained | `install.sh` mounts a labelled preformatted ext4 drive non-destructively after the packages; a blank or unlabelled drive still needs an explicit `--format` or `--device` choice until BIT-012 |
 
 ## Failure handling
 

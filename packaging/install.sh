@@ -162,6 +162,7 @@ verify_payload() {
         bitternd.service \
         install.sh \
         cleanup.sh \
+        storage-setup.sh \
         README.md \
         SHA256SUMS
     do
@@ -195,6 +196,34 @@ install_packages() {
 
 package_installed() {
     [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null || true)" = "install ok installed" ]
+}
+
+prepare_storage() {
+    log "preparing recording storage without formatting"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "+ $SCRIPT_DIR/storage-setup.sh < /dev/null (non-destructive; no --format)"
+        return 0
+    fi
+
+    _storage_rc=0
+    "$SCRIPT_DIR/storage-setup.sh" < /dev/null || _storage_rc=$?
+    case "$_storage_rc" in
+        0)
+            log "recording storage is mounted at /var/lib/bittern/media"
+            ;;
+        2)
+            warn "no eligible recording drive was found; the install continues without recordings and the wizard reports storage"
+            ;;
+        3)
+            warn "a recording drive needs formatting; the install continues without recordings. Run the printed --format command before first boot"
+            ;;
+        4)
+            warn "a recording drive needs an explicit choice; the install continues without recordings. Run storage-setup.sh --list, then choose with --device PATH before first boot"
+            ;;
+        *)
+            warn "recording storage setup failed with exit $_storage_rc; the install continues without recordings. Fix the printed error and run storage-setup.sh before first boot"
+            ;;
+    esac
 }
 
 camera_macs() {
@@ -913,9 +942,13 @@ not a product image, has no update or reset path, and does not install
 unattended upgrades. Do not run it on a machine you cannot reinstall.
 
 RECORDING DRIVE
-First boot records a recording drive only when it is already mounted at
-/var/lib/bittern/media. Format and mount the dedicated drive before the first
-boot; see docs/runbooks/gk41-poc.md.
+The installer runs the payload's storage-setup.sh in non-destructive mode
+without a terminal. It mounts a drive labelled bittern-media that already
+carries ext4, and never formats one. An unlabelled drive is listed but not
+chosen without a person, so the install continues and first boot reports
+storage unconfigured. To prepare a blank drive or choose an unlabelled one,
+run storage-setup.sh, then the command it prints, before the first boot. See
+docs/runbooks/gk41-poc.md.
 
 TEMPORARY SSH
 The rendered firewall has no SSH accept rule. Use the console, or add a live
@@ -969,6 +1002,7 @@ else
 fi
 
 install_packages
+prepare_storage
 configure_docker
 start_docker
 configure_resolver
