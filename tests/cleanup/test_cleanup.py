@@ -177,7 +177,12 @@ class CleanupTest(unittest.TestCase):
         return path
 
     def populate(self) -> None:
-        for unit in ("bittern-first-boot.service", "bitternd.service", "bittern-frigate.service"):
+        for unit in (
+            "bittern-first-boot.service",
+            "bittern-image-prewarm.service",
+            "bitternd.service",
+            "bittern-frigate.service",
+        ):
             self.write(f"/etc/systemd/system/{unit}", "[Service]\nExecStart=/bin/true\n")
         self.write(
             "/etc/systemd/system/bittern-frigate.service.d/10-local.conf",

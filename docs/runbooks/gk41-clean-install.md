@@ -171,10 +171,18 @@ MAC that discovery has seen.
 
 ### Frigate image
 
-BIT-013 has not landed. The first camera apply can still download the pinned image. Level 1 may use
-an image cached by the previous run; Level 2 starts cold unless the same manual pre-pull from the
-[POC runbook](gk41-poc.md#prewarm-the-frigate-image) is repeated. A pre-pull is an optimization, not
-an appliance bridge, but a cold-pull failure at Level 2 is a Level 2 failure and must be recorded.
+BIT-013 has landed on the POC path. `install.sh` enables `bittern-image-prewarm.service`, which
+downloads the pinned reference in the background after Docker and first boot while the owner works
+through the wizard. The rendered compose uses `pull_policy: missing`, so the first camera apply uses
+the local image. `bittern image status` reports `absent`, `downloading`, `ready`, or `failed`; the
+status page carries the same state. The image state is independent of the camera count, so an absent
+or failed download is visible before the first camera exists.
+
+A failed download is a Level 2 finding when the management network and registry are reachable,
+because it is then the appliance's failure, not the site's. The apply refuses before any live write
+and names the next action, so a refusal is never a silent cold pull inside the apply. The offline
+archive path and the dry-run planned pull remain open in BIT-013; an air-gapped Level 2 run needs a
+recorded exception until they land.
 
 ### Apply progress and the Frigate support login
 
@@ -195,7 +203,7 @@ run.
 
 | Path | Kind | Level 1 action |
 | --- | --- | --- |
-| `/etc/systemd/system/bittern-first-boot.service`, `/etc/systemd/system/bitternd.service` | installed by `install.sh` | remove the unit files and their drop-in directories |
+| `/etc/systemd/system/bittern-first-boot.service`, `/etc/systemd/system/bittern-image-prewarm.service`, `/etc/systemd/system/bitternd.service` | installed by `install.sh` | remove the unit files and their drop-in directories |
 | `/etc/systemd/system/bittern-frigate.service` | renderer output `systemd/bittern-frigate.service` | remove |
 | `/usr/bin/bittern`, `/usr/bin/bitternd` | installed by `install.sh` | remove |
 | `/etc/bittern/` | installer directory, first-boot config, secrets, TLS | remove the whole tree |
@@ -455,7 +463,8 @@ Check the installed policy and unit enablement:
 ```sh
 sudo cat /etc/docker/daemon.json
 systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.service \
-  bittern-first-boot.service bitternd.service systemd-networkd.service systemd-resolved.service
+  bittern-first-boot.service bittern-image-prewarm.service bitternd.service \
+  systemd-networkd.service systemd-resolved.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 systemctl is-active docker systemd-resolved
 readlink /etc/resolv.conf
@@ -609,8 +618,9 @@ then enter the camera username and password. Review
 shows the address, MAC, and the `dhcp-host` reservation. Apply. The done page must show that Frigate
 returned a picture. Open `/ui/cameras` to see the adopted camera in the managed list with its stream
 and snapshot health, recording state, last seen time, and enabled state. Use that page to edit the
-camera, run a snapshot test, or remove it; every change goes through the same apply transaction. Do not pre-pull the image just to make the
-check pass at Level 1; at Level 2 a cold pull is part of the gate.
+camera, run a snapshot test, or remove it; every change goes through the same apply transaction. Do not pre-pull the image by hand; the prewarm unit owns the download. At Level 2, prewarm is part
+of the gate: confirm `bittern image status` reports `ready`, and record a failed download as a
+finding rather than hiding it with a manual pull.
 
 After apply, confirm the reservation and that the credential is not in `appliance.yaml`:
 
@@ -688,8 +698,10 @@ sudo nft list table inet bittern
 systemctl is-enabled docker.service bittern-frigate.service
 systemctl is-active docker.service bittern-frigate.service
 sudo docker inspect --format '{{.State.Status}}' frigate
-systemctl is-enabled bittern-first-boot.service bitternd.service
+systemctl is-enabled bittern-first-boot.service bittern-image-prewarm.service bitternd.service
 systemctl is-active bitternd.service
+systemctl show -p ActiveState -p Result bittern-image-prewarm.service
+sudo bittern image status
 systemctl is-enabled dnsmasq.service chrony.service systemd-networkd.service systemd-resolved.service
 systemctl is-active dnsmasq.service chrony.service systemd-networkd.service systemd-resolved
 test -s /etc/resolv.conf && echo resolv-conf-present
@@ -705,6 +717,7 @@ d = json.load(sys.stdin)
 assert d["state"] == "ready", d["state"]
 assert d["sections"]["render"]["generation"] == "2", d["sections"]["render"]
 assert d["sections"]["frigate"]["state"] == "ok", d["sections"]["frigate"]
+assert d["sections"]["frigate"]["image"]["state"] == "ready", d["sections"]["frigate"]["image"]
 print("status-ready-after-reboot")
 '
 sudo curl -fsS -o /tmp/bittern-snapshot-after-reboot.jpg http://127.0.0.1:5000/api/camera_1/latest.jpg
@@ -725,13 +738,18 @@ Expected:
   Frigate unit before it starts the stack; a payload built before this fix leaves the unit
   `disabled`, no container exists after reboot, and the status page reports Degraded. Do not enable
   it by hand; rebuild from the fixed branch.
-- `bittern-first-boot.service` and `bitternd.service` are `enabled`, and `bitternd` is `active`.
+- `bittern-first-boot.service`, `bittern-image-prewarm.service`, and `bitternd.service` are
+  `enabled`, and `bitternd` is `active`. The prewarm unit shows `active` and `success`, and
+  `bittern image status` prints `recording software: ready`. A failed download is a recorded
+  exception, not a manual `docker pull`.
 - dnsmasq, chrony, systemd-networkd, and systemd-resolved are `enabled` and `active`.
 - `resolv-conf-present` prints, `readlink -f /etc/resolv.conf` prints
   `/run/systemd/resolve/stub-resolv.conf`, `resolvectl status` shows the `lan0` DHCP-provided DNS
   server, and `getent hosts deb.debian.org` returns at least one address. Do not substitute
   `1.1.1.1`, `9.9.9.9`, or another public resolver; the acceptance evidence is the DNS server from
   the DHCP lease.
+- The status document is `ready`, the render section reports the applied generation, the Frigate
+  section is `ok`, and `frigate.image.state` is `ready`.
 - The first-boot marker is present and `current` still contains `2`.
 - `lan0` keeps its DHCP address and `cam0` keeps `10.77.0.1/24`.
 - The status assertion prints `status-ready-after-reboot`, and the new snapshot is JPEG data.
@@ -794,7 +812,7 @@ Common ways Level 1 can pass while Level 2 fails:
 | --- | --- | --- |
 | Package state | Docker, dnsmasq, chrony, and nftables are already installed | `install.sh` must install them from stock Debian, including `systemd-resolved` |
 | Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | A minimal Debian install may have no resolver and an empty `/etc/resolv.conf`; `install-network-bootstrap` seeds DNS from the management DHCP lease before apt, installs systemd-resolved, and lets it take the DHCP DNS before the reboot. There is no operator resolver step |
-| Docker image | The pinned Frigate image may be cached | The first apply pulls it cold unless BIT-013 lands |
+| Docker image | The pinned Frigate image may be cached | `install.sh` enables the prewarm unit; first boot downloads the pinned image in the background and the apply refuses until it is ready. The offline path is still open in BIT-013 |
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
 | Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager, or have no `.network` file at all; `install-network-bootstrap` detects the NIC roles and bootstraps DHCP through networkd before apt, and first boot makes networkd own the links. There is no operator network step |
 | Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename from the stock names must still complete |
@@ -811,7 +829,7 @@ run passed. A workaround turns a clean-install failure into an untested manual b
 Collect these files before changing anything:
 
 ```sh
-sudo journalctl -u bitternd.service -u bittern-first-boot.service -u systemd-networkd.service -b --no-pager > /tmp/bittern-units.log
+sudo journalctl -u bitternd.service -u bittern-first-boot.service -u bittern-image-prewarm.service -u systemd-networkd.service -b --no-pager > /tmp/bittern-units.log
 sudo cat /var/lib/bittern/journal.json > /tmp/bittern-apply-journal.json 2>/dev/null || true
 sudo sh -c 'for f in /var/lib/bittern/apply/rollback-*.json; do [ -e "$f" ] || continue; printf "== %s ==\n" "$f"; cat "$f"; done' > /tmp/bittern-rollback-journal.log
 sudo sh -c 'for f in /var/lib/bittern/generations/*/manifest.json; do printf "== %s ==\n" "$f"; cat "$f"; done' > /tmp/bittern-manifests.log

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"bittern.invalid/agent/internal/render"
 	"bittern.invalid/agent/internal/status"
 )
 
@@ -99,6 +100,14 @@ func mockStateOptions(current status.State) []stateOption {
 	return options
 }
 
+// mockFrigateImage previews a ready recording software image. The preview
+// data uses the pinned digest so the technical details look like the
+// appliance's; a build without defaults leaves the digest empty.
+func mockFrigateImage() status.FrigateImageSection {
+	digest, _ := render.FrigateImageDigest()
+	return status.FrigateImageSection{State: status.FrigateImageReady, Digest: digest}
+}
+
 func mockReady(now time.Time) status.Document {
 	document := mockBase(now)
 	document.State = status.StateReady
@@ -139,10 +148,11 @@ func mockBooting(now time.Time) status.Document {
 func mockDegraded(now time.Time) status.Document {
 	document := mockBase(now)
 	document.State = status.StateDegraded
-	document.Reason = "Frigate API is unreachable: dial tcp 127.0.0.1:5000: connect: connection refused."
+	document.Reason = "Recording service is not responding, so recording is stopped."
 	document.Sections.Frigate = status.FrigateSection{
 		State:     status.SectionDegraded,
 		Reachable: false,
+		Image:     mockFrigateImage(),
 		LastError: "dial tcp 127.0.0.1:5000: connect: connection refused",
 	}
 	return document
@@ -215,6 +225,7 @@ func mockBase(now time.Time) status.Document {
 				Reachable:   true,
 				Version:     &version,
 				CameraCount: &cameraCount,
+				Image:       mockFrigateImage(),
 			},
 			Storage: status.StorageSection{
 				State:          status.SectionOK,

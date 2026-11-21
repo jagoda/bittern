@@ -141,6 +141,21 @@ func cameraRecordingLabel(state status.SectionState) string {
 	}
 }
 
+func recordingSoftwareLabel(state string) string {
+	switch state {
+	case status.FrigateImageReady:
+		return "Ready"
+	case status.FrigateImageDownloading:
+		return "Downloading"
+	case status.FrigateImageFailed:
+		return "Download failed"
+	case status.FrigateImageAbsent:
+		return "Not available"
+	default:
+		return "Unknown"
+	}
+}
+
 func sectionLabel(state status.SectionState) string {
 	switch state {
 	case status.SectionOK:

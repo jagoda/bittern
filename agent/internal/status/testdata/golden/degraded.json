@@ -2,7 +2,7 @@
   "schema": 1,
   "generated_at": "2026-11-14T12:00:00Z",
   "state": "degraded",
-  "reason": "Frigate API is unreachable: dial tcp 127.0.0.1:5000: connect: connection refused; recording media has 1073741824 free bytes, below the 53687091200 byte reserve",
+  "reason": "recording service is not responding, so recording is stopped; recording media has 1073741824 free bytes, below the 53687091200 byte reserve",
   "sections": {
     "config": {
       "state": "ok",
@@ -47,6 +47,11 @@
       "reachable": false,
       "version": null,
       "camera_count": 1,
+      "image": {
+        "state": "ready",
+        "digest": "sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a",
+        "last_error": ""
+      },
       "last_error": "dial tcp 127.0.0.1:5000: connect: connection refused"
     },
     "cameras": {

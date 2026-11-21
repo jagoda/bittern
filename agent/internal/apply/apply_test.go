@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/frigateimage"
 	"bittern.invalid/agent/internal/render"
 )
 
@@ -56,6 +57,8 @@ type fakeSystem struct {
 	waitAddressTimeout time.Duration
 
 	failUnits map[string]error
+
+	recordingImage string
 }
 
 func newFakeSystem() *fakeSystem {
@@ -66,7 +69,8 @@ func newFakeSystem() *fakeSystem {
 		probes: make(map[string]ProbeResult),
 		// A normal boot already has networkd active; its changed config must
 		// restart it rather than issue a no-op start.
-		active: map[string]bool{"systemd-networkd.service": true},
+		active:         map[string]bool{"systemd-networkd.service": true},
+		recordingImage: frigateimage.StateReady,
 	}
 }
 
@@ -122,6 +126,10 @@ func (f *fakeSystem) StopUnit(unit string) error {
 
 func (f *fakeSystem) UnitActive(unit string) (bool, error) {
 	return f.active[unit], nil
+}
+
+func (f *fakeSystem) RecordingImageState(string) (string, error) {
+	return f.recordingImage, nil
 }
 
 func (f *fakeSystem) DaemonReload() error {
@@ -1494,4 +1502,54 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestApplyRefusesWhenRecordingImageIsUnavailable(t *testing.T) {
+	for _, state := range []string{
+		frigateimage.StateAbsent,
+		frigateimage.StateDownloading,
+		frigateimage.StateFailed,
+	} {
+		t.Run(state, func(t *testing.T) {
+			system := newFakeSystem()
+			system.recordingImage = state
+			options := testOptions(t, system)
+			cameras := `  - id: front_door
+    name: Front door
+    address: 10.77.0.20
+    rtsp_port: 554
+    rtsp_path: /stream1
+`
+			cfg := testCameraConfig(t, "10.77.0.1/24", cameras)
+
+			result, err := Apply(cfg, options)
+			if !errors.Is(err, ErrRecordingImageUnavailable) {
+				t.Fatalf("apply error = %v, want ErrRecordingImageUnavailable", err)
+			}
+			for _, want := range []string{
+				"The recording software",
+				"nothing was changed",
+				"apply again",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("refusal does not contain %q: %v", want, err)
+				}
+			}
+			if len(system.calls) != 0 {
+				t.Fatalf("refused apply touched the system: %v", system.calls)
+			}
+			if result.Status != "" {
+				t.Fatalf("refused apply reported status %q", result.Status)
+			}
+			for _, path := range []string{
+				filepath.Join(options.StateRoot, "journal.json"),
+				filepath.Join(options.StateRoot, "generations"),
+				filepath.Join(options.StateRoot, "current"),
+			} {
+				if _, statErr := os.Stat(path); statErr == nil {
+					t.Fatalf("refused apply wrote %s", path)
+				}
+			}
+		})
+	}
 }

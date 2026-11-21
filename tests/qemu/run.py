@@ -1419,6 +1419,11 @@ def run_test_suite(
 
 
 
+FRIGATE_MANIFEST = json.loads(
+    (ROOT / "tests" / "fixtures" / "frigate" / "manifest.json").read_text(encoding="utf-8")
+)
+FRIGATE_IMAGE_REFERENCE = FRIGATE_MANIFEST["image"]["reference"]
+FRIGATE_IMAGE_DIGEST = FRIGATE_MANIFEST["image"]["digest"]
 FIRSTBOOT_MARKER = "/var/lib/bittern/first-boot.json"
 FIRSTBOOT_TOKEN_PATH = "/var/lib/bittern/setup-token"
 FIRSTBOOT_SECRETS = "/etc/bittern/secrets.yaml"
@@ -1447,10 +1452,12 @@ INSTALL_ENABLED_UNITS = (
     "dnsmasq.service",
     "chrony.service",
     "bittern-first-boot.service",
+    "bittern-image-prewarm.service",
     "bitternd.service",
 )
 BITTERN_UNITS = (
     "bittern-first-boot.service",
+    "bittern-image-prewarm.service",
     "bitternd.service",
     "bittern-frigate.service",
 )
@@ -1762,6 +1769,10 @@ def build_installer_payload(bittern: Path, bitternd: Path) -> Path:
         "bittern": bittern,
         "bitternd": bitternd,
         "bittern-first-boot.service": ROOT / "agent" / "packaging" / "bittern-first-boot.service",
+        "bittern-image-prewarm.service": ROOT
+        / "agent"
+        / "packaging"
+        / "bittern-image-prewarm.service",
         "bitternd.service": ROOT / "agent" / "packaging" / "bitternd.service",
         "install.sh": ROOT / "packaging" / "install.sh",
         "cleanup.sh": ROOT / "packaging" / "cleanup.sh",
@@ -1877,6 +1888,7 @@ class FirstbootScenario:
         self.run_phase("installer-rerun", self.reinstall_after_firewall)
         self.run_phase("reboot", self.reboot_once)
         self.run_phase("reboot-units", self.assert_units_after_reboot)
+        self.run_phase("image-prewarm", self.assert_image_prewarm)
         self.run_phase("resolver", self.assert_resolver_after_reboot)
         self.run_phase("setup-token", self.read_setup_token)
         self.run_phase("setup-token-qr", self.read_setup_token_qr)
@@ -2456,6 +2468,95 @@ class FirstbootScenario:
             "dnsmasq, chrony, networkd and resolved are active"
         )
 
+    def assert_image_prewarm(self) -> str:
+        # The installer enabled the prewarm unit and the reboot started it. This
+        # phase owns no pull: it waits for the oneshot and asserts the pinned
+        # image is in the local Docker database and the recorded state is ready.
+        deadline = time.monotonic() + max(900, self.limits["test_suite"])
+        state = ""
+        outcome = ""
+        while time.monotonic() < deadline:
+            result = self.appliance.ssh(
+                "systemctl show -p ActiveState -p Result "
+                "bittern-image-prewarm.service",
+                timeout=30,
+                check=False,
+            )
+            properties: dict[str, str] = {}
+            for line in result.stdout.splitlines():
+                key, separator, value = line.partition("=")
+                if separator:
+                    properties[key.strip()] = value.strip()
+            state = properties.get("ActiveState", "")
+            outcome = properties.get("Result", "")
+            if state == "active" and outcome == "success":
+                break
+            if state == "failed" or outcome in ("failed", "timeout", "exit-code"):
+                break
+            time.sleep(5)
+        if state != "active" or outcome != "success":
+            journal = self.appliance.ssh(
+                "sudo -n journalctl -xeu bittern-image-prewarm.service -b --no-pager -n 200",
+                timeout=60,
+                check=False,
+            ).stdout
+            raise HarnessError(
+                "the prewarm unit did not finish successfully after first boot: "
+                f"ActiveState={state!r} Result={outcome!r}\n"
+                f"$ journalctl -xeu bittern-image-prewarm.service\n{journal}"
+            )
+
+        inspect = self.appliance.ssh(
+            "sudo -n docker image inspect --format '{{.Id}}' "
+            + shlex.quote(FRIGATE_IMAGE_REFERENCE),
+            timeout=60,
+            check=False,
+        )
+        local_id = inspect.stdout.strip()
+        if inspect.returncode != 0 or not local_id.startswith("sha256:"):
+            raise HarnessError(
+                "the pinned recording-software image is not present locally after "
+                f"the prewarm unit succeeded: {local_id!r}\n{inspect.stderr}"
+            )
+
+        recorded = self.appliance.ssh(
+            "sudo -n cat /var/lib/bittern/image-prewarm.json", timeout=30, check=False
+        )
+        if recorded.returncode != 0:
+            raise HarnessError(
+                "the prewarm unit left no state file for status: " + recorded.stderr
+            )
+        try:
+            image_state = json.loads(recorded.stdout)
+        except json.JSONDecodeError as exc:
+            raise HarnessError(f"the prewarm state file is not JSON: {exc}") from exc
+        if image_state.get("state") != "ready":
+            raise HarnessError(
+                f"the prewarm state is {image_state.get('state')!r}, want 'ready'"
+            )
+        if image_state.get("digest") != FRIGATE_IMAGE_DIGEST:
+            raise HarnessError(
+                "the prewarm state digest does not match the pinned digest: "
+                f"{image_state.get('digest')!r}"
+            )
+
+        evidence = (
+            "$ systemctl show -p ActiveState -p Result "
+            f"bittern-image-prewarm.service\n"
+            f"ActiveState={state}\nResult={outcome}\n"
+            f"$ docker image inspect --format '{{{{.Id}}}}' {FRIGATE_IMAGE_REFERENCE}\n"
+            f"{local_id}\n"
+            f"$ cat /var/lib/bittern/image-prewarm.json\n{recorded.stdout}"
+        )
+        (self.log_dir / "image-prewarm.txt").write_text(
+            self.redact(evidence), encoding="utf-8"
+        )
+        self.capture("image-prewarm.txt", evidence)
+        return (
+            "the prewarm unit succeeded after first boot and the pinned image "
+            f"({FRIGATE_IMAGE_DIGEST}) is present locally"
+        )
+
     def reboot_after_apply(self) -> str:
         # Apply must have enabled the rendered unit before this point. Record
         # the pre-reboot state for the failure message, then reboot without any
@@ -2569,6 +2670,12 @@ class FirstbootScenario:
         if frigate.get("camera_count") != 1:
             raise HarnessError(
                 f"the post-reboot status does not report one camera: {json.dumps(frigate, sort_keys=True)}"
+            )
+        image = frigate.get("image", {})
+        if image.get("state") != "ready" or image.get("digest") != FRIGATE_IMAGE_DIGEST:
+            raise HarnessError(
+                "the post-reboot status does not report the pinned recording "
+                f"software as ready: {json.dumps(image, sort_keys=True)}"
             )
         if render.get("apply_state") != "applied":
             raise HarnessError(
@@ -3427,10 +3534,12 @@ rm -f /tmp/bittern-frigate.cookies
         parts: list[str] = []
         commands = (
             "sudo -n systemctl status bittern-first-boot.service bitternd.service "
-            "bittern-frigate.service systemd-networkd.service dnsmasq.service "
+            "bittern-image-prewarm.service bittern-frigate.service "
+            "systemd-networkd.service dnsmasq.service "
             "chrony.service --no-pager -l",
             "sudo -n journalctl -u bittern-first-boot.service -u bitternd.service "
-            "-u bittern-frigate.service -u systemd-networkd.service -u dnsmasq.service "
+            "-u bittern-image-prewarm.service -u bittern-frigate.service "
+            "-u systemd-networkd.service -u dnsmasq.service "
             "-u chrony.service --no-pager -o cat -n 400",
             "sudo -n sh -c 'test -s /etc/resolv.conf && cat /etc/resolv.conf; "
             "resolvectl status; getent hosts deb.debian.org'",

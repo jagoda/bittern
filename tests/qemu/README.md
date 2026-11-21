@@ -163,7 +163,8 @@ apt run, then runs the packaged `install.sh` exactly as written. The test payloa
 `/usr/bin/docker` and Debian's `/usr/bin/docker-compose` report versions and that `/etc/resolv.conf`
 points at the systemd-resolved stub. It asserts the installer wrote the Docker daemon policy that
 disables iptables and the default bridge, and that it enabled every unit it installs: docker,
-nftables, networkd, resolved, dnsmasq, chrony, `bittern-first-boot.service` and `bitternd.service`.
+nftables, networkd, resolved, dnsmasq, chrony, `bittern-first-boot.service`,
+`bittern-image-prewarm.service`, and `bitternd.service`.
 Before the install the scenario disables every baseline package unit while it keeps it running, so
 an inherited enabled unit cannot make the test pass. It also asserts that none of the Bittern units
 exists yet. The installer is the only thing that enables the installed units, and the harness never
@@ -174,7 +175,11 @@ scenario fixture; the installer must already have enabled the unit, and the post
 is the strict no-harness-start check. It reboots once to exercise the marker skip and
 systemd-networkd reading the generated `.network` files. The resolver file is removed before that
 reboot. After the reboot, `reboot-units` asserts every unit in the runbook's enabled list and active
-list, including docker, networkd and resolved. `resolver-after-reboot.txt` records that
+list, including docker, networkd and resolved. The `image-prewarm` phase then waits for
+`bittern-image-prewarm.service` to finish, requires `ActiveState=active` with `Result=success`,
+inspects the pinned reference from `tests/fixtures/frigate/manifest.json` in Docker's local image
+database, and checks that `/var/lib/bittern/image-prewarm.json` records `ready` with the pinned
+digest. The camera apply later uses `pull_policy: missing`, so it does not pull the image again. `resolver-after-reboot.txt` records that
 `/etc/resolv.conf` is non-empty and resolves to the systemd-resolved stub, `resolvectl status` names
 the DHCP-provided DNS, and `getent hosts deb.debian.org` resolves. `units-after-reboot.txt` records
 the unit evidence. The scenario also asserts that `inet bittern` is loaded.
@@ -378,8 +383,8 @@ and snapshot reset without a vendor appliance.
 - The harness tests still use the hand-written Frigate fixture. The `firstboot` scenario exercises
   the rendered Frigate config and compose files. `nft -c` and `nft -f` both work in the guest; the
   host container still cannot initialize netlink.
-- The baseline snapshot is taken before the Frigate image pull, so each `loadvm` discards the pulled
-  image and the next smoke run pulls it again.
+- The baseline snapshot is taken before the image prewarm, so each `loadvm` discards the pulled
+  image and the next run downloads it again during first boot.
 - The TCG fallback has never completed a boot.
 
 Related: [tests README](../README.md), [QEMU harness note](../../docs/notes/2026-11-14-qemu-harness.md),

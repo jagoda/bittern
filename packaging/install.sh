@@ -159,6 +159,7 @@ verify_payload() {
         bittern \
         bitternd \
         bittern-first-boot.service \
+        bittern-image-prewarm.service \
         bitternd.service \
         install.sh \
         cleanup.sh \
@@ -677,6 +678,9 @@ unit_reboot_consequence() {
         bittern-first-boot.service)
             printf '%s' "First boot would not run on the next boot, so setup would not complete."
             ;;
+        bittern-image-prewarm.service)
+            printf '%s' "The recording software would not download in the background, so the first camera apply would refuse until it is present."
+            ;;
         bitternd.service)
             printf '%s' "The status API and UI would not start after reboot."
             ;;
@@ -749,6 +753,7 @@ enable_units() {
     enable_unit dnsmasq.service
     enable_unit chrony.service
     enable_unit bittern-first-boot.service
+    enable_unit bittern-image-prewarm.service
     enable_unit bitternd.service
 }
 
@@ -923,6 +928,10 @@ install_files() {
         /etc/systemd/system/bittern-first-boot.service ||
         die "could not install bittern-first-boot.service"
     run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bittern-image-prewarm.service" \
+        /etc/systemd/system/bittern-image-prewarm.service ||
+        die "could not install bittern-image-prewarm.service"
+    run install -o root -g root -m 0644 \
         "$SCRIPT_DIR/bitternd.service" \
         /etc/systemd/system/bitternd.service ||
         die "could not install bitternd.service"
@@ -949,6 +958,12 @@ chosen without a person, so the install continues and first boot reports
 storage unconfigured. To prepare a blank drive or choose an unlabelled one,
 run storage-setup.sh, then the command it prints, before the first boot. See
 docs/runbooks/gk41-poc.md.
+
+RECORDING SOFTWARE
+After the reboot, Bittern downloads the pinned recording software in the
+background while you work through setup. The status page reports whether it is
+downloading, ready, or failed. If the download has not finished, the first
+camera apply refuses instead of starting a long registry download.
 
 TEMPORARY SSH
 The rendered firewall has no SSH accept rule. Use the console, or add a live

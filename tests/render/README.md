@@ -31,8 +31,12 @@ A case with at least one enabled camera also has:
 | Path | Contract |
 | --- | --- |
 | `frigate/config.yml` | Cameras, direct RTSP URLs or `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholders, detector, decode, continuous and motion recording plus event retention from `retention_days`, snapshots, database path, and loopback listeners |
-| `compose/compose.yaml` | Pinned tag and digest, host networking, selected devices and numeric group IDs, writable config directory with the managed config file mounted read-only inside it, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
+| `compose/compose.yaml` | Pinned tag and digest, `pull_policy: missing`, host networking, selected devices and numeric group IDs, writable config directory with the managed config file mounted read-only inside it, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
 | `systemd/bittern-frigate.service` | Oneshot `/usr/bin/docker-compose --file ... up --detach` on start and `down` on stop, with config, compose and media conditions |
+
+`pull_policy: missing` keeps the image download out of the apply. The prewarm unit
+(`bittern-image-prewarm.service`) downloads the pinned reference in the background, and the compose
+start uses the local image.
 
 The POC and four-camera goldens use `credentials_ref`, so their configs contain env placeholders and
 their compose files reference `/var/lib/bittern/frigate/cameras.env`. The Hailo case has no

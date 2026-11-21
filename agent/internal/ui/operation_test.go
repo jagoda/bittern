@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/frigateimage"
 )
 
 type blockingOperationApplier struct {
@@ -119,7 +120,7 @@ func TestApplyOperationSurvivesReloadAndRefusesASecondStart(t *testing.T) {
 	assertContains(t, body,
 		"Applying configuration",
 		"Starting the recording service",
-		"downloading the recording software",
+		"Starting the recording service can take a few minutes, especially the first time.",
 		`<progress class="operation-progress" value="0" max="2"`,
 		"0 of 2 steps done; 2 remaining",
 		"It is safe to close this page",
@@ -232,6 +233,53 @@ func TestFailedApplyResultNamesTheFailingStep(t *testing.T) {
 	}
 	if record.Result == nil || record.Result.PreviousGeneration != 3 {
 		t.Fatalf("operation result did not record the restored generation: %+v", record.Result)
+	}
+}
+
+type refusingOperationApplier struct{}
+
+func (refusingOperationApplier) Apply(ctx context.Context, request ApplyRequest) error {
+	_, err := refusingOperationApplier{}.ApplyWithProgress(ctx, request, nil)
+	return err
+}
+
+func (refusingOperationApplier) ApplyWithProgress(context.Context, ApplyRequest, func(apply.StepProgress)) (apply.Result, error) {
+	return apply.Result{}, &apply.RecordingImageError{State: frigateimage.StateAbsent}
+}
+
+func TestRefusedApplyNamesTheRecordingSoftware(t *testing.T) {
+	stateRoot := t.TempDir()
+	server, client := newTestServer(t, Options{
+		Applier:   refusingOperationApplier{},
+		StateRoot: stateRoot,
+	})
+	completeToReview(t, client, server.URL)
+
+	status, body := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+	if status != http.StatusOK {
+		t.Fatalf("result status = %d\n%s", status, body)
+	}
+	assertContains(t, body,
+		"The new configuration was not applied",
+		"The recording software is not on the appliance, so nothing was changed.",
+		"Bittern downloads it in the background when the appliance has an internet connection",
+		"apply again after the download finishes",
+	)
+	for _, unwanted := range []string{"ghcr.io", "Frigate", "container image", "systemctl", "bittern-image-prewarm"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("refusal primary copy contains %q", unwanted)
+		}
+	}
+
+	record, err := readOperation(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record == nil || record.State != operationStateFailed {
+		t.Fatalf("operation record = %+v, want failed", record)
+	}
+	if record.FailureKind != "recording-image" {
+		t.Fatalf("failure kind = %q, want recording-image", record.FailureKind)
 	}
 }
 

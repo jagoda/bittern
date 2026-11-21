@@ -301,3 +301,17 @@ func TestFrigateAuthDoesNotResetAdminPassword(t *testing.T) {
 		t.Errorf("fixture-only reset_admin_password reached the product config:\n%s", configFile)
 	}
 }
+
+func TestFrigateComposeUsesTheLocalImage(t *testing.T) {
+	// The prewarm unit owns the download. A compose start must use the local
+	// image so an apply never turns into a registry wait.
+	compose := fileNamed(t, loadRenderFixture(t, "schema/examples/poc-gk41.yaml"), "compose/compose.yaml")
+	if !strings.Contains(compose, "\n        pull_policy: missing\n") {
+		t.Fatalf("compose file does not set pull_policy: missing:\n%s", compose)
+	}
+	for _, forbidden := range []string{"pull_policy: always", "pull_policy: build"} {
+		if strings.Contains(compose, forbidden) {
+			t.Errorf("compose file contains %q:\n%s", forbidden, compose)
+		}
+	}
+}

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,6 +19,7 @@ import (
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/firstboot"
+	"bittern.invalid/agent/internal/frigateimage"
 	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
@@ -31,6 +33,8 @@ const usage = `usage:
   bittern render --config PATH --out DIR
   bittern first-boot [--state-root DIR] [--config-root DIR] [--live-root DIR] [--offline]
   bittern setup-token [--qr] [--state-root DIR] [--config-root DIR] [--auth-state PATH]
+  bittern image status [--state-path PATH]
+  bittern image prewarm [--state-path PATH]
 `
 
 var (
@@ -74,10 +78,92 @@ func main() {
 			fmt.Fprintln(os.Stderr, "bittern setup-token:", err)
 			os.Exit(1)
 		}
+	case "image":
+		if err := runImage(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bittern image:", err)
+			os.Exit(1)
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "bittern: unknown subcommand %q\n%s", os.Args[1], usage)
 		os.Exit(2)
 	}
+}
+
+func runImage(args []string) error {
+	if len(args) == 0 {
+		return errors.New("image needs a subcommand: status or prewarm")
+	}
+	switch args[0] {
+	case "status":
+		return runImageStatus(args[1:])
+	case "prewarm":
+		return runImagePrewarm(args[1:])
+	default:
+		return fmt.Errorf("unknown image subcommand %q", args[0])
+	}
+}
+
+func imageOptions(statePath, docker string) (frigateimage.Options, error) {
+	reference, err := render.FrigateImageReference()
+	if err != nil {
+		return frigateimage.Options{}, err
+	}
+	digest, err := render.FrigateImageDigest()
+	if err != nil {
+		return frigateimage.Options{}, err
+	}
+	return frigateimage.Options{
+		Reference: reference,
+		Digest:    digest,
+		StatePath: statePath,
+		Docker:    docker,
+		Logger:    logging.PrintfLogger{Logger: logging.New(os.Stdout, redact.New())},
+	}, nil
+}
+
+func runImageStatus(args []string) error {
+	flags := flag.NewFlagSet("image status", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	statePath := flags.String("state-path", frigateimage.StatePath, "prewarm state file")
+	docker := flags.String("docker", "", "docker binary (default: the standard path)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	options, err := imageOptions(*statePath, *docker)
+	if err != nil {
+		return err
+	}
+	status := frigateimage.Local(context.Background(), options)
+	fmt.Printf("recording software: %s\n", status.State)
+	if status.Digest != "" {
+		fmt.Printf("digest: %s\n", status.Digest)
+	}
+	if status.LastError != "" {
+		fmt.Printf("last error: %s\n", status.LastError)
+	}
+	return nil
+}
+
+func runImagePrewarm(args []string) error {
+	flags := flag.NewFlagSet("image prewarm", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	statePath := flags.String("state-path", frigateimage.StatePath, "prewarm state file")
+	docker := flags.String("docker", "", "docker binary (default: the standard path)")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	options, err := imageOptions(*statePath, *docker)
+	if err != nil {
+		return err
+	}
+	_, err = frigateimage.Prewarm(context.Background(), options)
+	return err
 }
 
 func runDetect() error {

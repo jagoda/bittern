@@ -15,6 +15,7 @@ any machine that cannot be reinstalled.
 | `bittern` | Operator CLI: `detect`, `render`, `first-boot`, `setup-token --qr` |
 | `bitternd` | Status API and TLS wizard daemon |
 | `bittern-first-boot.service` | Oneshot provisioning unit |
+| `bittern-image-prewarm.service` | Background prewarm of the pinned recording-software image |
 | `bitternd.service` | Status and UI daemon unit |
 | `install.sh` | Checksum-verified POC installer |
 | `cleanup.sh` | Idempotent test-device cleanup, not the product reset |
@@ -54,11 +55,18 @@ package step.
 The installer enables every unit it installs in one verified step after the packages and unit files
 are in place: `docker.service`, `nftables.service`, `systemd-networkd.service`,
 `systemd-resolved.service`, `dnsmasq.service`, `chrony.service`,
-`bittern-first-boot.service`, and `bitternd.service`. It clears failed state, enables each unit,
+`bittern-first-boot.service`, `bittern-image-prewarm.service`, and `bitternd.service`. It clears failed state, enables each unit,
 checks `systemctl is-enabled`, and stops with a clear error naming the reboot consequence. It does
 not rely on the Debian package postinst for dnsmasq or chrony. The rendered
 `bittern-frigate.service` does not exist until the first camera apply, so apply owns its enablement
 and verifies it before starting the stack.
+
+The prewarm unit runs after Docker and the network are up and after first boot has written the
+network configuration. It downloads the pinned image from the embedded defaults in the background,
+overlapping with the setup wizard. A failed download does not fail first boot: the status page
+reports it and the first camera apply refuses with an owner-facing message instead of starting a
+multi-GB registry download inside the apply. The installer never carries the tag or digest; the
+unit asks the installed `bittern` binary for the pinned reference.
 
 If a Debian unit has no `[Install]` section, the installer adds a
 `/etc/systemd/system/nftables.service.d/10-bittern-enable.conf` drop-in with

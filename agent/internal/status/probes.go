@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/frigateimage"
 	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/render"
 )
@@ -67,6 +68,62 @@ type FrigateProbeFunc func(context.Context) FrigateObservation
 
 // Probe calls f.
 func (f FrigateProbeFunc) Probe(ctx context.Context) FrigateObservation { return f(ctx) }
+
+// FrigateImageObservation is one read-only observation of the local recording
+// software image. State uses the documented absent, downloading, ready, and
+// failed values.
+type FrigateImageObservation struct {
+	State     string
+	Digest    string
+	LastError string
+}
+
+// FrigateImageProbe reports the local copy of the pinned image.
+type FrigateImageProbe interface {
+	Probe(context.Context) FrigateImageObservation
+}
+
+// FrigateImageProbeFunc adapts a function to FrigateImageProbe.
+type FrigateImageProbeFunc func(context.Context) FrigateImageObservation
+
+// Probe calls f.
+func (f FrigateImageProbeFunc) Probe(ctx context.Context) FrigateImageObservation { return f(ctx) }
+
+// LocalFrigateImageProbe reads Docker's local image database and the prewarm
+// state file. The pinned reference and digest come from defaults through the
+// renderer; this probe never holds its own copy of the pin.
+type LocalFrigateImageProbe struct {
+	StatePath string
+	Docker    string
+	Now       func() time.Time
+	Command   frigateimage.Command
+}
+
+// Probe reports the pinned image state. A configuration failure is reported as
+// absent with the reason instead of failing the status build.
+func (p *LocalFrigateImageProbe) Probe(ctx context.Context) FrigateImageObservation {
+	reference, err := render.FrigateImageReference()
+	if err != nil {
+		return FrigateImageObservation{State: FrigateImageAbsent, LastError: err.Error()}
+	}
+	digest, err := render.FrigateImageDigest()
+	if err != nil {
+		return FrigateImageObservation{State: FrigateImageAbsent, LastError: err.Error()}
+	}
+	status := frigateimage.Local(ctx, frigateimage.Options{
+		Reference: reference,
+		Digest:    digest,
+		StatePath: p.StatePath,
+		Docker:    p.Docker,
+		Now:       p.Now,
+		Command:   p.Command,
+	})
+	return FrigateImageObservation{
+		State:     status.State,
+		Digest:    status.Digest,
+		LastError: status.LastError,
+	}
+}
 
 // StorageObservation is one read-only observation of the recording path.
 // Mounted and Present are independent facts: the directory can exist on the
@@ -221,27 +278,29 @@ func hardwareAccelerators(accelerators hardware.Accelerators) []string {
 // Probes is the injectable set used by a Builder. A nil field uses the
 // production probe from DefaultProbes when the builder is constructed.
 type Probes struct {
-	Config   ConfigProbe
-	Render   RenderProbe
-	Frigate  FrigateProbe
-	Storage  StorageProbe
-	Network  NetworkProbe
-	Updates  UpdateProbe
-	Reset    ResetProbe
-	Hardware HardwareProbe
+	Config       ConfigProbe
+	Render       RenderProbe
+	Frigate      FrigateProbe
+	FrigateImage FrigateImageProbe
+	Storage      StorageProbe
+	Network      NetworkProbe
+	Updates      UpdateProbe
+	Reset        ResetProbe
+	Hardware     HardwareProbe
 }
 
 // DefaultProbes returns the read-only production probes.
 func DefaultProbes() Probes {
 	return Probes{
-		Config:   FileConfigProbe{},
-		Render:   RenderProbeFunc(render.Render),
-		Frigate:  NewHTTPFrigateProbe(DefaultFrigateURL, 2*time.Second),
-		Storage:  &FileStorageProbe{},
-		Network:  SystemNetworkProbe{},
-		Updates:  UnavailableUpdateProbe{},
-		Reset:    UnavailableResetProbe{},
-		Hardware: DetectionHardwareProbe{},
+		Config:       FileConfigProbe{},
+		Render:       RenderProbeFunc(render.Render),
+		Frigate:      NewHTTPFrigateProbe(DefaultFrigateURL, 2*time.Second),
+		FrigateImage: &LocalFrigateImageProbe{},
+		Storage:      &FileStorageProbe{},
+		Network:      SystemNetworkProbe{},
+		Updates:      UnavailableUpdateProbe{},
+		Reset:        UnavailableResetProbe{},
+		Hardware:     DetectionHardwareProbe{},
 	}
 }
 

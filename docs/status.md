@@ -7,8 +7,8 @@ version 1 is the first version and is versioned independently of
 credential, or secret value.
 
 This build is the daemon foundation. It loads and validates `appliance.yaml`,
-renders in memory, probes Frigate, storage, the two interfaces and hardware, and
-reads the apply state from the state root. It serves the status API on loopback
+renders in memory, probes the recording software image, Frigate, storage, the
+two interfaces and hardware, and reads the apply state from the state root. It serves the status API on loopback
 and, with `--ui`, the first-run wizard and status pages over TLS. The daemon
 does not run an apply transaction on its own; the wizard applier calls the
 BIT-011 transaction. It does not update, reset, or discover cameras.
@@ -23,7 +23,7 @@ configured check passed.
 | --- | --- | --- |
 | `booting` | The daemon has not completed its first authoritative build | Startup, before probes settle |
 | `ready` | Configuration and render are valid and every configured runtime check passed | Healthy appliance |
-| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable when a camera is configured, recording drive not attached, attached but not mounted, or failing its write test, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
+| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable when a camera is configured, recording software absent or not ready when a camera is configured, recording drive not attached, attached but not mounted, or failing its write test, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
 | `updating` | An update transaction owns the appliance state | BIT-009 transaction in progress |
 | `failed` | The configuration or render is not trustworthy | Config missing, invalid config, render error, render validation failure |
 
@@ -71,7 +71,7 @@ The top level is stable for schema 1:
   "schema": 1,
   "generated_at": "2026-11-14T12:00:00Z",
   "state": "degraded",
-  "reason": "Frigate API is unreachable: ...",
+  "reason": "recording service is not responding, so recording is stopped",
   "sections": {}
 }
 ```
@@ -85,7 +85,7 @@ only when the probe fails.
 | --- | --- | --- |
 | `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
 | `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
-| `frigate` | `configured`, `reachable`, `version`, `camera_count`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers |
+| `frigate` | `configured`, `reachable`, `version`, `camera_count`, `image.state`, `image.digest`, `image.last_error`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers; `image` is always present and its `digest` is the pinned sha256 value |
 | `cameras` | `items[]` with `id`, `name`, `address`, `mac`, `vendor`, `model`, `enabled`, `stream`, `snapshot`, `recording`, `last_seen`, `detail`, `snapshot_at`, `snapshot_bytes` | The list comes from `appliance.yaml` and the camera health cache, not a live camera call. `snapshot` and `stream` are `unknown` until the wizard or an explicit test has run; `last_seen` is null until a check records it; `recording` follows the Frigate section |
 | `storage` | `path`, `present`, `detail_state`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `present` is evidence that a recording drive for the path is attached, not that the directory exists; `detail_state` is `ready`, `not-attached`, `not-mounted`, or `write-test-failed`, and is empty only when the section is `unknown` or the probe cannot read the mount table; `free_bytes` is null unless the path is mounted, so the OS filesystem is never measured as recording storage; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
@@ -123,6 +123,25 @@ loopback `GET /api/version` endpoint as its health gate, but the decisions stay
 separate: a failed apply health gate rolls the transaction back, while the
 status API reports an unreachable configured Frigate as `degraded` without
 changing the applied generation.
+
+### Recording software image
+
+`frigate.image.state` is one of `absent`, `downloading`, `ready`, or `failed`.
+Docker's local image database is authoritative for `ready`: the probe runs
+`docker image inspect` on the pinned reference, so a tag that moved is not
+reported as the pinned image. The state file `<state-root>/image-prewarm.json`,
+written by `bittern-image-prewarm.service`, explains `downloading` and `failed`
+and carries the last download error. A `downloading` record older than the
+unit's 30 minute timeout is reported as `failed`, so a killed process is not
+reported as a live download. `frigate.image.digest` is the pinned sha256 value
+and belongs in technical details. The raw image reference is not part of the
+status document.
+
+The image state is independent of the camera count, so it is visible before the
+first camera exists. With no enabled camera it does not change the overall state.
+With a camera configured, `absent`, `downloading`, or `failed` degrades the
+Frigate section with a reason and no live write happens on apply until the image
+is `ready`.
 
 Schema version 2 names recording members in `storage.recording.drives` and
 keeps an optional `mount_point` for the single media path. This status document

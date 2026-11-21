@@ -33,6 +33,11 @@ func newChecksBuilder(t *testing.T, probes status.Probes) *status.Builder {
 			return status.FrigateObservation{Reachable: true, CameraCount: &cameras}
 		})
 	}
+	if probes.FrigateImage == nil {
+		probes.FrigateImage = status.FrigateImageProbeFunc(func(context.Context) status.FrigateImageObservation {
+			return status.FrigateImageObservation{State: status.FrigateImageReady}
+		})
+	}
 	return status.New("/etc/bittern/appliance.yaml", status.Options{
 		Probes:    probes,
 		Now:       func() time.Time { return testNow },

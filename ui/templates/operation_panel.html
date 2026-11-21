@@ -17,9 +17,9 @@
   <progress class="operation-progress" value="{{.Operation.StepsCompleted}}" max="{{.Operation.StepsTotal}}" aria-label="Steps completed">{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps completed</progress>
   {{end}}
   <p><strong>{{.Operation.CurrentLabel}}</strong></p>
-  {{if .Operation.ImagePull}}
+  {{if .Operation.ServiceStart}}
   <div class="notice">
-    <p>This step can take several minutes. Bittern is downloading the recording software it needs, and that download is the slow part. You can leave this page; the appliance keeps working.</p>
+    <p>Starting the recording service can take a few minutes, especially the first time. You can leave this page; the appliance keeps working.</p>
   </div>
   <details class="disclosure">
     <summary>Technical details</summary>

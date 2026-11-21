@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/frigateimage"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
 )
@@ -87,10 +88,21 @@ func Apply(cfg *config.Config, options Options) (Result, error) {
 	secretRedactor := redact.New(options.Secrets...)
 	result, err := apply(cfg, options, logRedactor, secretRedactor)
 	if err != nil && !errors.Is(err, ErrPowerLoss) {
-		err = fmt.Errorf("%s", logRedactor.String(err.Error()))
+		err = redactedError{message: logRedactor.String(err.Error()), cause: err}
 	}
 	return result, err
 }
+
+// redactedError keeps the error chain for callers that classify a failure
+// while replacing the message with its redacted form.
+type redactedError struct {
+	message string
+	cause   error
+}
+
+func (e redactedError) Error() string { return e.message }
+
+func (e redactedError) Unwrap() error { return e.cause }
 
 func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact.Redactor) (Result, error) {
 	if err := os.MkdirAll(options.StateRoot, 0o755); err != nil {
@@ -189,6 +201,13 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 	}
 	manifest, steps, err := buildApplyPlan(cfg, options, secretRedactor, generation, previousManifest, rendered)
 	if err != nil {
+		return Result{}, err
+	}
+	// Refuse before the generation, journal, or any live file is written. The
+	// prewarm unit downloads the pinned image; starting the service from an
+	// absent image would turn the apply into a multi-GB registry wait, fail
+	// halfway, and roll back.
+	if err := requireRecordingImage(options, manifest); err != nil {
 		return Result{}, err
 	}
 
@@ -561,6 +580,57 @@ func (r *runner) generationFile(generation int, source string) ([]byte, error) {
 
 func (r *runner) buildRollbackPlan() ([]Step, error) {
 	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.options.Health)
+}
+
+// requireRecordingImage checks the pinned image when the transaction starts the
+// recording service. It returns an owner-facing message that names the missing
+// software, that nothing changed, and the next action. The pinned reference is
+// deliberately absent from the message; the status section carries the digest
+// for technical details.
+func requireRecordingImage(options Options, manifest *Manifest) error {
+	if !manifestHasUnit(manifest, "bittern-frigate.service") {
+		return nil
+	}
+	presence, ok := options.System.(RecordingImage)
+	if !ok {
+		return nil
+	}
+	reference, err := render.FrigateImageReference()
+	if err != nil {
+		return fmt.Errorf("apply: read the pinned recording-software image: %w", err)
+	}
+	state, err := presence.RecordingImageState(reference)
+	if err != nil {
+		return fmt.Errorf("apply: read the local recording-software image: %w", err)
+	}
+	if state == frigateimage.StateReady {
+		return nil
+	}
+	return &RecordingImageError{State: state}
+}
+
+// RecordingImageError is the refusal for a transaction that needs the
+// recording software but does not have it locally. Its message is the
+// owner-facing copy, so the operation page can show it in the alert without a
+// second translation. It carries no image reference or digest.
+type RecordingImageError struct {
+	State string
+}
+
+func (e *RecordingImageError) Error() string { return recordingImageRefusal(e.State) }
+
+// Is lets callers classify the refusal with errors.Is on the sentinel.
+func (e *RecordingImageError) Is(target error) bool { return target == ErrRecordingImageUnavailable }
+
+func recordingImageRefusal(state string) string {
+	switch state {
+	case frigateimage.StateDownloading:
+		return "The recording software is still downloading, so nothing was changed. Wait for the download to finish, then apply again."
+	case frigateimage.StateFailed:
+		return "The recording software could not be downloaded, so nothing was changed. Connect the appliance to the internet and restart it, then apply again after the download finishes."
+	default:
+		return "The recording software is not on the appliance, so nothing was changed. Bittern downloads it in the background when the appliance has an internet connection; connect it, then apply again after the download finishes."
+	}
 }
 
 func (r *runner) recordCheck(result CheckResult) {

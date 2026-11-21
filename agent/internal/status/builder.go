@@ -52,6 +52,9 @@ func New(configPath string, options Options) *Builder {
 	if probes.Frigate == nil {
 		probes.Frigate = defaults.Frigate
 	}
+	if probes.FrigateImage == nil {
+		probes.FrigateImage = defaults.FrigateImage
+	}
 	if probes.Storage == nil {
 		probes.Storage = defaults.Storage
 	}
@@ -173,6 +176,7 @@ func (b *Builder) Build(ctx context.Context) Document {
 		configuredCameras,
 		frigateConfigured,
 		frigateObservation,
+		b.probes.FrigateImage.Probe(ctx),
 		&reasons,
 	)
 	document.Sections.Cameras = b.buildCameras(configObservation.Config, document.Sections.Frigate)
@@ -336,21 +340,28 @@ func frigateCameraState(cfg *config.Config) (int, bool) {
 	return count, count > 0
 }
 
-func buildFrigate(cfg *config.Config, cameraCount int, configured bool, observation FrigateObservation, reasons *[]string) (FrigateSection, SectionState) {
+func buildFrigate(cfg *config.Config, cameraCount int, configured bool, observation FrigateObservation, imageObservation FrigateImageObservation, reasons *[]string) (FrigateSection, SectionState) {
+	image := FrigateImageSection{
+		State:     imageState(imageObservation.State),
+		Digest:    imageObservation.Digest,
+		LastError: imageObservation.LastError,
+	}
 	section := FrigateSection{
 		State:       SectionUnknown,
 		Configured:  configured,
 		Reachable:   observation.Reachable,
 		Version:     observation.Version,
 		CameraCount: observation.CameraCount,
+		Image:       image,
 		LastError:   observation.LastError,
 	}
 	if cfg != nil {
 		count := cameraCount
 		section.CameraCount = &count
 		if !configured {
-			// An appliance with no camera has no Frigate service. This is not a
-			// degraded state and it does not add an overall reason.
+			// An appliance with no camera has no Frigate service. The image
+			// state is still reported, but it is not a fault: the prewarm runs
+			// while the owner works through setup.
 			return section, section.State
 		}
 	}
@@ -358,16 +369,38 @@ func buildFrigate(cfg *config.Config, cameraCount int, configured bool, observat
 	switch {
 	case !observation.Reachable:
 		section.State = SectionDegraded
-		reason := "Frigate API is unreachable"
-		if observation.LastError != "" {
-			reason += ": " + observation.LastError
-		}
-		*reasons = append(*reasons, reason)
+		*reasons = append(*reasons, "recording service is not responding, so recording is stopped")
 	case observation.LastError != "":
 		section.State = SectionDegraded
-		*reasons = append(*reasons, "Frigate API is partially available: "+observation.LastError)
+		*reasons = append(*reasons, "recording service is partially available")
+	case image.State != FrigateImageReady:
+		// The recording service cannot run from the pinned image until the
+		// download finishes. This is degraded, not failed: the rest of the
+		// appliance works and the prewarm recovers without owner input.
+		section.State = SectionDegraded
+		*reasons = append(*reasons, imageReason(image.State))
 	}
 	return section, section.State
+}
+
+func imageState(state string) string {
+	switch state {
+	case FrigateImageReady, FrigateImageDownloading, FrigateImageFailed:
+		return state
+	default:
+		return FrigateImageAbsent
+	}
+}
+
+func imageReason(state string) string {
+	switch state {
+	case FrigateImageDownloading:
+		return "the recording software is downloading"
+	case FrigateImageFailed:
+		return "the recording software could not be downloaded"
+	default:
+		return "the recording software is not on the appliance"
+	}
 }
 
 func (b *Builder) buildStorage(cfg *config.Config, ctx context.Context, reasons *[]string) StorageSection {
@@ -600,6 +633,7 @@ func (b *Builder) redactDocument(document *Document) {
 		entry.Message = redactor.String(entry.Message)
 	}
 	document.Sections.Frigate.LastError = redactor.String(document.Sections.Frigate.LastError)
+	document.Sections.Frigate.Image.LastError = redactor.String(document.Sections.Frigate.Image.LastError)
 	for index := range document.Sections.Cameras.Items {
 		entry := &document.Sections.Cameras.Items[index]
 		entry.Name = redactor.String(entry.Name)

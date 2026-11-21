@@ -239,6 +239,15 @@ func FrigateImageReference() (string, error) {
 	return defaults.Image.reference(), nil
 }
 
+// FrigateImageDigest returns the pinned image digest for technical details.
+func FrigateImageDigest() (string, error) {
+	defaults, err := loadFrigateDefaults()
+	if err != nil {
+		return "", err
+	}
+	return defaults.Image.Digest, nil
+}
+
 // FrigateCameraSecret is the interface the apply task uses to write the
 // generated env file. The renderer names the env var; apply reads the value
 // from the referenced key in /etc/bittern/secrets.yaml.
@@ -569,6 +578,7 @@ type frigateComposeServices struct {
 
 type frigateComposeService struct {
 	Image         string                `yaml:"image"`
+	PullPolicy    string                `yaml:"pull_policy"`
 	ContainerName string                `yaml:"container_name"`
 	NetworkMode   string                `yaml:"network_mode"`
 	Restart       string                `yaml:"restart"`
@@ -612,7 +622,10 @@ func frigateComposeDocument(cfg *config.Config, defaults *frigateDefaults, detec
 	}
 
 	service := frigateComposeService{
-		Image:         defaults.Image.reference(),
+		Image: defaults.Image.reference(),
+		// The prewarm unit owns the download. Starting the service uses the
+		// local image so an apply never turns into a multi-GB registry wait.
+		PullPolicy:    "missing",
 		ContainerName: "frigate",
 		NetworkMode:   "host",
 		Restart:       defaults.Runtime.Restart,

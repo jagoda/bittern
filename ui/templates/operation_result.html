@@ -70,6 +70,9 @@
   {{if .Operation.RollbackFailed}}
   <h2>The previous configuration was not fully restored</h2>
   <p>The appliance may be partly configured. Open status and use the support path before trying another apply.</p>
+  {{else if eq .Operation.FailureKind "recording-image"}}
+  <h2>The new configuration was not applied</h2>
+  <p>{{.Operation.Failure}}</p>
   {{else}}
   <h2>The new configuration was not applied</h2>
   <p>Open status to see what needs attention, then return to review and apply again.</p>

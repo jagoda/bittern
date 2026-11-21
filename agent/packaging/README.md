@@ -1,10 +1,12 @@
 # packaging
 
 `bitternd.service` is the status and UI daemon. `bittern-first-boot.service` is
-the oneshot that provisions a fresh install. The QEMU first-boot harness and the
-POC payload installer (`packaging/install.sh`) install both units and run them.
-The product image and app bundle packaging work in the implementation plan will
-decide the final installed paths, users, and service ordering.
+the oneshot that provisions a fresh install. `bittern-image-prewarm.service`
+downloads the pinned recording-software image in the background after first boot
+has written the network configuration. The QEMU first-boot harness and the POC
+payload installer (`packaging/install.sh`) install all three units and enable
+them. The product image and app bundle packaging work in the implementation plan
+will decide the final installed paths, users, and service ordering.
 
 ## First boot
 
@@ -30,6 +32,19 @@ atomically, which creates a temporary file beside the target. It keeps
 it does not enable `PrivateDevices` because hardware detection needs the physical
 device tree. Do not widen these paths or capabilities without changing the apply
 transaction and its tests.
+
+## Recording software prewarm
+
+The prewarm unit runs `/usr/bin/bittern image prewarm` after
+`docker.service`, `network-online.target`, and `bittern-first-boot.service`. It
+is ordered after first boot but is not a dependency: first boot never waits for
+the download, and a failed download does not fail first boot. The command reads
+the pinned reference from the embedded defaults and writes
+`/var/lib/bittern/image-prewarm.json` with `downloading`, `ready`, or `failed`.
+The status builder treats Docker's local image database as authoritative for
+`ready`; the state file explains a download in progress or a failure. The unit
+carries no tag or digest, needs only the Docker socket, and keeps the read-only
+filesystem baseline with `/var/lib/bittern` writable.
 
 ## Status and UI daemon
 

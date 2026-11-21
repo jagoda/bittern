@@ -19,6 +19,7 @@ import (
 
 	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/discovery"
+	"bittern.invalid/agent/internal/render"
 	"bittern.invalid/agent/internal/status"
 )
 
@@ -513,7 +514,8 @@ func TestStatusPageCoversEveryDocumentedState(t *testing.T) {
 				"Overall state",
 				"Configuration",
 				"Render and validation",
-				"Frigate",
+				"Recording service",
+				"Recording software",
 				"Storage",
 				"Network",
 				"Updates",
@@ -521,6 +523,12 @@ func TestStatusPageCoversEveryDocumentedState(t *testing.T) {
 				"Hardware",
 				"Preview another state",
 			)
+			if strings.Contains(body, "ghcr.io/blakeblackshear/frigate") {
+				t.Fatal("status page shows the raw image reference in primary copy")
+			}
+			if state == status.StateReady || state == status.StateDegraded {
+				assertContains(t, body, "Technical details")
+			}
 			if strings.Contains(body, `"schema"`) || strings.Contains(body, `"sections"`) {
 				t.Fatal("status page contains raw JSON")
 			}
@@ -615,7 +623,7 @@ func TestStatusFragmentIsASinglePanel(t *testing.T) {
 	if statusCode != http.StatusOK {
 		t.Fatalf("fragment status: %d", statusCode)
 	}
-	assertContains(t, body, `class="status-grid"`, `class="card status-wide"`, "Overall state", "Frigate API is unreachable")
+	assertContains(t, body, `class="status-grid"`, `class="card status-wide"`, "Overall state", "Recording service is not responding, so recording is stopped.")
 	if strings.Contains(body, "<!DOCTYPE html>") || strings.Contains(body, "<main") {
 		t.Fatal("status fragment is a full page")
 	}
@@ -956,4 +964,104 @@ func getPageBody(t *testing.T, client *http.Client, target string) string {
 		t.Fatalf("GET %s status: %d", target, statusCode)
 	}
 	return body
+}
+
+func TestStatusPageReportsTheRecordingSoftware(t *testing.T) {
+	digest, err := render.FrigateImageDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		image     status.FrigateImageSection
+		want      []string
+		forbidden []string
+	}{
+		{
+			name:  "ready",
+			image: status.FrigateImageSection{State: status.FrigateImageReady, Digest: digest},
+			want: []string{
+				"Recording software",
+				"Ready",
+				"Recording software digest",
+				digest,
+			},
+		},
+		{
+			name:  "downloading",
+			image: status.FrigateImageSection{State: status.FrigateImageDownloading, Digest: digest},
+			want: []string{
+				"Recording software",
+				"Downloading",
+				"Bittern is downloading the recording software",
+				"You can keep working through setup",
+			},
+		},
+		{
+			name:  "failed",
+			image: status.FrigateImageSection{State: status.FrigateImageFailed, Digest: digest, LastError: "dial tcp: network is unreachable"},
+			want: []string{
+				"Recording software",
+				"Download failed",
+				"The recording software could not be downloaded",
+				"Connect the appliance to the internet and restart it",
+				"Download error",
+			},
+		},
+		{
+			name:  "absent",
+			image: status.FrigateImageSection{State: status.FrigateImageAbsent, Digest: digest},
+			want: []string{
+				"Recording software",
+				"Not available",
+				"The recording software is not on the appliance yet",
+			},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			document := MockStatusDocument(string(status.StateReady), testNow)
+			document.Sections.Frigate.Image = testCase.image
+			server, client := newTestServer(t, Options{Status: fixedStatusProvider{document: document}})
+			pageStatus, body := getPage(t, client, server.URL+"/ui/status")
+			if pageStatus != http.StatusOK {
+				t.Fatalf("status page: %d", pageStatus)
+			}
+			assertContains(t, body, testCase.want...)
+			for _, forbidden := range []string{"ghcr.io", "Frigate container image", "docker image"} {
+				if strings.Contains(body, forbidden) {
+					t.Fatalf("status page contains %q", forbidden)
+				}
+			}
+		})
+	}
+}
+
+func TestStatusPageShowsTheRecordingSoftwareBeforeTheFirstCamera(t *testing.T) {
+	// The image state is independent of the camera count. With no enabled
+	// camera the service section is unknown, but the download must still be
+	// visible while the owner works through setup.
+	digest, err := render.FrigateImageDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := MockStatusDocument(string(status.StateReady), testNow)
+	document.Sections.Frigate = status.FrigateSection{
+		State: status.SectionUnknown,
+		Image: status.FrigateImageSection{State: status.FrigateImageDownloading, Digest: digest},
+	}
+	server, client := newTestServer(t, Options{Status: fixedStatusProvider{document: document}})
+	pageStatus, body := getPage(t, client, server.URL+"/ui/status")
+	if pageStatus != http.StatusOK {
+		t.Fatalf("status page: %d", pageStatus)
+	}
+	assertContains(t, body,
+		"This section has not reported yet.",
+		"Recording software",
+		"Downloading",
+		"Bittern is downloading the recording software",
+	)
+	if strings.Contains(body, "ghcr.io") {
+		t.Fatal("status page shows the raw image reference in primary copy")
+	}
 }

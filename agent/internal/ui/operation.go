@@ -49,6 +49,7 @@ type Operation struct {
 	RollbackFailedStep     string `json:"rollback_failed_step,omitempty"`
 	RollbackFailedStepName string `json:"rollback_failed_step_name,omitempty"`
 	Failure                string `json:"failure,omitempty"`
+	FailureKind            string `json:"failure_kind,omitempty"`
 	Interrupted            bool   `json:"interrupted,omitempty"`
 
 	Result    *apply.Result    `json:"result,omitempty"`
@@ -72,13 +73,14 @@ type OperationView struct {
 	StepsCompleted     int
 	StepsTotal         int
 	StepsRemaining     int
-	ImagePull          bool
+	ServiceStart       bool
 	ImageReference     string
 	Busy               bool
 	StartedAt          string
 	FinishedAt         string
 	Elapsed            string
 	Failure            string
+	FailureKind        string
 	Interrupted        bool
 	FailingStep        string
 	FailingStepLabel   string
@@ -212,6 +214,10 @@ func (m *operationManager) finish(result apply.Result, runErr error, snapshots [
 	next.Result = &result
 	next.Snapshots = append([]SnapshotResult(nil), snapshots...)
 	next.Failure = result.Failure
+	next.FailureKind = ""
+	if errors.Is(runErr, apply.ErrRecordingImageUnavailable) {
+		next.FailureKind = "recording-image"
+	}
 	if next.Failure == "" && runErr != nil {
 		next.Failure = runErr.Error()
 	}
@@ -373,6 +379,7 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 		StepsTotal:         record.StepsTotal,
 		Busy:               busy,
 		Failure:            record.Failure,
+		FailureKind:        record.FailureKind,
 		Interrupted:        record.Interrupted,
 		FailingStep:        record.FailingStep,
 		FailingStepLabel:   record.FailingStepLabel,
@@ -390,8 +397,8 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 		}
 	}
 	view.StateLabel, view.StateClass = operationStateLabel(record.State)
-	view.ImagePull = view.Running && isFrigateStartStep(record.CurrentStep)
-	if view.ImagePull {
+	view.ServiceStart = view.Running && isFrigateStartStep(record.CurrentStep)
+	if view.ServiceStart {
 		if reference, err := render.FrigateImageReference(); err == nil {
 			view.ImageReference = reference
 		}

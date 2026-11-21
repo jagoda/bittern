@@ -57,6 +57,13 @@ func testBuilder(t *testing.T) *status.Builder {
 			Frigate: status.FrigateProbeFunc(func(context.Context) status.FrigateObservation {
 				return status.FrigateObservation{Reachable: true, Version: &signature, CameraCount: &cameras}
 			}),
+			FrigateImage: status.FrigateImageProbeFunc(func(context.Context) status.FrigateImageObservation {
+				digest, err := render.FrigateImageDigest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return status.FrigateImageObservation{State: status.FrigateImageReady, Digest: digest}
+			}),
 			Storage: status.StorageProbeFunc(func(context.Context, string) status.StorageObservation {
 				return status.StorageObservation{
 					Mounted:        true,

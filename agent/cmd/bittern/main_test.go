@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/auth"
+	"bittern.invalid/agent/internal/frigateimage"
 	secretstore "bittern.invalid/agent/internal/secrets"
 	"bittern.invalid/agent/internal/setupqr"
 )
@@ -403,5 +404,85 @@ func TestFirstBootConsoleBlockGoesOnlyToTheConsole(t *testing.T) {
 	}
 	if !strings.Contains(string(consoleOutput), "ABCD-2345") {
 		t.Fatal("the local console block does not contain the short code")
+	}
+}
+
+const fakeDockerScript = `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+    image)
+        if [ -f "$FAKE_DOCKER_PRESENT" ]; then
+            printf '%s\n' sha256:local
+            exit 0
+        fi
+        printf '%s\n' "Error response from daemon: No such image" >&2
+        exit 1
+        ;;
+    pull)
+        if [ "$FAKE_DOCKER_PULL_FAIL" = "1" ]; then
+            printf '%s\n' "Error response from daemon: network is unreachable" >&2
+            exit 1
+        fi
+        : > "$FAKE_DOCKER_PRESENT"
+        printf 'pulled %s\n' "$2"
+        exit 0
+        ;;
+esac
+exit 2
+`
+
+func fakeDocker(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "docker")
+	if err := os.WriteFile(path, []byte(fakeDockerScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestImagePrewarmDownloadsAndRecordsState(t *testing.T) {
+	root := t.TempDir()
+	present := filepath.Join(root, "present")
+	t.Setenv("FAKE_DOCKER_PRESENT", present)
+	t.Setenv("FAKE_DOCKER_LOG", filepath.Join(root, "docker.log"))
+	statePath := filepath.Join(root, "image-prewarm.json")
+
+	if err := runImagePrewarm([]string{"--state-path", statePath, "--docker", fakeDocker(t)}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := frigateimage.ReadStatus(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != frigateimage.StateReady {
+		t.Fatalf("image state = %q, want %q (%s)", status.State, frigateimage.StateReady, status.LastError)
+	}
+	if status.Digest == "" {
+		t.Fatal("image state does not record the pinned digest")
+	}
+	if _, err := os.Stat(present); err != nil {
+		t.Fatalf("prewarm did not pull the image: %v", err)
+	}
+}
+
+func TestImagePrewarmRecordsFailureWithoutBlame(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("FAKE_DOCKER_PRESENT", filepath.Join(root, "present"))
+	t.Setenv("FAKE_DOCKER_LOG", filepath.Join(root, "docker.log"))
+	t.Setenv("FAKE_DOCKER_PULL_FAIL", "1")
+	statePath := filepath.Join(root, "image-prewarm.json")
+
+	if err := runImagePrewarm([]string{"--state-path", statePath, "--docker", fakeDocker(t)}); err == nil {
+		t.Fatal("a failed download was reported as success")
+	}
+	status, err := frigateimage.ReadStatus(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != frigateimage.StateFailed {
+		t.Fatalf("image state = %q, want %q", status.State, frigateimage.StateFailed)
+	}
+	if status.LastError == "" || !strings.Contains(status.LastError, "network is unreachable") {
+		t.Fatalf("image state does not record the download error: %q", status.LastError)
 	}
 }

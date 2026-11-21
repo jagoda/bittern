@@ -58,6 +58,13 @@ func healthyProbes(t *testing.T) Probes {
 				CameraCount: intPointer(1),
 			}
 		}),
+		FrigateImage: FrigateImageProbeFunc(func(context.Context) FrigateImageObservation {
+			digest, err := render.FrigateImageDigest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return FrigateImageObservation{State: FrigateImageReady, Digest: digest}
+		}),
 		Storage: StorageProbeFunc(func(context.Context, string) StorageObservation {
 			return StorageObservation{
 				Mounted:        true,
@@ -763,6 +770,107 @@ func TestRenderReportsApplyInProgress(t *testing.T) {
 			}
 			if render.ApplyState != testCase.want {
 				t.Fatalf("apply state = %s, want %s", render.ApplyState, testCase.want)
+			}
+		})
+	}
+}
+
+func TestFrigateImageStates(t *testing.T) {
+	digest, err := render.FrigateImageDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCameras := func(imageState string) Probes {
+		probes := healthyProbes(t)
+		probes.FrigateImage = FrigateImageProbeFunc(func(context.Context) FrigateImageObservation {
+			observation := FrigateImageObservation{State: imageState, Digest: digest}
+			if imageState == FrigateImageFailed {
+				observation.LastError = "dial tcp: network is unreachable"
+			}
+			return observation
+		})
+		return probes
+	}
+	withoutCameras := func(imageState string) Probes {
+		probes := withCameras(imageState)
+		cfg := loadFixture(t)
+		cfg.Cameras = nil
+		probes.Config = ConfigProbeFunc(func(string) ConfigObservation {
+			return ConfigObservation{Present: true, Config: cfg}
+		})
+		return probes
+	}
+
+	tests := []struct {
+		name          string
+		probes        Probes
+		wantOverall   State
+		wantFrigate   SectionState
+		wantImage     string
+		wantReasonHas string
+	}{
+		{
+			name:        "ready with a camera",
+			probes:      withCameras(FrigateImageReady),
+			wantOverall: StateReady,
+			wantFrigate: SectionOK,
+			wantImage:   FrigateImageReady,
+		},
+		{
+			name:        "downloading with a camera",
+			probes:      withCameras(FrigateImageDownloading),
+			wantOverall: StateDegraded,
+			wantFrigate: SectionDegraded,
+			wantImage:   FrigateImageDownloading,
+		},
+		{
+			name:        "failed with a camera",
+			probes:      withCameras(FrigateImageFailed),
+			wantOverall: StateDegraded,
+			wantFrigate: SectionDegraded,
+			wantImage:   FrigateImageFailed,
+		},
+		{
+			name:        "absent with a camera",
+			probes:      withCameras(FrigateImageAbsent),
+			wantOverall: StateDegraded,
+			wantFrigate: SectionDegraded,
+			wantImage:   FrigateImageAbsent,
+		},
+		{
+			name:        "absent before the first camera",
+			probes:      withoutCameras(FrigateImageAbsent),
+			wantOverall: StateReady,
+			wantFrigate: SectionUnknown,
+			wantImage:   FrigateImageAbsent,
+		},
+		{
+			name:        "downloading before the first camera",
+			probes:      withoutCameras(FrigateImageDownloading),
+			wantOverall: StateReady,
+			wantFrigate: SectionUnknown,
+			wantImage:   FrigateImageDownloading,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			document := newTestBuilder(t, testCase.probes).Build(context.Background())
+			if document.State != testCase.wantOverall {
+				t.Fatalf("overall state = %s, want %s (%s)", document.State, testCase.wantOverall, document.Reason)
+			}
+			frigate := document.Sections.Frigate
+			if frigate.State != testCase.wantFrigate {
+				t.Fatalf("frigate state = %s, want %s (%s)", frigate.State, testCase.wantFrigate, document.Reason)
+			}
+			if frigate.Image.State != testCase.wantImage {
+				t.Fatalf("image state = %s, want %s", frigate.Image.State, testCase.wantImage)
+			}
+			if frigate.Image.Digest != digest {
+				t.Fatalf("image digest = %q, want %q", frigate.Image.Digest, digest)
+			}
+			if testCase.wantOverall == StateDegraded && document.Reason == "" {
+				t.Fatal("degraded document has no reason")
 			}
 		})
 	}

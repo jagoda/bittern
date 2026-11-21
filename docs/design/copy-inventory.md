@@ -38,13 +38,13 @@ Two line numbers after one path mean the same string or the same fix appears in 
 | Welcome and network | 7 |
 | Recording drive | 7 |
 | Camera add and edit | 29 |
-| Review | 11 |
+| Review | 10 |
 | Apply result | 18 |
-| Status | 28 |
+| Status | 23 |
 | Camera list | 14 |
 | Remove camera | 3 |
 | Shared error pages | 4 |
-| Total | 133 |
+| Total | 127 |
 
 ## Shell and footer
 
@@ -140,7 +140,6 @@ Two line numbers after one path mean the same string or the same fix appears in 
 | C-63 | [review.html](../../ui/templates/review.html):42 to 43 | "DHCP reservation" and "A dhcp-host entry pins 10.77.0.20 to aa:bb:cc:dd:ee:50 on the camera network." | "Address reservation" and "Bittern keeps 10.77.0.20 for this camera on the camera network." | Primary and Technical |
 | C-64 | [review.html](../../ui/templates/review.html):44 to 45 | "Credentials" | "Sign-in" | Primary |
 | C-65 | [review.html](../../ui/templates/review.html):53 | "Applying asks the appliance agent to validate, render, and write this configuration. The preview build stops at the apply interface and writes no files." | "Bittern checks the configuration, saves it, and starts the recording service. If a check fails, nothing changes." The preview sentence moves to a technical line, and only in a preview build. | Primary and Technical |
-| C-66 | [review.html](../../ui/templates/review.html):54 | "The first apply can take several minutes because it downloads the Frigate container image. The page will change when it finishes." | "The first apply can take several minutes while the recording software is prepared. This page changes when it finishes." | Primary and Technical |
 
 ## Apply result
 
@@ -177,10 +176,6 @@ Two line numbers after one path mean the same string or the same fix appears in 
 | C-90 | [status_panel.html](../../ui/templates/status_panel.html):76 | "Files rendered" | "Files written" | Primary |
 | C-91 | [status_panel.html](../../ui/templates/status_panel.html):78 | "Last render" | "Last written" | Primary |
 | C-92 | [status_panel.html](../../ui/templates/status_panel.html):83 | "In-memory render checks" | "Configuration file checks" | Primary |
-| C-93 | [status_panel.html](../../ui/templates/status_panel.html):110 | "Frigate" | "Recording service" | Primary |
-| C-94 | [status_panel.html](../../ui/templates/status_panel.html):117 | "API reachable" | "Responding" | Primary |
-| C-95 | [status_panel.html](../../ui/templates/status_panel.html):119 | "Version" and the version value | Moved to the technical line | Technical |
-| C-96 | [status_panel.html](../../ui/templates/status_panel.html):124 | The raw last error, for example "dial tcp 127.0.0.1:5000: connect: connection refused" | Moved to the technical line | Technical |
 | C-97 | [status_panel.html](../../ui/templates/status_panel.html):139 | "Media path" and `/var/lib/bittern/media` | "Recording drive" and "Connected"; the path moves to the technical line | Primary and Technical |
 | C-98 | [status_panel.html](../../ui/templates/status_panel.html):146 | "Pool members known" and "Missing members" | "Drives known" and "Drives missing" | Primary |
 | C-99 | [status_panel.html](../../ui/templates/status_panel.html):152 | "The UI, network, and camera management still work; recording is stopped. Connect the drive and reboot, then check storage again." | "The web pages, the network, and camera management still work; recording is stopped. Connect the drive and restart the appliance, then check again." | Primary |
@@ -193,7 +188,6 @@ Two line numbers after one path mean the same string or the same fix appears in 
 | C-106 | [status_panel.html](../../ui/templates/status_panel.html):233 to 242 | "CPU", "Cores", "Memory", "Accelerators" and their values | A one-line summary in primary; the processor model, cores, and accelerators move to the technical line | Primary and Technical |
 | C-107 | [status_panel.html](../../ui/templates/status_panel.html):244 | "Hardware detection did not report on this build." | "This build did not report the hardware." | Primary |
 | C-108 | [status.go](../../agent/internal/ui/status.go):30,155 | "The daemon is starting and has not completed its first status check." and "An update transaction is running. Status checks resume when it finishes." | "Bittern is starting and has not finished its first check." and "An update is running. Checks resume when it finishes." | Primary |
-| C-109 | [status.go](../../agent/internal/ui/status.go):142 | "Frigate API is unreachable: dial tcp 127.0.0.1:5000: connect: connection refused." | "The recording service is not responding. Recording is stopped." The raw reason moves to the technical line. This is preview data and appears in screenshots. | Primary and Technical |
 | C-110 | [status.go](../../agent/internal/ui/status.go):161 | "Configuration is invalid: network.lan0.subnet must be an IPv4 CIDR." | "The configuration has a problem: the house network address is not valid." The key and the format move to the technical line. | Primary and Technical |
 | C-111 | [status.go](../../agent/internal/ui/status.go):24 | "The status builder is not configured yet." | "Status is not available yet." | Primary |
 | C-112 | [checks.go](../../agent/internal/ui/checks.go):169 to 176 | "The `<section>` status is unavailable (`<state>`): `<reason>`." | Moved to the technical line; primary says "Bittern could not check this section." | Technical |

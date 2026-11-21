@@ -6,7 +6,11 @@
 // schema field and documented in docs/status.md.
 package status
 
-import "time"
+import (
+	"time"
+
+	"bittern.invalid/agent/internal/frigateimage"
+)
 
 // SchemaVersion is the status document schema version.
 const SchemaVersion = 1
@@ -118,18 +122,30 @@ type RenderCheck struct {
 	Message string       `json:"message"`
 }
 
-// FrigateSection reports the rendered camera inventory and the
-// unauthenticated loopback API. Configured is false when no camera is enabled,
-// so an empty inventory is reported as not configured instead of degraded. An
-// unreachable Frigate with cameras configured degrades the appliance; it does
-// not make it failed.
+// FrigateSection reports the rendered camera inventory, the recording
+// software image, and the unauthenticated loopback API. Configured is false
+// when no camera is enabled, so an empty inventory is reported as not
+// configured instead of degraded. An unreachable Frigate with cameras
+// configured degrades the appliance; it does not make it failed.
 type FrigateSection struct {
-	State       SectionState `json:"state"`
-	Configured  bool         `json:"configured"`
-	Reachable   bool         `json:"reachable"`
-	Version     *string      `json:"version"`
-	CameraCount *int         `json:"camera_count"`
-	LastError   string       `json:"last_error"`
+	State       SectionState        `json:"state"`
+	Configured  bool                `json:"configured"`
+	Reachable   bool                `json:"reachable"`
+	Version     *string             `json:"version"`
+	CameraCount *int                `json:"camera_count"`
+	Image       FrigateImageSection `json:"image"`
+	LastError   string              `json:"last_error"`
+}
+
+// FrigateImageSection is the local copy of the pinned recording software.
+// The state is independent of the camera count so it is visible before the
+// first camera exists. The digest is the pinned sha256 value and belongs in
+// technical details, never in primary copy; the raw reference is not part of
+// the status document.
+type FrigateImageSection struct {
+	State     string `json:"state"`
+	Digest    string `json:"digest"`
+	LastError string `json:"last_error"`
 }
 
 // The documented storage detail states from ADR 0028. DetailState is empty
@@ -143,6 +159,15 @@ const (
 	StorageDetailNotAttached     = "not-attached"
 	StorageDetailNotMounted      = "not-mounted"
 	StorageDetailWriteTestFailed = "write-test-failed"
+)
+
+// The documented recording-software image states from the status contract.
+// The image state is independent of the camera count.
+const (
+	FrigateImageAbsent      = frigateimage.StateAbsent
+	FrigateImageDownloading = frigateimage.StateDownloading
+	FrigateImageReady       = frigateimage.StateReady
+	FrigateImageFailed      = frigateimage.StateFailed
 )
 
 // StorageSection reports the recording media path. Present is evidence that a

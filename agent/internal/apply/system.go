@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bittern.invalid/agent/internal/frigateimage"
 )
 
 const (
@@ -53,6 +55,16 @@ type ExecSystem struct {
 // NewExecSystem returns the production system implementation.
 func NewExecSystem() *ExecSystem {
 	return &ExecSystem{}
+}
+
+// RecordingImageState reports the local copy of the pinned recording-software
+// image. Offline provisioning skips live system state, like unit management.
+func (s *ExecSystem) RecordingImageState(reference string) (string, error) {
+	if s.Offline {
+		return frigateimage.StateReady, nil
+	}
+	status := frigateimage.Local(context.Background(), frigateimage.Options{Reference: reference})
+	return status.State, nil
 }
 
 func (s *ExecSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {

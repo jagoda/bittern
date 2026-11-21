@@ -175,7 +175,8 @@ The next hardware gate is Level 2, item 3.
    Level 2 release gate in the [clean-install runbook](../runbooks/gk41-clean-install.md) with the
    QR and responsive UI, and complete the post-reboot firewall, resolver, camera and snapshot checks.
    Record the narrowed BIT-012 exception for a drive that is not a prepared ext4 device labelled
-   `bittern-media`, and any cold-pull failure until BIT-013 lands. A prepared ext4 drive labelled
+   `bittern-media`, and any image prewarm failure as a Level 2 finding; the prewarm path landed on
+   2026-11-21 and the offline path remains open. A prepared ext4 drive labelled
    `bittern-media` is mounted by `install.sh` through `storage-setup.sh` and is not a manual
    exception. Do not schedule another Level 1 retry as a gate.
 4. **BIT-009 app bundle update transaction with rollback.** Release-critical and the first lifecycle
@@ -527,6 +528,17 @@ direct evidence that this ticket has not removed the cold-pull path. See
 - With the image absent, the first camera apply refuses before writing a live generation and names
   the prewarm or offline load action.
 - Status and UI tests cover `present`, `pulling`, and `missing` with the pinned digest.
+**Progress (2026-11-21).** The POC path prewarms the image. `install.sh` installs and enables
+`bittern-image-prewarm.service`, which runs `bittern image prewarm` after Docker, the network, and
+first boot. The command reads the pinned reference from the embedded defaults and records
+`downloading`, `ready`, or `failed` in `/var/lib/bittern/image-prewarm.json`. The rendered compose
+sets `pull_policy: missing`, the status `frigate.image` section reports the four states with the
+pinned digest, and a camera apply refuses before any live write when the image is not ready. The
+QEMU first-boot scenario asserts the unit succeeded and the pinned image is present locally. Hardware
+and the offline archive path are not verified. Still open from this ticket: the offline `docker load`
+path, the payload and OS image metadata that carry the reference at build time, and the dry-run
+planned pull.
+
 **Depends on.** BIT-005, BIT-009. **Size.** M.
 
 ### BIT-014 Long-running operation progress

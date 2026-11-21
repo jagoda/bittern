@@ -47,6 +47,11 @@
       "reachable": true,
       "version": "0.18.2",
       "camera_count": 1,
+      "image": {
+        "state": "ready",
+        "digest": "sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a",
+        "last_error": ""
+      },
       "last_error": ""
     },
     "cameras": {

@@ -245,7 +245,7 @@ install complete
 ```sh
 systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.service \
   systemd-networkd.service systemd-resolved.service \
-  bittern-first-boot.service bitternd.service
+  bittern-first-boot.service bittern-image-prewarm.service bitternd.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 ```
 
@@ -256,28 +256,33 @@ stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
       on the first camera apply. If the installer reports that nftables has no `[Install]` section,
       it adds the explicit `WantedBy=multi-user.target` drop-in named in the output.
 
-## Prewarm the Frigate image
+## Recording software image
 
-As of 2026-11-21, the first camera apply downloads the pinned Frigate image inside the apply. With no
-image present, that is a multi-GB wait late in the camera setup, and it fails poorly on a slow or
-offline link. This is a known gap, not the normal product path. Docker is installed now, so an
-optional pre-pull can keep the image out of this one run; it is not a required setup step. The
-reference is the current pin in [defaults/frigate.yaml](../../defaults/frigate.yaml), and the tag
-plus digest makes Docker reject a different image served for that tag.
+The installer enables `bittern-image-prewarm.service`. After the reboot, the unit runs in the
+background after Docker and first boot, and downloads the pinned reference from
+[defaults/frigate.yaml](../../defaults/frigate.yaml) while the owner works through the wizard. The
+installer and the unit carry no tag or digest; the installed `bittern` binary reads the pin from its
+embedded defaults. The rendered compose sets `pull_policy: missing`, so the first camera apply starts
+the service from the local image instead of downloading it.
 
-- [ ] Pull the pinned image. Docker verifies the digest during the pull:
+- [ ] After the reboot, confirm the unit succeeded and the pinned image is present:
 
 ```sh
-sudo docker pull ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a
+systemctl show -p ActiveState -p Result bittern-image-prewarm.service
+sudo bittern image status
+sudo docker image inspect --format '{{.Id}}' \
+  ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a
 ```
 
-- [ ] If the pull fails, record the error and continue. A failed pre-pull does not invalidate the
-      install. As of 2026-11-21, the camera apply still downloads the image when the pre-pull is
-      absent, so the apply can take several minutes and depends on a working registry connection.
-- [ ] [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path)
-      makes this automatic: setup or first boot prewarms the image, a missing image becomes a clear
-      apply refusal instead of a silent download, and the USB payload or OS image can carry an
-      archive for the offline `docker load` path.
+- [ ] The unit reports `ActiveState=active` and `Result=success`, `bittern image status` prints
+      `recording software: ready`, and the inspect command prints an image ID. A cold download can
+      take minutes; the status page reports `downloading` while it runs. If it fails, the status
+      page reports `failed` and the apply refuses with an owner-facing message. Do not run a manual
+      `docker pull` as the normal path: the unit runs again at the next boot.
+
+- [ ] Record the digest from `bittern image status` in the run evidence. The offline archive path
+      remains open in [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path);
+      an air-gapped appliance cannot prewarm yet and needs a recorded exception.
 
 ## First boot and NIC roles
 

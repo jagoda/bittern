@@ -107,22 +107,43 @@
 
 <section class="card" aria-labelledby="status-frigate">
   <div class="section-heading">
-    <h2 id="status-frigate">Frigate</h2>
+    <h2 id="status-frigate">Recording service</h2>
     <span class="state-badge state-{{.Status.Sections.Frigate.State}}">{{sectionLabel .Status.Sections.Frigate.State}}</span>
   </div>
   {{if eq .Status.Sections.Frigate.State "unknown"}}
   <p>This section has not reported yet.</p>
-  {{else}}
+  {{end}}
   <dl class="facts">
-    <dt>API reachable</dt>
+    {{if ne .Status.Sections.Frigate.State "unknown"}}
+    <dt>Responding</dt>
     <dd>{{yesno .Status.Sections.Frigate.Reachable}}</dd>
-    <dt>Version</dt>
-    <dd>{{ptrString .Status.Sections.Frigate.Version}}</dd>
     <dt>Cameras reported</dt>
     <dd>{{ptrInt .Status.Sections.Frigate.CameraCount}}</dd>
-    <dt>Last error</dt>
-    <dd>{{if .Status.Sections.Frigate.LastError}}<span class="error-text">{{.Status.Sections.Frigate.LastError}}</span>{{else}}None{{end}}</dd>
+    {{end}}
+    <dt>Recording software</dt>
+    <dd>{{recordingSoftwareLabel .Status.Sections.Frigate.Image.State}}</dd>
   </dl>
+  {{if eq .Status.Sections.Frigate.Image.State "downloading"}}
+  <p>Bittern is downloading the recording software. You can keep working through setup; recording starts when the download finishes and a camera is applied.</p>
+  {{else if eq .Status.Sections.Frigate.Image.State "failed"}}
+  <p>The recording software could not be downloaded. Connect the appliance to the internet and restart it. Bittern tries the download again at the next start.</p>
+  {{else if eq .Status.Sections.Frigate.Image.State "absent"}}
+  <p>The recording software is not on the appliance yet. Bittern downloads it in the background while you work through setup.</p>
+  {{end}}
+  {{if or .Status.Sections.Frigate.Version .Status.Sections.Frigate.Image.Digest .Status.Sections.Frigate.Image.LastError .Status.Sections.Frigate.LastError}}
+  <details class="disclosure">
+    <summary>Technical details</summary>
+    <dl class="facts">
+      {{if .Status.Sections.Frigate.Version}}<dt>Service version</dt>
+      <dd>{{ptrString .Status.Sections.Frigate.Version}}</dd>{{end}}
+      {{if .Status.Sections.Frigate.Image.Digest}}<dt>Recording software digest</dt>
+      <dd><code>{{.Status.Sections.Frigate.Image.Digest}}</code></dd>{{end}}
+      {{if .Status.Sections.Frigate.Image.LastError}}<dt>Download error</dt>
+      <dd>{{.Status.Sections.Frigate.Image.LastError}}</dd>{{end}}
+      {{if .Status.Sections.Frigate.LastError}}<dt>Service error</dt>
+      <dd>{{.Status.Sections.Frigate.LastError}}</dd>{{end}}
+    </dl>
+  </details>
   {{end}}
 </section>
 
