@@ -268,6 +268,11 @@ fails the suite and looks like a product regression. Do not edit these assertion
 land the stable ids and the value lookups first, then change the copy. The principle is EN-2 in
 [principles.md](../principles.md#en-2-tests-assert-structure-and-values-not-user-facing-copy).
 
+The wizard rows below are now read through the hooks in
+[the QEMU README](../../tests/qemu/README.md#stable-data-hooks); the remaining QEMU rows and the Go
+rows are still open and are inventoried in
+[the wizard note](../notes/2026-11-21-qemu-copy-assertions.md#remaining-copy-coupled-assertions).
+
 The table lists every assertion site that matches owner-facing prose, and says whether the rewrite
 changes it. Values such as addresses, MACs, camera names, and routes are omitted because the
 rewrite does not change them.

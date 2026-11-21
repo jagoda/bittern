@@ -1,6 +1,6 @@
 {{define "network"}}{{template "head" .}}
 {{template "wizard-progress" .}}
-<h1>Network check</h1>
+<h1 data-step-name="network">Network check</h1>
 <p class="lede">Bittern uses two separate network links so cameras cannot reach the house LAN or the internet.</p>
 {{template "preview-notice" .}}
 <div class="card">
@@ -16,12 +16,12 @@
         </tr>
       </thead>
       <tbody>
-        <tr>
+        <tr data-network-lan-address="{{.Network.LANAddress}}" data-network-lan-carrier="{{.Network.LANCarrier}}">
           <th scope="row">lan0 (house LAN)</th>
           <td>{{.Network.LANAddress}}</td>
           <td>{{yesno .Network.LANCarrier}}</td>
         </tr>
-        <tr>
+        <tr data-network-cam-address="{{.Network.CAMAddress}}" data-network-cam-carrier="{{.Network.CAMCarrier}}">
           <th scope="row">cam0 (camera network)</th>
           <td>{{.Network.CAMAddress}}</td>
           <td>{{yesno .Network.CAMCarrier}}</td>

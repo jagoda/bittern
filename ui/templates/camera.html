@@ -97,7 +97,7 @@
 
 {{define "camera"}}{{template "head" .}}
 {{if .Editing}}
-<h1>Edit camera</h1>
+<h1 data-step-name="camera-edit">Edit camera</h1>
 <p class="lede">Change this camera's name, address, or sign-in. Bittern checks the change before it is applied.</p>
 {{template "preview-notice" .}}
 {{if .ApplyError}}
@@ -119,7 +119,7 @@
 </form>
 {{else if .CameraSettings}}
 {{template "wizard-progress" .}}
-<h1>Camera settings</h1>
+<h1 data-step-name="camera-settings">Camera settings</h1>
 <p class="lede">Change this camera's name, address, stream, or sign-in. Nothing is applied until you review every camera.</p>
 {{template "preview-notice" .}}
 {{template "camera-error-summary" .}}
@@ -140,7 +140,7 @@
 </form>
 {{else}}
 {{template "wizard-progress" .}}
-<h1>Cameras</h1>
+<h1 data-step-name="camera">Cameras</h1>
 <p class="lede">These cameras are in this setup. Add another below, then review the configuration. Nothing is applied until you review.</p>
 {{template "preview-notice" .}}
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
@@ -156,22 +156,22 @@
   <p class="hint" id="remove-from-list-hint">Remove from list changes only this setup. Nothing on the appliance changes, and the sign-in typed for that camera is dropped.</p>
   <ul class="camera-list">
     {{range .Cameras}}
-    <li class="camera-card">
+    <li class="camera-card" data-camera-name="{{.Name}}" data-camera-address="{{.Address}}">
       <div class="camera-head">
         <h3>{{.Name}}</h3>
         <span class="state-badge state-unknown">Not applied yet</span>
       </div>
       <dl class="facts">
         <dt>Address</dt>
-        <dd>{{.Address}}</dd>
+        <dd data-camera-address="{{.Address}}">{{.Address}}</dd>
         <dt>Stream port</dt>
-        <dd>{{.Port}}</dd>
+        <dd data-camera-port="{{.Port}}">{{.Port}}</dd>
         <dt>Stream path</dt>
-        <dd>{{.Path}}</dd>
+        <dd data-camera-path="{{.Path}}">{{.Path}}</dd>
         {{if .MAC}}<dt>Hardware address</dt>
-        <dd>{{.MAC}}</dd>{{end}}
+        <dd data-camera-mac="{{.MAC}}">{{.MAC}}</dd>{{end}}
         <dt>Sign-in</dt>
-        <dd>{{if .HasCredentials}}Provided for this camera. Bittern writes it only when you apply.{{else}}None; this camera has no username or password.{{end}}</dd>
+        <dd data-camera-credentials="{{if .HasCredentials}}stored{{else}}none{{end}}">{{if .HasCredentials}}Provided for this camera. Bittern writes it only when you apply.{{else}}None; this camera has no username or password.{{end}}</dd>
       </dl>
       <div class="camera-actions">
         <a class="button secondary" href="/ui/wizard/camera/{{.Ref}}/settings">Edit settings</a>
@@ -187,7 +187,7 @@
   <p>No cameras in this setup yet. Add the first one below. Nothing is applied until you review.</p>
   {{end}}
 </section>
-<section aria-labelledby="add-camera-heading">
+<section aria-labelledby="add-camera-heading" data-discovery-state="{{if .DiscoveryError}}failed{{else}}ok{{end}}">
   <h2 id="add-camera-heading">Add a camera</h2>
   <p class="lede">Choose a camera Bittern found on the camera network, or type its address yourself.</p>
   <details class="disclosure explainer">
@@ -215,13 +215,13 @@
         <li>
           <label class="candidate-row" for="candidate-{{.Address}}">
             <input id="candidate-{{.Address}}" type="radio" name="selected" value="{{.Address}}" required="required"{{if eq .Address $.Form.Address}} checked="checked"{{end}} hx-get="{{$.CameraAction}}" hx-trigger="change" hx-target="#camera-identity" hx-swap="innerHTML" hx-include="#camera-name,#camera-name-auto" aria-describedby="candidate-hint" />
-            <span class="candidate-address">{{.Address}}</span>
-            <span class="badge">{{if eq .Status "online"}}Online{{else}}Seen{{end}}</span>
+            <span class="candidate-address" data-camera-address="{{.Address}}">{{.Address}}</span>
+            <span class="badge" data-camera-state="{{.Status}}">{{if eq .Status "online"}}Online{{else}}Seen{{end}}</span>
           </label>
           <p class="candidate-meta">
-            <span>{{if .MAC}}{{.MAC}}{{else}}MAC not seen{{end}}</span>
-            {{if or .Vendor .Model}}<span>{{.Vendor}}{{if and .Vendor .Model}} {{end}}{{.Model}}</span>{{end}}
-            {{if .Sources}}<span>via {{join .Sources ", "}}</span>{{end}}
+            <span data-camera-mac="{{.MAC}}">{{if .MAC}}{{.MAC}}{{else}}MAC not seen{{end}}</span>
+            {{if or .Vendor .Model}}<span{{if .Vendor}} data-camera-vendor="{{.Vendor}}"{{end}}{{if .Model}} data-camera-model="{{.Model}}"{{end}}>{{.Vendor}}{{if and .Vendor .Model}} {{end}}{{.Model}}</span>{{end}}
+            {{if .Sources}}<span data-camera-sources="{{join .Sources ", "}}">via {{join .Sources ", "}}</span>{{end}}
           </p>
           {{if or .Layers .Detail}}
           <details class="candidate-evidence">
@@ -229,7 +229,7 @@
             {{if .Detail}}<p class="hint">{{.Detail}}</p>{{end}}
             {{if .Layers}}
             <ul class="layer-list">
-              {{range .Layers}}<li><span class="badge">{{.State}}</span> {{.Name}}: {{.Detail}}</li>{{end}}
+              {{range .Layers}}<li data-discovery-layer="{{.Name}}" data-discovery-layer-state="{{.State}}" data-discovery-detail="{{.Detail}}"><span class="badge">{{.State}}</span> {{.Name}}: {{.Detail}}</li>{{end}}
             </ul>
             {{end}}
           </details>

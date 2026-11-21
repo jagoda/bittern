@@ -11,7 +11,7 @@
   <dl class="facts">
     {{range .Operation.Cameras}}
     <dt>{{.Name}}</dt>
-    <dd>
+    <dd data-camera-name="{{.Name}}" data-camera-address="{{.Address}}" data-camera-picture="{{if .PictureReceived}}received{{else if .PictureMissing}}missing{{else}}untested{{end}}">
       {{if .Address}}{{.Address}}. {{end}}
       {{if .PictureReceived}}<span class="state-badge state-ok">Picture received</span> The appliance received a picture from this camera.
       {{else if .PictureMissing}}<span class="state-badge state-degraded">No picture yet</span> Check that the camera is switched on, connected to the camera network, and that its sign-in is correct. Then test the picture again.
@@ -29,14 +29,14 @@
 {{define "operation-result"}}{{template "head" .}}
 {{template "wizard-progress" .}}
 {{if not .Operation.Present}}
-<h1>Apply result</h1>
+<h1 data-step-name="result" data-result-state="absent">Apply result</h1>
 <p class="lede">There is no apply result to show. Start an apply from the review page, or open status for the current appliance state.</p>
 <div class="card">
   <h2>What you can do next</h2>
   <p class="action-links"><a href="/ui/wizard/review">Return to review</a> <a href="/ui/status">Open status</a></p>
 </div>
 {{else if eq .Operation.State "succeeded"}}
-<h1>Configuration applied</h1>
+<h1 data-step-name="result" data-result-state="succeeded">Configuration applied</h1>
 {{if .Operation.CamerasWithoutPicture}}
 <p class="lede">Bittern saved the configuration and started the recording service. {{if eq .Operation.CamerasWithoutPicture 1}}One camera has{{else}}{{.Operation.CamerasWithoutPicture}} cameras have{{end}} not sent a picture yet, so {{if eq .Operation.CamerasWithoutPicture 1}}it is{{else}}they are{{end}} not recording. The configuration stays applied, and the cameras below say which.</p>
 {{else}}
@@ -81,7 +81,7 @@
   <p class="action-links"><a href="/ui/status">Open status</a> <a href="/ui/cameras">Manage cameras</a></p>
 </div>
 {{else}}
-<h1>{{if eq .Operation.State "rolled-back"}}Previous configuration restored{{else}}Configuration not applied{{end}}</h1>
+<h1 data-step-name="result" data-result-state="{{.Operation.State}}">{{if eq .Operation.State "rolled-back"}}Previous configuration restored{{else}}Configuration not applied{{end}}</h1>
 <p class="lede">{{if eq .Operation.State "rolled-back"}}The new configuration was not applied. Bittern restored the previous configuration, so the appliance is still running the settings it had before.{{else if .Operation.CamerasUnchanged}}Bittern did not apply the configuration because it refused one camera's settings. Nothing on the appliance has changed.{{else}}The new configuration was not applied. No completed restore is recorded, so open status to see what the appliance is running.{{end}}</p>
 {{template "preview-notice" .}}
 <div class="alert" role="alert">

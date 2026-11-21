@@ -83,6 +83,36 @@ Add `--keep` to `boot`, `test`, or `firstboot` to leave the guests running after
 again. The Debian image is cached under `build/qemu/cache/`; all overlays, seeds, sockets, serial logs,
 and test results live under `build/qemu/`, which is gitignored. Never commit a disk image.
 
+## Stable data hooks
+
+The harness reads a value through a `data-*` hook on the element that carries it, not by searching
+the page for a label-plus-value sentence. An element the harness reads carries a lower-case attribute
+that names the field and contains the value. The visible copy is free to change.
+
+| Attribute | Value | Used on |
+| --- | --- | --- |
+| `data-step-name` | `welcome`, `network`, `storage`, `camera`, `review`, `apply`, `result`, `done` | wizard page `h1` |
+| `data-result-state` | `running`, `succeeded`, `failed`, `rolled-back`, `absent` | apply, result, and done pages |
+| `data-camera-name` | camera name | camera, review, result, and done rows |
+| `data-camera-address` | IPv4 address | candidate, camera, review, and result rows |
+| `data-camera-port`, `data-camera-path`, `data-camera-mac` | form values | camera and review rows |
+| `data-camera-reservation` | reserved address | review row |
+| `data-camera-credentials` | `stored` or `none` | camera and review rows |
+| `data-camera-picture` | `received`, `missing`, or `untested` | result and done rows |
+| `data-camera-model`, `data-camera-vendor`, `data-camera-state` | discovery values | candidate row |
+| `data-camera-sources`, `data-discovery-layer`, `data-discovery-layer-state`, `data-discovery-detail`, `data-discovery-state` | discovery evidence and page state | camera step |
+| `data-network-lan-address`, `data-network-lan-carrier`, `data-network-cam-address`, `data-network-cam-carrier` | live network values | network step |
+| `data-storage-path`, `data-storage-present`, `data-storage-free`, `data-storage-reserve` | live storage values | storage step |
+
+`data_values(page, "data-camera-address")` in [run.py](run.py) returns every value for one hook.
+`require_data(page, attribute, expected, context)` fails with the missing selector and the values it
+found, not with a mismatched sentence. Add the hook to the template in the same change that starts
+reading a new value. Do not use a hook to carry a sentence, and do not assert the label around it.
+
+The remaining copy-coupled checks are listed in
+[the BIT-035 note](../../docs/notes/2026-11-21-qemu-copy-assertions.md). They are operator logs,
+journal markers, and camera-list copy outside this wizard slice.
+
 ## Guest lifecycle and cleanup
 
 `boot`, `test`, and `firstboot` stop both guests when they finish, on success and on failure. Pass

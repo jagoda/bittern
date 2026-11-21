@@ -1,6 +1,6 @@
 {{define "done"}}{{template "head" .}}
 {{template "wizard-progress" .}}
-<h1>Setup complete</h1>
+<h1 data-step-name="done" data-result-state="succeeded">Setup complete</h1>
 <p class="lede">The configuration was accepted. The appliance can now continue with its normal startup checks.</p>
 {{template "preview-notice" .}}
 {{if .Snapshots}}
@@ -9,7 +9,7 @@
   <dl class="facts">
     {{range .Snapshots}}
     <dt>{{.CameraName}}</dt>
-    <dd>
+    <dd data-camera-name="{{.CameraName}}" data-camera-picture="{{if .Succeeded}}received{{else}}missing{{end}}">
       {{if .Succeeded}}<span class="state-badge state-ok">Picture received</span> The recording service returned a picture from this camera ({{.ContentType}}, {{.Bytes}} bytes).
       {{else}}<span class="state-badge state-degraded">No picture yet</span> Check that the camera is switched on, connected to the camera network, and that its sign-in is correct. The configuration is applied; run setup again to test the picture.
       {{end}}

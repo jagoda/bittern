@@ -17,6 +17,7 @@ import contextlib
 import fcntl
 import hashlib
 import html
+from html.parser import HTMLParser
 import http.cookiejar
 import http.client
 import json
@@ -67,6 +68,41 @@ def log(message: str) -> None:
 
 def run_command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, text=True, capture_output=True, **kwargs)
+
+
+class DataAttributeParser(HTMLParser):
+    """Collect the values of one data-* attribute from a rendered page."""
+
+    def __init__(self, attribute: str) -> None:
+        super().__init__()
+        self.attribute = attribute
+        self.values: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if name == self.attribute and value is not None:
+                self.values.append(value)
+
+
+DATA_ATTRIBUTE_NAME = re.compile(r"data-[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def data_values(page: str, attribute: str) -> list[str]:
+    """Return every value of a data-* hook. The hook, not the copy, is the contract."""
+    if DATA_ATTRIBUTE_NAME.fullmatch(attribute) is None:
+        raise HarnessError(f"invalid data attribute name {attribute!r}")
+    parser = DataAttributeParser(attribute)
+    parser.feed(page)
+    parser.close()
+    return parser.values
+
+
+def require_data(page: str, attribute: str, expected: str, context: str) -> None:
+    values = data_values(page, attribute)
+    if expected not in values:
+        raise HarnessError(
+            f"{context} does not carry {attribute}={expected!r}; found {values!r}"
+        )
 
 
 ANSI_QR_ESCAPE = re.compile(r"\x1b\[([0-9;]*)m")
@@ -3022,32 +3058,29 @@ class FirstbootScenario:
             )
 
         body = client.get_page("/ui/wizard")
-        if "Welcome to Bittern" not in body:
-            raise HarnessError("wizard welcome page is missing after setup")
+        require_data(body, "data-step-name", "welcome", "wizard welcome page")
         client.post("/ui/wizard/network")
         body = client.get_page("/ui/wizard/network")
-        if "Network check" not in body:
-            raise HarnessError("wizard network page is missing")
+        require_data(body, "data-step-name", "network", "wizard network page")
         self.capture("wizard-network.html", body)
-        if "192.168.1.50/24" in body:
+        if "192.168.1.50/24" in data_values(body, "data-network-lan-address"):
             raise HarnessError("wizard network check still shows sample data")
-        if self.config["network"]["cam"]["appliance_address"] not in body:
-            raise HarnessError("wizard network check does not show the live cam0 address")
-        if "carrier up" not in body:
-            raise HarnessError("wizard network check does not show the live carrier state")
+        cam_address = self.config["network"]["cam"]["appliance_address"] + "/24"
+        require_data(body, "data-network-cam-address", cam_address, "wizard network check")
+        require_data(body, "data-network-cam-carrier", "true", "wizard network check")
         client.post("/ui/wizard/storage")
         body = client.get_page("/ui/wizard/storage")
-        if "Storage check" not in body:
-            raise HarnessError("wizard storage page is missing")
+        require_data(body, "data-step-name", "storage", "wizard storage page")
         self.capture("wizard-storage.html", body)
-        if "The recording drive is present" not in body and "The recording drive at" not in body:
-            raise HarnessError("wizard storage check does not show the live recording drive")
-        if "The recording drive is separate from the operating system" in body:
+        require_data(body, "data-storage-present", "true", "wizard storage check")
+        if (
+            "1 TiB" in data_values(body, "data-storage-free")
+            and "100 GiB" in data_values(body, "data-storage-reserve")
+        ):
             raise HarnessError("wizard storage check still shows sample data")
         client.post("/ui/wizard/camera/continue")
         body = client.get_page("/ui/wizard/camera")
-        if "Add a camera" not in body:
-            raise HarnessError("wizard camera page is missing")
+        require_data(body, "data-step-name", "camera", "wizard camera page")
         client.post(
             "/ui/wizard/camera",
             {
@@ -3059,13 +3092,14 @@ class FirstbootScenario:
             },
         )
         body = client.get_page("/ui/wizard/review")
-        for value in (self.camera_address, str(self.camera_port), self.camera_path):
-            if value not in body:
-                raise HarnessError(f"review page does not show {value!r}")
+        require_data(body, "data-step-name", "review", "review page")
+        require_data(body, "data-camera-address", self.camera_address, "review page")
+        require_data(body, "data-camera-port", str(self.camera_port), "review page")
+        require_data(body, "data-camera-path", self.camera_path, "review page")
         client.post("/ui/wizard/apply", timeout=1800)
         body = client.get_page("/ui/wizard/done")
-        if "Setup complete" not in body:
-            raise HarnessError("wizard done page is missing after apply")
+        require_data(body, "data-step-name", "done", "wizard done page")
+        require_data(body, "data-result-state", "succeeded", "wizard done page")
         self.capture("wizard-done.html", body)
         return "setup token, password, network, storage, camera, review and apply completed"
 
@@ -4916,16 +4950,14 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
             },
         )
         body = client.get_page("/ui/wizard")
-        if "Welcome to Bittern" not in body:
-            raise HarnessError("wizard welcome page is missing after setup")
+        require_data(body, "data-step-name", "welcome", "wizard welcome page")
         client.post("/ui/wizard/network")
         body = client.get_page("/ui/wizard/network")
-        if "Network check" not in body or "carrier up" not in body:
-            raise HarnessError("wizard network check is missing the live state")
+        require_data(body, "data-step-name", "network", "wizard network page")
+        require_data(body, "data-network-cam-carrier", "true", "wizard network check")
         client.post("/ui/wizard/storage")
         body = client.get_page("/ui/wizard/storage")
-        if "Storage check" not in body:
-            raise HarnessError("wizard storage page is missing")
+        require_data(body, "data-step-name", "storage", "wizard storage page")
         client.post("/ui/wizard/camera/continue")
 
         # First page: WS-Discovery is deliberately off. The lease and ARP
@@ -4933,39 +4965,30 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         # adoption must not depend on ONVIF.
         body = client.get_page("/ui/wizard/camera")
         self.capture("wizard-camera-fallback.html", body)
-        for value in (
-            self.discovered_address,
-            self.camera_mac,
-            "dhcp lease",
-            "No ONVIF XAddr",
-            "RTSP OPTIONS",
-            "8554",
-        ):
-            if value not in body:
-                raise HarnessError(
-                    f"the fallback discovery page does not show {value!r}"
-                )
-        if "Discovery did not complete" in body:
-            raise HarnessError("the wizard reported a discovery failure")
+        require_data(body, "data-step-name", "camera", "wizard camera page")
+        require_data(body, "data-camera-address", self.discovered_address, "fallback discovery page")
+        require_data(body, "data-camera-mac", self.camera_mac, "fallback discovery page")
+        for layer in ("dhcp lease", "onvif-device", "rtsp"):
+            require_data(body, "data-discovery-layer", layer, "fallback discovery page")
+        details = data_values(body, "data-discovery-detail")
+        for value in ("No ONVIF XAddr", "RTSP OPTIONS", "8554"):
+            if not any(value in detail for detail in details):
+                raise HarnessError(f"the fallback discovery page does not show {value!r}")
+        require_data(body, "data-discovery-state", "ok", "fallback discovery page")
 
         self.start_discovery_responder()
         time.sleep(6)
         body = client.get_page("/ui/wizard/camera")
         self.capture("wizard-camera-discovery.html", body)
-        for value in (
-            self.discovered_address,
-            self.camera_mac,
-            # The candidate meta shows the model as a plain value. The fixture
-            # publishes it in the ONVIF name scope, which discovery reports as
-            # the model.
-            "Virtual Camera",
-            "Online",
-            "ws-discovery",
-        ):
-            if value not in body:
-                raise HarnessError(
-                    f"camera discovery page does not show {value!r} for the DHCP camera"
-                )
+        require_data(body, "data-step-name", "camera", "wizard camera page")
+        require_data(body, "data-camera-address", self.discovered_address, "camera discovery page")
+        require_data(body, "data-camera-mac", self.camera_mac, "camera discovery page")
+        # The candidate meta shows the model as a plain value. The fixture
+        # publishes it in the ONVIF name scope, which discovery reports as the
+        # model.
+        require_data(body, "data-camera-model", "Virtual Camera", "camera discovery page")
+        require_data(body, "data-camera-state", "online", "camera discovery page")
+        require_data(body, "data-discovery-layer", "ws-discovery", "camera discovery page")
 
         # Adopt by typing the address and credentials. The MAC comes from the
         # server-side lease/ARP result, not from the browser and not from ONVIF.
@@ -4984,24 +5007,20 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
             raise HarnessError(f"camera submit redirected to {location!r}, wanted review")
         review = client.get_page("/ui/wizard/review")
         self.capture("wizard-review.html", review)
-        for value in (
-            self.discovered_address,
-            self.camera_mac,
-            "DHCP reservation",
-            "Stored on the appliance when the configuration is applied",
-        ):
-            if value not in review:
-                raise HarnessError(f"review page does not show {value!r}")
+        require_data(review, "data-step-name", "review", "review page")
+        require_data(review, "data-camera-address", self.discovered_address, "review page")
+        require_data(review, "data-camera-mac", self.camera_mac, "review page")
+        require_data(review, "data-camera-reservation", self.discovered_address, "review page")
+        require_data(review, "data-camera-credentials", "stored", "review page")
         if self.camera_password in review or "cameras.camera_1" in review:
             raise HarnessError("review page leaks the camera password or credential key")
 
         client.post("/ui/wizard/apply", timeout=1800)
         body = client.get_page("/ui/wizard/done")
         self.capture("wizard-done.html", body)
-        if "Setup complete" not in body:
-            raise HarnessError("wizard done page is missing after apply")
-        if "Frigate returned a picture" not in body:
-            raise HarnessError("the wizard did not show a successful camera snapshot check")
+        require_data(body, "data-step-name", "done", "wizard done page")
+        require_data(body, "data-result-state", "succeeded", "wizard done page")
+        require_data(body, "data-camera-picture", "received", "wizard done page")
         return (
             "discovery listed the DHCP camera with its MAC and model; the wizard stored "
             "the credentials and reservation, applied, and Frigate returned a picture"

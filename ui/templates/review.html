@@ -1,6 +1,6 @@
 {{define "review"}}{{template "head" .}}
 {{template "wizard-progress" .}}
-<h1>Review configuration</h1>
+<h1 data-step-name="review">Review configuration</h1>
 <p class="lede">These are the values that would be written to the appliance. Nothing has been written yet.</p>
 {{template "preview-notice" .}}
 {{if .ApplyError}}
@@ -26,7 +26,7 @@
 </div>
 <h2>Cameras</h2>
 {{range .Cameras}}
-<div class="card">
+<div class="card" data-camera-ref="{{.Ref}}" data-camera-name="{{.Name}}">
   <h3>{{.Name}}</h3>
   {{$error := index $.CameraErrors .Ref}}{{if $error}}
   <div class="alert" role="alert">
@@ -35,17 +35,17 @@
   {{end}}
   <dl class="facts">
     <dt>Address</dt>
-    <dd>{{.Address}}</dd>
+    <dd data-camera-address="{{.Address}}">{{.Address}}</dd>
     <dt>Stream port</dt>
-    <dd>{{.Port}}</dd>
+    <dd data-camera-port="{{.Port}}">{{.Port}}</dd>
     <dt>Stream path</dt>
-    <dd>{{.Path}}</dd>
+    <dd data-camera-path="{{.Path}}">{{.Path}}</dd>
     {{if .MAC}}<dt>Hardware address</dt>
-    <dd>{{.MAC}}</dd>
+    <dd data-camera-mac="{{.MAC}}">{{.MAC}}</dd>
     <dt>Address reservation</dt>
-    <dd>Bittern keeps {{.Address}} for this camera on the camera network.</dd>{{end}}
+    <dd data-camera-reservation="{{.Address}}">Bittern keeps {{.Address}} for this camera on the camera network.</dd>{{end}}
     <dt>Sign-in</dt>
-    <dd>{{if .HasCredentials}}Saved for this camera when you apply, and never shown again{{else}}None; this camera has no username or password{{end}}</dd>
+    <dd data-camera-credentials="{{if .HasCredentials}}stored{{else}}none{{end}}">{{if .HasCredentials}}Saved for this camera when you apply, and never shown again{{else}}None; this camera has no username or password{{end}}</dd>
   </dl>
   <p class="page-links"><a href="/ui/wizard/camera/{{.Ref}}/settings?from=review">Change settings</a></p>
 </div>

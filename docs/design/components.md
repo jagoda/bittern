@@ -50,6 +50,27 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Layer list and evidence | `.layer-list`, `.candidate-evidence` | Keep |
 | Error summary | top `.alert` with `ErrorList` | Extend |
 
+## Test hooks
+
+- Applies to: a template element whose value a test or the QEMU harness reads.
+- Purpose: expose the value as a stable field without making the visible sentence a test contract.
+- Anatomy: a lower-case `data-*` attribute whose name is the field and whose value is the field
+  value, for example `data-step-name="review"`, `data-camera-address="10.77.0.20"`, or
+  `data-result-state="succeeded"`.
+- Variants: page identity (`data-step-name`), record values (`data-camera-*`), state values
+  (`data-result-state`, `data-camera-picture`, `data-camera-state`), and live check values
+  (`data-network-*`, `data-storage-*`).
+- States: present when the value is present; omit a dependent hook when its row is not rendered.
+- Tokens: none. The attribute is not styled and does not change layout or copy.
+- Do: add the hook in the same change that starts reading the value, and name the field, not the
+  sentence. Use the value the template already renders.
+- Don't: put user-facing copy in the attribute, assert a label or heading, or add a hook that no
+  test reads. Do not use the hook as a second identifier when an existing `id` or route is the
+  contract.
+- Accessibility: the attribute is invisible and adds no role, name, or focus target.
+- Check: the convention and the hook table in [tests/qemu/README.md](../../tests/qemu/README.md#stable-data-hooks);
+  the QEMU scenario that reads the value; `make check`.
+
 ## Page shell and header
 
 - Class: keep.
