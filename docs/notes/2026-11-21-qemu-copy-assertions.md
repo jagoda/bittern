@@ -33,11 +33,16 @@ and the discovery detail checks still require the failed ONVIF and RTSP evidence
 No template copy or handler behaviour changed. The hooks are invisible attributes; the rendered
 sentences are the same.
 
+The status and camera copy rewrite also gave the managed camera card its own hooks:
+`data-camera-name`, `data-camera-address`, `data-camera-enabled`, `data-camera-stream-state`,
+`data-camera-picture-state`, and `data-camera-recording-state`. The camera-list state assertions
+now read those values instead of the badge words. The two flash sentences remain copy-coupled.
+
 ## Remaining copy-coupled assertions
 
-These are the QEMU literals this slice did not convert. Line numbers are from this tree. The
-installer and journal rows are evidence, not template prose; the camera rows are outside the wizard
-slice; the cleanup rows are operator output. Together they are 31 literals in 15 rows.
+These are the QEMU literals this tree has not converted. Line numbers are from this tree. The
+installer and journal rows are evidence, not template prose; the remaining camera rows are flash
+copy; the cleanup rows are operator output. Together they are 24 literals in 12 rows.
 
 | File:line | Copy it depends on | Why it stays |
 | --- | --- | --- |
@@ -49,18 +54,15 @@ slice; the cleanup rows are operator output. Together they are 31 literals in 15
 | `tests/qemu/run.py:4138` | `NIC roles are unconfirmed` | First-boot marker note, negative if reworded |
 | `tests/qemu/run.py:4452`, `:4456` | `restart:dnsmasq.service failed`; `interface cam0 does not currently exist` | Late-camera failure text in the journal |
 | `tests/qemu/run.py:4468`, `:4469`, `:4470` | `apply: apply restart:systemd-networkd.service`; `apply: apply wait:cam0-address`; `apply: apply restart:dnsmasq.service` | Late-camera journal ordering keys |
-| `tests/qemu/run.py:5041`, `:5042`, `:5043` | `Picture received`; `Recording`; `Enabled` | Managed camera list state labels |
-| `tests/qemu/run.py:5052` | `Edit camera`; `Apply camera change` | Camera edit page headings and action |
-| `tests/qemu/run.py:5066` | `Picture received` | Edited camera state label; `Adopted camera edited` is a fixture value |
-| `tests/qemu/run.py:5074` | `The picture test passed`; `Picture received` | Explicit picture success flash and state label |
-| `tests/qemu/run.py:5120` | `Test picture failed`; `Not streaming` | Offline camera state labels |
-| `tests/qemu/run.py:5123` | `The picture test failed` | Offline picture failure flash |
+| `tests/qemu/run.py:5053` | `Edit camera`; `Apply camera change` | Camera edit page headings and action |
+| `tests/qemu/run.py:5075` | `The picture test passed` | Explicit picture success flash; the state label is a hook |
+| `tests/qemu/run.py:5123` | `The picture test failed` | Offline picture failure flash; the state labels are hooks |
 | `tests/qemu/run.py:5205`, `:5207` | `remove Bittern dnsmasq file `; `manual dnsmasq reservation` | Cleanup plan output and negative manual-bridge check |
 
-The original audit counted 48 literals. This slice converted 22, leaving 26 from that inventory. The
-late-camera rows above add 5 literals that were not in the original count, so the current table has
-31. Do not delete an assertion to lower it. Convert one table row at a time, keep the value check,
-and remove the row when its hook lands.
+The original audit counted 48 literals. The wizard slice converted 22, leaving 26 from that
+inventory. The late-camera rows added 5 literals that were not in the original count, and the camera
+list rewrite converted 7 more, so the current table has 24. Do not delete an assertion to lower it.
+Convert one table row at a time, keep the value check, and remove the row when its hook lands.
 
 The [first-run copy rewrite](2026-11-21-wizard-copy-rewrite.md) converted no row in this table. The
 wizard and adoption checks already read the hooks from `5066a34`, and the remaining rows are camera

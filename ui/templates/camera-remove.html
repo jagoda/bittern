@@ -7,21 +7,21 @@
   <p>{{.ApplyError}}</p>
 </div>
 {{end}}
+{{range .CameraList.Items}}
 <div class="card">
-  {{range .CameraList.Items}}
   <h2>{{.Name}}</h2>
   <dl class="facts">
-    <dt>Address</dt>
+    <dt>Camera address</dt>
     <dd>{{.Address}}</dd>
   </dl>
-  {{end}}
-  <p>Removing the camera applies a new configuration without it, stops its address reservation and video stream, and deletes its saved credential. Recordings already on disk are not deleted.</p>
-  <form method="post" action="/ui/cameras/{{.CameraID}}/remove">
-    {{template "csrf" .}}
+  <p>Removing {{.Name}} stops its recording and live view, releases the address Bittern reserved for it, and deletes the sign-in saved on the appliance. Recordings already on the drive are kept.</p>
+  <form method="post" action="/ui/cameras/{{.ID}}/remove">
+    {{template "csrf" $}}
     <div class="form-actions">
       <button type="submit" class="button destructive">Remove camera</button>
       <a href="/ui/cameras">Cancel</a>
     </div>
   </form>
 </div>
+{{end}}
 {{template "foot" .}}{{end}}

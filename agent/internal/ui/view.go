@@ -92,15 +92,15 @@ func hasError(errors map[string]string, field string) bool {
 func overallLabel(state status.State) string {
 	switch state {
 	case status.StateBooting:
-		return "Booting"
+		return "Starting"
 	case status.StateReady:
-		return "Ready"
+		return "Working"
 	case status.StateDegraded:
-		return "Degraded"
+		return "Needs attention"
 	case status.StateUpdating:
 		return "Updating"
 	case status.StateFailed:
-		return "Failed"
+		return "Not working"
 	default:
 		return "Unknown"
 	}
@@ -159,14 +159,24 @@ func recordingSoftwareLabel(state string) string {
 func sectionLabel(state status.SectionState) string {
 	switch state {
 	case status.SectionOK:
-		return "OK"
+		return "Working"
 	case status.SectionDegraded:
-		return "Degraded"
+		return "Needs attention"
 	case status.SectionFailed:
-		return "Failed"
+		return "Not working"
 	case status.SectionUnknown:
-		return "Unknown"
+		return "Not checked"
 	default:
 		return "Unknown"
 	}
+}
+
+func cableLabel(value status.InterfaceSection) string {
+	if value.Carrier == nil {
+		return "Unknown"
+	}
+	if *value.Carrier {
+		return "Connected"
+	}
+	return "Not connected"
 }

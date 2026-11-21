@@ -5038,15 +5038,16 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
             self.discovered_address,
             self.camera_mac,
             "Virtual Camera",
-            "Picture received",
-            "Recording",
-            "Enabled",
             "/ui/cameras/camera_1/edit",
             "/ui/cameras/camera_1/snapshot",
             "/ui/cameras/camera_1/remove",
         ):
             if value not in body:
                 raise HarnessError(f"the managed camera list does not show {value!r}")
+        require_data(body, "data-camera-enabled", "true", "managed camera list")
+        require_data(body, "data-camera-stream-state", "ok", "managed camera list")
+        require_data(body, "data-camera-picture-state", "ok", "managed camera list")
+        require_data(body, "data-camera-recording-state", "ok", "managed camera list")
 
         body = client.get_page("/ui/cameras/camera_1/edit")
         if "Edit camera" not in body or "Apply camera change" not in body:
@@ -5063,15 +5064,15 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         if not (location or "").startswith("/ui/cameras?flash=edited"):
             raise HarnessError(f"camera edit redirected to {location!r}")
         body = client.get_page("/ui/cameras")
-        if "Adopted camera edited" not in body or "Picture received" not in body:
-            raise HarnessError("the edited camera is not in the list with a successful picture")
+        require_data(body, "data-camera-name", "Adopted camera edited", "edited camera list")
+        require_data(body, "data-camera-picture-state", "ok", "edited camera list")
 
         body = ""
         passed = False
         for _ in range(4):
             location, _ = client.post("/ui/cameras/camera_1/snapshot", {}, timeout=180)
             body = client.get_page(location or "/ui/cameras")
-            if "The picture test passed" in body and "Picture received" in body:
+            if "The picture test passed" in body and "ok" in data_values(body, "data-camera-picture-state"):
                 passed = True
                 break
             time.sleep(5)
@@ -5117,9 +5118,8 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         body = client.get_page(location or "/ui/cameras")
         self.capture("cameras-offline.html", body)
         (self.log_dir / "cameras-offline.html").write_text(self.redact(body), encoding="utf-8")
-        for value in ("Test picture failed", "Not streaming"):
-            if value not in body:
-                raise HarnessError(f"the offline camera list does not show {value!r}")
+        require_data(body, "data-camera-picture-state", "failed", "offline camera list")
+        require_data(body, "data-camera-stream-state", "failed", "offline camera list")
         if "The picture test failed" not in body:
             raise HarnessError("the offline snapshot test did not report a failure")
 
@@ -5142,7 +5142,7 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         (self.log_dir / "camera-offline.txt").write_text(self.redact(evidence), encoding="utf-8")
         self.capture("camera-offline.txt", evidence)
         return (
-            "the camera list showed Test picture failed and Not streaming, and the status contract "
+            "the camera list reported failed picture and stream states, and the status contract "
             "reported the camera section degraded"
         )
 

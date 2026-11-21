@@ -2,7 +2,7 @@
 {{if not .Operation.Present}}
 <div class="card">
   <h2>No apply is running</h2>
-  <p>There is no apply to show. The appliance has not started one from this browser session, or its result is no longer the current operation.</p>
+  <p>Bittern is not saving a configuration. Start an apply from the review page, or open status to see the appliance.</p>
   <p class="action-links"><a href="/ui/wizard/review">Return to review</a> <a href="/ui/status">Open status</a></p>
 </div>
 {{else if .Operation.Running}}
@@ -10,13 +10,19 @@
   {{if .Operation.Busy}}
   <div class="alert" role="alert">
     <h2>An apply is already running</h2>
-    <p>This request did not start another apply. The page below shows the apply that is already running.</p>
+    <p>Bittern did not start another apply. This page shows the one that is already running.</p>
   </div>
   {{end}}
   {{if .Operation.StepsTotal}}
   <progress class="operation-progress" value="{{.Operation.StepsCompleted}}" max="{{.Operation.StepsTotal}}" aria-label="Steps completed">{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps completed</progress>
   {{end}}
   <p><strong>{{.Operation.CurrentLabel}}</strong></p>
+  {{if .Operation.Cameras}}
+  <h2>Cameras in this apply</h2>
+  <ul>
+    {{range .Operation.Cameras}}<li>{{.Name}}{{if .Address}} ({{.Address}}){{end}}</li>{{end}}
+  </ul>
+  {{end}}
   {{if .Operation.ImageStep}}
   <div class="notice">
     <p>Bittern is waiting for the recording software. The download can take several minutes on a slow connection. You can leave this page; the appliance keeps working.</p>
@@ -54,7 +60,7 @@
 {{else}}
 <div class="card">
   <h2>Apply finished</h2>
-  <p>This operation has finished. Reload the page to see its result.</p>
+  <p>The apply has finished. Open the result to see what happened.</p>
   <p class="action-links"><a href="/ui/wizard/result">Open the result</a> <a href="/ui/status">Open status</a></p>
 </div>
 {{end}}

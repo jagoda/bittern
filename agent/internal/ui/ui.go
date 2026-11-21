@@ -214,6 +214,7 @@ type pageData struct {
 func parseTemplates() (*template.Template, error) {
 	functions := template.FuncMap{
 		"bytesPtr":               bytesPtr,
+		"cableLabel":             cableLabel,
 		"cameraRecordingLabel":   cameraRecordingLabel,
 		"cameraSnapshotLabel":    cameraSnapshotLabel,
 		"cameraStreamLabel":      cameraStreamLabel,
@@ -250,7 +251,7 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	}
 	var output bytes.Buffer
 	if err := h.templates.ExecuteTemplate(&output, name, data); err != nil {
-		http.Error(w, "The page could not be rendered. Restart bitternd and try again.", http.StatusInternalServerError)
+		http.Error(w, "Bittern could not build this page. Restart the appliance and try again.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -274,8 +275,8 @@ func (h *handler) staticFiles() http.Handler {
 func (h *handler) notFound(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusNotFound, "error", pageData{
 		Title:    "Page not found",
-		Message:  "That page is not part of the setup flow.",
-		NextStep: "Open setup to continue, open status to see the appliance state, or check the address in the browser.",
+		Message:  "That page is not part of Bittern.",
+		NextStep: "Open status to see the appliance, or check the address in the browser.",
 	})
 }
 

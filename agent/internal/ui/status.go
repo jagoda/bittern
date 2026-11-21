@@ -28,7 +28,7 @@ func (p BuilderStatusProvider) Status(ctx context.Context, _ string) status.Docu
 			Schema:      status.SchemaVersion,
 			GeneratedAt: time.Now().UTC(),
 			State:       status.StateBooting,
-			Reason:      "The status builder is not configured yet.",
+			Reason:      "Status is not available yet.",
 			Sections: status.Sections{
 				Config:  status.ConfigSection{State: status.SectionUnknown},
 				Render:  status.RenderSection{State: status.SectionUnknown},
@@ -120,7 +120,7 @@ func mockBooting(now time.Time) status.Document {
 		Schema:      status.SchemaVersion,
 		GeneratedAt: now,
 		State:       status.StateBooting,
-		Reason:      "The daemon is starting and has not completed its first status check.",
+		Reason:      "Bittern is starting and has not finished its first check.",
 		Sections: status.Sections{
 			Config: status.ConfigSection{
 				State:   status.SectionUnknown,
@@ -161,14 +161,14 @@ func mockDegraded(now time.Time) status.Document {
 func mockUpdating(now time.Time) status.Document {
 	document := mockBase(now)
 	document.State = status.StateUpdating
-	document.Reason = "An update transaction is running. Status checks resume when it finishes."
+	document.Reason = "An update is running. Checks resume when it finishes."
 	return document
 }
 
 func mockFailed(now time.Time) status.Document {
 	document := mockBase(now)
 	document.State = status.StateFailed
-	document.Reason = "Configuration is invalid: network.lan0.subnet must be an IPv4 CIDR."
+	document.Reason = "The configuration has a problem: the house network address is not valid."
 	document.Sections.Config.Valid = false
 	document.Sections.Config.State = status.SectionFailed
 	document.Sections.Config.Errors = []status.ValidationError{{

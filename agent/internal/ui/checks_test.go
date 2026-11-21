@@ -193,6 +193,16 @@ func TestAgentChecksWithoutBuilderReportsUnavailable(t *testing.T) {
 	assertContains(t, storage.Detail, "Bittern could not check the recording drive", "Open status for the reason")
 }
 
+func TestBuilderStatusProviderWithoutBuilderReportsUnavailable(t *testing.T) {
+	document := BuilderStatusProvider{}.Status(context.Background(), "")
+	if document.State != status.StateBooting {
+		t.Fatalf("state without a builder = %s, want %s", document.State, status.StateBooting)
+	}
+	if !strings.Contains(document.Reason, "Status is not available yet") {
+		t.Fatalf("reason without a builder = %q", document.Reason)
+	}
+}
+
 func TestMockChecksStillReturnSamples(t *testing.T) {
 	network := MockChecks{}.Network(context.Background())
 	if network.LANAddress != "192.168.1.50/24" || !network.LANCarrier ||

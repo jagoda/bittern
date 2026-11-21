@@ -1099,22 +1099,21 @@ func TestStatusPageCoversEveryDocumentedState(t *testing.T) {
 				overallLabel(state),
 				"Overall state",
 				"Configuration",
-				"Render and validation",
+				"Configuration files",
 				"Recording service",
 				"Recording software",
-				"Storage",
-				"Network",
+				"Recording drive",
+				"Network status",
 				"Updates",
 				"Reset",
 				"Hardware",
+				"Technical details",
 				"Preview another state",
 			)
 			if strings.Contains(body, "ghcr.io/blakeblackshear/frigate") {
 				t.Fatal("status page shows the raw image reference in primary copy")
 			}
-			if state == status.StateReady || state == status.StateDegraded {
-				assertContains(t, body, "Technical details")
-			}
+			assertContains(t, body, "Technical details")
 			if strings.Contains(body, `"schema"`) || strings.Contains(body, `"sections"`) {
 				t.Fatal("status page contains raw JSON")
 			}
@@ -1128,7 +1127,7 @@ func TestStatusPageDoesNotInventUnknownValues(t *testing.T) {
 		MockPreview: true,
 	})
 	_, booting := getPage(t, client, server.URL+"/ui/status?state=booting")
-	assertContains(t, booting, "This section has not reported yet", "Unknown")
+	assertContains(t, booting, "Not checked")
 	if strings.Contains(booting, "192.168.1.50/24") {
 		t.Fatal("booting status invented a network address")
 	}
@@ -1149,25 +1148,25 @@ func TestStatusPageDescribesEveryStorageDetailState(t *testing.T) {
 			name:        "not attached",
 			detailState: status.StorageDetailNotAttached,
 			missing:     []string{"UUID=recordings-0000"},
-			want:        []string{"The recording drive is not attached", "recording is stopped", "Connect the drive and reboot"},
+			want:        []string{"The recording drive is not connected", "recording is stopped", "Connect the drive and restart the appliance"},
 		},
 		{
 			name:        "not mounted",
 			detailState: status.StorageDetailNotMounted,
 			present:     true,
-			want:        []string{"attached but", "is not mounted", "recording is stopped"},
+			want:        []string{"The recording drive is connected but Bittern cannot write to it", "Recording is stopped"},
 		},
 		{
 			name:        "write test failed",
 			detailState: status.StorageDetailWriteTestFailed,
 			present:     true,
-			want:        []string{"mounted but failed its write test", "recording fails"},
+			want:        []string{"could not write to it", "Recording fails"},
 		},
 		{
 			name:        "ready",
 			detailState: status.StorageDetailReady,
 			present:     true,
-			want:        []string{"mounted and passed its write test"},
+			want:        []string{"connected and passed its write test"},
 		},
 	}
 	for _, testCase := range tests {
@@ -1369,6 +1368,12 @@ func TestCameraListShowsManagedFieldsAndActions(t *testing.T) {
 		t.Fatalf("cameras status: %d", statusCode)
 	}
 	assertContains(t, body,
+		`data-camera-name="Front door"`,
+		`data-camera-address="10.77.0.20"`,
+		`data-camera-enabled="true"`,
+		`data-camera-stream-state="ok"`,
+		`data-camera-picture-state="ok"`,
+		`data-camera-recording-state="ok"`,
 		"Front door",
 		"10.77.0.20",
 		"aa:bb:cc:dd:ee:20",
@@ -1397,8 +1402,10 @@ func TestCameraRemoveUsesDestructiveButtonAndOwnerCopy(t *testing.T) {
 		`class="button destructive">Remove camera</button>`,
 		"Front door",
 		"10.77.0.20",
-		"stops its address reservation and video stream",
-		"Recordings already on disk are not deleted",
+		"stops its recording and live view",
+		"releases the address Bittern reserved for it",
+		"deletes the sign-in saved on the appliance",
+		"Recordings already on the drive are kept",
 	)
 	for _, unwanted := range []string{"<dt>Identifier</dt>", "<dd>front_door</dd>", "Frigate stream"} {
 		if strings.Contains(body, unwanted) {
@@ -1591,7 +1598,7 @@ func TestStatusPageReportsTheRecordingSoftware(t *testing.T) {
 				"Download failed",
 				"The recording software could not be downloaded",
 				"Connect the appliance to the internet and restart it",
-				"Download error",
+				"Recording software download error",
 			},
 		},
 		{
@@ -1642,7 +1649,7 @@ func TestStatusPageShowsTheRecordingSoftwareBeforeTheFirstCamera(t *testing.T) {
 		t.Fatalf("status page: %d", pageStatus)
 	}
 	assertContains(t, body,
-		"This section has not reported yet.",
+		"Not checked",
 		"Recording software",
 		"Downloading",
 		"Bittern is downloading the recording software",

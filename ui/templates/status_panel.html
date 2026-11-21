@@ -4,7 +4,7 @@
   <h2 id="status-summary-heading">Overall state</h2>
   <p><span class="state-badge state-{{.Status.State}}">{{overallLabel .Status.State}}</span></p>
   <p>{{.Status.Reason}}</p>
-  <p class="meta">Status built {{datetime .Status.GeneratedAt}} UTC. This page is read-only.</p>
+  <p class="meta">Last checked {{datetime .Status.GeneratedAt}} UTC. This page is read-only.</p>
   {{if and .MockPreview .StateOptions}}
   <nav class="state-links" aria-label="Preview status states">
     <h3>Preview another state</h3>
@@ -20,28 +20,22 @@
     <h2 id="status-config">Configuration</h2>
     <span class="state-badge state-{{.Status.Sections.Config.State}}">{{sectionLabel .Status.Sections.Config.State}}</span>
   </div>
-  {{if eq .Status.Sections.Config.State "unknown"}}
-  <p>This section has not reported yet.</p>
-  {{else}}
+  {{if ne .Status.Sections.Config.State "unknown"}}
   <dl class="facts">
-    <dt>Path</dt>
-    <dd>{{.Status.Sections.Config.Path}}</dd>
-    <dt>File present</dt>
-    <dd>{{yesno .Status.Sections.Config.Present}}</dd>
-    <dt>Schema version</dt>
-    <dd>{{ptrInt .Status.Sections.Config.SchemaVersion}}</dd>
-    <dt>Valid</dt>
-    <dd>{{yesno .Status.Sections.Config.Valid}}</dd>
+    <dt>Configuration saved</dt>
+    <dd>{{if .Status.Sections.Config.Present}}Saved on the appliance{{else}}Not saved yet{{end}}</dd>
+    <dt>Checked</dt>
+    <dd>{{if .Status.Sections.Config.Valid}}No problems found{{else}}Problems found{{end}}</dd>
   </dl>
   {{if .Status.Sections.Config.Errors}}
   <div class="table-wrap">
     <table>
-      <caption>Configuration errors</caption>
+      <caption>Configuration problems</caption>
       <thead>
         <tr>
-          <th scope="col">Path</th>
-          <th scope="col">Rule</th>
-          <th scope="col">Message</th>
+          <th scope="col">Setting</th>
+          <th scope="col">Problem</th>
+          <th scope="col">Detail</th>
         </tr>
       </thead>
       <tbody>
@@ -56,31 +50,29 @@
     </table>
   </div>
   {{else}}
-  <p>No configuration errors.</p>
+  <p>No configuration problems.</p>
   {{end}}
   {{end}}
 </section>
 
 <section class="card status-wide" aria-labelledby="status-render">
   <div class="section-heading">
-    <h2 id="status-render">Render and validation</h2>
+    <h2 id="status-render">Configuration files</h2>
     <span class="state-badge state-{{.Status.Sections.Render.State}}">{{sectionLabel .Status.Sections.Render.State}}</span>
   </div>
-  {{if eq .Status.Sections.Render.State "unknown"}}
-  <p>This section has not reported yet.</p>
-  {{else}}
+  {{if ne .Status.Sections.Render.State "unknown"}}
   <dl class="facts">
-    <dt>Generation</dt>
+    <dt>Saved version</dt>
     <dd>{{ptrString .Status.Sections.Render.Generation}}</dd>
-    <dt>Files rendered</dt>
+    <dt>Files written</dt>
     <dd>{{.Status.Sections.Render.FileCount}}</dd>
-    <dt>Last render</dt>
+    <dt>Last written</dt>
     <dd>{{ptrTime .Status.Sections.Render.LastRender}}</dd>
   </dl>
   {{if .Status.Sections.Render.Validation}}
   <div class="table-wrap">
     <table class="render-checks">
-      <caption>In-memory render checks</caption>
+      <caption>Configuration file checks</caption>
       <thead>
         <tr>
           <th scope="col">Check</th>
@@ -100,7 +92,7 @@
     </table>
   </div>
   {{else}}
-  <p>No render checks have reported yet.</p>
+  <p>No configuration file checks have reported yet.</p>
   {{end}}
   {{end}}
 </section>
@@ -110,9 +102,6 @@
     <h2 id="status-frigate">Recording service</h2>
     <span class="state-badge state-{{.Status.Sections.Frigate.State}}">{{sectionLabel .Status.Sections.Frigate.State}}</span>
   </div>
-  {{if eq .Status.Sections.Frigate.State "unknown"}}
-  <p>This section has not reported yet.</p>
-  {{end}}
   <dl class="facts">
     {{if ne .Status.Sections.Frigate.State "unknown"}}
     <dt>Responding</dt>
@@ -130,88 +119,61 @@
   {{else if eq .Status.Sections.Frigate.Image.State "absent"}}
   <p>The recording software is not on the appliance yet. Bittern downloads it in the background while you work through setup.</p>
   {{end}}
-  {{if or .Status.Sections.Frigate.Version .Status.Sections.Frigate.Image.Digest .Status.Sections.Frigate.Image.LastError .Status.Sections.Frigate.LastError}}
-  <details class="disclosure">
-    <summary>Technical details</summary>
-    <dl class="facts">
-      {{if .Status.Sections.Frigate.Version}}<dt>Service version</dt>
-      <dd>{{ptrString .Status.Sections.Frigate.Version}}</dd>{{end}}
-      {{if .Status.Sections.Frigate.Image.Digest}}<dt>Recording software digest</dt>
-      <dd><code>{{.Status.Sections.Frigate.Image.Digest}}</code></dd>{{end}}
-      {{if .Status.Sections.Frigate.Image.LastError}}<dt>Download error</dt>
-      <dd>{{.Status.Sections.Frigate.Image.LastError}}</dd>{{end}}
-      {{if .Status.Sections.Frigate.LastError}}<dt>Service error</dt>
-      <dd>{{.Status.Sections.Frigate.LastError}}</dd>{{end}}
-    </dl>
-  </details>
-  {{end}}
 </section>
 
 <section class="card" aria-labelledby="status-storage">
   <div class="section-heading">
-    <h2 id="status-storage">Storage</h2>
+    <h2 id="status-storage">Recording drive</h2>
     <span class="state-badge state-{{.Status.Sections.Storage.State}}">{{sectionLabel .Status.Sections.Storage.State}}</span>
   </div>
-  {{if eq .Status.Sections.Storage.State "unknown"}}
-  <p>This section has not reported yet.</p>
-  {{else}}
+  {{if ne .Status.Sections.Storage.State "unknown"}}
   <dl class="facts">
-    <dt>Media path</dt>
-    <dd>{{.Status.Sections.Storage.Path}}</dd>
-    <dt>Drive present</dt>
-    <dd>{{yesno .Status.Sections.Storage.Present}}</dd>
+    <dt>Recording drive</dt>
+    <dd>{{if .Status.Sections.Storage.Present}}Connected{{else}}Not connected{{end}}</dd>
     <dt>Free space</dt>
     <dd>{{bytesPtr .Status.Sections.Storage.FreeBytes}}</dd>
-    <dt>Free-space reserve</dt>
+    <dt>Space kept free</dt>
     <dd>{{bytesPtr .Status.Sections.Storage.ReserveBytes}}</dd>
-    <dt>Pool members known</dt>
+    <dt>Drives known</dt>
     <dd>{{ptrInt .Status.Sections.Storage.MemberCount}}</dd>
-    <dt>Missing members</dt>
+    <dt>Drives missing</dt>
     <dd>{{if .Status.Sections.Storage.MissingMembers}}{{join .Status.Sections.Storage.MissingMembers ", "}}{{else}}None{{end}}</dd>
   </dl>
   {{if eq .Status.Sections.Storage.DetailState "not-attached"}}
-  <p>The recording drive is not attached. The UI, network, and camera management still work; recording is stopped. Connect the drive and reboot, then check storage again.</p>
+  <p>The recording drive is not connected. The web pages, the network, and camera management still work; recording is stopped. Connect the drive and restart the appliance, then check again.</p>
   {{else if eq .Status.Sections.Storage.DetailState "not-mounted"}}
-  <p>The recording drive is attached but {{.Status.Sections.Storage.Path}} is not mounted. The UI, network, and camera management still work; recording is stopped. Check the fstab line and the mount, then rerun <code>storage-setup.sh</code>.</p>
+  <p>The recording drive is connected but Bittern cannot write to it. Recording is stopped. Check the drive, then run the storage setup again.</p>
   {{else if eq .Status.Sections.Storage.DetailState "write-test-failed"}}
-  <p>The recording media is mounted but failed its write test. The UI, network, and camera management still work; recording fails until the drive is repaired or replaced.</p>
+  <p>The recording drive is connected but Bittern could not write to it. Recording fails until the drive is repaired or replaced.</p>
   {{else if eq .Status.Sections.Storage.DetailState "ready"}}
-  <p>The recording drive is mounted and passed its write test.</p>
+  <p>The recording drive is connected and passed its write test.</p>
   {{end}}
   {{end}}
 </section>
 
 <section class="card status-wide" aria-labelledby="status-network">
   <div class="section-heading">
-    <h2 id="status-network">Network</h2>
+    <h2 id="status-network">Network status</h2>
     <span class="state-badge state-{{.Status.Sections.Network.State}}">{{sectionLabel .Status.Sections.Network.State}}</span>
   </div>
-  {{if eq .Status.Sections.Network.State "unknown"}}
-  <p>This section has not reported yet.</p>
-  {{else}}
+  {{if ne .Status.Sections.Network.State "unknown"}}
   <div class="table-wrap">
     <table>
-      <caption>Interface status</caption>
+      <caption>Network connections</caption>
       <thead>
         <tr>
-          <th scope="col">Interface</th>
-          <th scope="col">Address</th>
-          <th scope="col">Carrier</th>
-          <th scope="col">Last error</th>
+          <th scope="col">Connection</th>
+          <th scope="col">Cable</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <th scope="row">lan0</th>
-          <td>{{ptrString .Status.Sections.Network.LAN0.Address}}</td>
-          <td>{{ptrBool .Status.Sections.Network.LAN0.Carrier}}</td>
-          <td>{{if .Status.Sections.Network.LAN0.LastError}}<span class="error-text">{{.Status.Sections.Network.LAN0.LastError}}</span>{{else}}None{{end}}</td>
+          <th scope="row">House network<br />{{ptrString .Status.Sections.Network.LAN0.Address}}</th>
+          <td>{{cableLabel .Status.Sections.Network.LAN0}}</td>
         </tr>
         <tr>
-          <th scope="row">cam0</th>
-          <td>{{ptrString .Status.Sections.Network.CAM0.Address}}</td>
-          <td>{{ptrBool .Status.Sections.Network.CAM0.Carrier}}</td>
-          <td>{{if .Status.Sections.Network.CAM0.LastError}}<span class="error-text">{{.Status.Sections.Network.CAM0.LastError}}</span>{{else}}None{{end}}</td>
+          <th scope="row">Camera network<br />{{ptrString .Status.Sections.Network.CAM0.Address}}</th>
+          <td>{{cableLabel .Status.Sections.Network.CAM0}}</td>
         </tr>
       </tbody>
     </table>
@@ -225,10 +187,10 @@
     <span class="state-badge state-{{.Status.Sections.Updates.State}}">{{sectionLabel .Status.Sections.Updates.State}}</span>
   </div>
   <dl class="facts">
-    <dt>Current slot</dt>
-    <dd>{{ptrString .Status.Sections.Updates.CurrentSlot}}</dd>
-    <dt>Bundle generation</dt>
-    <dd>{{ptrInt64 .Status.Sections.Updates.Generation}}</dd>
+    <dt>Installed version</dt>
+    <dd>{{if .Status.Sections.Updates.CurrentSlot}}{{ptrString .Status.Sections.Updates.CurrentSlot}}{{else}}Not reported{{end}}</dd>
+    <dt>Update</dt>
+    <dd>{{if .Status.Sections.Updates.Generation}}Installed{{else}}Not checked{{end}}</dd>
   </dl>
 </section>
 
@@ -238,9 +200,9 @@
     <span class="state-badge state-{{.Status.Sections.Reset.State}}">{{sectionLabel .Status.Sections.Reset.State}}</span>
   </div>
   <dl class="facts">
-    <dt>Last reset level</dt>
-    <dd>{{ptrString .Status.Sections.Reset.Level}}</dd>
-    <dt>Completed at</dt>
+    <dt>Last reset</dt>
+    <dd>{{if .Status.Sections.Reset.CompletedAt}}Completed{{else}}No reset recorded{{end}}</dd>
+    <dt>Completed</dt>
     <dd>{{ptrTime .Status.Sections.Reset.CompletedAt}}</dd>
   </dl>
 </section>
@@ -251,19 +213,88 @@
     {{with .Status.Sections.Hardware}}<span class="state-badge state-{{.State}}">{{sectionLabel .State}}</span>{{end}}
   </div>
   {{with .Status.Sections.Hardware}}
+  <p>Bittern detected the appliance hardware. It has {{humanBytes .MemoryBytes}} of memory.</p>
+  {{else}}
+  <p>This build did not report the hardware.</p>
+  {{end}}
+</section>
+
+<details class="disclosure status-wide">
+  <summary>Technical details</summary>
   <dl class="facts">
-    <dt>CPU</dt>
+    <dt>Overall state</dt>
+    <dd><code>{{.Status.State}}</code></dd>
+    <dt>Status generated</dt>
+    <dd>{{datetime .Status.GeneratedAt}} UTC</dd>
+    <dt>Configuration file</dt>
+    <dd><code>{{.Status.Sections.Config.Path}}</code></dd>
+    <dt>Configuration format version</dt>
+    <dd>{{ptrInt .Status.Sections.Config.SchemaVersion}}</dd>
+    <dt>Configuration file present</dt>
+    <dd>{{yesno .Status.Sections.Config.Present}}</dd>
+    <dt>Configuration valid</dt>
+    <dd>{{yesno .Status.Sections.Config.Valid}}</dd>
+    <dt>Configuration state</dt>
+    <dd><code>{{.Status.Sections.Config.State}}</code></dd>
+    <dt>Configuration files state</dt>
+    <dd><code>{{.Status.Sections.Render.State}}</code></dd>
+    <dt>Saved version</dt>
+    <dd>{{ptrString .Status.Sections.Render.Generation}}</dd>
+    <dt>Files written</dt>
+    <dd>{{.Status.Sections.Render.FileCount}}</dd>
+    <dt>Last written</dt>
+    <dd>{{ptrTime .Status.Sections.Render.LastRender}}</dd>
+    <dt>Recording service state</dt>
+    <dd><code>{{.Status.Sections.Frigate.State}}</code></dd>
+    {{if .Status.Sections.Frigate.Version}}<dt>Recording service version</dt>
+    <dd>{{ptrString .Status.Sections.Frigate.Version}}</dd>{{end}}
+    {{if .Status.Sections.Frigate.Image.Digest}}<dt>Recording software digest</dt>
+    <dd><code>{{.Status.Sections.Frigate.Image.Digest}}</code></dd>{{end}}
+    {{if .Status.Sections.Frigate.Image.LastError}}<dt>Recording software download error</dt>
+    <dd>{{.Status.Sections.Frigate.Image.LastError}}</dd>{{end}}
+    {{if .Status.Sections.Frigate.LastError}}<dt>Recording service error</dt>
+    <dd>{{.Status.Sections.Frigate.LastError}}</dd>{{end}}
+    <dt>Recording drive state</dt>
+    <dd><code>{{.Status.Sections.Storage.State}}</code></dd>
+    <dt>Recording drive detail</dt>
+    <dd><code>{{.Status.Sections.Storage.DetailState}}</code></dd>
+    <dt>Recording drive path</dt>
+    <dd><code>{{.Status.Sections.Storage.Path}}</code></dd>
+    <dt>Recording drives known</dt>
+    <dd>{{ptrInt .Status.Sections.Storage.MemberCount}}</dd>
+    <dt>Recording drives missing</dt>
+    <dd>{{if .Status.Sections.Storage.MissingMembers}}{{join .Status.Sections.Storage.MissingMembers ", "}}{{else}}None{{end}}</dd>
+    <dt>Network state</dt>
+    <dd><code>{{.Status.Sections.Network.State}}</code></dd>
+    <dt>House network connection</dt>
+    <dd><code>lan0</code>: {{cableLabel .Status.Sections.Network.LAN0}}{{if .Status.Sections.Network.LAN0.LastError}}; {{.Status.Sections.Network.LAN0.LastError}}{{end}}</dd>
+    <dt>Camera network connection</dt>
+    <dd><code>cam0</code>: {{cableLabel .Status.Sections.Network.CAM0}}{{if .Status.Sections.Network.CAM0.LastError}}; {{.Status.Sections.Network.CAM0.LastError}}{{end}}</dd>
+    <dt>Updates state</dt>
+    <dd><code>{{.Status.Sections.Updates.State}}</code></dd>
+    <dt>Installed version slot</dt>
+    <dd>{{ptrString .Status.Sections.Updates.CurrentSlot}}</dd>
+    <dt>Update generation</dt>
+    <dd>{{ptrInt64 .Status.Sections.Updates.Generation}}</dd>
+    <dt>Reset state</dt>
+    <dd><code>{{.Status.Sections.Reset.State}}</code></dd>
+    <dt>Reset level</dt>
+    <dd>{{ptrString .Status.Sections.Reset.Level}}</dd>
+    <dt>Reset completed</dt>
+    <dd>{{ptrTime .Status.Sections.Reset.CompletedAt}}</dd>
+    {{with .Status.Sections.Hardware}}
+    <dt>Hardware state</dt>
+    <dd><code>{{.State}}</code></dd>
+    <dt>Processor</dt>
     <dd>{{.CPU.Model}}</dd>
-    <dt>Cores</dt>
+    <dt>Processor cores</dt>
     <dd>{{.CPU.Cores}}</dd>
     <dt>Memory</dt>
     <dd>{{humanBytes .MemoryBytes}}</dd>
     <dt>Accelerators</dt>
     <dd>{{if .Accelerators}}{{join .Accelerators ", "}}{{else}}None detected{{end}}</dd>
+    {{end}}
   </dl>
-  {{else}}
-  <p>Hardware detection did not report on this build.</p>
-  {{end}}
-</section>
+</details>
 </div>
 {{end}}

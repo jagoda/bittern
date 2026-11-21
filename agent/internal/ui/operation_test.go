@@ -211,7 +211,7 @@ func TestFailedApplyResultNamesTheFailingStep(t *testing.T) {
 		"Technical details",
 		"Reported error",
 		"health check frigate-api failed",
-		"The previous configuration",
+		"What is running now",
 		"Open status",
 	)
 	for _, unwanted := range []string{"Configuration rolled back", "Generation 3", "Rolled back to"} {

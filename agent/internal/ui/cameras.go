@@ -67,7 +67,7 @@ func (h *handler) submitCameraEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.renderError(w, r, "The camera form could not be read", true)
+		h.renderError(w, r, "The camera details did not reach the appliance. Nothing was changed.", true)
 		return
 	}
 	camera, credentialURL, form, validationErrors := h.parseCameraForm(r, existing)
@@ -93,7 +93,7 @@ func (h *handler) submitCameraEdit(w http.ResponseWriter, r *http.Request) {
 		request.CameraCredentials[camera.ID] = credentialURL
 	}
 	if h.operations.running() {
-		h.renderCameraEdit(w, r, existing, form, nil, "An apply is already running. Wait for it to finish on the operation page, then save the camera change again. This form was not applied.")
+		h.renderCameraEdit(w, r, existing, form, nil, "Bittern is already applying a configuration. Wait for it to finish on the operation page, then save the camera change again. Nothing was saved.")
 		return
 	}
 	if err := h.applier.Apply(r.Context(), request); err != nil {
@@ -152,7 +152,7 @@ func (h *handler) removeCamera(w http.ResponseWriter, r *http.Request) {
 			Preview:    h.preview,
 			CameraID:   camera.ID,
 			CameraList: status.CamerasSection{Items: []status.CameraSection{{ID: camera.ID, Name: camera.Name, Address: camera.Address}}},
-			ApplyError: "An apply is already running. Wait for it to finish on the operation page, then remove the camera again. Nothing was removed.",
+			ApplyError: "Bittern is already applying a configuration. Wait for it to finish on the operation page, then remove the camera again. Nothing was removed.",
 		})
 		return
 	}
@@ -169,9 +169,11 @@ func (h *handler) removeCamera(w http.ResponseWriter, r *http.Request) {
 	if camera.CredentialsRef != nil {
 		if err := removeCameraSecret(h.secretsPath(), *camera.CredentialsRef); err != nil {
 			h.render(w, r, http.StatusInternalServerError, "error", pageData{
-				Title:    "The credential could not be deleted",
-				Message:  "The camera was removed from the configuration, but its saved credential is still in /etc/bittern/secrets.yaml.",
-				NextStep: "Remove that camera key from /etc/bittern/secrets.yaml by hand, then reload the camera list. Do not leave an unused credential on the appliance.",
+				Title:     "The camera was removed, but its sign-in was not deleted",
+				Message:   "The camera is no longer in the configuration. The sign-in saved for it is still on the appliance.",
+				NextStep:  "Do not hand on the appliance until the sign-in is removed. Open status and use the support path.",
+				BackURL:   BasePath + "/cameras",
+				BackLabel: "Open cameras",
 			})
 			return
 		}
@@ -183,7 +185,7 @@ func (h *handler) removeCamera(w http.ResponseWriter, r *http.Request) {
 func (h *handler) loadCamera(w http.ResponseWriter, r *http.Request, id string) (*config.Config, *config.Camera, bool) {
 	cfg, validationErrors := config.Load(h.configPath())
 	if len(validationErrors) != 0 || cfg == nil {
-		h.renderError(w, r, "The appliance configuration could not be read, so the camera list is unavailable.", false)
+		h.renderError(w, r, "Bittern could not read the saved configuration, so it cannot show the camera list. Nothing was changed.", false)
 		return nil, nil, false
 	}
 	for index := range cfg.Cameras {
@@ -192,9 +194,11 @@ func (h *handler) loadCamera(w http.ResponseWriter, r *http.Request, id string) 
 		}
 	}
 	h.render(w, r, http.StatusNotFound, "error", pageData{
-		Title:    "Camera not found",
-		Message:  "That camera is not in the appliance configuration.",
-		NextStep: "Open the camera list and choose a camera that is still configured.",
+		Title:     "That camera is no longer in the configuration",
+		Message:   "The camera may have been removed, or it belongs to another setup. Nothing was changed.",
+		NextStep:  "Open the camera list and choose another camera.",
+		BackURL:   BasePath + "/cameras",
+		BackLabel: "Open cameras",
 	})
 	return nil, nil, false
 }
@@ -329,9 +333,9 @@ func (h *handler) markCameraSeen(cameraID string) {
 func flashMessage(code string) string {
 	switch code {
 	case "edited":
-		return "The camera change was applied. The list below reflects the new configuration."
+		return "The camera change was applied."
 	case "removed":
-		return "The camera was removed and its saved credential was deleted."
+		return "The camera was removed and its saved sign-in was deleted."
 	case "picture-ok", "snapshot-ok":
 		return "The picture test passed. The camera sent a picture."
 	case "picture-failed", "snapshot-failed":
@@ -344,7 +348,7 @@ func flashMessage(code string) string {
 func flashError(code string) string {
 	switch code {
 	case "credential":
-		return "The camera was removed, but its saved credential could not be deleted. Remove it from /etc/bittern/secrets.yaml before handing on the appliance."
+		return "The camera was removed, but its saved sign-in could not be deleted. The sign-in is still on the appliance. Open status and use the support path before handing on the appliance."
 	default:
 		return ""
 	}
@@ -352,14 +356,16 @@ func flashError(code string) string {
 
 func (h *handler) renderError(w http.ResponseWriter, r *http.Request, message string, badRequest bool) {
 	code := http.StatusInternalServerError
-	title := "The camera list could not be changed"
+	title := "Bittern could not open the camera list"
 	if badRequest {
 		code = http.StatusBadRequest
-		title = "The camera form could not be read"
+		title = "Bittern could not read the camera details"
 	}
 	h.render(w, r, code, "error", pageData{
-		Title:    title,
-		Message:  message,
-		NextStep: "Open the camera list, check the camera details, and try again. A failed apply leaves the previous configuration in place.",
+		Title:     title,
+		Message:   message,
+		NextStep:  "Open the camera list, check the camera details, and try again. Nothing was applied, so the previous configuration is still running.",
+		BackURL:   BasePath + "/cameras",
+		BackLabel: "Open cameras",
 	})
 }
