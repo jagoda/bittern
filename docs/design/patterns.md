@@ -177,7 +177,7 @@ stale status, partial data, no data yet, unavailable API, expired session.
 | S4 | Every failing section names the failing step, the effect, and the next action. | Q7 and the state matrix. |
 | S5 | Evidence, raw paths, and per-check detail sit behind a disclosure, not in the primary sentence. | Q10 and template read. |
 | S6 | The 15 second refresh does not move focus, steal scroll, or announce every unchanged section. | Q6 and a keyboard pass with the fragment refresh. |
-| S7 | Tables are comparison only, inside a named focusable scroll region. | Q4 and Q6; keyboard pass. |
+| S7 | Tables are comparison only, inside a named focusable scroll region; rows that are records stack as a description list below 44rem. | Q4 and Q6; keyboard pass and 360 screenshot. |
 | S8 | A healthy page may have no filled button. A degraded page has exactly one repair action. | Q1 and the state matrix. |
 
 The current status page has an overall badge and reason, but then nine cards of equal weight. It

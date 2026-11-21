@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.15 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.16 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,29 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.16: 2026-11-21
+
+- Class: component
+- What changed: below 44rem the status render checks, configuration problems, status network, and
+  wizard network tables render as `.table-stack` description lists instead of scrolling. The row
+  subject and its state share the first line; the message, address, or problem detail sits beneath;
+  `Problem`, `Cable`, and `Address` labels stay in text. The table, its named focusable scroll
+  region, and `--measure-table` remain at 44rem and above, and the region is hidden from focus and
+  the accessibility tree below the breakpoint. The caption is a visible `.table-caption` outside
+  both versions so it never scrolls or disappears. [components.md](components.md#stacked-record-list)
+  records the variant. This corrects the phone behaviour in [v0.15](#v015-2026-11-21).
+- Why: at 360 the render-checks `Message` column was clipped at the card edge, showing `Mes` and a
+  cut sentence, and nothing told the reader the table scrolled. These rows are records, not a
+  comparison. CSS-only stacking would require `display: block` on table elements, which the design
+  system forbids and which can drop table semantics, so the templates render an honest `dl` for
+  the narrow width and keep the table for the wide width.
+- Evidence: [the table legibility note](../notes/2026-11-21-table-legibility.md);
+  `build/ui-screenshots/status-ready-360x800.png` and `status-ready-1280x800.png`;
+  `build/ui-screenshots/status-failed-360x800.png`;
+  `build/ui-screenshots/wizard-network-360x800.png`; the browser check with 0 failures and 0
+  warnings at all four widths; and the routes test that asserts every table wrapper is a named,
+  focusable region.
 
 ## v0.15: 2026-11-21
 

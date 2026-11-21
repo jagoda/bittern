@@ -5,9 +5,9 @@
 {{template "preview-notice" .}}
 <div class="card">
   <h2>Connections found</h2>
-  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="network-connections">
-    <table>
-      <caption id="network-connections">Network connections</caption>
+  <p class="table-caption" id="network-connections">Network connections</p>
+  <div class="table-wrap stack-at-phone" role="region" tabindex="0" aria-labelledby="network-connections">
+    <table aria-labelledby="network-connections">
       <thead>
         <tr>
           <th scope="col">Connection</th>
@@ -29,6 +29,18 @@
       </tbody>
     </table>
   </div>
+  <dl class="table-stack" aria-labelledby="network-connections">
+    <div class="table-stack-row">
+      <dt class="table-stack-term">House network</dt>
+      <dd class="table-stack-state"><span class="table-stack-label">Cable</span> {{yesno .Network.LANCarrier}}</dd>
+      <dd class="table-stack-detail"><span class="table-stack-label">Address</span> <span class="break-token">{{.Network.LANAddress}}</span></dd>
+    </div>
+    <div class="table-stack-row">
+      <dt class="table-stack-term">Camera network</dt>
+      <dd class="table-stack-state"><span class="table-stack-label">Cable</span> {{yesno .Network.CAMCarrier}}</dd>
+      <dd class="table-stack-detail"><span class="table-stack-label">Address</span> <span class="break-token">{{.Network.CAMAddress}}</span></dd>
+    </div>
+  </dl>
   <p>{{.Network.Detail}}</p>
   <details class="disclosure">
     <summary>Technical details</summary>

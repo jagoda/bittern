@@ -404,26 +404,53 @@ fields and the current camera disclosure contains required fields.
 ## Table and table wrapper
 
 - Class: extend.
-- Purpose: compare rows and columns when comparison is the task.
-- Anatomy: a named scroll region; optional caption; table head; body; row headers; cells.
-- Variants: comparison table; error table; render-check table; interface table.
-- States: normal, empty, many rows, long cell, narrow width, horizontal scroll, keyboard focus.
+- Purpose: compare rows and columns when comparison is the task, or list independent records when it
+  is not.
+- Anatomy: a named scroll region above 44rem or a stacked description list below it; optional
+  caption; table head; body; row headers; cells.
+- Variants: comparison table; error table; render-check table; interface table; stacked record
+  list.
+- States: normal, empty, many rows, long cell, narrow width, horizontal scroll, keyboard focus,
+  stacked.
 - Tokens: `--type-body`, `--type-meta`, `--color-surface`, `--color-border-subtle`,
   `--color-text`, `--space-8`, `--space-12`, `--border-width`, `--measure-table`, `--focus-ring`.
 - Do: use a table only for comparison. Put it in a named, focusable scroll region with a visible
   header. Keep the caption or an `aria-labelledby` name. Keep ordinary words whole; mark a cell
-  whose value is a path, UUID, or digest with `.break-token` so only that value may break.
+  whose value is a path, UUID, or digest with `.break-token` so only that value may break. When the
+  rows are records and comparison is not the task, render the same rows as a `.table-stack`
+  description list below 44rem and hide the table and its region.
 - Don't: use a table for layout. Do not restyle a table with `display: block` or `flex`. Do not let
   the page scroll sideways because the table cannot.
 - Accessibility: `<caption>` or an accessible name, `th scope`, `role="region"` with
-  `aria-labelledby`, `tabindex="0"` on the scroll region, no clipped error text.
+  `aria-labelledby`, `tabindex="0"` on the scroll region, `dt`/`dd` pairs and value labels in text
+  in the stacked list, no clipped error text.
 - Check: Q4, Q6, and Q8 in [the professional test](professional-test.md); keyboard pass and 360
   screenshot.
 
 The table is extended because `.table-wrap` first shipped scrolling but without focus or a name,
 so a keyboard user could not reach hidden columns. `status_panel.html` and `network.html` now render
 the wrapper as a region named by its caption, and the stylesheet keeps ordinary words whole while
-`.break-token` cells break only an unbreakable value.
+`.break-token` cells break only an unbreakable value. Below 44rem those templates render the same
+rows as a `.table-stack` description list and hide the table and its region. The stack is the
+honest phone semantics; do not restyle the table with `display: block` to get the same shape.
+
+### Stacked record list
+
+- Class: extend.
+- Purpose: show one record per row when comparison is not the task and the viewport is below 44rem.
+- Anatomy: `.table-stack` list; `.table-stack-row`; a `.table-stack-term` subject;
+  `.table-stack-state` on the same line; `.table-stack-value` or `.table-stack-detail` beneath;
+  `.table-stack-label` naming a value that would otherwise be ambiguous.
+- States: normal, many rows, long value, long message.
+- Tokens: the table tokens above.
+- Do: render the same rows as the table above the breakpoint and as the stack below it, and keep the
+  visible `.table-caption` outside both so it stays visible. Hide the inactive version with
+  `display: none`.
+- Don't: put different content in the two versions, hide the only copy of a value, or restyle the
+  table with `display: block` or `flex`.
+- Accessibility: `dl` with `dt`/`dd` pairs, named by `aria-labelledby`; the hidden version leaves
+  the accessibility tree. Keep labels in text, not in a colour or position alone.
+- Check: Q4, Q6, and Q8; 360 and 1280 screenshots.
 
 ## Inline alert and notice
 

@@ -28,9 +28,9 @@
     <dd>{{if .Status.Sections.Config.Valid}}No problems found{{else}}Problems found{{end}}</dd>
   </dl>
   {{if .Status.Sections.Config.Errors}}
-  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="status-config-problems">
-    <table class="table-wide">
-      <caption id="status-config-problems">Configuration problems</caption>
+  <p class="table-caption" id="status-config-problems">Configuration problems</p>
+  <div class="table-wrap stack-at-phone" role="region" tabindex="0" aria-labelledby="status-config-problems">
+    <table class="table-wide" aria-labelledby="status-config-problems">
       <thead>
         <tr>
           <th scope="col">Setting</th>
@@ -49,6 +49,15 @@
       </tbody>
     </table>
   </div>
+  <dl class="table-stack" aria-labelledby="status-config-problems">
+    {{range .Status.Sections.Config.Errors}}
+    <div class="table-stack-row">
+      <dt class="table-stack-term break-token">{{.Path}}</dt>
+      <dd class="table-stack-value"><span class="table-stack-label">Problem</span> {{.Rule}}</dd>
+      <dd class="table-stack-detail">{{.Message}}</dd>
+    </div>
+    {{end}}
+  </dl>
   {{else}}
   <p>No configuration problems.</p>
   {{end}}
@@ -70,9 +79,9 @@
     <dd>{{ptrTime .Status.Sections.Render.LastRender}}</dd>
   </dl>
   {{if .Status.Sections.Render.Validation}}
-  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="status-render-checks">
-    <table class="render-checks table-wide">
-      <caption id="status-render-checks">Configuration file checks</caption>
+  <p class="table-caption" id="status-render-checks">Configuration file checks</p>
+  <div class="table-wrap stack-at-phone" role="region" tabindex="0" aria-labelledby="status-render-checks">
+    <table class="render-checks table-wide" aria-labelledby="status-render-checks">
       <thead>
         <tr>
           <th scope="col">Check</th>
@@ -91,6 +100,15 @@
       </tbody>
     </table>
   </div>
+  <dl class="table-stack" aria-labelledby="status-render-checks">
+    {{range .Status.Sections.Render.Validation}}
+    <div class="table-stack-row">
+      <dt class="table-stack-term">{{.Name}}</dt>
+      <dd class="table-stack-state"><span class="state-badge state-{{.State}}">{{sectionLabel .State}}</span></dd>
+      <dd class="table-stack-detail">{{.Message}}</dd>
+    </div>
+    {{end}}
+  </dl>
   {{else}}
   <p>No configuration file checks have reported yet.</p>
   {{end}}
@@ -157,9 +175,9 @@
     <span class="state-badge state-{{.Status.Sections.Network.State}}">{{sectionLabel .Status.Sections.Network.State}}</span>
   </div>
   {{if ne .Status.Sections.Network.State "unknown"}}
-  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="status-network-connections">
-    <table>
-      <caption id="status-network-connections">Network connections</caption>
+  <p class="table-caption" id="status-network-connections">Network connections</p>
+  <div class="table-wrap stack-at-phone" role="region" tabindex="0" aria-labelledby="status-network-connections">
+    <table aria-labelledby="status-network-connections">
       <thead>
         <tr>
           <th scope="col">Connection</th>
@@ -178,6 +196,18 @@
       </tbody>
     </table>
   </div>
+  <dl class="table-stack" aria-labelledby="status-network-connections">
+    <div class="table-stack-row">
+      <dt class="table-stack-term">House network</dt>
+      <dd class="table-stack-state">{{cableLabel .Status.Sections.Network.LAN0}}</dd>
+      <dd class="table-stack-detail"><span class="table-stack-label">Address</span> <span class="break-token">{{ptrString .Status.Sections.Network.LAN0.Address}}</span></dd>
+    </div>
+    <div class="table-stack-row">
+      <dt class="table-stack-term">Camera network</dt>
+      <dd class="table-stack-state">{{cableLabel .Status.Sections.Network.CAM0}}</dd>
+      <dd class="table-stack-detail"><span class="table-stack-label">Address</span> <span class="break-token">{{ptrString .Status.Sections.Network.CAM0.Address}}</span></dd>
+    </div>
+  </dl>
   {{end}}
 </section>
 
