@@ -39,8 +39,11 @@ reference validator is [tests/checks/validate_config.py](checks/validate_config.
 in [schema/validation.md](../schema/validation.md). The unit-enablement check in
 [checks/unit_enablement.py](checks/unit_enablement.py) compares the units `install.sh` enables or
 starts and apply renders with the units the QEMU harness asserts enabled after a reboot; it runs in
-`make check` and fails naming the missing unit. The QEMU harness is documented in
-[qemu/README.md](qemu/README.md) and the Frigate fixture in
+`make check` and fails naming the missing unit. The design check in
+[checks/design_check.py](checks/design_check.py) parses `ui/static/*.css` and fails on a colour
+literal or a raw `px` or `rem` value outside `:root`, on `text-transform: uppercase`, and on
+`!important`; it runs in `make check` and fails closed on an unreadable or unparseable file. The
+QEMU harness is documented in [qemu/README.md](qemu/README.md) and the Frigate fixture in
 [fixtures/frigate/README.md](fixtures/frigate/README.md). The cleanup test in
 [cleanup/test_cleanup.py](cleanup/test_cleanup.py) runs `packaging/cleanup.sh` against a temporary root
 with fake systemd, Docker, nftables, apt-get and mount commands. It proves plan-only mode, the chrony

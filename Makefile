@@ -17,16 +17,17 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check bundle-check cleanup-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
 		'Bittern repository tasks:' \
 		'' \
-		'  make check       Run every local check (link, schema, style, bundle, test)' \
+		'  make check       Run every local check (link, schema, style, design, bundle, test)' \
 		'  make schema      Validate the schema example and fixture suite' \
 		'  make link-check  Check Markdown links and component READMEs' \
 		'  make style-check Check Markdown style rules' \
+		'  make design-check Check stylesheet tokens, casing, and !important rules' \
 		'  make bundle-check Check the pinned Frigate fixture manifest' \
 		'  make cleanup-test Test packaging/cleanup.sh against a temporary root' \
 		'  make unit-enablement-check  Check units enabled by the payload against the QEMU reboot assertions' \
@@ -65,12 +66,16 @@ link-check:
 style-check:
 	@$(PYTHON) tests/checks/style_check.py
 
+design-check:
+	@$(PYTHON) tests/checks/design_check.py
+
 check:
 	@status=0; \
 	$(PYTHON) tests/checks/link_check.py || status=1; \
 	$(PYTHON) $(SCHEMA_VALIDATOR) schema/examples/four-cameras.yaml || status=1; \
 	$(PYTHON) $(SCHEMA_VALIDATOR) --suite tests/schema/cases.json || status=1; \
 	$(PYTHON) tests/checks/style_check.py || status=1; \
+	$(PYTHON) tests/checks/design_check.py || status=1; \
 	$(PYTHON) tests/fixtures/frigate/check.py || status=1; \
 	$(PYTHON) tests/cleanup/test_cleanup.py || status=1; \
 	$(PYTHON) tests/checks/unit_enablement.py || status=1; \

@@ -177,7 +177,6 @@ trigger usually means a drive-by restyle or a class change smuggled into a ticke
 | Duplicate label and legend: legend "Camera" with label "Camera name"; a visually hidden label on setup | Fieldsets were added for grouping after the labels were written | frontend, [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) | The next edit-form change, or a second Q9 finding on the same pattern |
 | `.facts` stacks every pair below 38rem | The phone-first rule was applied to every row, including short ones | frontend, BIT-033 | Reading a 1280 or 1920 screenshot of a fact list, or a comparison task that needs a table |
 | Raw path or identifier in primary copy: `review.html` config path, status "Path" | The value was printed where it was available, not where the owner needs it | frontend, BIT-033 | The next change to review or status, or a second Q10 finding |
-| `.state-badge` and `.field-required` are uppercased | Uppercase made small text legible before the type scale existed | frontend | The token implementation chunk, or a second Q9 finding |
 | A filled `Edit` on every camera card, and a filled `Open setup` as the only empty-state action | Card actions were styled once for the first card and never revisited | frontend, [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) | The next camera-list change, or the empty-state fix that lands with it |
 | Removing a camera uses the primary button style | The destructive variant does not exist in the stylesheet yet | frontend | The variant lands in `components.md`; the next remove-page change |
 | "Advanced settings" disclosure contains the required RTSP port and path | The form grew and required fields were moved to the bottom | [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) | The next camera-form change, or the disclosure component work |
@@ -189,7 +188,6 @@ trigger usually means a drive-by restyle or a class change smuggled into a ticke
 | The control border is 1.72:1 on white | One border token served decoration and control boundaries | maintainer | The token implementation chunk |
 | The stepper hides every step except the current one at phone width and builds "Step N" in CSS | Earlier phone layout predates the stepper pattern | frontend, BIT-033 | The next wizard change |
 | Every fieldset has a border | Browser default plus a border rule that was never scoped | frontend | The field component work, or a second nested-container finding |
-| There is no `make design-check` | Every rule is prose and the browser check measures geometry only | frontend | The second violation of a rule that a static check can decide reliably |
 | Screenshots are gitignored and gone after the run | Retention is undecided in [OQ-28](../open-questions.md) | maintainer | OQ-28 is answered, or a review needs a screenshot from an earlier run |
 
 A row leaves the table when the fix lands with its evidence, or when the no-action reason is

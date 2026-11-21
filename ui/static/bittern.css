@@ -452,8 +452,7 @@ fieldset legend {
   margin-inline-start: var(--space-4);
   color: var(--color-text-muted);
   font-size: var(--font-size-meta);
-  font-weight: var(--font-weight-regular);
-  text-transform: uppercase;
+  font-weight: var(--font-weight-strong);
 }
 
 .disclosure {
@@ -667,7 +666,6 @@ button:disabled {
   padding: var(--space-4) var(--space-8);
   font-size: var(--font-size-meta);
   font-weight: var(--font-weight-strong);
-  text-transform: uppercase;
   vertical-align: middle;
   white-space: nowrap;
 }
@@ -1049,9 +1047,7 @@ button:disabled {
 
 .camera-checks .state-badge {
   font-size: var(--font-size-meta);
-  letter-spacing: normal;
   padding: var(--space-4) var(--space-8);
-  text-transform: none;
 }
 
 .camera-actions {

@@ -236,9 +236,8 @@ list, not a per-screen deviation.
 - Check: Q5 and Q9 in [the professional test](professional-test.md); greyscale screenshot and the
   contrast table in [tokens.md](tokens.md).
 
-The status badge is extended because the current `.state-badge` uppercases the word and has no
-shape beyond the pill. The target keeps the word, adds a state glyph or border, and uses sentence
-case.
+The status badge is extended because the current `.state-badge` has no shape beyond the pill. The
+target keeps the word and adds a state glyph or border; the word is already sentence case.
 
 ## State pill
 
@@ -310,9 +309,10 @@ adds a real destructive variant and a quiet button, and keeps one filled action 
   action.
 - Variants: single field; field group; radio group; optional disclosure group; read-only value.
 - States: default, focus, filled, required, optional, error, disabled, read-only, long value.
-- Tokens: `--type-label`, `--type-hint`, `--type-body`, `--color-text`, `--color-text-muted`,
-  `--color-border-control`, `--color-failed-text`, `--color-failed-surface`, `--radius-control`,
-  `--border-width`, `--space-8`, `--space-12`, `--space-16`, `--space-24`, `--measure-control`,
+- Tokens: `--type-label`, `--type-hint`, `--type-body`, `--font-size-meta`,
+  `--font-weight-strong`, `--color-text`, `--color-text-muted`, `--color-border-control`,
+  `--color-failed-text`, `--color-failed-surface`, `--radius-control`, `--border-width`,
+  `--space-8`, `--space-12`, `--space-16`, `--space-24`, `--measure-control`,
   `--measure-hint`, `--focus-ring`.
 - Do: put the label above the input. Mark required fields visibly and mark optional fields or
   groups. Validate on submit, keep values, link the summary, and use the same wording at the
@@ -550,7 +550,7 @@ style choice.
 | Duplicate label and legend | Heading names the object, label names the property, hint names the constraint | Q9; template read |
 | A two-column fact row below 44rem | Stack below 44rem; above it, two columns with a content-sized label column | Q4; 360 and 1280 screenshots |
 | Copy containing a file path | Owner word in primary copy; raw path in evidence or the support bundle | Q10; template read |
-| Uppercase state and required markers | Sentence case with weight and a badge shape | Q9; CSS grep |
+| Uppercase state and required markers | Sentence case with weight and a badge shape | Q9; make design-check |
 | More than one filled button per screen | One page-level primary action; card actions secondary or links | Q1; template read |
 | A destructive action in the primary action style | Destructive button variant with the effect stated before it | Q1 and Q9; template read |
 | A generic "Advanced" disclosure | Named summary with the fields it contains; required fields stay outside | Q9; template read |
@@ -570,7 +570,6 @@ Current evidence for the list:
   the v0.1 rule stacks below 44rem.
 - `review.html` prints `.Plan.ConfigPath` under "Configuration file"; the status page prints a raw
   path under "Path".
-- `.state-badge` and `.field-required` use `text-transform: uppercase`.
 - The camera list has a filled `Edit` on every card, and the empty state has a filled `Open setup`.
 - `camera-remove.html` uses the default filled button for "Remove camera".
 - The camera "Advanced settings" disclosure contains the required RTSP port and path.
@@ -587,7 +586,8 @@ Current evidence for the list:
 | Check | What it proves | Where |
 | --- | --- | --- |
 | Template read | Component does not know a route or a flow | Q1, Q3 |
-| CSS grep | No hex, raw `px`, off-scale spacing, or unapproved shadow | Q3 |
+| CSS grep | Off-scale spacing, an unapproved shadow, or a transition the token set does not own | Q3 |
+| `make design-check` | No colour literal, raw `px` or `rem`, uppercase transform, or `!important` | Q3 |
 | 360 and 1280 screenshot | Wrapping, hierarchy, density, target size | Q2 and Q4 |
 | 1920 screenshot | Wide-page use, fact pair, line length | Q4 |
 | Greyscale screenshot | State is not colour-only | Q5 |

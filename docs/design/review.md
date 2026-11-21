@@ -63,13 +63,13 @@ Commands, in order:
 
 ```sh
 make ui-browser-check   # geometry floor; opt-in, needs Node and Playwright
-make check              # offline: links, schema, style, fixtures, packaging, Go tests
+make check              # offline: links, schema, style, design, fixtures, packaging, Go tests
 ```
 
-There is no `make design-check` yet. The design rules are prose plus the browser check, and the
-static check is the review step named in the rule, such as a CSS grep for hex values and raw
-pixels outside `:root`. If a rule is violated twice, [evolution.md](evolution.md) makes the missing
-check the work, and this document gains the target when it exists.
+`make design-check` enforces the mechanical stylesheet rules: no colour literal or raw `px` or
+`rem` value outside `:root`, no `text-transform: uppercase`, and no `!important`. It runs inside
+`make check`. The richer design rules still need the browser check and the screenshot read. If a
+rule is violated twice, [evolution.md](evolution.md) makes the missing check the work.
 
 ## Review sequence
 

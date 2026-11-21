@@ -34,9 +34,9 @@ blue so it cannot be confused with the green ok state. That change is called out
 - No shadow token exists while there is no overlay. Add one only with a real overlay component and
   an elevation reason.
 
-Check: Q3 in [the professional test](professional-test.md), the mapping table below, and a CSS
-grep for `#[0-9a-fA-F]{3,8}` and `[0-9]+px` outside `:root`. The current stylesheet already fails
-this rule, which is why the mapping is explicit.
+Check: Q3 in [the professional test](professional-test.md), the mapping table below, and
+`make design-check`, which fails on a colour literal or a raw `px` or `rem` value outside
+`:root`. The token implementation has landed, so the current stylesheet passes it.
 
 ## The token block
 
@@ -403,10 +403,9 @@ When a rule needs a value that is not in this document, one of two things is tru
 A one-off value that is not a token is an exception. It needs a reason, a scope, an expiry, and a
 removal ticket, and it is recorded as a finding. "It looked better" is not a reason.
 
-Check: Q3 in [the professional test](professional-test.md), the mapping table, and the CSS grep.
-The grep is a review step until the stylesheet test exists; the later implementation chunk should
-add a test that fails on a hex value or a raw pixel outside `:root`, with an allowlist for
-breakpoints and the touch-target constants.
+Check: Q3 in [the professional test](professional-test.md), the mapping table, and
+`make design-check`. It fails on a colour literal or a raw `px` or `rem` value outside `:root`,
+apart from a media query condition.
 
 ## Provisional choices
 

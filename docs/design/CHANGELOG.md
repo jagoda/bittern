@@ -35,6 +35,19 @@ a date-stamped batch of class changes; the date is how it maps to an app release
 - Evidence: the 360 by 800 screenshot `build/ui-screenshots/wizard-storage-360x800.png` and
   [the Level 2 hardware run findings](../notes/2026-11-17-level2-hardware-run.md), finding 2.
 
+## v0.2: 2026-11-21
+
+- Class: component variant
+- Status: Accepted
+- What changed: `.state-badge` and `.field-required` render in sentence case. The badge keeps its
+  pill shape and strong weight; the required marker keeps its inline position and uses strong
+  weight. `make design-check` now enforces the mechanical stylesheet rules: no colour literal or
+  raw `px` or `rem` value outside `:root`, no `text-transform: uppercase`, and no `!important`.
+- Why: the retire list forbids uppercase state and required markers, and the design-debt trigger
+  fired with the token implementation. The stylesheet had no automated check for the token rules.
+- Evidence: the [retire list](components.md#retire-list), the [token rules](tokens.md#rules), and
+  `make design-check` passing on `ui/static/bittern.css`.
+
 ## v0: 2026-11-18
 
 - Class: adoption

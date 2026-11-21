@@ -32,9 +32,10 @@ make ui-browser-check   # geometry floor, opt-in; needs Node and Playwright
 make check              # offline link, schema, style, fixture and Go checks
 ```
 
-`make design-check` does not exist. Do not add one, a dependency, a build step, or a CI job. If the
-browser check cannot run, say so in the change and do not call the change reviewed. Provision it
-once from `tests/browser/README.md`.
+`make design-check` is the offline stylesheet check. It fails on a colour literal or a raw `px`
+or `rem` value outside `:root`, on `text-transform: uppercase`, and on `!important`. It runs
+inside `make check`. If the browser check cannot run, say so in the change and do not call the
+change reviewed. Provision it once from `tests/browser/README.md`.
 
 ## Write the change
 

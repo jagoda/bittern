@@ -241,13 +241,12 @@ something specific.
 the result. One noun per object across screens. A status word is the same word in the badge, the
 sentence, and the evidence.
 
-**Fail example.** [`ui/static/bittern.css`](../../ui/static/bittern.css) uppercases `.state-badge`
-and `.field-required`. The camera list says `Remove` while the confirmation says `Remove camera`.
-The review page says `Configuration file` and `Apply`, the status page says `Render and
-validation`, and the camera page says `Camera change`. The owner has to decide whether these are
-the same things. Fix: sentence case, one verb for the transaction, and one noun per object.
+**Fail example.** The camera list says `Remove` while the confirmation says `Remove camera`. The
+review page says `Configuration file` and `Apply`, the status page says `Render and validation`,
+and the camera page says `Camera change`. The owner has to decide whether these are the same
+things. Fix: sentence case, one verb for the transaction, and one noun per object.
 
-**Record.** `Q9: fail`, the strings, the CSS transform, and the synonym list.
+**Record.** `Q9: fail`, the strings, and the synonym list.
 
 ## Q10: does owner copy contain system nouns?
 
