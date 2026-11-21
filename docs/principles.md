@@ -246,8 +246,8 @@ does not apply gets a one-line reason in the review.
 - Rule: A destructive action names the object and the exact effect, then asks for a deliberate
   confirmation. A cancelled or failed action changes nothing.
 - Evidence: The current camera remove flow in [camera-remove.html](../ui/templates/camera-remove.html)
-  names the camera, its address, and its identifier, and states that removal stops the reservation
-  and stream, deletes the saved credential, and keeps recordings. [ADR 0017](adr/0017-reset-levels-and-decommissioning.md)
+  names the camera and its address, and states that removal stops the address reservation and video
+  stream, deletes the saved credential, and keeps recordings. [ADR 0017](adr/0017-reset-levels-and-decommissioning.md)
   and [BIT-010](plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton) require
   typed confirmation for wipe and reset.
 - Do: "Remove Front door. This stops its reservation and stream, deletes its saved credential, and

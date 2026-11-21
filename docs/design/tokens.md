@@ -196,6 +196,7 @@ control that explains itself still has to be readable.
 | `--color-ok-text` on `--color-ok-surface` | 8.05:1 | 4.5:1 | Ok badge |
 | `--color-degraded-text` on `--color-degraded-surface` | 6.78:1 | 4.5:1 | Degraded badge |
 | `--color-failed-text` on `--color-failed-surface` | 8.01:1 | 4.5:1 | Failed badge |
+| `--color-failed-text` on `--color-surface` | 9.14:1 | 4.5:1 | Destructive button label and border |
 | `--color-unknown-text` on `--color-unknown-surface` | 8.94:1 | 4.5:1 | Unknown badge |
 | `--color-disabled-text` on `--color-disabled-surface` | 6.25:1 | 4.5:1 | Product floor, WCAG exempt |
 | `--color-notice-text` on `--color-notice-surface` | 7.30:1 | 4.5:1 | Informational notice |

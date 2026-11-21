@@ -286,9 +286,9 @@ failed, succeeded, object already gone.
 | D6 | A low-blast action prefers undo over a dialog. A routine action is not confirmed just because it is reversible. | Q1 and the interaction research. |
 | D7 | The destructive action is never pre-ticked, never the default focus, and never hidden behind a hover. | Q6 and template read. |
 
-The current camera remove page already names the camera, the address, and the effect, and states
-that recordings are kept. That is the part to keep. It renders "Remove camera" with the default
-filled button, so D4 is the fix.
+The camera remove page names the camera, the address, and the effect, and states that recordings
+are kept. The confirmation uses the destructive button variant, and the camera list reaches it
+through the quiet destructive link.
 
 ## Degraded or error state
 

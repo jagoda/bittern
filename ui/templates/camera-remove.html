@@ -13,15 +13,13 @@
   <dl class="facts">
     <dt>Address</dt>
     <dd>{{.Address}}</dd>
-    <dt>Identifier</dt>
-    <dd>{{.ID}}</dd>
   </dl>
   {{end}}
-  <p>Removing the camera applies a new configuration without it, stops its reservation and Frigate stream, and deletes its saved credential. Recordings already on disk are not deleted.</p>
+  <p>Removing the camera applies a new configuration without it, stops its address reservation and video stream, and deletes its saved credential. Recordings already on disk are not deleted.</p>
   <form method="post" action="/ui/cameras/{{.CameraID}}/remove">
     {{template "csrf" .}}
     <div class="form-actions">
-      <button type="submit">Remove camera</button>
+      <button type="submit" class="button destructive">Remove camera</button>
       <a href="/ui/cameras">Cancel</a>
     </div>
   </form>

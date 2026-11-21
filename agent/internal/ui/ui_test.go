@@ -261,7 +261,9 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		"dhcp lease: active dnsmasq lease",
 		"onvif-device: No ONVIF XAddr; WS-Discovery did not answer",
 		"dhcp lease, onvif",
-		"Discover cameras again",
+		`class="button secondary">Discover cameras again</button>`,
+		`class="button secondary">Use this camera</button>`,
+		`<button type="submit">Review configuration</button>`,
 	)
 
 	statusCode, review := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
@@ -719,8 +721,31 @@ func TestCameraListShowsManagedFieldsAndActions(t *testing.T) {
 		"Enabled",
 		"/ui/cameras/front_door/edit",
 		"/ui/cameras/front_door/snapshot",
-		`class="quiet-destructive" href="/ui/cameras/front_door/remove"`,
+		`class="quiet-destructive" href="/ui/cameras/front_door/remove">Remove camera</a>`,
 	)
+}
+
+func TestCameraRemoveUsesDestructiveButtonAndOwnerCopy(t *testing.T) {
+	configPath, secretsPath := writeCameraFixture(t)
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+	})
+
+	body := getPageBody(t, client, server.URL+"/ui/cameras/front_door/remove")
+	assertContains(t, body,
+		"Remove camera",
+		`class="button destructive">Remove camera</button>`,
+		"Front door",
+		"10.77.0.20",
+		"stops its address reservation and video stream",
+		"Recordings already on disk are not deleted",
+	)
+	for _, unwanted := range []string{"<dt>Identifier</dt>", "<dd>front_door</dd>", "Frigate stream"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("remove page contains internal copy %q", unwanted)
+		}
+	}
 }
 
 func TestCameraEditDoesNotShowTheWizardSelectionFlow(t *testing.T) {

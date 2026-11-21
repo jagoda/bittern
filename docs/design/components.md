@@ -35,7 +35,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Fact list | `.facts`, `dl`, `dt`, `dd` | Extend |
 | Status badge | `.state-badge`, `.state-*` | Extend |
 | State pill | `.badge`, `.badge-disabled` | Extend |
-| Button | `.button`, `button`, `.button.secondary`, `.link-button` | Extend |
+| Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
@@ -274,7 +274,7 @@ target keeps the word and adds a state glyph or border; the word is already sent
   `--focus-ring`.
 - Do: put a verb and the result on the label: "Apply configuration", "Add camera", "Remove
   camera". Use one filled primary button per decision. Use the destructive variant only for a
-  destructive action.
+  destructive action, and place the effect statement above it.
 - Don't: use "OK", "Submit", "Yes", or "Continue" when the next screen does something specific. Do
   not use a filled primary button for a destructive action. Do not disable submit without an
   explanation.
@@ -285,8 +285,11 @@ target keeps the word and adds a state glyph or border; the word is already sent
   screenshot.
 
 The button is extended because the current stylesheet has primary and secondary variants, a
-link-button used for sign-out, and a destructive action rendered as a primary button. The target
-adds a real destructive variant and a quiet button, and keeps one filled action per decision.
+link-button used for sign-out, and a destructive action that needs its own treatment. The
+destructive variant is an outlined button with `--color-failed-text` on its border and label, a
+`--color-surface` fill, and a `--color-failed-surface` hover. The label repeats the action and the
+effect statement sits above it, so the consequence is not carried by colour alone. The variant keeps
+one filled action per decision.
 
 ## Link
 
@@ -585,7 +588,6 @@ Current evidence for the list:
 - `review.html` prints `.Plan.ConfigPath` under "Configuration file"; the status page prints a raw
   path under "Path".
 - The camera list has a filled `Edit` on every card, and the empty state has a filled `Open setup`.
-- `camera-remove.html` uses the default filled button for "Remove camera".
 - The camera "Advanced settings" disclosure contains the required RTSP port and path.
 - The status page and camera list show state as a word and a tint, but the badge has no shape
   beyond the pill.

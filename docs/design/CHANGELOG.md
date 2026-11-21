@@ -1,8 +1,8 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.4 current, v0.3 proposed. The tokens, fact rows and component variants from
-  v0.1 to v0.4 are implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer
+- Status: Accepted; v0.5 current, v0.3 proposed. The tokens, fact rows and component variants from
+  v0.1 to v0.5 are implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer
   remains documentation until [ADR 0027](../adr/0027-flow-layer-above-patterns.md) is accepted.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
   [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
@@ -18,6 +18,24 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.5: 2026-11-21
+
+- Class: component variant
+- What changed: implemented the destructive button variant in `ui/static/bittern.css` and documented
+  its anatomy in [components.md](components.md#button). It is an outlined button with
+  `--color-failed-text` on the border and label, a `--color-surface` fill, and a
+  `--color-failed-surface` hover. The camera remove confirmation now uses it for `Remove camera`,
+  and the camera list reaches the same confirmation through the quiet destructive link labelled
+  `Remove camera`.
+- Why: the remove confirmation rendered the irreversible action in the filled primary style, so it
+  looked like the safe action. The explicit variant separates it from primary and secondary while
+  the effect statement and the action label carry the consequence without relying on red alone.
+- Evidence: `build/ui-screenshots/camera-remove-360x800.png`,
+  `build/ui-screenshots/camera-remove-1280x800.png`,
+  `build/ui-screenshots/cameras-360x800.png`, and
+  `build/ui-screenshots/cameras-1280x800.png`, read with the failed-border and label contrast pair
+  `--color-failed-text` on `--color-surface` in [tokens.md](tokens.md).
 
 ## v0.4: 2026-11-21
 

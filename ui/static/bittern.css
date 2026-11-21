@@ -609,6 +609,20 @@ button:hover {
   background: var(--color-notice-surface);
 }
 
+.button.destructive,
+button.destructive {
+  background: var(--color-surface);
+  border-color: var(--color-failed-text);
+  color: var(--color-failed-text);
+}
+
+.button.destructive:hover,
+button.destructive:hover {
+  background: var(--color-failed-surface);
+  border-color: var(--color-failed-text);
+  color: var(--color-failed-text);
+}
+
 .button.quiet,
 button.quiet {
   border-color: transparent;
