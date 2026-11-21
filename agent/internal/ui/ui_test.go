@@ -481,7 +481,7 @@ func TestCameraValidationKeepsValuesAndExplainsFix(t *testing.T) {
 		"Start the RTSP path with a slash",
 		`value="not-an-address"`,
 		`value="stream1"`,
-		`class="disclosure advanced-settings" open="open"`,
+		`class="disclosure advanced-settings">`,
 	)
 }
 
@@ -741,7 +741,7 @@ func TestCameraEditDoesNotShowTheWizardSelectionFlow(t *testing.T) {
 		"Apply camera change",
 		`value="Front door"`,
 		`value="10.77.0.20"`,
-		"Advanced settings",
+		"MAC address and sign-in",
 		"Camera identity",
 		"Stream",
 		"Camera sign-in",

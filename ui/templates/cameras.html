@@ -38,10 +38,10 @@
     <p class="camera-checks"><span class="state-badge state-unknown">Not checked while disabled</span></p>
     {{end}}
     <div class="camera-actions">
-      <a class="button" href="/ui/cameras/{{.ID}}/edit">Edit</a>
+      <a class="button secondary" href="/ui/cameras/{{.ID}}/edit">Edit</a>
       <form method="post" action="/ui/cameras/{{.ID}}/snapshot" class="inline-form" data-busy="true" data-busy-label="Testing...">
         {{template "csrf" $}}
-        <button type="submit" class="button secondary">Test snapshot</button>
+        <button type="submit" class="button quiet">Test snapshot</button>
       </form>
       <a class="camera-remove" href="/ui/cameras/{{.ID}}/remove">Remove</a>
     </div>
