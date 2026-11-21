@@ -1,6 +1,17 @@
 // Layout assertions for one loaded page. ADR 0025 makes page-level horizontal
 // overflow a failure, a control outside the viewport a failure, and a control
-// below the provisional touch-size floor a failure or a warning.
+// below its role's touch target a failure or a warning.
+//
+// The accepted touch-target rule is 44 by 44 CSS pixels for a control in a
+// navigation, an action row, or a whole-row target, and 24 by 24 as the hard
+// floor everywhere else, including links inside a sentence. Hit area counts and
+// visual size does not, so a control inside its own wrapping label is measured
+// by the label. TARGET_RULES is the one rule list: the first matching rule
+// names the role and its target, and FLOOR is the fallback for anything left.
+// A control that matches a 44 rule and the floor gets 44.
+//
+// A control below its target fails. A control in a floor role that reaches 24
+// but not 44 warns, so an inline prose link stays visible as advisory.
 //
 // Controls are scrolled to the middle of the viewport before measuring, so a
 // control that needs an ordinary vertical scroll is not treated as unreachable.
@@ -18,12 +29,84 @@ const CONTROL_SELECTOR = [
   "[contenteditable='']",
 ].join(", ");
 
-const MINIMUM_SIZE = 24;
+// One readable role list. `containers` match the control or an ancestor with
+// closest(); `controls` match the control itself. The order is the priority, so
+// an element matching more than one role takes the first, and the floor is only
+// the fallback. Keep this list and the role targets in
+// ui/static/bittern.css in step.
+const TARGET_RULES = [
+  {
+    role: "navigation",
+    target: 44,
+    containers: ["nav", "[role='navigation']", ".site-header", ".action-links", ".page-links"],
+  },
+  {
+    role: "action row",
+    target: 44,
+    containers: [
+      ".form-actions",
+      ".camera-actions",
+      ".candidate-actions",
+      ".discovery-actions",
+    ],
+  },
+  {
+    role: "button",
+    target: 44,
+    controls: [
+      "button",
+      ".button",
+      "[role='button']",
+      "input[type='submit']",
+      "input[type='button']",
+      "input[type='reset']",
+    ],
+  },
+  {
+    role: "whole-row target",
+    target: 44,
+    containers: ["label.candidate-row"],
+  },
+];
+
+// Everything else: inline prose links and a standalone field that no action row
+// or navigation owns. This is the hard floor, not an advisory target.
+const FLOOR = { role: "inline", target: 24 };
+
 const WARNING_SIZE = 44;
 
 async function inspectControls(page) {
+  const rules = TARGET_RULES.map((rule) => ({
+    role: rule.role,
+    target: rule.target,
+    containers: rule.containers ? rule.containers.join(", ") : "",
+    controls: rule.controls ? rule.controls.join(", ") : "",
+  }));
   return page.evaluate(
-    ({ selector }) => {
+    ({ selector, rules, floor }) => {
+      const targetFor = (element) => {
+        for (const rule of rules) {
+          if (rule.controls && element.matches(rule.controls)) {
+            return rule;
+          }
+          if (rule.containers && element.closest(rule.containers)) {
+            return rule;
+          }
+        }
+        return floor;
+      };
+      // A wrapping label is the control's hit area: clicking anywhere on it
+      // activates the control, so a 24px radio in a 44px row is a 44px target.
+      const hitAreaFor = (element) => {
+        const label = element.closest("label");
+        if (!label) {
+          return element;
+        }
+        const bound =
+          label.control === element ||
+          (element.id !== "" && label.getAttribute("for") === element.id);
+        return bound ? label : element;
+      };
       const describe = (element) => {
         const tag = element.tagName.toLowerCase();
         const id = element.id ? `#${element.id}` : "";
@@ -54,6 +137,9 @@ async function inspectControls(page) {
           continue;
         }
 
+        const role = targetFor(element);
+        const hitArea = hitAreaFor(element);
+
         const inside = (rect) =>
           rect.left >= -1 &&
           rect.top >= -1 &&
@@ -67,6 +153,8 @@ async function inspectControls(page) {
         });
         let rect = element.getBoundingClientRect();
         const initiallyInside = inside(rect);
+        const controlWidth = rect.width;
+        const controlHeight = rect.height;
 
         let focusable = true;
         try {
@@ -85,11 +173,16 @@ async function inspectControls(page) {
         const centreX = rect.left + rect.width / 2;
         const centreY = rect.top + rect.height / 2;
         const topmost = document.elementFromPoint(centreX, centreY);
+        const hitRect = hitArea === element ? rect : hitArea.getBoundingClientRect();
 
         controls.push({
           description: describe(element),
-          width: rect.width,
-          height: rect.height,
+          role: role.role,
+          target: role.target,
+          width: hitRect.width,
+          height: hitRect.height,
+          controlWidth,
+          controlHeight,
           left: rect.left,
           top: rect.top,
           right: rect.right,
@@ -111,8 +204,16 @@ async function inspectControls(page) {
         controls,
       };
     },
-    { selector: CONTROL_SELECTOR },
+    { selector: CONTROL_SELECTOR, rules, floor: FLOOR },
   );
+}
+
+function describeSize(control) {
+  const size = `${Math.round(control.width)}x${Math.round(control.height)}`;
+  const controlSize = `${Math.round(control.controlWidth)}x${Math.round(control.controlHeight)}`;
+  return size === controlSize
+    ? size
+    : `${size} on its label (control ${controlSize})`;
 }
 
 export async function checkLayout(page) {
@@ -128,7 +229,8 @@ export async function checkLayout(page) {
   }
 
   for (const control of layout.controls) {
-    const size = `${Math.round(control.width)}x${Math.round(control.height)}`;
+    const size = describeSize(control);
+    const target = `${control.target}x${control.target}`;
     if (!control.inside) {
       failures.push(
         `${control.description} is outside the viewport after scrolling to it ` +
@@ -145,13 +247,16 @@ export async function checkLayout(page) {
     if (!control.focusable) {
       failures.push(`${control.description} cannot be focused`);
     }
-    if (control.width < MINIMUM_SIZE || control.height < MINIMUM_SIZE) {
-      failures.push(
-        `${control.description} is ${size}, below the ${MINIMUM_SIZE}x${MINIMUM_SIZE} minimum`,
-      );
+    if (control.width < control.target || control.height < control.target) {
+      const consequence =
+        control.target > FLOOR.target
+          ? `${target} ${control.role} target`
+          : `${target} ${control.role} floor`;
+      failures.push(`${control.description} is ${size}, below the ${consequence}`);
     } else if (control.width < WARNING_SIZE || control.height < WARNING_SIZE) {
       warnings.push(
-        `${control.description} is ${size}, below the ${WARNING_SIZE}x${WARNING_SIZE} warning`,
+        `${control.description} is ${size}, below the ${WARNING_SIZE}x${WARNING_SIZE} ` +
+          `advisory target for ${control.role} controls; the enforced floor is ${target}`,
       );
     }
   }

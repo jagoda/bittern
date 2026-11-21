@@ -181,15 +181,15 @@ and the future kiosk view; there is no separate mobile UI. The base layout keeps
 declaration, uses fluid widths, keeps tables readable at narrow widths, keeps forms usable without
 zoom, and gives controls touch-friendly targets.
 
-The touch-target floor is provisional until [OQ-26](../docs/open-questions.md) is answered. As
-recorded in [ADR 0025](../docs/adr/0025-browser-check-for-the-responsive-ui.md), the browser check
-fails a control below 24 by 24 CSS pixels and warns below 44 by 44. Header, navigation and body
-links carry a hit area of at least 24 by 24 without changing the type scale; the brand, sign-out and
-primary buttons reach 44 where the header still fits at phone width, and a camera discovery
-candidate is tappable across its whole label. Inline links inside a sentence can stay below 44 by
-44 because enlarging them would distort the surrounding text; their warning list is the evidence
-for deciding OQ-26. Long unbreakable strings such as the TLS certificate fingerprint wrap inside
-the footer instead of widening the page.
+The browser check enforces the touch-target rule by role as failures: a control in a navigation, an
+action row, or a whole-row target must reach 44 by 44 CSS pixels, and a control everywhere else
+must reach the 24 by 24 floor and only warns from 24 to 43, so an inline prose link stays advisory.
+Hit area counts, so a camera discovery candidate is measured by its whole label. Navigation and
+action-row links carry the 44 target without changing the type scale; the brand, sign-out and
+primary buttons reach 44. Inline links inside a sentence can stay below 44 because enlarging them
+would distort the surrounding text. The roles and the current counts are in
+[tests/browser](../tests/browser/README.md#touch-targets-by-role). Long unbreakable strings such as
+the TLS certificate fingerprint wrap inside the footer instead of widening the page.
 
 Every UI change is checked at phone width, around 360 to 390 CSS pixels, and at desktop width, at
 least 1280 CSS pixels, before merge. `make ui-browser-check` measures 360 by 800, 390 by 844, 1280

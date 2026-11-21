@@ -578,6 +578,25 @@ fieldset legend {
   gap: var(--space-4) var(--space-24);
 }
 
+/* Touch targets by role: 44 by 44 for a control in a navigation, an action row,
+   or a whole-row target, with the 24px token as the floor everywhere else. The
+   same roles are enforced by tests/browser/assertions.mjs. Hit area counts, so
+   a control in its own wrapping label is measured by the label. */
+nav a,
+[role="navigation"] a,
+.site-header a,
+.action-links a,
+.page-links a,
+.form-actions a,
+.camera-actions a,
+.candidate-actions a,
+.discovery-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  min-inline-size: var(--touch-target);
+}
+
 .button,
 button {
   display: inline-block;

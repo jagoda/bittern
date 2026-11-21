@@ -5,8 +5,8 @@
 // the real auth flow, walks tests/browser/routes.json at every width, writes
 // one full-page screenshot per route and width under build/ui-screenshots for
 // visual review, plus a second image with every closed disclosure opened, and
-// fails on page overflow, an unreachable control, or an overlapped control
-// measured in the viewport.
+// fails on page overflow, an unreachable control, an overlapped control, or a
+// control below its role's touch target measured in the viewport.
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";

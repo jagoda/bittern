@@ -2,10 +2,10 @@
 
 `tests/browser/` is the opt-in Playwright check for the responsive Bittern UI. It loads every
 owner-facing route in a real Chromium layout engine at two phone widths and two desktop widths, fails
-on page-level horizontal overflow, an unreachable control, or an overlapped control, and writes one
-full-page screenshot per route and width. The screenshots exist for the agent implementing a change
-to read at every width before human review, not only for a human reviewer; the assertions still
-measure the viewport. The decision and its boundaries are
+on page-level horizontal overflow, an unreachable control, an overlapped control, or a control below
+its role's touch target, and writes one full-page screenshot per route and width. The screenshots
+exist for the agent implementing a change to read at every width before human review, not only for a
+human reviewer; the assertions still measure the viewport. The decision and its boundaries are
 in [ADR 0025](../../docs/adr/0025-browser-check-for-the-responsive-ui.md).
 
 This check is not part of `make check`, `make test`, `make schema`, `make style-check`,
@@ -93,11 +93,37 @@ For every route and width the harness asserts, against that width's viewport:
   fully into the viewport and can be focused.
 - The centre of every such control is the control itself, or a descendant, rather than another
   element covering it.
-- A control smaller than 24 by 24 CSS pixels fails. A control smaller than 44 by 44 CSS pixels
-  warns without failing. These are the provisional values from ADR 0025, not a design standard.
+- A control below its role's touch target fails. A control in the 24 floor role that reaches 24
+  but not 44 warns instead of failing. The rule is [touch targets by role](#touch-targets-by-role).
 
 A skip link that is deliberately off-screen until focused is measured after focus brings it into
 view. An off-screen control that does not appear on focus still fails.
+
+## Touch targets by role
+
+The accepted rule is 44 by 44 CSS pixels for an interactive control in a navigation, an action row,
+or a whole-row target, and 24 by 24 as the hard floor everywhere else, including a link inside a
+sentence. Hit area counts and visual size does not: a control in its own wrapping `<label>` is
+measured by the label, because clicking anywhere on the label activates the control.
+
+The roles live in one rule list in `assertions.mjs` (`TARGET_RULES`, with `FLOOR` as the fallback).
+An element that matches more than one role takes the first match, and every 44 role is listed before
+the floor, so a control that matches both a 44 role and the floor gets 44. The same role block is in
+`ui/static/bittern.css`.
+
+| Role | Target | Selector hooks |
+| --- | --- | --- |
+| navigation | 44 by 44 | `nav`, `[role='navigation']`, `.site-header`, `.action-links`, `.page-links` |
+| action row | 44 by 44 | `.form-actions`, `.camera-actions`, `.candidate-actions`, `.discovery-actions` |
+| button | 44 by 44 | `button`, `.button`, `[role='button']`, `input[type='submit']`, `input[type='button']`, `input[type='reset']` |
+| whole-row target | 44 by 44 | `label.candidate-row`; the label is the hit area |
+| inline (floor) | 24 by 24 | everything else, including links inside prose |
+
+A failure names the role and the measured size, for example `a "Refresh now" is 99x32, below the
+44x44 navigation target`. A control in the floor role between 24 and 43 warns instead, so an inline
+prose link stays visible as advisory without failing the run. The current templates have no inline
+prose links, so a clean run reports 0 failures and 0 warnings across the 68 route-width screens; the
+state links and every back link are in a 44 role.
 
 `routes.json` covers every `Responsive` row in `agent/internal/ui/routes.go`, plus all five status
 states. Each entry names the route, the concrete path, the auth flow (`setup`, `guest`, or `auth`),
