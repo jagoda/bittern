@@ -1,8 +1,9 @@
 # Design system
 
-- Date: 2026-11-18
-- Status: Accepted on 2026-11-18 as design system v0.1; v0.4 current, v0.3 proposed. Documentation
-  only; no `ui/` change.
+- Date: 2026-11-18; updated 2026-11-21
+- Status: Accepted on 2026-11-18 as design system v0.1; v0.4 current, v0.3 proposed. The token
+  layer, fact-row rule and component variants are implemented in `ui/static/bittern.css` and the
+  templates, and `make design-check` runs in `make check`; the v0.3 flow layer remains proposed.
 - Applies to: every browser surface in `ui/`, the later kiosk view, and any agent or contributor
   changing a template or `ui/static/bittern.css`.
 - Scope: the philosophy, the four-layer model, and the rules that the other design documents
@@ -126,8 +127,9 @@ Cost: every badge needs a word, a border, or a glyph, so a compact coloured dot 
 available. Some status summaries become wider and more textual.
 
 Check: Q5 in [the professional test](professional-test.md), a greyscale screenshot at 360 and
-1280, and the contrast table in [tokens.md](tokens.md). The current palette fails the action-hue
-rule because `#0b5d4b` (primary) and `#14532d` (ok) read as one signal.
+1280, and the contrast table in [tokens.md](tokens.md). The v0.1 token layer moved the action hue to
+blue `#0b4f8a`, so the implemented palette no longer fails the action-hue rule; the research records
+the earlier green primary against the green ok state as the failure.
 
 ### No surprises
 
@@ -226,7 +228,7 @@ names inside a component. The change classes and the evidence floor are in
 | Change | Evidence floor | Where it lands |
 | --- | --- | --- |
 | Copy fix, wrong label, stale example | The screen and the source of truth | The ticket that owns the screen; spot-check the two widths |
-| Token value or spacing change | Contrast check, affected routes, before and after at 360 and 1280 | [tokens.md](tokens.md), then the later implementation chunk |
+| Token value or spacing change | Contrast check, affected routes, before and after at 360 and 1280 | [tokens.md](tokens.md), then the token layer and `make design-check` |
 | Component variant or state | Two real uses or one blocking flow, accessibility, screenshots | [components.md](components.md) and a ticket |
 | New pattern or component | Repeated need on two or more screens or flows, or a blocking flow | A ticket; an ADR if it changes a contract or is expensive to reverse |
 | Breaking rename or removal | Usage inventory, migration path, before and after, test updates | A ticket and, when it is a contract, an ADR |

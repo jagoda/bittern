@@ -1,7 +1,10 @@
 # Patterns
 
-- Date: 2026-11-18
-- Status: Accepted. Documentation only; no `ui/` change.
+- Date: 2026-11-18; updated 2026-11-21
+- Status: Accepted. The token and component layer underneath these patterns is implemented in
+  `ui/static/bittern.css` and the templates. The pattern rules remain the review target where the
+  current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) remains
+  proposed.
 - Applies to: the first-run wizard, status, camera list and detail, camera edit, a long-running
   operation, a destructive action, and a degraded or error state.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

@@ -12,45 +12,58 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   harness, the BIT-005 Frigate fixture bundle, the BIT-003 Go renderer library with golden tests,
   read-only hardware detection, a resumable apply transaction, first-boot provisioning, a minimal
   `bittern` CLI with `detect`, `render`, `first-boot` and `setup-token`, the BIT-006 read-only
-  status daemon, and the BIT-007 first-run wizard and status page skeleton exist. The renderer
-  now emits Frigate `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden coverage
+  status daemon, and the BIT-007 first-run wizard and status page exist. The renderer now emits
+  Frigate `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden coverage
   for CPU, POC, Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose files are
   still hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the guest
   loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is loopback-only.
   There is still no image build, CI, update or reset path, or product container bundle.
-- The QEMU firstboot scenario is green as of 2026-11-14: first boot, TLS wizard, generation 2,
-  healthy Frigate, one camera and a JPEG snapshot. The POC payload target and the
-  [GK41 POC runbook](../runbooks/gk41-poc.md) now exist; the GK41 hardware run and a Level 1 clean
-  install passed with one real camera, and the remaining UX findings are in
-  [the camera wizard UX findings note](../notes/2026-11-15-camera-wizard-ux-findings.md). The BIT-008
-  POC slice adopts a DHCP camera through layered discovery, credentials, a reservation and a managed
-  list in QEMU; the full ticket remains open, and the remaining ONVIF Media, stream, snapshot and
-  re-probe evidence is a prerequisite for BIT-028.
+- The QEMU firstboot scenario was re-verified on 2026-11-18 with the baseline units disabled and a
+  post-apply reboot: first boot, TLS wizard, generation 2, healthy Frigate, one camera and a JPEG
+  snapshot. Evidence is in [the Frigate after reboot note](../notes/2026-11-18-frigate-not-after-reboot.md)
+  and [the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md). The POC payload
+  target and the [GK41 POC runbook](../runbooks/gk41-poc.md) now exist; the GK41 hardware run and a
+  Level 1 clean install passed with one real camera. The camera wizard findings are in
+  [the camera wizard UX findings note](../notes/2026-11-15-camera-wizard-ux-findings.md), and the
+  2026-11-17 Level 2 run added [BIT-033](#bit-033-visual-quality-pass-across-phone-and-desktop) and
+  UX-11/UX-12, so [the Level 2 note's findings table](../notes/2026-11-17-level2-hardware-run.md#findings)
+  is the current UI backlog pointer. The BIT-008 POC slice adopts a DHCP camera through layered
+  discovery, credentials, a reservation and a managed list in QEMU; the full ticket remains open,
+  and the remaining ONVIF Media, stream, snapshot and re-probe evidence is a prerequisite for
+  BIT-028.
 - Backlog status on 2026-11-15: the near-term queue was reordered after the camera adoption POC
   slice, the camera wizard UX findings, the findings and principles process, and the status-page
   tickets. BIT-014 operation progress is not implemented and is the shared dependency for BIT-028,
   BIT-030 and BIT-031. BIT-031 is blocked until the BIT-010 support-bundle slice lands. BIT-009
   updates, BIT-010 reset and the mkosi image are release-critical and stay ahead of the NVR
-  surfaces. The next hardware gate is Level 2 on a fresh Debian install; another Level 1 retry is
-  not a gate. The reorder and its evidence are in
+  surfaces. The next hardware gate is the Level 2 rerun on a fresh Debian install after the
+  2026-11-17 run failed its reboot checks; another Level 1 retry is not a gate. The reorder and its
+  evidence are in
   [the backlog grooming note](../notes/2026-11-15-backlog-grooming.md).
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0024, with ADR 0021 proposed;
-  the design session note; research docs; this plan; open questions; component READMEs; schema v2,
-  its validator and migration; the Go config loader and renderer; read-only hardware detection; the
-  apply transaction and first-boot provisioning; the status contract and daemon; the wizard and
-  status page with vendored HTMX and live setup checks; the TLS UI listener, first-run setup token,
-  sessions, CSRF and login rate limiting; the `bittern` CLI; render, status and first-boot goldens.
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0027, with ADR 0021 and ADR
+  0027 proposed; the design session note; research docs; this plan; open questions; component
+  READMEs; the design system through v0.4, with v0.3 proposed, and `make design-check`; the
+  four-width browser check under `tests/browser`; schema v2, its validator and migration; the Go
+  config loader and renderer; read-only hardware detection; the apply transaction and first-boot
+  provisioning; the status contract and daemon; the wizard and status page with vendored HTMX,
+  the BIT-019 setup token QR and live setup checks; the TLS UI listener, sessions, CSRF and login
+  rate limiting; the `bittern` CLI; `packaging/storage-setup.sh`, run by `install.sh`; render,
+  status and first-boot goldens.
 - Missing: the rest of camera adoption (ONVIF device evidence, a bounded unicast sweep, re-probe),
-  BIT-014 operation progress, the support bundle, updates, reset, signing, the image, live
-  verification of the wired Frigate env file and unit lifecycle in QEMU. The setup network and
-  storage checks now read the live status builder. The QEMU harness and the Frigate fixture ran for
-  the first time on 2026-11-14 on a KVM-enabled container; the measured numbers and what is still
-  unverified are in
+  BIT-014 operation progress, the support bundle, updates, reset, signing, the image, and a separate
+  live verification record for the wired Frigate env file (unknown). The QEMU reboot proves the unit
+  lifecycle and Frigate health, not the env file contents. The setup network and storage checks now
+  read the live status builder. The QEMU harness and the Frigate fixture ran for the first time on
+  2026-11-14 on a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). The GK41 hardware run and Level 1
-  clean install have passed with one live camera; Level 2 on a fresh Debian install is still
-  unproven. The NVR surfaces and the Tailscale support path are not
-  implemented yet; they are scoped in BIT-022 to BIT-026, with the robust ONVIF profile, PTZ, and
-  interoperability work in BIT-027 and the interim path in
+  clean install have passed with one live camera. Level 2 ran on 2026-11-17 and failed its reboot
+  checks on `systemd-networkd` and `bittern-frigate`; both are fixed in the payload, and the release
+  gate stays unproven until a payload rebuilt from a commit with both fixes passes the full run
+  ([the Level 2 note](../notes/2026-11-17-level2-hardware-run.md),
+  [networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md),
+  [Frigate note](../notes/2026-11-18-frigate-not-after-reboot.md)). The NVR surfaces and the
+  Tailscale support path are not implemented yet; they are scoped in BIT-022 to BIT-026, with the
+  robust ONVIF profile, PTZ, and interoperability work in BIT-027 and the interim path in
   [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ## Ground rules
@@ -141,16 +154,25 @@ The next hardware gate is Level 2, item 3.
    the grouped token and the short code. The numbers are kept, not renumbered, so every item
    still matches its ticket.
 2. **BIT-020 responsive and mobile-friendly UI.** Landed on 2026-11-17 for the 13 routes that exist:
-   `make ui-browser-check` checked 51 of 51 route-width screens at 360 by 800, 390 by 844 and
-   1280 by 800, and passed with 0 failures and 171 warnings, 57 per width. It depends on BIT-019.
-   Updates, logs, support and reset have no routes yet (BIT-010, BIT-030, BIT-031), so the check
-   cannot cover them until they exist; the ticket's status paragraph records the rest of the open
-   coverage. The head of the queue is now item 3, the hardware Level 2 gate.
-3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 1 has
-   passed; the next hardware gate is the Level 2 release gate in the
-   [clean-install runbook](../runbooks/gk41-clean-install.md). Run it with the QR and responsive UI,
-   and record the named BIT-012 storage exception and any cold-pull failure until BIT-013 lands. Do
-   not schedule another Level 1 retry as a gate.
+   `make ui-browser-check` checked 68 of 68 route-width screens, wrote 68 screenshots, and covered
+   13 routes at four widths: 360 by 800, 390 by 844, 1280 by 800 and 1920 by 1080. It passed with
+   0 failures and 216 warnings. It depends on BIT-019. Updates, logs, support and reset have no
+   routes yet (BIT-010, BIT-030, BIT-031), so the check cannot cover them until they exist; the
+   ticket's status paragraph records the rest of the open coverage. The head of the queue is now
+   item 3, the hardware Level 2 gate.
+3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 2 ran
+   on 2026-11-17 and failed its reboot checks: `systemd-networkd` was disabled, and
+   `bittern-frigate` was disabled and inactive, so neither survived the reboot. Both are fixed in
+   the payload
+   ([networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md),
+   [Frigate note](../notes/2026-11-18-frigate-not-after-reboot.md)). Rebuild the payload from a
+   commit that contains both fixes before the rerun; do not rerun the old payload. Then run the
+   Level 2 release gate in the [clean-install runbook](../runbooks/gk41-clean-install.md) with the
+   QR and responsive UI, and complete the post-reboot firewall, resolver, camera and snapshot checks.
+   Record the narrowed BIT-012 exception for a drive that is not a prepared ext4 device labelled
+   `bittern-media`, and any cold-pull failure until BIT-013 lands. A prepared ext4 drive labelled
+   `bittern-media` is mounted by `install.sh` through `storage-setup.sh` and is not a manual
+   exception. Do not schedule another Level 1 retry as a gate.
 4. **BIT-009 app bundle update transaction with rollback.** Release-critical and the first lifecycle
    item that cannot be skipped. It unlocks BIT-013 and therefore BIT-014, and it stays ahead of the
    NVR surfaces.
@@ -190,9 +212,12 @@ The next hardware gate is Level 2, item 3.
     the listing, several cameras, per-camera offline state, atomic add, and no return to the
     first-run wizard. It depends on BIT-021 and BIT-028.
 14. **BIT-012 storage selection and preparation.** It removes the remaining Level 2 storage
-    exception and is a declared dependency of BIT-025 and BIT-026. The Level 2 run above can use the
-    named exception; the product path must not. It is release-critical for a literal no-manual-step
-    install.
+    exception for a drive that is not a prepared ext4 device labelled `bittern-media`, and is a
+    declared dependency of BIT-025 and BIT-026. `packaging/storage-setup.sh` runs from `install.sh`
+    and mounts a labelled ext4 drive automatically. BIT-012 still owns the product path: wizard
+    selection and preparation, rendered mount units, and the mergerfs pool. The Level 2 run can use
+    the narrowed exception; the product path must not. It is release-critical for a literal
+    no-manual-step install with a blank or unlabelled drive.
 15. **BIT-032 mkosi image build and boot.** A new ticket for the image work that had no ticket. The
     image is release-critical and wraps the first-boot code that Level 2 validates. Build it after
     the setup gateway, BIT-010 and BIT-012 so the image carries the fixed setup, reset and storage
@@ -238,6 +263,10 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 ## First tickets
 
 ### BIT-001 Repository skeleton and local checks
+**Status.** Done. The repository skeleton, ignore rules and offline checks exist, and `make check`
+passes. Evidence: the current state above and
+[the plan truth pass](../notes/2026-11-16-plan-truth-pass.md).
+
 **Goal.** A clean clone runs all checks offline with one command. **Scope.**
 - Component README stubs and ignore rules for build artifacts.
 - `make check`, `schema`, `render`, `test`; link and style checks; no CI workflows.
@@ -248,6 +277,10 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 **Depends on.** None. **Size.** S.
 
 ### BIT-002 Appliance schema v1, example and validator
+**Status.** Done. Schema version 2, its validator, examples and the v1 to v2 migration validate in
+`make check`, and [the plan truth pass](../notes/2026-11-16-plan-truth-pass.md#what-retires-it)
+records BIT-002 as done.
+
 **Goal.** A versioned, validated config contract every component reads. **Scope.**
 - Schema v1 for identity, NICs, cameras, storage, updates and privacy.
 - Four-camera example with a dedicated recording drive and a retention policy; validator contract; v2
@@ -260,6 +293,10 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 - Every field is documented. **Depends on.** BIT-001. **Size.** M.
 
 ### BIT-003 Renderer for network, Frigate and compose output
+**Status.** Done. The renderer emits the network, Frigate and compose outputs with golden coverage,
+and [the plan truth pass](../notes/2026-11-16-plan-truth-pass.md#what-retires-it) records BIT-003 as
+done.
+
 **Goal.** Deterministic, validated output with golden files as the contract. **Scope.**
 - Render networkd, nftables, `dnsmasq.conf`, `chrony.conf`, Frigate `config.yml`,
   `compose.yaml` and `bittern-frigate.service` from the model and product defaults.
@@ -272,6 +309,10 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 **Depends on.** BIT-002. **Size.** L.
 
 ### BIT-004 QEMU two-NIC dev harness and virtual camera
+**Status.** Done. The two-NIC QEMU harness and virtual camera executed on 2026-11-14 with all four
+harness tests, the Frigate config check, smoke test and firewall probe passing. Evidence:
+[the QEMU harness note](../notes/2026-11-14-qemu-harness.md).
+
 **Goal.** A reproducible test bed that needs no hardware or camera. **Scope.**
 - Boot an image or generic Debian with two virtio NICs, the second on an isolated userspace segment
   with no TAP device or host bridge.
@@ -285,6 +326,10 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 **Depends on.** BIT-001. **Size.** M.
 
 ### BIT-005 Frigate compose bundle with digest pinning and config check
+**Status.** Done. The compose bundle pins tag and digest, and the config check, smoke test and
+firewall probe passed in the same 2026-11-14 run. Evidence:
+[the QEMU harness note](../notes/2026-11-14-qemu-harness.md).
+
 **Goal.** A pinned, validated engine bundle that starts healthy or fails closed. **Scope.**
 - Compose with host networking, devices, groups, `shm_size`, restart and log rotation.
 - Manifest pins tag plus digest; config check before start; smoke test on 8971.
@@ -297,6 +342,9 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 **Depends on.** BIT-002, BIT-003. **Size.** M.
 
 ### BIT-006 bitternd health and state model
+**Status.** Done. The read-only status contract and daemon exist, and the status, UI and redaction
+tests run in `make check`. Evidence: the current state above.
+
 **Goal.** One authoritative, read-only state view for UI and support. **Scope.**
 - Status contract for config, render state, Frigate health, storage, update slot, network.
 - Documented states (booting, ready, degraded, updating, failed); log redaction.
@@ -307,6 +355,13 @@ BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stay
 **Depends on.** BIT-002, BIT-005. **Size.** M.
 
 ### BIT-011 Apply pipeline and first-boot provisioning
+**Status.** Landed, with the follow-ups below. The apply transaction and first-boot provisioning are
+in place. The QEMU firstboot, stock-name and clean-network scenarios passed on 2026-11-18 with every
+unit enabled after a post-apply reboot, the active set active, Frigate `ok` and status `ready`. A
+Level 2 hardware rerun is pending. Evidence:
+[the Frigate after reboot note](../notes/2026-11-18-frigate-not-after-reboot.md) and
+[the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md).
+
 **Goal.** Move a validated render from staging to live state transactionally, and make a fresh
 install reach the wizard without console input. **Scope.**
 - Apply transaction: render into a staging generation, validate every artifact with native checkers,
@@ -380,18 +435,20 @@ M2 exit criteria.
 
 **Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket: it exercised the named
 recording-drive exception. The drive was prepared and mounted by hand at `/var/lib/bittern/media`
-before the payload, and the maintainer reported the manual preparation as tedious. The run does not
-remove the exception. See
+before the payload, and the maintainer reported the manual preparation as tedious. That manual prep
+predates `storage-setup.sh`; a prepared ext4 drive labelled `bittern-media` is now mounted by
+`install.sh`. The run does not remove the exception for a blank or unlabelled drive. See
 [the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#the-recorded-exceptions).
 
 **Field request (2026-11-21).** The maintainer asked for the recording-drive setup to be automated
 after repeating it by hand across several installs and getting it wrong on the latest one. The
 stopgap is `packaging/storage-setup.sh`, run non-destructively by `packaging/install.sh`: it detects
-whole disks and partitions, reuses labelled ext4 automatically, lists and asks otherwise, writes the
-fstab line by UUID and verifies the mount. It does not remove this ticket. A drive that is not an
-ext4 device labelled `bittern-media` still needs an explicit choice, and a blank one needs a format
-decision. The wizard does not select storage, and the renderer does not emit pool mount units. The
-`--list --json` inventory is the contract the wizard should render.
+whole disks and partitions, mounts a prepared ext4 device labelled `bittern-media` automatically,
+lists and asks otherwise, writes the fstab line by UUID and verifies the mount. A prepared ext4
+drive labelled `bittern-media` therefore needs no person. It does not remove this ticket: a drive
+that is not an ext4 device labelled `bittern-media` still needs an explicit choice, and a blank one
+needs a format decision. The wizard does not select storage, and the renderer does not emit pool
+mount units. The `--list --json` inventory is the contract the wizard should render.
 
 **Scope.**
 - Use the existing read-only hardware detection to list whole disks with model, serial, size and
@@ -534,6 +591,11 @@ no usable credential even though the secret exists. **Scope.**
 **Depends on.** BIT-005, BIT-006. **Size.** S.
 
 ### BIT-016 POC test-device cleanup script
+**Status.** Done. `packaging/cleanup.sh` and `tests/cleanup/test_cleanup.py` are in the payload and
+`make check`, and the cleanup, conffile restore and clean-state checks passed in Level 1 on
+2026-11-15. Evidence: [the POC cleanup note](../notes/2026-11-15-poc-cleanup.md) and
+[the GK41 hardware run bug ledger](../notes/2026-11-15-gk41-hardware-run.md#bug-ledger).
+
 **Goal.** Make repeated clean POC installs on the same test machine a single, explicit, repeatable
 step instead of an ad hoc list of removals. This is a test and development tool, not the product
 factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md).
@@ -585,6 +647,14 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
 **Depends on.** BIT-011. **Size.** S.
 
 ### BIT-017 Resolver installation and first-boot DNS
+**Status.** Landed; the resolver and network bootstrap passed Level 1 on 2026-11-15. The 2026-11-17
+Level 2 run then found `systemd-networkd` disabled after reboot; the installer enablement fix landed
+on 2026-11-18 and the QEMU firstboot, stock-name and clean-network scenarios pass. A Level 2 hardware
+rerun is pending. Evidence:
+[the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md),
+[the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md) and
+[the GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md).
+
 **Goal.** Keep DNS working after the first boot and reboot on a Debian 13 install that does not have
 `systemd-resolved` preinstalled. Debian's systemd-networkd no longer writes `/etc/resolv.conf`
 without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
@@ -638,6 +708,13 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
 **Depends on.** BIT-004, BIT-011, BIT-016. **Size.** S.
 
 ### BIT-018 First-boot rename address gate and rollback journal
+**Status.** Landed; the address retry, network mode, retained rollback journal and stock-name
+scenario passed Level 1 on 2026-11-15. The QEMU stock-name and clean-network scenarios passed again
+on 2026-11-18; a Level 2 hardware rerun is pending. Evidence:
+[the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md),
+[the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md) and
+[the GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md).
+
 **Goal.** Make first boot on stock Debian interface names wait for the DHCP lease after the `.link`
 rename and networkd restart, and keep the failed transaction's journal for support.
 **Scope.**
@@ -675,7 +752,8 @@ block, the fragment reader, the short-code lifecycle and the package/runbook cha
 The Go suite, including the qrencode-to-zbarimg roundtrip, and the QEMU firstboot and adoption
 scenarios pass. The QEMU run decoded the QR, completed setup from the fragment, rejected a second
 submission and reload, and scanned the journal, status and logs for the token and short code. A real
-phone scan and the BIT-020 phone/desktop layout check remain.
+phone scan and the BIT-020 phone/desktop layout check remain. Evidence:
+[the setup token QR implementation note](../notes/2026-11-17-setup-token-qr-implementation.md).
 **Goal.** Remove the manual copy of the one-time setup token between the appliance console and the
 phone or laptop that opens the wizard. The console shows a QR for the setup URL with the token in
 the fragment, the same token in readable groups, and a short one-time code fallback.
@@ -719,22 +797,24 @@ the fragment, the same token in readable groups, and a short one-time code fallb
 ### BIT-020 Responsive and mobile-friendly web UI
 **Status.** Landed on 2026-11-17 for the routes that exist, not a blanket done.
 `make ui-browser-check`, the check from
-[ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md), checked 51 of 51 route-width
-screens, wrote 51 screenshots, and covered 13 routes at three widths: 360 by 800, 390 by 844
-and 1280 by 800. It passed with 0 failures: no page-level horizontal overflow, no control outside
-the viewport, no overlapped or unfocusable control, and nothing below the 24 by 24 floor. It
-reported 171 warnings, 57 per width, all below 44 by 44: the 25 to 31 pixel links (status
-navigation, "Refresh now", "Manage cameras", "Back to setup", "Open status") and the header
-controls. That warning list is the evidence for [OQ-26](../open-questions.md) and does not answer
-it. The route manifest drift test, the generated README route table test and the stylesheet layout
-invariants test keep the check from drifting silently.
+[ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md), checked 68 of 68 route-width
+screens, wrote 68 screenshots, and covered 13 routes at four widths: 360 by 800, 390 by 844,
+1280 by 800 and 1920 by 1080. It passed with 0 failures: no page-level horizontal overflow, no
+control outside the viewport, no overlapped or unfocusable control, and nothing below the 24 by 24
+floor. It reported 216 warnings, all below 44 by 44: the 25 to 31 pixel links (status navigation,
+"Refresh now", "Manage cameras", "Back to setup", "Open status") and the header controls. That
+warning list is the evidence for [OQ-26](../open-questions.md) and does not answer it. The route
+manifest drift test, the generated README route table test and the stylesheet layout invariants test
+keep the check from drifting silently. The run evidence is in
+[the browser check first-run note](../notes/2026-11-17-browser-check-first-run.md) and
+[the 360 width note](../notes/2026-11-17-360-width-browser-check.md).
 
 Three things keep this from a blanket done. Updates, logs, support and reset have no routes yet
 (BIT-010, BIT-030, BIT-031), so the check covers 13 routes and cannot cover them until they exist;
 [OQ-29](../open-questions.md) makes each UI ticket add its routes in the same change. Screenshots go
 to the gitignored `build/ui-screenshots/` because [OQ-28](../open-questions.md) is open, so the
-ticket's "linked from the UI README" acceptance path is what is currently satisfied. A real phone
-scan of the console QR is not proved by a desktop Chromium and stays a hardware-run item.
+ticket's "linked from the UI README" acceptance path is satisfied by that link. A real phone scan of
+the console QR is not proved by a desktop Chromium and stays a hardware-run item.
 
 **Level 2 evidence (2026-11-17).** The check's 0 failures at 360 by 800 and 390 by 844 did not prove
 the screens look right; the Level 2 run reported poor wrapping and sizing on a phone. Geometry is
@@ -779,8 +859,12 @@ mobile UI or an app.
 **Status.** New from the [Level 2 hardware run](../notes/2026-11-17-level2-hardware-run.md) on
 2026-11-17, and widened the same day from a mobile-only pass to both form factors after the 1920 by
 1080 screenshots were read. Unqueued: the note recommends it for discussion, and this change does
-not reorder the near-term queue. The BIT-020 geometric check now measures 360 by 800, 390 by 844,
-1280 by 800 and 1920 by 1080; this ticket covers what that check cannot see.
+not reorder the near-term queue. Partly landed through the design system: the token layer and
+fact-row rule (commits `0510df9` and `c36d19b`), the destructive Remove variant (`1cb788c`) and
+`make design-check` (`ec0fc52`) are in `ui/static/bittern.css` and the templates, as
+[v0.1 to v0.4 of the design changelog](../design/CHANGELOG.md) records. Those changes do not
+complete this ticket's four-width visual review. The BIT-020 geometric check now measures 360 by
+800, 390 by 844, 1280 by 800 and 1920 by 1080; this ticket covers what that check cannot see.
 **Goal.** Make the screens that pass the BIT-020 geometric check look intentional on a phone and on
 a desktop, with wrapping, sizing, spacing, hierarchy, density, line length and layout width that a
 reviewer signs off, without adding a second mobile UI or weakening the check.
@@ -903,7 +987,8 @@ updating the strings.
   product value is genuinely wrong.
 - `make check` and the QEMU adoption and firstboot scenarios pass without a new dependency or
   framework.
-**Depends on.** BIT-004, BIT-008 (landed). **Size.** S.
+**Depends on.** BIT-004 (landed) and the BIT-008 POC slice (landed); the full BIT-008 remains
+open. **Size.** S.
 
 ### BIT-036 First-run and flow contradictions from the flow layer
 **Status.** New from the [flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md) on
@@ -1444,6 +1529,10 @@ administrator session and a scoped authenticated proxy, without routing the came
 **Depends on.** BIT-008, BIT-020. **Size.** L.
 
 ### BIT-007 bittern-ui first-run wizard skeleton
+**Status.** Done as the first-run wizard skeleton. The server-rendered wizard, status page and
+no-JavaScript flow exist and are covered by the UI tests; later tickets extended it with the setup
+token, browser check and design system. Evidence: the current state above and `make check`.
+
 **Goal.** Prove the owner path before wiring discovery. **Scope.**
 - Server-rendered Go templates with HTMX, no Node build ([ADR 0019](../adr/0019-ui-stack.md)).
 - Static steps: welcome, network check, add camera, review, done.
@@ -1460,6 +1549,11 @@ cameras on `cam0`, show the owner the evidence, and adopt the chosen camera with
 Manual URL entry remains the POC and fallback path. ONVIF is an optimization, never a requirement, and
 manual address plus RTSP credentials must work when every discovery and probe layer fails
 ([ADR 0024](../adr/0024-onvif-discovery-levels.md)).
+
+**Status.** POC slice landed; the full ticket remains open. The QEMU adoption scenario was repaired
+on 2026-11-18 after a copy-only fixture failure, and the [adoption fixture
+note](../notes/2026-11-18-qemu-adoption-fixture.md) records the repair. The rest of the ticket is
+the ONVIF Media, stream, snapshot, bounded unicast sweep and re-probe evidence listed below.
 
 **POC slice (2026-11-15).** The wizard now discovers on `cam0` with layered, best-effort sources:
 the dnsmasq lease and ARP table, ONVIF WS-Discovery (UDP 3702, socket bound to `cam0`), an
@@ -1483,7 +1577,8 @@ and remove; edit and remove use the same apply transaction and remove the saved 
 camera UI action is not in this list; it belongs to the proxy ticket. The QEMU `adoption` scenario
 proves the DHCP address, discovery evidence, authenticated RTSP, reservation, apply, snapshot,
 adopted list, edit, explicit snapshot test, and an unreachable camera state with no manual secret
-edit. It is green on 2026-11-15, as are the base QEMU harness and the firstboot scenario. A manual
+edit. It was green on 2026-11-15 and was repaired on 2026-11-18, as were the base QEMU harness and
+the firstboot scenario. A manual
 reservation in a file Bittern does not own is still left and failed by cleanup.
 
 **Scope.**
@@ -1735,8 +1830,8 @@ bundle, and [BIT-014](#bit-014-long-running-operation-progress) supplies the ope
 - The action passes the BIT-020 phone and desktop checks, is keyboard usable, and works without
   JavaScript through the normal form POST.
 - The audit event exists for success and failure and contains no packet content or secret.
-**Depends on.** BIT-006, BIT-010, BIT-011, BIT-014, BIT-020. It is blocked until the BIT-010
-support-bundle slice lands; the reset levels are not a dependency. **Size.** L.
+**Depends on.** BIT-006, the BIT-010 support-bundle slice (the reset levels are not a dependency),
+BIT-011, BIT-014, BIT-020. It is blocked until the BIT-010 support-bundle slice lands. **Size.** L.
 
 ### BIT-032 mkosi image build and boot
 **Goal.** Turn the validated manual Debian first boot into a reproducible, signed `bittern-os` image
@@ -1811,17 +1906,17 @@ hardware Level 2 manual Debian gate. **Size.** L. The A/B mechanism and the ship
 ## Suggested next-session prompts
 
 ```text
-Implement BIT-019. Decide no OQ. Deliver the setup token QR, the grouped token and the short code,
-remove the USB copy, and prove the token and short code never reach the server, logs, status or
-support bundle.
+Run the hardware Level 2 rerun on a fresh Debian 13 install. Decide no OQ. Rebuild the payload from a
+commit that contains the networkd and bittern-frigate enablement fixes, then use the clean-install
+runbook and complete the post-reboot firewall, resolver, camera and snapshot checks. Record the
+narrowed BIT-012 storage exception and any cold-pull failure until BIT-013 lands, and do not claim a
+pass until every check passes.
 
-Implement BIT-020 against the BIT-019 QR. Decide no OQ. Add the phone and desktop browser check at
-390 by 844 and 1280 by 800, cover every route, and fail on horizontal overflow or an unreachable
-control.
+Implement BIT-009. Decide no OQ. Deliver the signed app bundle update transaction with rollback and
+the channel publication path, and prove an injected failure restores the previous bundle and config.
 
-Run the hardware Level 2 gate on a fresh Debian 13 install with the BIT-019 QR and BIT-020 responsive
-UI. Use the clean-install runbook, and record the named BIT-012 storage exception and any cold-pull
-failure until BIT-013 lands.
+Implement BIT-013. Decide no OQ. Prewarm the pinned Frigate image at setup or first boot, add the
+offline archive path, and make a camera apply refuse before any live write when the image is absent.
 ```
 
 Before starting a session, pick a one-page work order from [session briefs](session-briefs/README.md),

@@ -1,7 +1,8 @@
 # Authoring and review
 
 - Date: 2026-11-21
-- Status: Accepted. Documentation only; no `ui/` change.
+- Status: Accepted. The review procedure applies to the implemented token layer, the templates and
+  the browser check.
 - Applies to: every change to `ui/templates/`, `ui/static/`, a browser-facing flow, or a
   browser-check fixture, and every UI review.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

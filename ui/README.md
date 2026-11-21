@@ -192,9 +192,10 @@ for deciding OQ-26. Long unbreakable strings such as the TLS certificate fingerp
 the footer instead of widening the page.
 
 Every UI change is checked at phone width, around 360 to 390 CSS pixels, and at desktop width, at
-least 1280 CSS pixels, before merge. `make ui-browser-check` measures 360 by 800, 390 by 844 and
-1280 by 800, writes one screenshot per route and width to the gitignored `build/ui-screenshots/`,
-and is documented in [tests/browser](../tests/browser/README.md). The setup token QR and short
+least 1280 CSS pixels, before merge. `make ui-browser-check` measures 360 by 800, 390 by 844, 1280
+by 800 and 1920 by 1080, writes one screenshot per route and width to the gitignored
+`build/ui-screenshots/`, and is documented in [tests/browser](../tests/browser/README.md). The setup
+token QR and short
 code, login, wizard, status, updates, logs, support, reset, camera, and error screens all count. A
 setup or control flow that requires copying a secret between devices is a defect unless no
 reasonable alternative exists; the setup token QR exchange in
@@ -207,7 +208,8 @@ and screenshot requirement are in
 ## Vendored assets
 
 HTMX is version 2.0.11, vendored as `static/htmx-2.0.11.min.js` with its license in
-`static/htmx-2.0.11.LICENSE`. The setup fragment reader is `static/setup-fragment.js`, and the
+`static/htmx-2.0.11.LICENSE` (version and checksum checked against the vendored file on
+2026-11-21). The setup fragment reader is `static/setup-fragment.js`, and the
 slow-action busy state is `static/form-busy.js`. Both are local scripts allowed by the self-only
 CSP, and there is no inline script. The SHA-256 of the HTMX script is
 `d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717`. Bittern never loads it from the

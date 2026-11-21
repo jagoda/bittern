@@ -246,11 +246,12 @@ stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 
 ## Prewarm the Frigate image
 
-The first camera apply currently downloads the pinned Frigate image inside the apply. With no image
-present, that is a multi-GB wait late in the camera setup, and it fails poorly on a slow or offline
-link. Docker is installed now, so pull the image before adding the camera. The reference is the
-current pin in [defaults/frigate.yaml](../../defaults/frigate.yaml), and the tag plus digest makes
-Docker reject a different image served for that tag.
+As of 2026-11-21, the first camera apply downloads the pinned Frigate image inside the apply. With no
+image present, that is a multi-GB wait late in the camera setup, and it fails poorly on a slow or
+offline link. This is a known gap, not the normal product path. Docker is installed now, so an
+optional pre-pull can keep the image out of this one run; it is not a required setup step. The
+reference is the current pin in [defaults/frigate.yaml](../../defaults/frigate.yaml), and the tag
+plus digest makes Docker reject a different image served for that tag.
 
 - [ ] Pull the pinned image. Docker verifies the digest during the pull:
 
@@ -259,8 +260,8 @@ sudo docker pull ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42
 ```
 
 - [ ] If the pull fails, record the error and continue. A failed pre-pull does not invalidate the
-      install, and today the camera apply still downloads the image. The camera apply can then take
-      several minutes and depends on a working registry connection.
+      install. As of 2026-11-21, the camera apply still downloads the image when the pre-pull is
+      absent, so the apply can take several minutes and depends on a working registry connection.
 - [ ] [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path)
       makes this automatic: setup or first boot prewarms the image, a missing image becomes a clear
       apply refusal instead of a silent download, and the USB payload or OS image can carry an
@@ -630,9 +631,10 @@ sudo nft list chain inet bittern input | grep -q bittern-poc-ssh && echo ssh-rul
 
 ## Add a camera
 
-The wizard currently manages one camera and rewrites the camera list on apply. Use one camera for
-the first hardware run. The network and storage values on the review page come from the same live
-status builder as the status page; check them before applying.
+As of 2026-11-21, the wizard manages one camera and rewrites the camera list on apply. Use one camera
+for the first hardware run; [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)
+adds the multi-camera inventory and add-from-listing path. The network and storage values on the
+review page come from the same live status builder as the status page; check them before applying.
 
 - [ ] Connect the camera NIC to the PoE switch and the camera before the camera step. Confirm the
       carrier is up and the status network section is ok:

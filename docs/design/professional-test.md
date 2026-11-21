@@ -1,7 +1,8 @@
 # The professional test
 
-- Date: 2026-11-18
-- Status: Accepted. Documentation only.
+- Date: 2026-11-18; updated 2026-11-21
+- Status: Accepted. The design check and four-width browser check are in place, and the test applies
+  to the implemented token layer and templates.
 - Applies to: every UI change, every visual review, every flow change that touches more than one
   screen, and every agent that touches a template or `ui/static/bittern.css`.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

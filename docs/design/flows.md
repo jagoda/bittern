@@ -2,7 +2,9 @@
 
 - Date: 2026-11-21
 - Status: Proposed as design system v0.3 on 2026-11-21
-  ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)). Documentation only; no `ui/` change.
+  ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)). The token, component and fact-row layer
+  below this proposal is implemented in `ui/static/bittern.css` and the templates; this flow layer
+  remains documentation until the ADR is accepted.
 - Applies to: every destination under `/ui`, every redirect a handler performs, and every flow
   change that touches more than one screen.
 - Companion documents: [README.md](README.md), [patterns.md](patterns.md),

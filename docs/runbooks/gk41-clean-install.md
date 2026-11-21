@@ -106,42 +106,50 @@ files and resolver configuration.
 
 The checks below verify the bootstrap result through cleanup, install, first boot, and reboot.
 
-## Scope limits today
+## Scope limits on 2026-11-21
 
-### Storage (temporary exception, BIT-012)
+### Storage (narrowed temporary exception, BIT-012)
 
-This is a temporary named exception for a drive that is not a labelled ext4 device, not the normal
-procedure. [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)
-owns storage selection and preparation and removes it.
+The temporary named exception is now only a drive that is not a prepared ext4 device labelled
+`bittern-media`: a blank, unlabelled or ambiguous drive needs an explicit device choice and, when it
+has no ext4 filesystem, a format decision. It is not the normal procedure.
+[BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) owns storage
+selection and preparation and removes that exception.
 
 The apply transaction does not format, mount, or create mount units for the recording pool. It
 renders Frigate `config.yml`, compose, and the Frigate unit, all of which reference
-`/var/lib/bittern/media`, but the drive must already be mounted there before the camera apply. First
-boot can record a detected non-root disk in `appliance.yaml`, but it does not create the media path,
-format a filesystem, write an fstab entry, mount the drive, or assemble a pool.
+`/var/lib/bittern/media`. For a prepared ext4 drive labelled `bittern-media`, `install.sh` runs
+`packaging/storage-setup.sh` before first boot and mounts it there, so the operator does not mount
+it before the camera apply. For any other drive, the operator runs the script as described below.
+First boot can record a detected non-root disk in `appliance.yaml`, but it does not create the media
+path, format a filesystem, write an fstab entry, mount the drive, or assemble a pool.
 
 `packaging/storage-setup.sh` is the temporary bridge. It treats whole disks and partitions as
-candidates, selects one ext4 device labelled `bittern-media` automatically for the re-install case,
-and otherwise lists the eligible devices and asks on a terminal. Without a terminal it refuses to
-guess and exits non-zero. It refuses the whole inventory when it cannot map the running `/` to a
-listed block device, so an unknown or overlay root never offers the OS disk or the ESP. It reuses
-existing ext4 data, rewrites any fstab line for the mountpoint instead of appending a duplicate
+candidates, mounts one prepared ext4 device labelled `bittern-media` automatically for the
+re-install case, and otherwise lists the eligible devices and asks on a terminal. Without a terminal
+it refuses to guess and exits non-zero. It refuses the whole inventory when it cannot map the running
+`/` to a listed block device, so an unknown or overlay root never offers the OS disk or the ESP. It
+reuses existing ext4 data, rewrites any fstab line for the mountpoint instead of appending a duplicate
 (normalising a trailing slash or doubled separator first), mounts at `/var/lib/bittern/media`, sets
 mode 0755 and verifies the mount, UUID, single fstab line and a write. A blank, unlabelled or
 ambiguous device needs an explicit choice, and a device without ext4 also needs `--format` approval,
 which applies only to the exact `--device` path. The whole run holds a lock, so a second run refuses
 instead of racing the first. A format that was interrupted leaves a marker and needs `--format` to
-reformat before the device is reused. `install.sh` runs the
-script in non-destructive mode with no terminal after the packages, so it mounts a labelled
-preformatted drive automatically and continues with a warning when no drive is available.
+reformat before the device is reused. Before formatting or mounting, the script re-reads the
+selected device's serial, model, size, disk and filesystem UUID and refuses the selection when they
+change. `install.sh` runs the script in non-destructive mode with no terminal after the packages, so
+it mounts a prepared labelled ext4 drive automatically and continues with a warning when no usable
+drive is available.
 
 The single ext4 mount and fstab line are still the POC workaround described in the
-[POC runbook](gk41-poc.md#prepare-the-recording-drive). [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)
-owns the product path and removes this exception. Therefore the clean-install claim in this runbook
-covers the appliance software path, not product storage preparation. A Level 2 run today still needs
-the named BIT-012 device choice for an unlabelled drive and format decision for a blank drive, and
-the result must record them. A literal no-manual-steps Level 2 is not achievable until BIT-012
-lands.
+[POC runbook](gk41-poc.md#prepare-the-recording-drive).
+[BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation) owns the
+product path and removes the exception. The clean-install claim in this runbook covers the appliance
+software path, not product storage preparation for a blank or unlabelled drive. A Level 2 run on
+2026-11-21 still needs the named BIT-012 device choice for an unlabelled drive and format decision
+for a blank drive, and the result must record them. A literal no-manual-steps Level 2 is not
+achievable for a blank or unlabelled drive until BIT-012 lands; a prepared ext4 drive labelled
+`bittern-media` needs no manual storage step.
 
 ### Camera (automatic, BIT-008 POC slice)
 
@@ -746,25 +754,27 @@ is the setup, not part of the Bittern acceptance path.
    the script refuses a whole disk rather than widening the choice. If it has no ext4 filesystem,
    run the printed `--format` command only after checking the size and model. If a previous format
    was interrupted, the script exits 3 with a marker under `/var/lib/bittern` and the `--format`
-   command that reformats the device; do not mount a device it refuses this way. The explicit
-   device choice for an unlabelled drive and the format decision for a blank drive are the named
-   BIT-012 temporary exception; the mount, mode, UUID, fstab line and verification are scripted.
-   Record the choice and decision with the result. Until BIT-012 lands, a literal no-manual-steps
-   Level 2 is not achievable.
+   command that reformats the device; do not mount a device it refuses this way. The script re-reads
+   the device identity before formatting or mounting and refuses it when the serial, model, size,
+   disk or filesystem UUID changed. The explicit device choice for an unlabelled drive and the
+   format decision for a blank drive are the named BIT-012 temporary exception; the mount, mode,
+   UUID, fstab line and verification are scripted. Record the choice and decision with the result.
+   Until BIT-012 lands, a literal no-manual-steps Level 2 is not achievable for a blank or
+   unlabelled drive.
 6. Leave the camera on DHCP with its camera username and password available. Do not set a static
    address, reservation, or secret by hand.
 7. Run the install and verification section above without changes, then run the reboot checks.
 
-Level 2 passes only when every check passes and the only non-automatic input was the Debian install
-plus the one named temporary exception: the explicit device choice for an unlabelled recording
-drive and the format decision for a blank one
+Level 2 passes only when every check passes and the only non-automatic input was the Debian install,
+the named temporary storage exception, and the camera credentials. The temporary exception is the
+explicit device choice for an unlabelled recording drive and the format decision for a blank one
 ([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). A prepared
 ext4 drive labelled `bittern-media` is detected and mounted by `storage-setup.sh` through
-`install.sh`, with no manual mount, chmod, UUID or fstab line. The camera credentials are owner
-input, and the wizard writes them; scanning the setup QR is not a copy step. Network and DNS are
-automatic; no operator step configures them. If the run needs a manual
-`systemctl enable`, `.link`, `.network`, address, resolver, nftables load, dnsmasq reservation,
-camera UI change, compose override, or Docker policy, it is not a Level 2 pass.
+`install.sh`, with no manual mount, chmod, UUID or fstab line, so it is not part of the exception.
+The camera credentials are owner input, and the wizard writes them; scanning the setup QR is not a
+copy step. Network and DNS are automatic; no operator step configures them. If the run needs a
+manual `systemctl enable`, `.link`, `.network`, address, resolver, nftables load, dnsmasq
+reservation, camera UI change, compose override, or Docker policy, it is not a Level 2 pass.
 
 Common ways Level 1 can pass while Level 2 fails:
 

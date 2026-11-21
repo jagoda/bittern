@@ -1,7 +1,8 @@
 # Design system evolution
 
 - Date: 2026-11-21
-- Status: Accepted. Documentation only; no `ui/` change.
+- Status: Accepted. The change classes apply to the implemented token layer, components and design
+  check.
 - Applies to: every change to the token set, a component, a pattern, or a shared UI rule, and to
   every design retro.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

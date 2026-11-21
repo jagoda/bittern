@@ -1,7 +1,9 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.4 current, v0.3 proposed. Documentation only; no `ui/` change.
+- Status: Accepted; v0.4 current, v0.3 proposed. The tokens, fact rows and component variants from
+  v0.1 to v0.4 are implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer
+  remains documentation until [ADR 0027](../adr/0027-flow-layer-above-patterns.md) is accepted.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
   [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
   [patterns.md](patterns.md), [flows.md](flows.md), or [professional-test.md](professional-test.md).
@@ -54,24 +56,6 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   [routes.go](../../agent/internal/ui/routes.go), and the redirects in
   [wizard.go](../../agent/internal/ui/wizard.go) and [cameras.go](../../agent/internal/ui/cameras.go).
 
-## v0.1: 2026-11-18
-
-- Class: component variant
-- Status: Accepted
-- Recorded: 2026-11-21, with the fact-row decision
-- What changed: accepted the five stances in [README.md](README.md) and each stated cost, and set
-  the system to Accepted as v0.1 with the maintainer as decider. Changed the fact list in
-  [components.md](components.md): the label stacks above the value below 44rem, and above 44rem the
-  row uses two columns with the label column sized to its content. The retire list names a
-  two-column fact row below 44rem.
-- Why: the stances were provisional, so a review could not hold a change to them. The fact-row
-  rule follows the product: the values are long by nature (paths, MAC addresses, fingerprints),
-  and a squeezed two-column row split `/var/lib/bittern/media` across a word boundary, which is
-  worse than two extra lines. It is a deliberate exception to two-column by default, recorded as
-  the rule rather than a per-screen deviation.
-- Evidence: the 360 by 800 screenshot `build/ui-screenshots/wizard-storage-360x800.png` and
-  [the Level 2 hardware run findings](../notes/2026-11-17-level2-hardware-run.md), finding 2.
-
 ## v0.2: 2026-11-21
 
 - Class: component variant
@@ -85,11 +69,27 @@ a date-stamped batch of class changes; the date is how it maps to an app release
 - Evidence: the [retire list](components.md#retire-list), the [token rules](tokens.md#rules), and
   `make design-check` passing on `ui/static/bittern.css`.
 
-## v0: 2026-11-18
+## v0.1: 2026-11-21
+
+- Class: component variant
+- Status: Accepted
+- What changed: accepted the five stances in [README.md](README.md) and each stated cost, and set
+  the system to Accepted as v0.1 with the maintainer as decider. Changed the fact list in
+  [components.md](components.md): the label stacks above the value below 44rem, and above 44rem the
+  row uses two columns with the label column sized to its content. The retire list names a
+  two-column fact row below 44rem.
+- Why: the stances were provisional, so a review could not hold a change to them. The fact-row
+  rule follows the product: the values are long by nature (paths, MAC addresses, fingerprints),
+  and a squeezed two-column row split `/var/lib/bittern/media` across a word boundary, which is
+  worse than two extra lines. It is a deliberate exception to two-column by default, recorded as
+  the rule rather than a per-screen deviation.
+- Evidence: the 360 by 800 screenshot `build/ui-screenshots/wizard-storage-360x800.png` and
+  [the Level 2 hardware run findings](../notes/2026-11-17-level2-hardware-run.md), finding 2.
+
+## v0: 2026-11-21
 
 - Class: adoption
-- Status: Proposed for review
-- Recorded: 2026-11-21, with the governance and review protocol
+- Status: Accepted
 - What changed: adopted a documented design system for every browser surface: a token set, a
   component inventory, a pattern set, and a ten-question professional test. Added the change
   classes, the deprecation path, the design debt table, the authoring and review protocol, and the
@@ -110,13 +110,17 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md),
   [ADR 0026](../adr/0026-design-system-and-ui-review.md).
 
-### What v0 covers
+### What v0 covered at adoption
+
+This table records the adoption state on 2026-11-18. The token layer, fact-row rule, component
+variants and `make design-check` landed in v0.1 to v0.4, so the table is history, not the current
+implementation state.
 
 | Area | Document | State at v0 |
 | --- | --- | --- |
 | Philosophy, stances, and the three-layer model | [README.md](README.md) | Proposed; every stance names its cost and its check |
-| Tokens, contrast floors, and the mapping from today's CSS | [tokens.md](tokens.md) | Proposed; the values are not yet in `ui/static/bittern.css` |
-| Component inventory with keep, extend, and retire | [components.md](components.md) | Proposed; 23 components classified, 13 retired usages listed |
+| Tokens, contrast floors, and the mapping from today's CSS | [tokens.md](tokens.md) | Proposed at v0; implemented in `ui/static/bittern.css` from v0.1 |
+| Component inventory with keep, extend, and retire | [components.md](components.md) | Proposed at v0; the v0.1 to v0.4 variants are implemented, the remaining extend and retire items are targets |
 | Flows, primary actions, states, and rule IDs | [patterns.md](patterns.md) | Proposed; seven patterns, W1 to W10, S1 to S8, L1 to L8, E1 to E9, O1 to O9, D1 to D7, R1 to R7 |
 | Ten questions, severity, and the review record | [professional-test.md](professional-test.md) | Proposed; run by the author, then by the reviewer |
 | Change classes, deprecation, design debt, cadence | [evolution.md](evolution.md) | Proposed |
@@ -124,13 +128,11 @@ a date-stamped batch of class changes; the date is how it maps to an app release
 | Geometry check | [tests/browser/README.md](../../tests/browser/README.md), `make ui-browser-check` | Existing and opt-in; four viewports, Chromium only |
 | Agent procedure | [.pi/skills/ui-design/SKILL.md](../../.pi/skills/ui-design/SKILL.md) | Proposed |
 
-### What v0 does not cover
+### What v0 did not cover at adoption
 
-- No `ui/` change. The stylesheet, the templates, and the screenshots still show the old tokens
-  and the retired usages. The implementation chunk that maps `tokens.md` onto
-  `ui/static/bittern.css` is not in this change.
-- No `make design-check`. The design rules are prose plus the browser check, and a static check
-  lands only when a rule is violated twice ([evolution.md](evolution.md)).
+- A `ui/` change. The token layer and the first component variants landed after v0 in v0.1 to v0.4
+  ([README.md](README.md), [tokens.md](tokens.md), [components.md](components.md)).
+- `make design-check`. It landed with v0.2 and now runs in `make check` ([evolution.md](evolution.md)).
 - No committed screenshots while [OQ-28](../open-questions.md) is open.
 - No touch-target floor and no acceptance width while [OQ-26](../open-questions.md) and
   [OQ-27](../open-questions.md) are open. The provisional values are 44 with a 24 floor, and the

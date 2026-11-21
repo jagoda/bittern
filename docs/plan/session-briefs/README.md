@@ -31,9 +31,12 @@ Evidence for the statuses:
 
 ## Next work
 
-The near-term queue starts at BIT-019 (setup token QR), then BIT-020 (responsive and mobile-friendly
-UI), then the hardware Level 2 gate on a fresh Debian 13 install. No brief in this directory covers
-those items; use the [near-term queue](../implementation-plan.md#near-term-queue) and the
+The near-term queue now starts at item 3, the hardware Level 2 rerun on a fresh Debian 13 install.
+BIT-019 (setup token QR) and BIT-020 (responsive and mobile-friendly UI) landed on 2026-11-17. The
+2026-11-17 Level 2 run failed its reboot checks on `systemd-networkd` and `bittern-frigate`, both are
+fixed in the payload, and the rerun must use a payload rebuilt from a commit that contains the fixes.
+No brief in this directory covers item 3; use the
+[near-term queue](../implementation-plan.md#near-term-queue) and the
 [suggested next-session prompts](../implementation-plan.md#suggested-next-session-prompts) for the
 work orders. The hardware reconnaissance brief is not the Level 2 gate: it stays proposed and feeds
 OQ-09 and OQ-10.

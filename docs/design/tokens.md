@@ -1,19 +1,20 @@
 # Tokens
 
-- Date: 2026-11-18
-- Status: Accepted. Documentation only; no `ui/` change.
+- Date: 2026-11-18; updated 2026-11-21
+- Status: Accepted. The token layer is implemented in `ui/static/bittern.css` and enforced by
+  `make design-check`; the v0.3 flow layer in [flows.md](flows.md) remains proposed.
 - Applies to: `ui/static/bittern.css`, every template in `ui/templates/`, and the later kiosk
   surface.
 - Companion documents: [README.md](README.md), [components.md](components.md),
   [patterns.md](patterns.md), [professional-test.md](professional-test.md).
 
-This is the token set that `ui/static/bittern.css` should expose. It replaces the current mixture
-of 20 colour properties, one radius, one unused spacing property, and many literals. The mapping
-table at the end makes the later implementation mechanical.
+This is the token set that `ui/static/bittern.css` exposes. It replaced the earlier mixture of 20
+colour properties, one radius, one unused spacing property, and many literals. The mapping table at
+the end records how the implementation was made mechanical.
 
-The values are proposed. The largest visible change is the action hue, which moves from green to
-blue so it cannot be confused with the green ok state. That change is called out in
-[provisional choices](#provisional-choices). The research behind the rules is in
+The values were proposed and have since landed. The largest visible change is the action hue, which
+moved from green to blue so it cannot be confused with the green ok state. That change is called out
+in [provisional choices](#provisional-choices). The research behind the rules is in
 [the foundations research](../research/2026-11-21-ui-design-foundations.md) and
 [the interaction research](../research/2026-11-21-ui-design-interaction.md).
 
