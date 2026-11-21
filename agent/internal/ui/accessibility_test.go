@@ -136,7 +136,7 @@ func accessibilityPages(t *testing.T) map[string]string {
 	t.Helper()
 	pages := make(map[string]string)
 	for _, route := range uiRoutes {
-		if route.Responsive {
+		if route.Responsive && route.Template != "" {
 			pages[route.Name] = routePageBody(t, route)
 		}
 	}

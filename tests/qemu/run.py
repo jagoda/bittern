@@ -5041,7 +5041,7 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
                 "rtsp_path": self.camera_path,
             },
         )
-        if location != "/ui/cameras?flash=edited":
+        if not (location or "").startswith("/ui/cameras?flash=edited"):
             raise HarnessError(f"camera edit redirected to {location!r}")
         body = client.get_page("/ui/cameras")
         if "Adopted camera edited" not in body or "Picture received" not in body:
@@ -5052,7 +5052,7 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         for _ in range(4):
             location, _ = client.post("/ui/cameras/camera_1/snapshot", {}, timeout=180)
             body = client.get_page(location or "/ui/cameras")
-            if "The snapshot test succeeded" in body and "Picture received" in body:
+            if "The picture test passed" in body and "Picture received" in body:
                 passed = True
                 break
             time.sleep(5)
@@ -5065,11 +5065,11 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
                 check=False,
             ).stdout
             raise HarnessError(
-                "the explicit snapshot test did not show success: " + health
+                "the explicit test picture did not show success: " + health
             )
         return (
             "the list showed the adopted camera and its snapshot, an edit applied, and the "
-            "explicit snapshot test succeeded"
+            "explicit test picture succeeded"
         )
 
     def assert_camera_offline(self) -> str:
@@ -5098,10 +5098,10 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         body = client.get_page(location or "/ui/cameras")
         self.capture("cameras-offline.html", body)
         (self.log_dir / "cameras-offline.html").write_text(self.redact(body), encoding="utf-8")
-        for value in ("Snapshot failed", "Not streaming"):
+        for value in ("Test picture failed", "Not streaming"):
             if value not in body:
                 raise HarnessError(f"the offline camera list does not show {value!r}")
-        if "The snapshot test failed" not in body:
+        if "The picture test failed" not in body:
             raise HarnessError("the offline snapshot test did not report a failure")
 
         document = self.status_document("status-camera-offline.json")
@@ -5123,7 +5123,7 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         (self.log_dir / "camera-offline.txt").write_text(self.redact(evidence), encoding="utf-8")
         self.capture("camera-offline.txt", evidence)
         return (
-            "the camera list showed Snapshot failed and Not streaming, and the status contract "
+            "the camera list showed Test picture failed and Not streaming, and the status contract "
             "reported the camera section degraded"
         )
 

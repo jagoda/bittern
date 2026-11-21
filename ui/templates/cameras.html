@@ -1,6 +1,6 @@
 {{define "cameras"}}{{template "head" .}}
 <h1>Cameras</h1>
-<p class="lede">The cameras Bittern manages. This list reads the appliance status contract; a snapshot test runs only when you ask for it.</p>
+<p class="lede">The cameras Bittern manages. Bittern tests a camera only when you ask it to.</p>
 {{template "preview-notice" .}}
 {{if .Flash}}<p class="notice" role="status">{{.Flash}}</p>{{end}}
 {{if .FlashError}}<div class="alert" role="alert"><p>{{.FlashError}}</p></div>{{end}}
@@ -13,6 +13,7 @@
 {{else}}
 <ul class="camera-list">
   {{range .CameraList.Items}}
+  {{$picture := index $.Pictures .ID}}
   <li class="camera-card">
     <div class="camera-head">
       <h2>{{.Name}}</h2>
@@ -30,18 +31,30 @@
     {{else}}
     <p class="camera-checks">
       {{if eq .Stream "failed"}}<span class="state-badge state-failed">Not streaming</span>{{end}}
-      {{if eq .Snapshot "failed"}}<span class="state-badge state-failed">Snapshot failed</span>{{else if eq .Snapshot "unknown"}}<span class="state-badge state-unknown">Snapshot untested</span>{{end}}
-      {{if eq .Recording "failed"}}<span class="state-badge state-failed">Not recording</span>{{else if eq .Recording "degraded"}}<span class="state-badge state-degraded">Frigate degraded</span>{{else if eq .Recording "unknown"}}<span class="state-badge state-unknown">Recording unknown</span>{{end}}
+      {{if eq .Snapshot "failed"}}<span class="state-badge state-failed">Test picture failed</span>{{else if eq .Snapshot "unknown"}}<span class="state-badge state-unknown">Picture not tested</span>{{end}}
+      {{if eq .Recording "failed"}}<span class="state-badge state-failed">Not recording</span>{{else if eq .Recording "degraded"}}<span class="state-badge state-degraded">Recording degraded</span>{{else if eq .Recording "unknown"}}<span class="state-badge state-unknown">Recording not checked</span>{{end}}
     </p>
     {{end}}
     {{else}}
     <p class="camera-checks"><span class="state-badge state-unknown">Not checked while disabled</span></p>
     {{end}}
+    {{if $picture}}
+    <figure class="camera-picture" data-picture>
+      {{if $picture.URL}}
+      <img class="camera-picture-image" src="{{$picture.URL}}" alt="{{$picture.Alt}}" data-picture-image hidden="hidden" />
+      <p class="camera-picture-error" data-picture-error role="status" hidden="hidden">{{$picture.Fallback}}</p>
+      <noscript><p class="camera-picture-error"><a href="{{$picture.URL}}">Open the test picture</a>. JavaScript is off, so the picture is not shown here.</p></noscript>
+      {{else}}
+      <p class="camera-picture-error" role="status">{{$picture.Message}}</p>
+      {{end}}
+      <figcaption>{{$picture.Caption}}</figcaption>
+    </figure>
+    {{end}}
     <div class="camera-actions">
       <a class="button secondary" href="/ui/cameras/{{.ID}}/edit">Edit</a>
       <form method="post" action="/ui/cameras/{{.ID}}/snapshot" class="inline-form" data-busy="true" data-busy-label="Testing...">
         {{template "csrf" $}}
-        <button type="submit" class="button quiet">Test snapshot</button>
+        <button type="submit" class="button quiet">Test picture</button>
       </form>
       <a class="quiet-destructive" href="/ui/cameras/{{.ID}}/remove">Remove camera</a>
     </div>
@@ -51,12 +64,12 @@
         <dt class="camera-checks-row">Checks</dt>
         <dd class="camera-checks-row">
           <ul class="camera-checks">
-            <li><span class="state-badge state-{{.Stream}}">{{if eq .Stream "unknown"}}Stream unknown{{else}}{{cameraStreamLabel .Stream}}{{end}}</span></li>
-            <li><span class="state-badge state-{{.Snapshot}}">{{if eq .Snapshot "unknown"}}Snapshot untested{{else}}{{cameraSnapshotLabel .Snapshot}}{{end}}</span></li>
-            <li><span class="state-badge state-{{.Recording}}">{{if eq .Recording "unknown"}}Recording unknown{{else}}{{cameraRecordingLabel .Recording}}{{end}}</span></li>
+            <li><span class="state-badge state-{{.Stream}}">{{if eq .Stream "unknown"}}Stream not checked{{else}}{{cameraStreamLabel .Stream}}{{end}}</span></li>
+            <li><span class="state-badge state-{{.Snapshot}}">{{if eq .Snapshot "unknown"}}Picture not tested{{else}}{{cameraSnapshotLabel .Snapshot}}{{end}}</span></li>
+            <li><span class="state-badge state-{{.Recording}}">{{if eq .Recording "unknown"}}Recording not checked{{else}}{{cameraRecordingLabel .Recording}}{{end}}</span></li>
           </ul>
         </dd>
-        <dt>Last snapshot</dt>
+        <dt>Last picture</dt>
         <dd>{{if .SnapshotAt}}{{datetimePtr .SnapshotAt}}{{else}}No test yet{{end}}</dd>
         <dt>MAC</dt>
         <dd>{{if .MAC}}{{.MAC}}{{else}}Not recorded{{end}}</dd>

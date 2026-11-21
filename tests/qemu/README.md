@@ -270,13 +270,13 @@ returned a picture, which proves the encoded RTSP URL works end to end. The scen
 generated key; the Frigate env file uses the same URL. The fixture uses an alphanumeric password;
 URL escaping of special characters is covered by the Go UI and applier tests.
 - The managed camera list shows the adopted camera with its address, MAC, model, snapshot and
-  recording state, last seen, enabled state, and the edit, test snapshot, and remove actions.
+  recording state, last seen, enabled state, and the edit, test picture, and remove actions.
 - A name edit applies through the same transaction and keeps the saved credential; the explicit
-  snapshot test succeeds and records health.
+  test picture succeeds and records health.
 - The cleanup plan names the Bittern reservation for removal and does not report it as a manual
   bridge.
-- After the camera is taken offline, the list shows `Snapshot failed` and `Not streaming`, and the
-  status contract reports the camera section degraded.
+- After the camera is taken offline, the list shows `Test picture failed` and `Not streaming`, and
+  the status contract reports the camera section degraded.
 - The journal, serial log, and harness transcript contain neither the camera password nor its
   encoded form.
 

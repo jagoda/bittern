@@ -122,9 +122,9 @@ func cameraSnapshotLabel(state status.SectionState) string {
 	case status.SectionOK:
 		return "Picture received"
 	case status.SectionFailed:
-		return "Snapshot failed"
+		return "Test picture failed"
 	default:
-		return "Untested"
+		return "Picture not tested"
 	}
 }
 
@@ -133,7 +133,7 @@ func cameraRecordingLabel(state status.SectionState) string {
 	case status.SectionOK:
 		return "Recording"
 	case status.SectionDegraded:
-		return "Frigate degraded"
+		return "Recording degraded"
 	case status.SectionFailed:
 		return "Not recording"
 	default:

@@ -59,8 +59,19 @@
     "flow": "auth"
   },
   {
+    "route": "cameras",
+    "path": "/ui/cameras?flash=picture-ok&picture=front_door&at=preview",
+    "flow": "auth",
+    "variant": "picture"
+  },
+  {
     "route": "camera-edit",
     "path": "/ui/cameras/front_door/edit",
+    "flow": "auth"
+  },
+  {
+    "route": "camera-picture",
+    "path": "/ui/cameras/front_door/picture",
     "flow": "auth"
   },
   {

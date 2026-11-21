@@ -55,7 +55,7 @@ appliance fault, not missing evidence.
 
 The camera list is built from `appliance.yaml` and the last health result in
 `<state-root>/camera-health.json`. Adoption, an edit apply, and the explicit
-Test snapshot action write that file; the status builder only reads it. The
+Test picture action write that file; the status builder only reads it. The
 file holds a section state, the check time, the JPEG size, a non-secret detail,
 and the last-seen time. It never holds a URL or a credential. `stream` is `ok`
 only when the last snapshot succeeded and Frigate is healthy, `snapshot` is the

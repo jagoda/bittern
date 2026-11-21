@@ -161,10 +161,12 @@ The next hardware gate is Level 2, item 3.
    existed then: `make ui-browser-check` checked 68 of 68 route-width screens and wrote 68
    screenshots at four widths: 360 by 800, 390 by 844, 1280 by 800 and 1920 by 1080, with 0
    failures and 216 warnings. On 2026-11-21 the apply operation routes brought the check to 19
-   screens from 15 routes, 76 of 76 route-width screens, 0 failures and 0 warnings. It depends on
-   BIT-019. Updates, logs, support and reset have no routes yet (BIT-010, BIT-030, BIT-031), so the
-   check cannot cover them until they exist; the ticket's status paragraph records the rest of the
-   open coverage. The head of the queue is now item 3, the hardware Level 2 gate.
+   screens from 15 routes, 76 of 76 route-width screens, 0 failures and 0 warnings. The test
+   picture route and its preview variant bring it to 21 screens from 16 routes, 84 of 84
+   route-width screens, still with 0 failures and 0 warnings. It depends on BIT-019. Updates, logs,
+   support and reset have no routes yet (BIT-010, BIT-030, BIT-031), so the check cannot cover them
+   until they exist; the ticket's status paragraph records the rest of the open coverage. The head
+   of the queue is now item 3, the hardware Level 2 gate.
 3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 2 ran
    on 2026-11-17 and failed its reboot checks: `systemd-networkd` was disabled, and
    `bittern-frigate` was disabled and inactive, so neither survived the reboot. Both are fixed in
@@ -828,8 +830,9 @@ control outside the viewport, no overlapped or unfocusable control, and nothing 
 floor. It reported 216 warnings, all below 44 by 44: the 25 to 31 pixel links (status navigation,
 "Refresh now", "Manage cameras", "Back to setup", "Open status") and the header controls. The
 2026-11-21 apply operation run covered 19 screens from 15 routes, 76 of 76 route-width screens, and
-passed with 0 failures and 0 warnings; the new operation and result links use the 44 by 44
-navigation role. That warning history is the evidence for [OQ-26](../open-questions.md) and does
+passed with 0 failures and 0 warnings; the test picture route and its preview variant bring the
+check to 21 screens from 16 routes, 84 of 84 route-width screens, still with 0 failures and 0
+warnings. The new operation and result links use the 44 by 44 navigation role. That warning history is the evidence for [OQ-26](../open-questions.md) and does
 not answer it. The route
 manifest drift test, the generated README route table test and the stylesheet layout invariants test
 keep the check from drifting silently. The run evidence is in

@@ -98,7 +98,7 @@ func TestRouteTableMarksEveryFullPageResponsive(t *testing.T) {
 				t.Errorf("%s: template %q is not embedded", route.Name, route.Template)
 			}
 		}
-		if route.Responsive && route.Template == "" {
+		if route.Responsive && route.Template == "" && route.Name != "camera-picture" {
 			t.Errorf("%s: responsive route has no template", route.Name)
 		}
 		if route.Name != "status-fragment" && route.Name != "wizard-operation-fragment" &&
@@ -187,9 +187,9 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 	case "wizard-camera-submit":
 		server, client := newTestServer(t, Options{})
 		return postPage(t, client, server.URL+path, url.Values{})
-	case "camera-edit", "camera-remove":
+	case "camera-edit", "camera-remove", "camera-picture":
 		configPath, secretsPath := writeCameraFixture(t)
-		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, MockPreview: true})
 		return getPage(t, client, server.URL+path)
 	case "camera-edit-submit":
 		configPath, secretsPath := writeCameraFixture(t)

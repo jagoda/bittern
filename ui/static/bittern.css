@@ -1155,6 +1155,40 @@ button:disabled {
   grid-column: 1 / -1;
 }
 
+.camera-picture {
+  margin: var(--space-16) 0 0;
+}
+
+.camera-picture-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--color-unknown-surface);
+}
+
+.camera-picture-image[hidden],
+.camera-picture-error[hidden] {
+  display: none;
+}
+
+.camera-picture-error {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border: var(--border-width) solid var(--color-failed-text);
+  border-radius: var(--radius-control);
+  background: var(--color-failed-surface);
+  color: var(--color-failed-text);
+  font: var(--type-body);
+}
+
+.camera-picture figcaption {
+  margin-block-start: var(--space-8);
+  color: var(--color-text-muted);
+  font: var(--type-meta);
+}
+
 @media (max-width: 38rem) {
   .camera-list {
     grid-template-columns: 1fr;

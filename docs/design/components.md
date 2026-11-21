@@ -45,6 +45,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Busy button state | `data-busy`, `.button-spinner`, `.button-busy-content` | Extend |
 | Footer and page links | `.site-footer`, `.page-links`, `.action-links` | Keep |
 | Camera card | `.camera-card`, `.camera-head`, `.camera-ident`, `.camera-actions` | Extend |
+| Test picture preview | `.camera-picture`, `.camera-picture-image`, `.camera-picture-error`, `.camera-picture figcaption` | Extend |
 | Candidate list and row | `.candidate-list`, `.candidate-row`, `.candidate-meta` | Extend |
 | Layer list and evidence | `.layer-list`, `.candidate-evidence` | Keep |
 | Error summary | top `.alert` with `ErrorList` | Extend |
@@ -504,6 +505,34 @@ not for a multi-minute apply, which needs the operation pattern in [patterns.md]
 
 The camera card is extended because it currently has a filled Edit on every card and a nested
 disclosure with a fact list, and because the list has no page-level primary action.
+
+## Test picture preview
+
+- Class: extend.
+- Purpose: show the camera's own picture after an explicit test so the owner can check the aim,
+  focus, and field of view.
+- Anatomy, in order: a `figure`; one image; one failure sentence when the picture cannot be shown;
+  a caption naming the camera and the test time.
+- Variants: picture; fetch failed; oversized; not JPEG; no JavaScript.
+- States: waiting for the browser to decode the image, ready, failed, replaced by a newer test, and
+  no picture before a test has run.
+- Tokens: `--color-surface`, `--color-border-subtle`, `--color-failed-text`,
+  `--color-failed-surface`, `--color-text-muted`, `--radius-surface`, `--radius-control`,
+  `--border-width`, `--type-body`, `--type-meta`, `--space-8`, `--space-12`, `--space-16`.
+- Do: show one picture only after the recorded test succeeded. Put the camera name and the test
+  time in both the `alt` text and the caption. Change the cache-busting query on every test. Keep
+  the picture at the card width with `width: 100%` and its own aspect ratio. Keep the `Test
+  picture` action on the card after every failure.
+- Don't: refresh the image on a timer, cache it, store the last picture, show a previous picture
+  after a failed test, put a picture in the status document or a support bundle, or use "snapshot",
+  "latest.jpg", or "Frigate" in the visible caption and failure sentence.
+- Accessibility: the image `alt` names the camera and the test time; the failure sentence is text,
+  is not hidden behind a disclosure, and uses `role="status"` when it replaces the image; the
+  no-script fallback links to the image instead of leaving an empty frame; the caption is a
+  `figcaption`, not a second heading.
+- Check: Q5, Q7, Q9, and Q10 in [the professional test](professional-test.md); the image-route and
+  card tests in `agent/internal/ui/picture_test.go`; 360 and 1280 screenshots with and without a
+  picture.
 
 ## Candidate list and row
 

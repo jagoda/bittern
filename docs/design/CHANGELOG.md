@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.10 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.11 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,25 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.11: 2026-11-21
+
+- Class: component variant
+- What changed: added the test picture preview to [components.md](components.md#test-picture-preview)
+  and `ui/static/bittern.css`. After a successful `Test picture`, the camera card shows one
+  authenticated JPEG from the loopback recording service, sized to the card, with an `alt` that
+  names the camera and test time, a caption, a per-test cache-busting query, and a sentence for
+  each failure state. The image route has a 5 second timeout and an 8 MiB cap, sets
+  `Cache-Control: no-store`, and never writes the picture to disk, the status contract, or a
+  support bundle.
+- Why: the test previously reported a timestamp and a health badge. The owner could not see
+  whether the camera was aimed, focused, or showing the right scene, so a passing test did not
+  prove the camera worked as an eye.
+- Evidence: `build/ui-screenshots/cameras-360x800.png`,
+  `build/ui-screenshots/cameras-1920x1080.png`,
+  `build/ui-screenshots/cameras-picture-360x800.png`, and
+  `build/ui-screenshots/cameras-picture-1920x1080.png`, read with the failure, oversized, non-JPEG,
+  and session tests in `agent/internal/ui/picture_test.go`.
 
 ## v0.10: 2026-11-21
 

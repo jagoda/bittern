@@ -49,6 +49,10 @@ type Options struct {
 	Discovery CameraDiscovery
 	// Snapshot proves the applied camera reaches Frigate. Nil omits the check.
 	Snapshot SnapshotChecker
+	// Picture fetches one test picture for the authenticated preview route.
+	// Nil uses Snapshot when it implements PictureFetcher, otherwise the route
+	// reports that the picture is unavailable.
+	Picture PictureFetcher
 	// ConfigPath is the appliance.yaml the wizard reads and writes. The
 	// default is /etc/bittern/appliance.yaml.
 	ConfigPath string
@@ -89,6 +93,14 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 	if options.Applier == nil {
 		options.Applier = StubApplier{}
 	}
+	if options.Picture == nil {
+		if fetcher, ok := options.Snapshot.(PictureFetcher); ok {
+			options.Picture = fetcher
+		}
+	}
+	if options.Picture == nil && options.MockPreview {
+		options.Picture = MockSnapshotChecker{}
+	}
 
 	templates, err := parseTemplates()
 	if err != nil {
@@ -114,6 +126,7 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 		fingerprint: options.CertificateFingerprint,
 		discovery:   options.Discovery,
 		snapshot:    options.Snapshot,
+		picture:     options.Picture,
 		configFile:  options.ConfigPath,
 		secretsFile: options.SecretsPath,
 		stateRoot:   options.StateRoot,
@@ -138,6 +151,7 @@ type handler struct {
 	fingerprint string
 	discovery   CameraDiscovery
 	snapshot    SnapshotChecker
+	picture     PictureFetcher
 	configFile  string
 	secretsFile string
 	stateRoot   string
@@ -162,6 +176,7 @@ type pageData struct {
 	Plan                   ApplyRequest
 	Cameras                []cameraView
 	CameraList             status.CamerasSection
+	Pictures               map[string]*cameraPicture
 	Flash                  string
 	FlashError             string
 	Editing                bool

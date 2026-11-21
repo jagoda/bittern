@@ -37,6 +37,7 @@ func (h *handler) showCameras(w http.ResponseWriter, r *http.Request) {
 		Preview:    h.preview,
 		Status:     document,
 		CameraList: document.Sections.Cameras,
+		Pictures:   h.cameraPictures(r, document),
 		Flash:      flashMessage(r.URL.Query().Get("flash")),
 		FlashError: flashError(r.URL.Query().Get("error")),
 	})
@@ -101,11 +102,7 @@ func (h *handler) submitCameraEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	h.markCameraSeen(camera.ID)
 	result := h.recordSnapshot(r.Context(), camera)
-	flash := "edited"
-	if !result.Succeeded() {
-		flash = "snapshot-failed"
-	}
-	http.Redirect(w, r, BasePath+"/cameras?flash="+flash, http.StatusSeeOther)
+	http.Redirect(w, r, h.cameraTestDestination(camera.ID, result, "edited"), http.StatusSeeOther)
 }
 
 func (h *handler) testCameraSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -115,11 +112,7 @@ func (h *handler) testCameraSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := h.recordSnapshot(r.Context(), *camera)
-	flash := "snapshot-ok"
-	if !result.Succeeded() {
-		flash = "snapshot-failed"
-	}
-	http.Redirect(w, r, BasePath+"/cameras?flash="+flash, http.StatusSeeOther)
+	http.Redirect(w, r, h.cameraTestDestination(camera.ID, result, "picture-ok"), http.StatusSeeOther)
 }
 
 func (h *handler) showCameraRemove(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +295,11 @@ func (h *handler) recordSnapshot(ctx context.Context, camera config.Camera) Snap
 		result.Err = err.Error()
 	}
 	result.CameraID = camera.ID
-	now := time.Now().UTC()
+	if !result.Succeeded() && result.Failure == SnapshotFailureNone {
+		result.Failure = classifySnapshotFailure(result.Err)
+	}
+	now := h.now().UTC()
+	result.CheckedAt = now
 	snapshotState := status.SectionOK
 	if !result.Succeeded() {
 		snapshotState = status.SectionFailed
@@ -334,10 +331,10 @@ func flashMessage(code string) string {
 		return "The camera change was applied. The list below reflects the new configuration."
 	case "removed":
 		return "The camera was removed and its saved credential was deleted."
-	case "snapshot-ok":
-		return "The snapshot test succeeded. The camera returned a picture through Frigate."
-	case "snapshot-failed":
-		return "The snapshot test failed. The row below shows the reason Frigate reported."
+	case "picture-ok", "snapshot-ok":
+		return "The picture test passed. The camera sent a picture."
+	case "picture-failed", "snapshot-failed":
+		return "The picture test failed. The camera's row shows why."
 	default:
 		return ""
 	}

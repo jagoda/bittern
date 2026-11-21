@@ -190,7 +190,7 @@ and a path to edit, test, or remove it.
 
 **Primary action.** "Add camera" is the page-level primary action. It sits above the list when the
 list is empty and in the page header row when the list is populated. Each card's Edit is a
-secondary button or a link, not a second filled primary action. Testing a snapshot is a secondary
+secondary button or a link, not a second filled primary action. Testing a picture is a secondary
 action on the card. Removing a camera is a quiet destructive link that leads to the destructive
 pattern.
 
@@ -198,15 +198,17 @@ pattern.
 
 1. Scan the list for a camera in a failed or degraded state.
 2. Read the address or last seen time as the deciding fact.
-3. Open Details for checks, MAC, vendor, model, and the last snapshot test.
+3. Open Details for checks, MAC, vendor, model, and the last test picture.
 4. Edit, test, or remove from the card.
 5. Return to the list with a persistent flash that says what changed.
 
-**Components.** Page shell, title block and lede, plain section and card, camera card, status
-badge, state pill, fact list, disclosure, empty state, button, link, page links, inline alert.
+**Components.** Page shell, title block and lede, plain section and card, camera card, test picture
+preview, status badge, state pill, fact list, disclosure, empty state, button, link, page links,
+inline alert.
 
 **States.** Empty, one camera, many cameras, long name, non-ASCII name, disabled, ok, degraded,
-failed, unknown, never tested, auth required, unreachable, removed, apply running, removal failed.
+failed, unknown, never tested, test picture shown, test picture unavailable, auth required,
+unreachable, removed, apply running, removal failed.
 
 **Rules.**
 

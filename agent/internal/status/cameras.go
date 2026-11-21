@@ -199,7 +199,7 @@ func (b *Builder) buildCameras(cfg *config.Config, frigate FrigateSection) Camer
 			case frigate.Configured && frigate.State == SectionFailed:
 				entry.Recording = SectionFailed
 				if entry.Detail == "" {
-					entry.Detail = "Frigate is not reachable."
+					entry.Detail = "The recording service is not reachable."
 				}
 			case frigate.State == SectionDegraded:
 				entry.Recording = SectionDegraded

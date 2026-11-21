@@ -96,6 +96,7 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | POST | `/ui/cameras/{id}/edit` | `camera` | Yes | No |
 | POST | `/ui/cameras/{id}/discover` | - | Yes | No |
 | POST | `/ui/cameras/{id}/snapshot` | - | Yes | No |
+| GET | `/ui/cameras/{id}/picture` | - | Yes | Yes |
 | GET | `/ui/cameras/{id}/remove` | `camera-remove` | Yes | Yes |
 | POST | `/ui/cameras/{id}/remove` | `camera-remove` | Yes | No |
 | GET | `/ui/status` | `status` | Yes | Yes |
@@ -150,18 +151,27 @@ If the selected address is inside the `cam0` dynamic pool, the wizard uses the M
 discovery result (never from the form) and writes a reservation. The renderer emits the Bittern-owned
 `/etc/dnsmasq.d/bittern-reservation.conf`, and the cleanup script recognises its name and generated
 header. A manual reservation in another file is left alone and fails the clean-state check.
-After apply, the result page asks Frigate for the camera's latest JPEG through the loopback API and
-shows success or a specific failure.
+After apply, the result page asks the recording service for the camera's latest JPEG through the
+loopback API and shows success or a specific failure.
 
 `/ui/cameras` is the managed list. It reads the status document's `cameras` section, which combines
 `appliance.yaml` with the non-secret `<state-root>/camera-health.json` written by adoption, an edit,
-and the explicit Test snapshot action. The page never calls a camera to render. Each card shows the
+and the explicit Test picture action. The page never calls a camera to render. Each card shows the
 name, enabled state, address, last seen time, and either one compact check summary or the checks
-that are failing, with Edit, Test snapshot, and Remove. MAC, vendor/model, the per-check states, the
-last snapshot test, and the check detail sit behind a no-script Details disclosure. Edit and remove
+that are failing, with Edit, Test picture, and Remove. MAC, vendor/model, the per-check states, the
+last test picture, and the check detail sit behind a no-script Details disclosure. Edit and remove
 call the same `Applier`; remove also deletes the camera's secret. The native camera UI action is
-deliberately absent until the proxy ticket. A failed snapshot is shown as failed and degrades the
+deliberately absent until the proxy ticket. A failed test picture is shown as failed and degrades the
 camera section.
+
+`GET /ui/cameras/{id}/picture` serves the test picture after a successful test. It resolves the
+camera from `appliance.yaml`, fetches the JPEG once from the loopback recording service with a 5
+second timeout, and rejects a response that is not JPEG data or is larger than 8 MiB. A successful
+response is `image/jpeg` with `Cache-Control: no-store`; failures are a short sentence with the same
+cache header. The bytes stay in memory for that response only. They are never written to the health
+cache or the status document, never logged, and never included in a support bundle. The card shows
+the image only after the recorded test at the cache-busting time in the URL, and replaces it with a
+sentence and the retry action when the fetch fails.
 
 The TLS certificate is loaded from `/etc/bittern/tls/server.crt` and the private key from
 `tls.private_key_pem` in `/etc/bittern/secrets.yaml`. A missing certificate or key stops the daemon

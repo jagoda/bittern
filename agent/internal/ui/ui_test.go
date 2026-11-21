@@ -810,7 +810,7 @@ func TestNoTemplateReferencesAnExternalURL(t *testing.T) {
 		}
 	}
 	for _, route := range uiRoutes {
-		if route.Responsive {
+		if route.Responsive && route.Template != "" {
 			checkBody(route.Name, routePageBody(t, route))
 		}
 	}

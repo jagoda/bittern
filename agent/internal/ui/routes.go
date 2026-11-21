@@ -155,6 +155,10 @@ var uiRoutes = []route{
 		Auth: true, Status: http.StatusSeeOther, Handler: routeHandler((*handler).testCameraSnapshot),
 	},
 	{
+		Name: "camera-picture", Method: http.MethodGet, Pattern: "/ui/cameras/{id}/picture",
+		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showCameraPicture),
+	},
+	{
 		Name: "camera-remove", Method: http.MethodGet, Pattern: "/ui/cameras/{id}/remove", Template: "camera-remove",
 		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showCameraRemove),
 	},
