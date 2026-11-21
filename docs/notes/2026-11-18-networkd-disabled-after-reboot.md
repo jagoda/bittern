@@ -2,7 +2,8 @@
 
 - Date: 2026-11-18
 - Status: fixed in the payload; the firstboot, stock-name and clean-network QEMU scenarios pass;
-  the Level 2 hardware rerun is pending.
+  Level 2 passed on 2026-11-21 with summary evidence
+  ([result note](2026-11-21-level2-result.md)).
 - Related: [clean-install runbook](../runbooks/gk41-clean-install.md),
   [install network bootstrap note](2026-11-15-install-network-bootstrap.md),
   [Level 2 hardware run](2026-11-17-level2-hardware-run.md),
@@ -124,8 +125,9 @@ unchanged: the installer still owns networkd's enablement because networkd is a 
 
 ## What remains unverified
 
-- A Level 2 rerun on a fresh Debian 13 install has not been done. The fix is in the installer that
-  Level 2 invokes, but only the hardware run proves the stock Debian service state.
+- The 2026-11-21 Level 2 pass confirms the stock Debian end state: all services were enabled and
+  active after the reboot ([result note](2026-11-21-level2-result.md)). The summary did not include
+  the per-unit output, so the runbook's reboot-check block is not individually captured.
 - dnsmasq and chrony are enabled by their Debian package postinst. The QEMU baseline preinstalls
   both during cloud-init, so the new post-reboot assertions prove their state but not a cold
   package-enablement path on a machine that lacks them. No defect was found there, and this change

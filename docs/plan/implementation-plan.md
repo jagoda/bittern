@@ -38,9 +38,11 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   BIT-014 is still the shared dependency for BIT-028, BIT-030 and BIT-031. BIT-031 is blocked until
   the BIT-010 support-bundle slice lands. BIT-009
   updates, BIT-010 reset and the mkosi image are release-critical and stay ahead of the NVR
-  surfaces. The next hardware gate is the Level 2 rerun on a fresh Debian install after the
-  2026-11-17 run failed its reboot checks; another Level 1 retry is not a gate. The reorder and its
-  evidence are in
+  surfaces. The Level 2 gate passed on 2026-11-21 on a fresh Debian 13 install with the current
+  payload; the evidence is a maintainer summary, not a full transcript. The head of the near-term
+  queue is now BIT-009, and another Level 1 retry is not a gate. The result is in
+  [the Level 2 result note](../notes/2026-11-21-level2-result.md). The reorder and its evidence are
+  in
   [the backlog grooming note](../notes/2026-11-15-backlog-grooming.md).
 - Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0027, with ADR 0021 proposed;
   the design session note; research docs; this plan; open questions; component READMEs; the design
@@ -60,10 +62,13 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   read the live status builder. The QEMU harness and the Frigate fixture ran for the first time on
   2026-11-14 on a KVM-enabled container; the measured numbers and what is still unverified are in
   [the QEMU harness note](../notes/2026-11-14-qemu-harness.md). The GK41 hardware run and Level 1
-  clean install have passed with one live camera. Level 2 ran on 2026-11-17 and failed its reboot
-  checks on `systemd-networkd` and `bittern-frigate`; both are fixed in the payload, and the release
-  gate stays unproven until a payload rebuilt from a commit with both fixes passes the full run
-  ([the Level 2 note](../notes/2026-11-17-level2-hardware-run.md),
+  clean install have passed with one live camera. Level 2 passed on 2026-11-21 on a fresh Debian 13
+  install with the current payload: `/var/lib/bittern/current` read 2, the status endpoint returned
+  `ready`, and all services were enabled and active after the reboot. The evidence is a maintainer
+  summary, not a full transcript, so the result note records what was not individually captured.
+  The 2026-11-17 run failed its reboot checks on `systemd-networkd` and `bittern-frigate`; both are
+  fixed in the payload ([the Level 2 result note](../notes/2026-11-21-level2-result.md),
+  [the Level 2 findings run](../notes/2026-11-17-level2-hardware-run.md),
   [networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md),
   [Frigate note](../notes/2026-11-18-frigate-not-after-reboot.md)). The NVR surfaces and the
   Tailscale support path are not implemented yet; they are scoped in BIT-022 to BIT-026, with the
@@ -151,7 +156,7 @@ recorded as passed in
 and its [bug ledger](../notes/2026-11-15-gk41-hardware-run.md#bug-ledger). The clean-network QEMU
 scenario also passed on 2026-11-15, as recorded in
 [the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md#verification).
-The next hardware gate is Level 2, item 3.
+The Level 2 gate landed as item 3 on 2026-11-21, so the head of the queue is now item 4.
 
 1. **BIT-019 setup token QR.** Landed on 2026-11-17; the USB token copy is gone from every setup
    cycle. It is a prerequisite of BIT-020 because the responsive check must cover the QR,
@@ -166,24 +171,24 @@ The next hardware gate is Level 2, item 3.
    screens from 16 routes, 88 of 88 route-width screens, still with 0 failures and 0 warnings. It
    depends on BIT-019. Updates, logs, support and reset have no routes yet (BIT-010, BIT-030,
    BIT-031), so the check cannot cover them until they exist; the ticket's status paragraph records
-   the rest of the open coverage. The head of the queue is now item 3, the hardware Level 2 gate.
-3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 2 ran
-   on 2026-11-17 and failed its reboot checks: `systemd-networkd` was disabled, and
-   `bittern-frigate` was disabled and inactive, so neither survived the reboot. Both are fixed in
-   the payload
-   ([networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md),
-   [Frigate note](../notes/2026-11-18-frigate-not-after-reboot.md)). Rebuild the payload from a
-   commit that contains both fixes before the rerun; do not rerun the old payload. Then run the
-   Level 2 release gate in the [clean-install runbook](../runbooks/gk41-clean-install.md) with the
-   QR and responsive UI, and complete the post-reboot firewall, resolver, camera and snapshot checks.
-   Record the narrowed BIT-012 exception for a drive that is not a prepared ext4 device labelled
-   `bittern-media`, and any image prewarm failure as a Level 2 finding; the prewarm path landed on
-   2026-11-21 and the offline path remains open. A prepared ext4 drive labelled
-   `bittern-media` is mounted by `install.sh` through `storage-setup.sh` and is not a manual
-   exception. Do not schedule another Level 1 retry as a gate.
-4. **BIT-009 app bundle update transaction with rollback.** Release-critical and the first lifecycle
-   item that cannot be skipped. It unlocks BIT-013 and therefore BIT-014, and it stays ahead of the
-   NVR surfaces.
+   the rest of the open coverage. The head was item 3, the hardware Level 2 gate, until it landed
+   on 2026-11-21; the head is now item 4.
+3. **Hardware Level 2 on a fresh Debian 13 install.** Landed on 2026-11-21 as a pass with summary
+   evidence. The run started from a fresh Debian 13 install with the current payload, mounted a
+   prepared ext4 drive labelled `bittern-media` automatically, completed first boot and QR setup,
+   added one camera, and committed the apply. After the reboot, `/var/lib/bittern/current` read 2,
+   the status endpoint returned `ready`, and all services were enabled and active. The maintainer
+   confirmed the result as a summary, not a full transcript. The
+   [result note](../notes/2026-11-21-level2-result.md) records the evidence, the named storage
+   exception and what was not individually captured: the runbook's reboot-check block outputs, the
+   ADR 0028 drive-removal boot path, the test picture on hardware, a multi-camera apply on hardware,
+   and the update path, which does not exist. The 2026-11-17 run failed its reboot checks on
+   `systemd-networkd` and `bittern-frigate`; both fixes are in the payload. Do not rerun the old
+   payload, and do not treat this summary pass as proof of the paths it did not capture. This
+   replaces the Level 1 retry.
+4. **BIT-009 app bundle update transaction with rollback.** The head of the queue since the Level 2
+   pass. Release-critical and the first lifecycle item that cannot be skipped. It unlocks BIT-013
+   and therefore BIT-014, and it stays ahead of the NVR surfaces.
 5. **BIT-013 Frigate image prewarm and offline path.** Release-critical for the first-camera apply
    and a declared dependency of BIT-014. It keeps the cold image pull out of the first apply and out
    of the Level 2 failure path once it lands.
@@ -368,8 +373,10 @@ tests run in `make check`. Evidence: the current state above.
 ### BIT-011 Apply pipeline and first-boot provisioning
 **Status.** Landed, with the follow-ups below. The apply transaction and first-boot provisioning are
 in place. The QEMU firstboot, stock-name and clean-network scenarios passed on 2026-11-18 with every
-unit enabled after a post-apply reboot, the active set active, Frigate `ok` and status `ready`. A
-Level 2 hardware rerun is pending. Evidence:
+unit enabled after a post-apply reboot, the active set active, Frigate `ok` and status `ready`. The
+Level 2 gate passed on 2026-11-21 on a fresh Debian 13 install with the current payload; the
+maintainer's summary confirms `current` 2, status `ready`, and all services enabled and active after
+the reboot ([result note](../notes/2026-11-21-level2-result.md)). Evidence:
 [the Frigate after reboot note](../notes/2026-11-18-frigate-not-after-reboot.md) and
 [the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md).
 
@@ -455,6 +462,14 @@ predates `storage-setup.sh`; a prepared ext4 drive labelled `bittern-media` is n
 `install.sh`. The run does not remove the exception for a blank or unlabelled drive. See
 [the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#the-recorded-exceptions).
 
+**Level 2 evidence (2026-11-21).** The passing Level 2 run mounted a prepared ext4 drive labelled
+`bittern-media` through `install.sh` and `storage-setup.sh` with no manual mount, chmod, UUID or
+fstab line. The maintainer's summary does not say whether that filesystem was newly formatted or
+reused, so this run does not prove the `--format` path. This ticket remains open: it still owns the
+product path, namely selection and preparation in the wizard, rendered mount units and the
+recording pool. See
+[the Level 2 result note](../notes/2026-11-21-level2-result.md#the-named-exception).
+
 **Field request (2026-11-21).** The maintainer asked for the recording-drive setup to be automated
 after repeating it by hand across several installs and getting it wrong on the latest one. The
 stopgap is `packaging/storage-setup.sh`, run non-destructively by `packaging/install.sh`: it detects
@@ -535,21 +550,32 @@ direct evidence that this ticket has not removed the cold-pull path. See
 - With the download failing or timing out, the apply fails at the image step, names the cause and
   the next action, and leaves the live configuration unchanged.
 - Status and UI tests cover `present`, `pulling`, and `missing` with the pinned digest.
-**Progress (2026-11-21).** The POC path prewarms the image. `install.sh` installs and enables
-`bittern-image-prewarm.service`, which runs `bittern image prewarm` after Docker, the network, and
-first boot. The command reads the pinned reference from the embedded defaults and records
-`downloading`, `ready`, or `failed` in `/var/lib/bittern/image-prewarm.json`. The rendered compose
-sets `pull_policy: missing`, the status `frigate.image` section reports the four states with the
-pinned digest, and a camera apply prepares the image in a named step before any live write. The
-step waits for the background download or starts one, and fails at that step with the cause and the
-next action. The QEMU first-boot scenario asserts the unit succeeded and the pinned image is present
-locally. Hardware and the offline archive path are not verified. Still open from this ticket: the offline `docker load`
-path, the payload and OS image metadata that carry the reference at build time, and the dry-run
-planned pull.
+**Status.** Partly delivered on 2026-11-21. The POC path prewarms the image. `install.sh` installs
+and enables `bittern-image-prewarm.service`, which runs `bittern image prewarm` after Docker, the
+network and first boot. The command reads the pinned reference from the embedded defaults and
+records `downloading`, `ready` or `failed` in `/var/lib/bittern/image-prewarm.json`. The rendered
+compose sets `pull_policy: missing`, the status `frigate.image` section reports the four states with
+the pinned digest, and a camera apply prepares the image in a named step before any live write. The
+step waits for the background download or starts one, counts it in the progress bar and elapsed
+time, and fails at that step with the cause and the next action. The QEMU first-boot scenario has
+assertions that the unit succeeded and the pinned image is present locally, but they were not
+executed on 2026-11-21 because the fixture failed on a leftover `chronyd`. The Level 2 pass is
+summary evidence and did not separately capture the image state or the image step. Hardware timing
+and the offline archive path are not verified. Still open from this ticket: the offline
+`docker load` path, the payload and OS image metadata that carry the reference at build time, and
+the dry-run planned pull.
 
 **Depends on.** BIT-005, BIT-009. **Size.** M.
 
 ### BIT-014 Long-running operation progress
+**Status.** Partly delivered on 2026-11-21. The apply is a persisted, reload-safe operation with
+per-step progress, elapsed time, a refused second start, and a result page that names a failed stage
+and the restored configuration. The apply operation tests landed in
+[the apply operation note](../notes/2026-11-21-apply-operation-progress.md). Still open: the status
+contract `operation` section and its redacted `log_ref`, the update, reset and prewarm writers, the
+automatic no-JavaScript refresh, and the status operation section. The apply view does not close
+those parts.
+
 **Goal.** Make a multi-second or multi-minute apply, update, reset or image prewarm observable from the
 browser without a blocking request, and land this before BIT-007's owner flow is called complete,
 because a silent multi-minute apply is a real UX defect.
@@ -680,8 +706,10 @@ factory reset and not a substitute for [ADR 0017](../adr/0017-reset-levels-and-d
 ### BIT-017 Resolver installation and first-boot DNS
 **Status.** Landed; the resolver and network bootstrap passed Level 1 on 2026-11-15. The 2026-11-17
 Level 2 run then found `systemd-networkd` disabled after reboot; the installer enablement fix landed
-on 2026-11-18 and the QEMU firstboot, stock-name and clean-network scenarios pass. A Level 2 hardware
-rerun is pending. Evidence:
+on 2026-11-18 and the QEMU firstboot, stock-name and clean-network scenarios pass. The Level 2 gate
+passed on 2026-11-21; the maintainer's summary confirms all services enabled and active after the
+reboot but does not separately report the resolver outputs
+([result note](../notes/2026-11-21-level2-result.md)). Evidence:
 [the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md),
 [the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md) and
 [the GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md).
@@ -741,7 +769,8 @@ without the resolver, so the POC can otherwise lose the DHCP-provided DNS.
 ### BIT-018 First-boot rename address gate and rollback journal
 **Status.** Landed; the address retry, network mode, retained rollback journal and stock-name
 scenario passed Level 1 on 2026-11-15. The QEMU stock-name and clean-network scenarios passed again
-on 2026-11-18; a Level 2 hardware rerun is pending. Evidence:
+on 2026-11-18. The Level 2 gate passed on 2026-11-21 with
+[summary evidence](../notes/2026-11-21-level2-result.md). Evidence:
 [the install network bootstrap note](../notes/2026-11-15-install-network-bootstrap.md),
 [the networkd note](../notes/2026-11-18-networkd-disabled-after-reboot.md) and
 [the GK41 hardware run](../notes/2026-11-15-gk41-hardware-run.md).
@@ -1279,7 +1308,7 @@ live verification path until the Bittern NVR surfaces land.
   script and factory reset remove Tailscale state without touching recordings.
 - The enable, disable, QR, status, and error pages pass the BIT-020 phone and desktop checks.
 **Depends on.** BIT-007, BIT-011, BIT-015, BIT-016, BIT-017, BIT-018, BIT-019, BIT-020. It follows
-  the hardware Level 2 run in the near-term queue. **Size.** M.
+  the hardware Level 2 pass in the near-term queue. **Size.** M.
 
 ### BIT-023 Live view
 **Goal.** Give the owner a live camera view in the Bittern UI, with the OQ-23 decision recorded before
@@ -2161,17 +2190,17 @@ hardware Level 2 manual Debian gate. **Size.** L. The A/B mechanism and the ship
 ## Suggested next-session prompts
 
 ```text
-Run the hardware Level 2 rerun on a fresh Debian 13 install. Decide no OQ. Rebuild the payload from a
-commit that contains the networkd and bittern-frigate enablement fixes, then use the clean-install
-runbook and complete the post-reboot firewall, resolver, camera and snapshot checks. Record the
-narrowed BIT-012 storage exception and any cold-pull failure until BIT-013 lands, and do not claim a
-pass until every check passes.
-
 Implement BIT-009. Decide no OQ. Deliver the signed app bundle update transaction with rollback and
 the channel publication path, and prove an injected failure restores the previous bundle and config.
 
-Implement BIT-013. Decide no OQ. Prewarm the pinned Frigate image at setup or first boot, add the
-offline archive path, and make a camera apply refuse before any live write when the image is absent.
+Implement the rest of BIT-013. Decide no OQ. Add the offline archive path and digest verification,
+carry the pinned reference in the payload and OS image metadata, and print the planned pull in the
+dry run. The prewarm and counted apply wait have landed; do not reintroduce a refusal.
+
+Capture the Level 2 evidence the 2026-11-21 summary did not record. Decide no OQ. Run the
+clean-install reboot-check block with a transcript, the ADR 0028 drive-removal boot, the test
+picture on hardware and a multi-camera apply, and record the outputs in a dated note. This closes
+evidence gaps; it is not a rerun of the gate.
 ```
 
 Before starting a session, pick a one-page work order from [session briefs](session-briefs/README.md),

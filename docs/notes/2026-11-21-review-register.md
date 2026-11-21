@@ -4,7 +4,8 @@
 - Status: consolidated register; findings and rankings unchanged. Follow-up on 2026-11-21 creates
   BIT-037 to BIT-041 from the proposed list, records OQ-31 from the decisions to frame, accepts
   ST-9 as [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md), and records the acceptance
-  of ADR 0027 with the two questions deferred to OQ-32 and OQ-33.
+  of ADR 0027 with the two questions deferred to OQ-32 and OQ-33. Level 2 passed after the audit;
+  see [the Level 2 result](2026-11-21-level2-result.md).
 - Scope: the four 2026-11-21 review notes and the flow-layer inventory, checked against the tree at
   `3cd197f`; the audits themselves were read at `b1d4c4e`
 - Related: [document truth](2026-11-21-review-docs-truth.md),
@@ -23,6 +24,18 @@ and four are wrong in part but leave a corrected row. No finding was already sta
 the recent design-system, destructive-link and storage-script commits are inside the audits' base
 and the audits already account for them.
 
+## Level 2 status
+
+The Level 2 gate this register was written against is closed. It passed on 2026-11-21 on a fresh
+Debian 13 install with the current payload; the maintainer confirmed `/var/lib/bittern/current`
+read 2, the status endpoint returned `ready`, and all services were enabled and active. The
+evidence is a summary, not a full transcript, and
+[the result note](2026-11-21-level2-result.md) records what was not individually captured.
+
+The register was verified against `3cd197f`, before that pass. Its band labels and its R01 and R19
+rows describe the pre-pass state. The pass does not close the findings that remain open for later
+work.
+
 ## How to read the register
 
 The ID prefixes are `D1` to `D26` for the document audit's F1 to F26, `U1` to `U21` for the UI
@@ -32,13 +45,14 @@ audit's F1 to F21, `T-01` to `T-20` for the test audit, and the code audit's own
 `FL-F6` its failure and input rows, in note order. The UI audit's F20 is a summary of the flow note
 and is absorbed across R28, R29, R35 and R39 to R43.
 
-The bands rank by what the finding costs the owner. Band 1 blocks the Level 2 rerun: the run would
-be invalid, repeat a known failure, or sign off a state the appliance cannot boot into. Band 2
-should be fixed before the next hardware run: bench data loss, a false gate, or a procedure the run
-follows. Band 3 is post-gate: visual and flow polish, bookkeeping, and defects that need real
-hardware to prove. Verification is `verified` when the cited state is present, `verified (inferred)`
-when the handler or code path is clear but no run or captured state proves it, and
-`verified (corrected)` when the audit's wording or severity was reduced but the defect stands.
+The bands rank by what the finding cost the owner at the audit HEAD. Band 1 blocked the Level 2
+rerun: the run would have been invalid, repeated a known failure, or signed off a state the
+appliance could not boot into. Band 2 was to be fixed before the next hardware run: bench data loss,
+a false gate, or a procedure the run follows. Band 3 is post-gate: visual and flow polish,
+bookkeeping, and defects that need real hardware to prove. Verification is `verified` when the cited
+state is present, `verified (inferred)` when the handler or code path is clear but no run or captured
+state proves it, and `verified (corrected)` when the audit's wording or severity was reduced but the
+defect stands.
 
 | ID | Band | Area | Finding | Evidence | Verification | Absorbed | Destination |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -156,8 +170,9 @@ cites that line.
 
 ## Top ten
 
-1. R01, the queue head: without the failed-run history and the payload rebuild, the rerun repeats
-   the 2026-11-17 failure.
+1. R01, the queue head before the truth pass: without the failed-run history and the payload
+   rebuild, the rerun risked repeating the 2026-11-17 failure. The queue was corrected and the gate
+   has since passed.
 2. R02, the installer's false success: a storage verification failure still ends in "install
    complete", so the gate cannot trust its own pass line.
 3. R03, the boot hazard: a normal unplug can turn a headless appliance into a console job, and the

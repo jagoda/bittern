@@ -1,8 +1,8 @@
 # Frigate was started but never enabled, so it did not come back after reboot
 
 - Date: 2026-11-18
-- Status: fixed in the payload; the QEMU firstboot and clean-network scenarios pass; the Level 2
-  hardware rerun is pending.
+- Status: fixed in the payload; the QEMU firstboot and clean-network scenarios pass; Level 2 passed
+  on 2026-11-21 with summary evidence ([result note](2026-11-21-level2-result.md)).
 - Related: [Frigate apply note](2026-11-14-frigate-apply.md),
   [apply unit lifecycle note](2026-11-15-apply-unit-restart.md),
   [networkd disabled after reboot](2026-11-18-networkd-disabled-after-reboot.md),
@@ -180,11 +180,11 @@ fixture size, not a product default or a lowered acceptance threshold.
 
 ## What remains unverified
 
-- A Level 2 rerun on a fresh Debian 13 install has not been done. The fix is in the installer and
-  apply paths Level 2 invokes, but only the hardware run proves the stock Debian service state and
-  the full post-reboot set.
-- The rest of the Level 2 post-reboot checks (firewall, resolver, camera and snapshot) are still not
-  reported from the field. This note does not turn the Level 2 run into a pass.
+- The 2026-11-21 Level 2 pass confirms the stock Debian service state: all services were enabled
+  and active after the reboot, including `bittern-frigate` ([result note](2026-11-21-level2-result.md)).
+  The summary did not include the per-unit output or the full post-reboot set.
+- The rest of the Level 2 post-reboot checks (firewall, resolver, camera and snapshot) were not
+  individually reported in that summary, so the pass does not prove them.
 - The Docker daemon restart path is tested in QEMU with the pinned Frigate image, not on the GK41.
   The policy and the unit's `ExecStop` interaction are reasoned from the rendered files and the
   field evidence, not from a hardware rerun.

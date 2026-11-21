@@ -1,11 +1,13 @@
 # Level 2 hardware and design checkpoint
 
 - Date: 2026-11-21
-- Status: session checkpoint. Level 2 has not been re-run; the gate stays unproven.
+- Status: session checkpoint. Level 2 passed on 2026-11-21 with summary evidence; the gate is
+  closed but not fully self-evidencing.
 - Scope: `ba1682a..e5bab4c`, 53 commits. The first 38 are `ba1682a..4281ed7`, `49a4fc8` is the
   first version of this note, and the 14 after it added the multi-camera, copy, token and table
   work below.
-- Related: [Level 2 run](2026-11-17-level2-hardware-run.md),
+- Related: [Level 2 result](2026-11-21-level2-result.md),
+  [Level 2 run](2026-11-17-level2-hardware-run.md),
   [review register](2026-11-21-review-register.md),
   [multi-camera apply result](2026-11-21-multi-camera-apply-result.md),
   [copy rewrite](2026-11-21-wizard-copy-rewrite.md),
@@ -20,6 +22,12 @@ The 2026-11-17 Level 2 run failed its reboot checks: `systemd-networkd` and `bit
 disabled after reboot. A fresh-payload run on 2026-11-21 failed first boot at
 `restart:dnsmasq.service`, before `cam0` had its address. The reboot failures were recorded on
 2026-11-18 and the dnsmasq failure on 2026-11-21; all three are fixed and each has a regression.
+The gate then passed on 2026-11-21 on a fresh Debian 13 install with the current payload:
+`/var/lib/bittern/current` read 2, the status endpoint returned `ready`, and all services were
+enabled and active after the reboot. The run also mounted a prepared ext4 drive labelled
+`bittern-media` automatically, completed first boot and QR setup, added one camera, and committed
+the apply. The evidence is a maintainer summary, not a full transcript;
+[the result note](2026-11-21-level2-result.md) records what was not individually captured.
 
 | Failure | Fix | Regression that covers it |
 | --- | --- | --- |
@@ -27,9 +35,10 @@ disabled after reboot. A fresh-payload run on 2026-11-21 failed first boot at
 | Frigate not enabled or running after reboot | `24eab9c` enables the rendered `bittern-frigate.service` and verifies it before starting the stack. | `TestFrigateUnitStartRestartAndStop` asserts enable before start; `TestFrigateEnableFailureRollsBackFilesAndUnit` covers failure. The QEMU post-apply reboot asserts enabled, active and a running container. |
 | dnsmasq restarted before `cam0` existed | `ac87037` restarts networkd first, adds a bounded `wait:cam0-address` gate before the units that bind `cam0`, uses the same order on rollback, and retries once after a first-boot rollback. | `TestFirstApplyRestartsNetworkdBeforeCam0UnitsAndWaits`, `TestRollbackRestartsNetworkdBeforeCam0UnitsAndWaits`, `TestFirstBootWaitsForCam0BeforeRestartingCam0Units`; `make qemu-firstboot-late-camera` passed on 2026-11-21. |
 
-The gate has not been re-run since any fix. The plan queue still says to rebuild the payload from a
-commit with the fixes and rerun Level 2; [the Level 2 note](2026-11-17-level2-hardware-run.md) still
-records a gate failure. The fixes are not a pass.
+The pass closes the gate, but it is a summary pass. It does not prove the runbook's reboot-check
+block outputs, the ADR 0028 drive-removal boot path, the test picture on hardware, a multi-camera
+apply on hardware, or the update path, which does not exist. The result note lists those gaps and
+what a future run should capture.
 
 ## What changed in this session, by theme
 
@@ -140,37 +149,20 @@ default maintainer owner.
 
 ## The next concrete step
 
-The next step is the Level 2 rerun from a fresh Debian 13 (trixie) install and a payload built at
-the current head. On the development machine run `make poc-payload`, then
-`sha256sum build/payload/bittern-poc-*.tar.gz`; on the appliance compare it with
-`sha256sum bittern-poc-*.tar.gz`, then `tar -xzf bittern-poc-*.tar.gz`, `cd bittern-poc-*/`,
-`sudo ./install.sh --dry-run`, `sudo ./install.sh` and `sudo reboot`. Run the
-[runbook](../runbooks/gk41-clean-install.md) phases in order: network bootstrap before apt,
-installer, first boot, setup token and TLS, camera and apply, then the
-[reboot check block](../runbooks/gk41-clean-install.md#reboot-and-no-manual-step-checks).
+Level 2 is closed as a pass on 2026-11-21 with the caveat in
+[the result note](2026-11-21-level2-result.md): the evidence is a summary, not a full transcript.
+Do not rerun the gate to re-prove the pass. The next concrete step is
+[BIT-009](../plan/implementation-plan.md#bit-009-app-bundle-update-transaction-with-rollback), the
+head of the near-term queue, then the remaining BIT-013 offline path and BIT-014 writers.
 
-The run now proves the automatic storage mount through `install.sh` and `storage-setup.sh`; the
-ADR 0028 boot path (`nofail` plus the Frigate mount gate: with the drive removed the boot completes,
-the UI answers, Frigate does not run, and status reports `degraded` with
-`detail_state: not-attached`, with no OS-disk fallback); the prewarmed image (the unit is enabled,
-`frigate.image.state` is `ready`, and apply's image step waits for or starts the download instead
-of refusing); and the ordered dnsmasq start (networkd first, a bounded wait for the rendered `cam0`
-address, then dnsmasq and chrony, with the same order on rollback). It is also the first measurement
-of the ADR 0028 boot path, which is still inferred from the fstab line and unit content.
-
-New in this run: add two cameras with different usernames and passwords in the wizard, review them
-together and apply once. The result must name each camera's picture check, `secrets.yaml` must hold
-one `rtsp_url` entry per camera, and the rendered camera env file must hold one
-`FRIGATE_CAMERA_<ID>_RTSP_URL` line per camera. On `/ui/cameras`, Test picture must load the JPEG
-from the authenticated picture route, and the page must show neither camera's username nor password.
-The runbook's camera block still describes one camera and its `camera_1` snapshot; record the
-two-camera walk in the run note until the block is updated. The QEMU preview covers the picture
-state through the browser check, but the hardware run is the first proof against a real camera.
-
-The single remaining manual exception is the explicit `sudo ./storage-setup.sh --list` and
-`--device` choice for an unlabelled drive, and the `--format` decision for a blank one; a drive
-already labelled `bittern-media` with ext4 is mounted without input. Camera credentials are owner
-input, not an appliance step.
+A future hardware run should capture what this one did not: the runbook's reboot-check block outputs
+with the exact commands, the ADR 0028 drive-removal boot path, the test picture on hardware, a
+multi-camera apply on hardware, and, once it exists, an update and rollback. The result note lists
+the full capture set. The summary confirms the automatic mount for a prepared ext4 drive labelled
+`bittern-media`, but it does not prove the format path for a blank or unlabelled drive, and the
+single remaining manual exception is still the explicit `--list` and `--device` choice for an
+unlabelled drive and the `--format` decision for a blank one. Camera credentials are owner input,
+not an appliance step.
 
 ## Traps for the next agent
 
@@ -199,6 +191,7 @@ input, not an appliance step.
   one-camera step (a redirect to `/ui/wizard/review`, the old stored-on-appliance sentence and
   "Frigate returned a picture") and fails before apply; the firstboot scenario uses a GET review and
   still matches. A failure there is the harness baseline, not a regression in the field fixes; the
-  hardware run is the first proof of these paths.
+  2026-11-21 Level 2 pass is summary evidence for the hardware path, not per-path proof
+  ([result note](2026-11-21-level2-result.md)).
 - ADR 0027 amendment P3 is binding: a transition contract states what the handler does today and the
   target separately, with the owning ticket. Do not implement OQ-32 or OQ-33 as if they were decided.
