@@ -2,8 +2,9 @@
 
 - Date: 2026-11-21
 - Status: consolidated register; findings and rankings unchanged. Follow-up on 2026-11-21 creates
-  BIT-037 to BIT-041 from the proposed list, records OQ-31 from the decisions to frame, and records
-  the acceptance of ADR 0027 with the two questions deferred to OQ-32 and OQ-33.
+  BIT-037 to BIT-041 from the proposed list, records OQ-31 from the decisions to frame, accepts
+  ST-9 as [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md), and records the acceptance
+  of ADR 0027 with the two questions deferred to OQ-32 and OQ-33.
 - Scope: the four 2026-11-21 review notes and the flow-layer inventory, checked against the tree at
   `3cd197f`; the audits themselves were read at `b1d4c4e`
 - Related: [document truth](2026-11-21-review-docs-truth.md),
@@ -43,7 +44,7 @@ when the handler or code path is clear but no run or captured state proves it, a
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | R01 | 1 (the rerun repeats the failed payload) | Plan queue | The queue head and plan status do not record that Level 2 ran on 2026-11-17, failed the reboot checks, or that the payload must be rebuilt before the rerun; "still unproven" hides the history. | `docs/plan/implementation-plan.md:49-51,149-153`; `docs/notes/2026-11-17-level2-hardware-run.md:26,96-101` | verified | D4, D7 | new N5 |
 | R02 | 1 (the gate cannot trust its success line) | Installer | `prepare_storage` maps a storage verification failure (exit 1) and a non-executable payload (126) to the generic warning, so install can report success with storage that will not survive reboot. | `packaging/install.sh:208-226` | verified | IN-2 | new N3 |
-| R03 | 1 (the run writes the line and cannot test an absent drive) | Boot safety | The fstab line is `defaults,noatime` with no `nofail`, so an unplugged enclosure fails `local-fs.target` and a headless appliance needs a console; the runbook forbids `nofail` and no ADR records the tradeoff. | `packaging/storage-setup.sh:32,1060-1063`; `docs/runbooks/gk41-poc.md:145-146` | verified (inferred boot behaviour) | ST-9 | open question and ADR |
+| R03 | 1 (the run writes the line and cannot test an absent drive) | Boot safety | The fstab line is `defaults,noatime` with no `nofail`, so an unplugged enclosure fails `local-fs.target` and a headless appliance needs a console; the runbook forbids `nofail` and no ADR records the tradeoff. | `packaging/storage-setup.sh:32,1060-1063`; `docs/runbooks/gk41-poc.md:145-146` | verified (inferred boot behaviour) | ST-9 | OQ-31 answered; [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md) |
 | R04 | 2 (first read; no action changes) | Plan current state | The current-state bullets say ADRs stop at 0024, omit the design system, browser check and storage script, claim the unit lifecycle is unverified, date the QEMU firstboot 2026-11-14, and point UX findings only at the camera note. | `docs/plan/implementation-plan.md:21,23-25,37-46` against `:361-369`; `docs/adr/README.md:74-76`; `packaging/storage-setup.sh:1-22` | verified | D1, D2, D3, D5 | new N5 |
 | R05 | 2 (gate UI evidence is stale) | Plan and BIT-020 | The queue and BIT-020 status publish 51 of 51 screens at three widths and 171 warnings; the harness is 17 screens from 13 routes at four widths, 68 screens, and the width commit records 228 warnings. | `docs/plan/implementation-plan.md:143-145,720-727`; `tests/browser/README.md:82-83`; `tests/browser/check.mjs:22-27`; `git show 4867ec5` | verified; the UI audit's 216 is unverified (see note) | D6 | BIT-020 |
 | R06 | 2 (the runbook is the gate's procedure) | Storage docs | The queue still calls storage the named manual exception with no mention of `storage-setup.sh`; the runbook pass criterion undercounts owner input; field parity still says the drive is prepared by hand. | `docs/plan/implementation-plan.md:152,192-195`; `docs/runbooks/gk41-clean-install.md:750-756`; `docs/engineering/field-parity.md:33` | verified | D8, D11, D24 | BIT-012 |
@@ -211,8 +212,9 @@ IDs below are the register's; the tickets hold the scope.
 
 These were open questions for the maintainer. [ADR 0027](../adr/0027-flow-layer-above-patterns.md)
 was accepted on 2026-11-21, with two amendments and two deferred questions, and is recorded here so
-the register does not still read as open. The remaining items below are still open questions, not
-decisions taken here. The boot hazard is now OQ-31; no other ADR is written in this change.
+the register does not still read as open. The boot hazard (ST-9) was accepted on 2026-11-21 as
+[ADR 0028](../adr/0028-missing-recording-drive-and-boot.md). The remaining items below are still
+open questions, not decisions taken here.
 
 **ADR 0027, the flow layer (accepted 2026-11-21).** The maintainer accepted the flow layer with
 amendment P1, which makes the map, navigation model, flow rules and transition contract binding for
@@ -226,12 +228,16 @@ URLs. The decision is [ADR 0027](../adr/0027-flow-layer-above-patterns.md); the 
 by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer).
 
 **ST-9, the boot hazard
-([OQ-31](../open-questions.md#oq-31-may-a-missing-recording-drive-block-boot)).** Options: keep the
-current line and accept emergency mode; use a systemd mount unit with `nofail` and an explicit
-degraded storage state, with Frigate gated on the media mount; or mount on the OS disk (rejected,
-because it silently fills the OS drive and breaks updates). Recommended: `nofail` plus a Frigate
-start gate and a status storage-present check, so an absent enclosure degrades and recordings never
-fall back to `/`; record the reversal of the runbook's blanket no-`nofail` rule in a new ADR.
+([OQ-31](../open-questions.md#oq-31-history)).** Accepted on 2026-11-21 as
+[ADR 0028](../adr/0028-missing-recording-drive-and-boot.md). The decision: the media fstab line gains
+`nofail` and a bounded `x-systemd.device-timeout`, the Frigate unit gates on `RequiresMountsFor` and
+an `ExecStartPre` mountpoint check, status distinguishes not attached, attached but not mounted,
+and mounted but failing its write test, and `storage-setup.sh` rewrites existing fstab lines so the
+change migrates automatically. Options considered: keep the current line and accept emergency mode;
+use a systemd mount unit with `nofail` and an explicit degraded storage state, with Frigate gated on
+the media mount; or mount on the OS disk (rejected, because it silently fills the OS drive and
+breaks updates). The ADR reverses the runbook's blanket no-`nofail` rule; the implementation change
+updates the runbook body and the BIT-037 scope line.
 
 **OQ-26, the touch-target floor.** Options: 24 by 24, 44 by 44, 24 as the hard floor with 44 for
 primary actions, or no numeric floor. The measurements now exist: the warning list is all text links

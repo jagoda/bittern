@@ -3,11 +3,13 @@
 *Recordings, snapshots, and the Frigate media database live on one dedicated drive that the OS and
 app never write to.*
 
-- Status: Accepted; single-drive decision superseded in part by ADR-0018
+- Status: Accepted; single-drive decision superseded in part by ADR-0018; boot requirement
+  superseded in part by ADR 0028
 - Date: 2026-11-14
 - Deciders: project owner
 - Related: [ADR-0007](./0007-mkosi-os-image-and-releases.md),
-  [ADR-0008](./0008-updates-rollback-and-reset.md), [architecture](../architecture.md),
+  [ADR-0008](./0008-updates-rollback-and-reset.md),
+  [ADR 0028](./0028-missing-recording-drive-and-boot.md), [architecture](../architecture.md),
   [open questions](../open-questions.md)
 
 ## Context

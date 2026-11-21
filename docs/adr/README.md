@@ -60,7 +60,7 @@ need an ADR. When in doubt, write a short one.
 | 0011 | [Monorepo layout and naming](./0011-monorepo-layout-and-naming.md) | Accepted | 2026-11-14 | One monorepo, directory per component, bittern naming. |
 | 0012 | [Testing and release gates](./0012-testing-and-release-gates.md) | Accepted | 2026-11-14 | Layered tests and objective release gates before shipping. |
 | 0013 | [Branding constraints and MIT license](./0013-branding-and-licensing-constraints.md) | Accepted | 2026-11-14 | MIT for own work; Frigate marks and Frigate+ kept separate. |
-| 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted; single-drive decision superseded in part by 0018 | 2026-11-14 | Recordings on dedicated drives; OS and app never write there. |
+| 0014 | [Dedicated recording drive separate from the OS drive](./0014-dedicated-recording-drive.md) | Accepted; single-drive decision superseded in part by 0018; boot requirement by 0028 | 2026-11-14 | Recordings on dedicated drives; OS and app never write there. |
 | 0015 | [Agent language](./0015-agent-language.md) | Accepted | 2026-11-14 | Go for agent and CLI, statically linked and vendored. |
 | 0016 | [Bittern owns the control surface and the Frigate config](./0016-bittern-owns-frigate-config.md) | Accepted | 2026-11-14 | Bittern owns Frigate config and the only browser control surface. |
 | 0017 | [Reset levels and decommissioning](./0017-reset-levels-and-decommissioning.md) | Accepted | 2026-11-14 | Three reset levels; wipe logically deletes media before handoff. |
@@ -74,6 +74,7 @@ need an ADR. When in doubt, write a short one.
 | 0025 | [Browser check for the responsive UI](./0025-browser-check-for-the-responsive-ui.md) | Accepted | 2026-11-17 | Opt-in Playwright browser check outside the offline make check. |
 | 0026 | [Design system and UI review](./0026-design-system-and-ui-review.md) | Accepted | 2026-11-18 | One documented design system and review protocol for every UI change. |
 | 0027 | [Flow layer above patterns](./0027-flow-layer-above-patterns.md) | Accepted | 2026-11-21 | Add a flow layer above patterns and six flow questions. |
+| 0028 | [A missing recording drive does not block boot](./0028-missing-recording-drive-and-boot.md) | Accepted | 2026-11-21 | Boot continues; Frigate is gated on a real media mount. |
 
 ## Related documents
 

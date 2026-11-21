@@ -110,6 +110,26 @@ The `Setup` header entry and the "Back to setup" links are recorded as implement
 contradict the navigation model below; the defects are inventoried in
 [the flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md).
 
+### Storage states on the status destination (target)
+
+[ADR 0028](../adr/0028-missing-recording-drive-and-boot.md) makes storage a first-class status state
+because a missing recording drive no longer blocks boot. The status destination must distinguish
+four conditions before it can answer "what do I do next":
+
+| State | What it means | Today |
+| --- | --- | --- |
+| Not attached | No eligible recording device is present. | Target |
+| Attached, not mounted | A device is present, but `/var/lib/bittern/media` is not a mountpoint. | Target |
+| Write test failed | The media path is a mountpoint, but the write test fails. | Target |
+| Ready | The media path is a mountpoint and the write test passes. | Not distinguished; a present directory reads as ok |
+
+In the target, the write test runs only after the mountpoint check, so a bare directory on the OS
+disk is never written to and its free space is never reported as recording capacity. All four
+distinctions are target; the current status section exposes a `present` boolean and a severity, not
+these four conditions. The status state and its repair action are owned by
+[BIT-006](../plan/implementation-plan.md#bit-006-bitternd-health-and-state-model), and the product
+mount path by [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation).
+
 ## The navigation model
 
 The header answers one question: where can this owner go from here, in this state? It is not a site
@@ -401,4 +421,4 @@ Related: [README.md](README.md), [patterns.md](patterns.md), [components.md](com
 [the interaction research](../research/2026-11-21-ui-design-interaction.md),
 [the precedents research](../research/2026-11-21-ui-design-precedents.md),
 [principles](../principles.md), [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md),
-[ADR 0019](../adr/0019-ui-stack.md).
+[ADR 0019](../adr/0019-ui-stack.md), [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md).

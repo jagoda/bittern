@@ -41,9 +41,9 @@ Blocking status, stated honestly:
   manifest in the same change, and the drift test fails a missing route.
 - OQ-30 (bulk camera add) does not block BIT-029: the sequential add-from-listing path is the
   interim path, and the question decides whether a batch flow is needed for the four-camera MVP.
-- OQ-31 (boot on a missing recording drive) does not block the Level 2 rerun, which keeps the drive
-  connected. It must be answered before BIT-012 renders the product mount units, because the mount
-  options and the Frigate start gate depend on it.
+- OQ-31 (boot on a missing recording drive) was answered on 2026-11-21 by
+  [ADR 0028](adr/0028-missing-recording-drive-and-boot.md). The stopgap mount options, the Frigate
+  start gate and the status states are decided; BIT-012 still decides the product pool mounts.
 - OQ-32 (the header destination after first run) and OQ-33 (linkable and transient states) do not
   block BIT-036, which fixes the current flow contradictions. OQ-32 decides what replaces `Setup`
   once a settings surface exists; OQ-33 decides the state-by-state linkability assignment, which
@@ -86,7 +86,6 @@ Blocking status, stated honestly:
 | OQ-28 | Are browser-check screenshots committed, gitignored build artifacts, or only linked? | BIT-020 requires a screenshot per screen and says the screenshots are checked in with the browser test or linked from the UI README. A binary per route and width on every change is repository weight and review noise; an artifact that is not kept cannot be compared later, and a link can rot. | Commit them under `tests/browser/screenshots/`; keep them as gitignored artifacts under `build/`; commit none and link a per-run artifact directory; commit a curated set per release. | BIT-020 landed on 2026-11-17 and writes gitignored `build/ui-screenshots/`; see the current-state note below. Decide the retention policy. No screenshot is committed while this is open; owner: maintainer. |
 | OQ-29 | How do later UI tickets extend the browser check route list? | Updates, logs, support, reset and live view do not exist yet, so the check cannot cover them, and BIT-022, BIT-023, BIT-024, BIT-025, BIT-030 and BIT-031 all cite the BIT-020 checks. Without a rule each ticket either adds routes ad hoc or silently stays uncovered. | Every UI ticket adds its routes to the manifest in the same change; a separate coverage ticket per surface; the check derives routes from the UI README route table; no extension until the surface exists. | Answered provisionally on 2026-11-17: every UI ticket adds its routes to the [browser-check manifest](../tests/browser/routes.json) in the same change, and the manifest drift test fails a missing route instead of letting it stay unnoticed. This is a working rule, not a review decision, so it stays provisional; owner: frontend. |
 | OQ-30 | Is bulk camera add in scope for v1, and if so what is the batch flow? | The [Level 2 hardware run](notes/2026-11-17-level2-hardware-run.md) reported that the one-camera-at-a-time flow will not support adding many cameras at once. The MVP asks for four cameras in under 30 minutes, and a batch flow changes discovery, credential collection, reservation writing, review, apply atomicity and failure handling. | Sequential add from the listing ([BIT-029](plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)); select several discovered cameras and adopt them in one batch; import a list of addresses and credentials; defer bulk add until measured evidence shows sequential add misses the budget. | Measure the sequential add time after BIT-029, then decide against the four-camera MVP budget; owner: frontend. |
-| OQ-31 | May a missing recording drive block boot? | ADR 0014 requires the drive to be mounted at boot and calls a missing drive a hard failure, with Frigate not starting and the UI reporting the fault. `storage-setup.sh` writes an fstab line without `nofail`, so an unplugged or failed enclosure fails `local-fs.target` and a headless appliance needs a console. The question is whether the whole boot blocks or only storage and Frigate degrade. | Keep the hard fstab failure; a systemd mount unit with `nofail` plus an explicit degraded storage state and a Frigate start gate; a mount that falls back to the OS disk (rejected in the note below). | Measure the boot and Frigate behaviour on the GK41 with the enclosure unplugged, then write an ADR that settles the mount unit, the start gate and the status state; owner: image/runtime. |
 | OQ-32 | Which destination replaces `Setup` in the header after the first run completes? | `Setup` stays in the header after setup completes and is the only route to change configuration. [ADR 0027](adr/0027-flow-layer-above-patterns.md) says a completed flow is absent from the header (N5), and a rename with no settings surface would relabel the first-run wizard instead of replacing it. | Keep the entry and rename it `Settings` when a settings surface exists; hide it until a settings surface exists; leave it as it is and record the intent. | Leave the header unchanged for now and let [BIT-036](plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer) own the rename and the settings surface; see the note below. Owner: frontend. |
 | OQ-33 | Which UI states must be stable URLs, and which are transient? | The answer decides what a bookmark or refresh returns and whether a future HTMX swap can change state without a URL. F8 defines three classes but not every state's assignment; the current table marks setup conditional and camera remove object scoped, while the apply operation view has no route yet. | Status, camera list and camera edit stable, with setup, review, apply and remove transient; status and camera list stable only, with every object-scoped screen transient; every GET-rendered state stable, including the wizard steps encoded in the URL. | Decide with the operation view before any HTMX swap replaces a state; see the note below. Owner: frontend. |
 
@@ -121,31 +120,6 @@ width remains open.
 screenshot per route and width to gitignored `build/ui-screenshots/`, with no screenshot committed.
 That is the de facto gitignored-artifact option, not a recorded decision; the retention question
 stays open.
-
-**OQ-31 boot hazard.** Current behaviour: `packaging/storage-setup.sh` writes
-`UUID=<uuid> /var/lib/bittern/media ext4 defaults,noatime 0 2`, with no `nofail`, and the
-[POC runbook](runbooks/gk41-poc.md#prepare-the-recording-drive) forbids `nofail`. When the drive was
-present at install and is missing at the next boot, `local-fs.target` fails; on a headless appliance
-the expected result is emergency mode with no UI. That boot behaviour is inferred from the fstab
-line on 2026-11-21, not measured on the GK41. `install.sh` continues with a warning when no eligible
-drive is found, so an install with no drive writes no fstab line and still boots.
-
-Consequences: the owner loses the UI and the status page at the moment storage fails, so a cable,
-enclosure or power fault becomes a console visit. Frigate cannot start without media, which is
-correct, and recordings must not fall back to `/`, because filling the OS drive breaks updates and
-the appliance ([ADR 0014](adr/0014-dedicated-recording-drive.md),
-[ADR 0018](adr/0018-recording-capacity-pool.md)).
-
-Options: keep the hard fstab failure and accept emergency mode; use a systemd mount unit with
-`nofail`, an explicit degraded storage state and a Frigate start gate such as `RequiresMountsFor` or
-a mount-source check, so boot continues but recording does not start on the OS disk; or fall back to
-a mount on the OS disk. The fallback is rejected because it violates ADR 0014's separation and
-silently fills the OS drive, and it hides the fault.
-
-Recommended: the mount unit with `nofail`, the degraded storage state and the Frigate start gate,
-after measuring the boot and gate behaviour on the GK41. That option changes the runbook's blanket
-no-`nofail` rule and the reading of ADR 0014's "must be mounted at boot", so it needs an ADR; this
-note does not decide it.
 
 **OQ-32 navigation destination after first run.** `Setup` stays in the header after the first run
 completes and is the only route to change configuration
@@ -214,8 +188,38 @@ recorded in [ADR 0001](adr/0001-adopt-architecture-decision-records.md).
 | OQ-02 | Which language for `bitternd` and the `bittern` CLI? | Go for `bitternd` and the `bittern` CLI, statically linked binaries built from vendored modules. | [ADR 0015](adr/0015-agent-language.md) | 2026-11-14 |
 | OQ-03 | Which UI stack for `bittern-ui`, and how does live video reach the browser? | Server-rendered Go `html/template` with HTMX, embedded in `bitternd`, TLS by default. The live-video half was split out as OQ-23. | [ADR 0019](adr/0019-ui-stack.md) | 2026-11-14 |
 | OQ-24 | How does the schema represent an appliance with no recording drive? | Schema version 2 requires `storage.recording.drives` and defines an empty list as the explicit unconfigured media state. Version 1 documents migrate before validation. | [ADR 0018](adr/0018-recording-capacity-pool.md), [schema v1 to v2](../schema/migrations/README.md) | 2026-11-14 |
+| OQ-31 | May a missing recording drive block boot? | **Answered 2026-11-21.** No. Boot completes and the UI reports the fault, but Frigate does not start and recording never falls back to the OS disk. The media fstab line gains `nofail` and a bounded `x-systemd.device-timeout`; the Frigate unit uses `RequiresMountsFor` and an `ExecStartPre` mountpoint check; status distinguishes not attached, attached but not mounted, and mounted but failing its write test; `storage-setup.sh` rewrites existing fstab lines, so the change migrates on its next run. The history is in the note below. | [ADR 0028](adr/0028-missing-recording-drive-and-boot.md) | 2026-11-21 |
 
 Frigate+ support remains open as OQ-07; the MIT decision does not settle it.
+
+### OQ-31 history
+
+**Boot hazard, recorded and answered on 2026-11-21.** Before ADR 0028,
+`packaging/storage-setup.sh` wrote
+`UUID=<uuid> /var/lib/bittern/media ext4 defaults,noatime 0 2`, with no `nofail`, and the
+[POC runbook](runbooks/gk41-poc.md#prepare-the-recording-drive) forbade `nofail`. When the drive was
+present at install and was missing at the next boot, `local-fs.target` failed; on a headless
+appliance the expected result was emergency mode with no UI. That boot behaviour was inferred from
+the fstab line on 2026-11-21, not measured on the GK41. `install.sh` continued with a warning when no
+eligible drive was found, so an install with no drive wrote no fstab line and still booted.
+
+Consequences: the owner lost the UI and the status page at the moment storage failed, so a cable,
+enclosure or power fault became a console visit. Frigate cannot start without media, which is
+correct, and recordings must not fall back to `/`, because filling the OS drive breaks updates and
+the appliance ([ADR 0014](adr/0014-dedicated-recording-drive.md),
+[ADR 0018](adr/0018-recording-capacity-pool.md)).
+
+Options: keep the hard fstab failure and accept emergency mode; use a systemd mount unit with
+`nofail`, an explicit degraded storage state and a Frigate start gate such as `RequiresMountsFor` or
+a mount-source check, so boot continues but recording does not start on the OS disk; or fall back to
+a mount on the OS disk. The fallback was rejected because it violates ADR 0014's separation and
+silently fills the OS drive, and it hides the fault.
+
+Recommended at the time: the mount unit with `nofail`, the degraded storage state and the Frigate
+start gate, after measuring the boot and gate behaviour on the GK41. That option changes the
+runbook's blanket no-`nofail` rule and the reading of ADR 0014's "must be mounted at boot".
+[ADR 0028](adr/0028-missing-recording-drive-and-boot.md) records that decision; this note keeps the
+history of the question.
 
 Do not leave a resolved question in the register above. Keeping both copies guarantees they diverge.
 
