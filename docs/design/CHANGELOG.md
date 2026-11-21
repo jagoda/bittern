@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.9 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.10 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,25 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.10: 2026-11-21
+
+- Class: pattern
+- What changed: [flows.md](flows.md#the-camera-step) replaces step 4's single-camera destination with
+  three: the list of cameras for this setup, an add destination for one camera, and a per-camera
+  settings destination, with one review and one apply. [patterns.md](patterns.md#add-and-list) adds the
+  add-and-list pattern and rules A1 to A9 for rows, per-item settings, per-item validation and a
+  remove from the list that is not the destructive remove. [copy.md](copy.md#glossary) adds the
+  "not applied yet" term and the add-versus-apply sentence rule.
+- Why: cameras on one appliance often have different usernames and passwords, and the step held one
+  camera, so a second camera meant replaying the wizard or editing after apply. The maintainer
+  decided the multi-camera step on 2026-11-21 with per-camera settings as the hard requirement.
+- Evidence: [the specification note](../notes/2026-11-21-multi-camera-step-spec.md),
+  [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
+  [OQ-30](../open-questions.md#oq-30-is-bulk-camera-add-in-scope-for-v1-and-if-so-what-is-the-batch-flow),
+  and the current single-camera step in [wizard.go](../../agent/internal/ui/wizard.go) and
+  [routes.go](../../agent/internal/ui/routes.go). The destinations are targets; no template or
+  handler serves them yet, and no screenshot exists until BIT-029 lands.
 
 ## v0.9: 2026-11-21
 

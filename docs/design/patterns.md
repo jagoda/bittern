@@ -5,8 +5,8 @@
   `ui/static/bittern.css` and the templates. The pattern rules remain the review target where the
   current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) remains
   proposed.
-- Applies to: the first-run wizard, status, camera list and detail, camera edit, a long-running
-  operation, a destructive action, and a degraded or error state.
+- Applies to: the first-run wizard, the add-and-list step, status, camera list and detail, camera
+  edit, a long-running operation, a destructive action, and a degraded or error state.
 - Companion documents: [README.md](README.md), [audience.md](audience.md), [copy.md](copy.md),
   [copy-inventory.md](copy-inventory.md), [tokens.md](tokens.md),
   [components.md](components.md), [flows.md](flows.md),
@@ -35,11 +35,14 @@ pattern; the review screen does not hold the request open.
 3. Network at `/ui/wizard/network`. Show lan0 and cam0, the address, and carrier. One action:
    continue.
 4. Storage at `/ui/wizard/storage`. Show the media path, presence, free space, and reserve.
-5. Camera at `/ui/wizard/camera`. Discover on cam0, select a compact candidate, or enter an
-   address. Required identity and stream fields stay visible; optional overrides are in a named
-   disclosure.
-6. Review at `/ui/wizard/review`. Group by object, show the source of every discovered value, give
-   each group a Change link, and name the final effect.
+5. The camera step at `/ui/wizard/camera`. The cameras added so far, one row each, then the add
+   control. Adding a camera opens the add destination, where the search on cam0, a compact candidate
+   and the manual address are the same step; a camera already in the list is changed on its own
+   settings destination. The add-and-list pattern below owns the rows, the per-camera settings and
+   the validation.
+6. Review at `/ui/wizard/review`. Group by camera, show the source of every discovered value and
+   each camera's own values, give each group a Change settings link, and name the one effect that
+   applies every camera.
 7. Apply. Return the operation view owned by
    [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress), then the
    done screen.
@@ -52,18 +55,19 @@ links.
 
 **States.** First visit, token expired, token rate-limited, no JavaScript, network carrier down,
 storage missing, camera found, camera auth required, camera unreachable, no camera found, partial
-discovery, validation error, review, applying, apply failed, apply succeeded but health failed,
-already configured, session expired.
+discovery, one or several cameras added, a camera that failed its check, the pending list cleared,
+validation error, review, applying, apply failed, apply succeeded but health failed, already
+configured, session expired.
 
 **Rules.**
 
 | ID | Rule | Check |
 | --- | --- | --- |
 | W1 | A wizard is used only for ordered, unfamiliar work; a repeat owner gets direct edit. | Q1 and template read; a configured appliance does not replay the wizard. |
-| W2 | Show the step and the total: "Step 4 of 6: Camera" at phone width; full list at desktop width. Mark the current step with `aria-current="step"`. | Q2, Q6, and 360 and 1280 screenshots. |
+| W2 | Show the step and the total: "Step 4 of 6: Cameras" at phone width; full list at desktop width. Mark the current step with `aria-current="step"`. | Q2, Q6, and 360 and 1280 screenshots. |
 | W3 | Back never validates and never loses answers. Continue validates only the current step. | Submit test and Q7. |
 | W4 | Every step has one primary action at the bottom in normal flow. The action names the next effect. | Q1 and template read. |
-| W5 | Review groups by object, shows the source of each discovered value, and gives each group a Change link. | Q1, Q3, and Q10; review screenshot. |
+| W5 | Review groups by object, shows the source of each discovered value, and gives each group a Change settings link. | Q1, Q3, and Q10; review screenshot. |
 | W6 | The final button names the effect: "Apply configuration", not "Finish" or "OK". | Q9 and template read. |
 | W7 | After apply, the wizard is not the edit surface. The owner edits from the camera list. | Q1 and the route inventory in [routes.go](../../agent/internal/ui/routes.go). |
 | W8 | The flow works without JavaScript, including the setup token and every form. | No-JavaScript test and Q5. |
@@ -73,6 +77,70 @@ already configured, session expired.
 The current review screen has only "Edit camera" and "Back to welcome", so it fails W5. The current
 done screen can say "Setup complete" beside a failed snapshot, so it fails W9. The current apply
 POST blocks, so it fails the operation pattern below.
+
+## Add-and-list
+
+**Job.** Build a list of items one at a time, each with its own settings and its own secret, and
+commit the whole list once. The camera step is the first use: several cameras on one appliance,
+often with different sign-ins, added in one setup and applied together.
+
+**Primary action.** The step's continue action at the bottom of the list in normal flow, which
+names the destination it leads to: "Review configuration". The add control is a link or a secondary
+button, never a second filled button, and it is available at every list size. Each item's own
+settings destination has one filled action, "Add camera" or "Save camera settings", at the bottom
+of its form. A row's Edit settings and Remove from list are quiet links or secondary buttons.
+
+**Steps.**
+
+1. Read the list at the top of the step: one row per item, in the order the items were added.
+2. Read a row's deciding facts: the name, the address or path that identifies it, where the values
+   came from, its secret state, and its check state.
+3. Add an item with the add control. The add destination searches first, keeps the manual fallback
+   and asks for that item's own sign-in and stream values; the item's search evidence sits behind a
+   disclosure, not in the row. Choosing a discovered candidate fills that camera's name, address and
+   hardware address in place and names the camera that filled them; the secondary fallback control
+   repeats the same selection for a browser without HTMX, so the normal path needs no second submit.
+   The values filled belong to the item being added, never to another item.
+4. On success the owner returns to the step, the new row appears in its outcome state, and every
+   other row is unchanged.
+5. Change an item with its row's Edit settings. Save returns to the destination the settings was
+   opened from; a validation failure stays on that item's destination.
+6. Remove an item from the list with its row's Remove from list. No confirmation: nothing has been
+   written yet.
+7. Continue to the one review with the step's filled action. The review lists every item with its
+   own values and applies them all once.
+
+**Components.** Page shell, title block and lede, stepper, plain section and card, fact list, state
+pill, button, link, disclosure, inline alert, error summary, empty state, page links. The pattern
+adds no component and no token: a row composes the existing card, fact list, state pill and link,
+and a pending item's settings reuse the edit form's fieldset, field, disclosure and error summary.
+If a pending row needs an anatomy the camera card does not have, that is a component change with
+its own evidence, not a row restyled from this pattern.
+
+**States.** No items yet, one item, several items, an item whose check failed, an item not applied
+yet, search empty, search failed, add validation failed, settings validation failed, the item is not
+in this list, session lost, and the review that follows the list.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| A1 | The list sits at the top of the step and the add control below it. Adding never clears, reorders, or hides the list, and the add control is never disabled by another item's state. | Q1 and Q5; two-item screenshots at 360 and 1280. |
+| A2 | One row per item, carrying the item's own name, the facts that identify it, its secret state and its check state, plus Edit settings and Remove from list. Do not repeat an item in a summary and a row. | Q1 and Q2; template read. |
+| A3 | Validation is per item. Only the item being added or edited is validated, the failure renders on that item's destination, no other row changes, and the next add is available immediately. | Q15; the failed-add and two-item tests. |
+| A4 | Settings are per item. A row's Edit settings renders that item's own values only, including its own advanced disclosure. Opening one item's settings, or its disclosure, changes nothing on another item. | Q11 and Q15; a two-item walk. |
+| A5 | A saved secret is never rendered. A blank secret field keeps the saved secret only while the address, port and path are unchanged; a changed endpoint asks for it again and says why. | Q10; [E6](#edit-form) and [UX-10](../principles.md#ux-10-editing-keeps-unchanged-secrets-and-never-echoes-them); the redaction and reveal tests. |
+| A6 | Remove from list is not a destructive action: nothing is written yet, so it needs no confirmation and no dedicated page. The row says what is lost, which is the secret typed for that item, and the label is never the destructive one. | Q9; [D6](#destructive-action); the remove-from-list test. |
+| A7 | The continue action is available as soon as one item is in the list, and it validates nothing that is already in the list. An item whose check failed stays in the list and does not block continue. | Q1 and Q15; the failed-check row test. |
+| A8 | An empty list is an empty state: why it is empty, that nothing is applied yet, and one action that adds the first item. It never links to another flow that does not add the item. | Q1, Q5 and [C5](copy.md#empty-states); empty-state screenshot. |
+| A9 | An item's saved identity is assigned when it is added and does not change when its name changes, so a rename keeps its saved secret and never moves it to another item. | Q10; the rename test that reads the secret back. |
+
+The empty state, the remove-from-list action and the per-item validation are the parts the camera
+list's add-from-listing path inherits when [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)
+lands it. That path's rows are applied cameras, so its remove is the destructive pattern in
+[D1 to D7](#destructive-action), and the two labels must stay distinct on both surfaces. The
+pattern's destinations are in [flows.md](flows.md#the-camera-step); this section owns the rows, the
+per-item settings and the validation.
 
 ## Status page
 
@@ -379,8 +447,9 @@ work list, and the rewrite is one change after
 - Whether the status page uses one column or two at 1920.
   [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop)
   owns the visual pass, and the answer is a layout choice, not a new pattern.
-- Whether the camera flow uses master-detail or a stepwise selection.
-  [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) owns it.
+- How the add destination selects a candidate, by master-detail or stepwise.
+  [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) owns the form; the
+  destinations around it are in [flows.md](flows.md#the-camera-step).
 
 Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
 [professional-test.md](professional-test.md),

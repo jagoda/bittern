@@ -37,6 +37,7 @@ parentheses, on that surface, for example "Hardware address (MAC)".
 | --- | --- | --- | --- | --- | --- |
 | Bittern, the appliance | bitternd, appliance agent, daemon | Yes | No | Parenthetical | Yes |
 | Camera | camera, camera_1, camera ID | Yes | No | Yes | Yes |
+| Camera added in this setup, not applied yet | pending camera, draft camera, staged camera | Yes, as "not applied yet" | No | Yes | Yes |
 | Picture, test picture | snapshot, latest.jpg, JPEG | Yes | No | Yes | Yes |
 | Recording service | Frigate | Yes, as "recording service"; never "Frigate" | No | Yes, with its version | Yes |
 | Stream, stream port, stream path | RTSP, RTSP port, RTSP path, rtsp_url | Yes | No | Parenthetical | Yes |
@@ -67,6 +68,11 @@ parentheses, on that surface, for example "Hardware address (MAC)".
 7. "Apply" is the product verb for writing a configuration. Do not use it for anything else. A
    single camera edited from the list uses "Apply camera change", the same verb on the same object.
 8. No sentence needs a footnote, a glossary lookup, or a second screen to be understood.
+9. "Add" puts a camera or another object in this setup's list; "Apply" writes the configuration to
+   the appliance. A camera in the list is "not applied yet", never "saved", "installed" or "live",
+   and adding one camera applies nothing. "Remove from list" is not "Remove camera": the first takes
+   an object out of the list before anything is written, the second deletes a saved camera and its
+   sign-in.
 
 ## Hints
 

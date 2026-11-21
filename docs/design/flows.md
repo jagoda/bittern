@@ -5,7 +5,9 @@
   ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)), with amendments P1 and P3; the acceptance
   is recorded as v0.6 in [CHANGELOG.md](CHANGELOG.md). The token, component and fact-row layer is
   implemented in `ui/static/bittern.css` and the templates; this flow layer is binding for routes,
-  entries, exits, redirects and destinations, and descriptive for the wording of copy.
+  entries, exits, redirects and destinations, and descriptive for the wording of copy. The camera
+  step's multi-camera destinations are specified in [the camera step](#the-camera-step) and
+  recorded as v0.10.
 - Applies to: every destination under `/ui`, every redirect a handler performs, and every flow
   change that touches more than one screen.
 - Companion documents: [README.md](README.md), [patterns.md](patterns.md),
@@ -65,7 +67,9 @@ appear in [the transition contract](#the-transition-contract).
 |-- wizard                first run, transient
 |   |-- network           step 2
 |   |-- storage           step 3
-|   |-- camera            step 4
+|   |-- camera            step 4, the cameras for this setup
+|   |   |-- add           add one camera
+|   |   `-- settings      one camera's own settings
 |   |-- review            step 5
 |   |-- apply             running operation
 |   |-- result            success, failure, or rollback
@@ -94,8 +98,10 @@ without that session is not the state it names.
 | `/ui/wizard` | Say what the first run will do and that nothing is written until Apply. | `Setup` in the header while first run is incomplete; `/ui/{$}`; setup completion; review "Back to welcome"; error page "Open setup". | `/ui/wizard/network`; also `/ui/wizard` from cancel today. | Transient, header entry only while first run is incomplete |
 | `/ui/wizard/network` | Show the two links and their carrier before the owner continues. | Welcome submit; storage "Back to network". | `/ui/wizard/storage`; welcome. | Transient |
 | `/ui/wizard/storage` | Show the recording drive, its free space, and the reserve. | Network submit; camera "Back to storage". | `/ui/wizard/camera`; network. | Transient |
-| `/ui/wizard/camera` | Discover or enter the first camera, with discovery evidence and manual fallback. | Storage submit; review when no camera is stored; review "Edit camera". | `/ui/wizard/review`; storage. | Transient |
-| `/ui/wizard/review` | Show exactly what will be written and take the one commit. | Camera submit; done when the session is not applied. | Apply; camera; welcome. | Transient |
+| `/ui/wizard/camera` | Show every camera added so far, each with its own settings, and add more before the one review. | Storage submit; an add that returns to the step; a settings save; a remove from the list; review "Change cameras". | Add camera; one camera's settings; review; storage. | Transient |
+| `/ui/wizard/camera/add` | Add one camera: what the search found on cam0, a manual address, its own sign-in and stream values. | The step's "Add camera", in the empty state and in the list; the discovery POST redirect. | The step after "Add camera"; the step on back or cancel; the same destination on a validation failure. | Transient |
+| `/ui/wizard/camera/{ref}/settings` | Change one camera's own name, address, stream port and path, sign-in and hardware address. | A step row's "Edit settings"; a review group's "Change settings". | The destination it was opened from, on save or back; the same destination on a validation failure; the step when the camera is no longer in the list. | Transient, object shaped |
+| `/ui/wizard/review` | Show exactly what will be written for every camera, with each camera's own values, and take the one commit. | The camera step's "Review configuration"; a settings save from a review group; done when the session is not applied. | Apply; the camera step; welcome; the camera step when the list is empty. | Transient |
 | `/ui/wizard/apply` | Show the apply that is running, its current step, elapsed time, and whether leaving is safe. | Apply start redirect; reload; reopened tab; the two-second fragment. | `/ui/wizard/result` on completion; status; review when no operation exists. | Transient, resumable from the persisted operation. |
 | `/ui/wizard/result` | Say what happened, including the failing step, the rollback result, the camera check, and the next action. | Apply completion redirect; direct; reload. | Review; status; camera list. | Persistent until the next operation replaces it. |
 | `/ui/wizard/done` | The older success page, retained for a direct visit and existing links. | Direct only; the apply flow now ends at `/ui/wizard/result`. | Camera list; status; setup today. | Transient, requires `session.Applied` |
@@ -133,6 +139,99 @@ distinctions are target; the current status section exposes a `present` boolean 
 these four conditions. The status state and its repair action are owned by
 [BIT-006](../plan/implementation-plan.md#bit-006-bitternd-health-and-state-model), and the product
 mount path by [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation).
+
+### The camera step
+
+Step 4 is the first destination in the flow that holds more than one object. Today it holds one
+camera in the wizard session: the step renders the search, the candidate list and one form, and its
+submit stores that camera and 303s to review. There is no list, no add destination, no per-camera
+settings destination, and no way to add a second camera before the review. The target in this
+section is owned by
+[BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
+with the form's search, probe and prefill behaviour owned by
+[BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux). The requirement that every
+camera keeps its own settings, including its own sign-in, port and path, is recorded in BIT-029 and
+in [the step's specification note](../notes/2026-11-21-multi-camera-step-spec.md).
+
+The step has three destinations. The step itself is the list and the way to add one more; the add
+destination creates one camera; the settings destination changes one camera that is already in the
+list. Their names are "Cameras", "Add camera" and "Camera settings", and the review link that
+returns to the step is "Change cameras". The step's single filled action continues to the one
+review, which applies every camera in one transaction. `{ref}` is a reference the session holds for a
+camera in the list; the owner never types it, and it is not the camera's saved identity.
+
+#### The outcomes of an add
+
+An add has three outcomes. Two of them create a row, and one changes nothing.
+
+| Outcome | What the owner sees | The list |
+| --- | --- | --- |
+| Added | The step, with the new row, its facts and its own actions. | One more row; every other row unchanged. |
+| Added, check failed | The step, with the row carrying the failure word, the reason and the two row actions. | One more row; the review action and the add control stay available. |
+| Not added | The add destination, at 422, with the error summary and the field errors. | Unchanged. |
+
+A failed check in the list covers a camera that did not answer the search or the probe, including a
+manually entered camera that was never reached. A sign-in the camera refused is a validation
+failure, not a failed check: the camera answered, so the sign-in is wrong, the camera is not added,
+and the sign-in must be entered again. An unreachable camera never blocks an add, because the
+manual path in [F5](#f5-no-flow-asks-for-a-value-the-appliance-can-discover) must keep working when
+every probe fails. The picture check happens after apply and is reported per camera on the result
+destination (M6).
+
+#### States
+
+| State | Where it renders | What the owner sees | Next action | Linkable |
+| --- | --- | --- | --- | --- |
+| No cameras yet | Step | The empty state: why the list is empty, that nothing is applied yet, and one action, "Add camera". | Add camera | No |
+| One camera | Step | One row, the add control, and the filled "Review configuration". | Review, add, edit settings, remove from list | No |
+| Several cameras | Step | One row per camera in the order they were added, the add control, and the filled "Review configuration". | Review, add, edit settings, remove from list | No |
+| A camera that failed its check | Step, one row | The failure word, the reason, and the two row actions. The other rows and the review action are untouched. | Edit settings, remove from list, add another | No |
+| Search empty | Add | "Bittern found no camera on cam0", in words that do not claim the network is empty, with the manual fields and "Search again". | Enter the address by hand, search again | No |
+| Search failed | Add | An alert naming what failed: no answer on cam0, a search that ran a moment ago, or a search that could not start. The manual fields and "Search again" stay. | Enter the address by hand, search again | No |
+| Add failed validation | Add | The error summary, the field errors, every value kept except the sign-in, and a sentence saying the sign-in must be entered again. | Correct the field, add again | No |
+| Settings failed validation | Settings | The error summary and the field errors for that camera only, with every value kept except the sign-in and a sentence saying it must be entered again. No other camera changes. | Correct the field, save again | No |
+| The camera is not in this list | Settings | It names the camera and says it is not in this setup's list, and that nothing was changed. | Open cameras | No |
+| Session lost | Step, add, settings | A named restart state that says the pending list was cleared and that nothing was applied. | Add camera, Open status | No |
+
+The missing-camera state is required by the object-shaped URL. The session-lost state is
+[BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)'s
+message, with BIT-029 rendering the cleared list inside it. Today a new session is silent.
+
+#### Transitions
+
+| Action | Current (verified or inferred) | Target |
+| --- | --- | --- |
+| Add a camera | The step is the form. `POST /ui/wizard/camera` stores one camera in the session and 303s to `/ui/wizard/review`; a validation failure re-renders the step at 422 ([wizard.go](../../agent/internal/ui/wizard.go), `submitCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | `POST /ui/wizard/camera/add` adds one camera to the list and 303s to `/ui/wizard/camera`; a validation failure is 422 on the add destination with the list unchanged. Owning ticket: BIT-029. |
+| Search on cam0 | `POST /ui/wizard/camera/discover` 303s to the step, which renders the result ([wizard.go](../../agent/internal/ui/wizard.go), `refreshDiscovery`). `verified`. | The same POST 303s to `/ui/wizard/camera/add`, which renders the result. Owning tickets: BIT-028 for the search, BIT-029 for the destination. |
+| Choose a discovered camera | A GET for the step with `selected=<address>` fills the name, address and hardware address from that candidate: with HTMX the identity section is swapped and a status line names the camera, and without HTMX the page re-renders with the same values ([wizard.go](../../agent/internal/ui/wizard.go), `showCamera`; [camera.html](../../ui/templates/camera.html), the candidate row and its fallback control). `verified`. | The same GET on `/ui/wizard/camera/add` fills only the camera being added, and the fallback control submits the same selection, so the add destination works without HTMX. Owning tickets: BIT-028 for the form, BIT-029 for the destination. |
+| Save one camera's settings | No separate destination exists. The step's submit applies to the one camera and 303s to review. `verified`. | `POST /ui/wizard/camera/{ref}/settings` saves that camera and 303s to the destination it was opened from; a failure is 422 on that destination with every other camera unchanged. Owning ticket: BIT-029, with BIT-028 for the form. |
+| Remove a camera from the pending list | No such action exists. `verified` (absent). | `POST /ui/wizard/camera/{ref}/remove` removes the pending camera and 303s to the step, with no confirmation and no appliance change. Owning ticket: BIT-029. |
+| Continue to review | `POST /ui/wizard/camera/continue` 303s to `/ui/wizard/camera`, so the route does nothing yet ([wizard.go](../../agent/internal/ui/wizard.go), `enterCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | 303 to `/ui/wizard/review` when the list has at least one camera; otherwise the step re-renders with the empty state and the add action focused. Owning ticket: BIT-029. |
+| Review, change cameras | Review's "Edit camera" links to `/ui/wizard/camera` ([review.html](../../ui/templates/review.html), the camera group). `verified`. | "Change cameras" links to the step, and each camera group's "Change settings" links to that camera's settings destination. Owning ticket: BIT-029. |
+| Settings back and save | No such destination exists. `verified` (absent). | Both return to the destination the settings was opened from: the step from a row, the review from a group. Owning ticket: BIT-029. |
+
+#### Rules that follow from per-camera settings
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| M1 | Every camera keeps its own settings. Name, address, stream port, path, sign-in and hardware address belong to the camera being added or edited. Opening one camera's settings renders only that camera's values and changes no other camera. | Q11 and Q15; a two-camera walk; the per-camera settings test in BIT-029. |
+| M2 | One add or one save touches one camera. A failed add creates no row and changes no existing row, and the next add is available immediately. | Q15; the two-camera add test, including a failed first add. |
+| M3 | A camera that fails validation does not block adding the next one, and a camera already in the list whose check failed does not block the review or the next add. A validation failure renders on the add destination and creates no row; a check failure stays on the camera's own row with its reason and its two actions. | Q5 and Q15; the failed-add and failed-check-row tests. |
+| M4 | Removing a camera from the pending list is not the destructive remove. It needs no confirmation, it changes nothing on the appliance, and it says that the sign-in typed for that camera is dropped. The label is "Remove from list", never "Remove camera". | Q9; [D6](patterns.md#destructive-action); the remove-from-list test. |
+| M5 | A saved sign-in is never rendered. A blank sign-in field keeps the saved sign-in only while the address, port and path are unchanged; a changed endpoint asks for the sign-in again and says why. | Q10; [E6](patterns.md#edit-form) and [UX-10](../principles.md#ux-10-editing-keeps-unchanged-secrets-and-never-echoes-them); the redaction and reveal tests. |
+| M6 | The review lists every camera with its own values, and its single filled action applies them all once. A failure names the camera it belongs to, and the result reports each camera's check separately. | Q1, Q10 and Q11; the review and apply test with three cameras and three sign-ins. |
+
+This section binds the destinations, the entries, the exits and the one apply. The screen rules for
+the same behaviour are A1 to A9 in [the add-and-list pattern](patterns.md#add-and-list).
+
+#### Linkability
+
+All three destinations are transient: they render from the wizard session, so a URL without that
+session is not the state it names. Two consequences are specific to this step. A reload keeps the
+list and every camera's values, because they live in the session, and the add destination re-renders
+from the route and the live search, so a reload there repeats no add. A reference the session does
+not hold renders the missing-camera state rather than another camera's settings, so a pasted URL
+never shows one camera's values under another camera's name.
 
 ## The navigation model
 
@@ -334,7 +433,7 @@ signed-out header shows only sign-in.
 | Apply start | `POST /ui/wizard/apply` starts one persisted operation and 303s to `/ui/wizard/apply`; an operation that finishes within 100ms redirects straight to its terminal destination ([wizard.go](../../agent/internal/ui/wizard.go), `apply`; [routes.go](../../agent/internal/ui/routes.go)). A second start while one runs 303s to `/ui/wizard/apply?busy=1` and runs nothing. `verified` by `operation_test.go`. | The same destination. The operation section in the status contract remains [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
 | Apply in progress | The operation page shows the current step, elapsed time, completed and remaining steps, and whether leaving is safe. A reload reads the same operation record; the fragment polls every two seconds ([operation.html](../../ui/templates/operation.html), [operation_panel.html](../../ui/templates/operation_panel.html)). `verified`. | The same destination, with the status page showing the same operation after [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) adds its status section. |
 | Apply success | The operation 303s to `/ui/wizard/result`, titled "Configuration applied" with the steps, elapsed time, generation, camera check, and next-step links ([wizard.go](../../agent/internal/ui/wizard.go), `showApplyResult`; [operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The same destination. The header drops `Setup` once the configuration is applied (N5), owned by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
-| Apply, committed but the camera check failed | The same result destination. The success page says "Configuration applied" and the camera check alert says the camera has not delivered a picture ([operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The result distinguishes the committed apply from the failed camera check. A separate partial-result state remains with [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
+| Apply, committed but a camera check failed | The same result destination. The success page says "Configuration applied" and the camera check alert says the camera has not delivered a picture ([operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The result distinguishes the committed apply from the failed camera check, and names each camera's check, so one failed camera among several is named rather than summarised. A separate partial-result state remains with [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the per-camera rows are [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)'s. |
 | Apply hard failure | The operation 303s to `/ui/wizard/result`, which names the failing step, the restored generation, the failure, and the next action ([wizard.go](../../agent/internal/ui/wizard.go), `showApplyResult`; [operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The same destination. A failed apply is never rendered from the POST, so a reload does not repeat it. |
 | Camera save, applied | 303 to `/ui/cameras?flash=edited` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`); the list says the change was applied. `verified`. | No change. The result is transient under F8 and the changed row is the persistent record. |
 | Camera save, applied but the snapshot failed | 303 to `/ui/cameras?flash=snapshot-failed`; the message reports only that the snapshot test failed ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`, `flashMessage`). `verified`. | The result states both that the change was applied and that the snapshot failed. Owning ticket: [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing). |
@@ -347,7 +446,7 @@ signed-out header shows only sign-in.
 | Logout | 303 to `/ui/login` ([auth.go](../../agent/internal/ui/auth.go), `logout`). The signed-out header still renders `Setup`, `Cameras` and `Status`, and each one bounces ([base.html](../../ui/templates/base.html); [auth.go](../../agent/internal/ui/auth.go), the unauthenticated case). `verified`. | 303 to `/ui/login` with a signed-out header that lists only sign-in. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
 | Session expiry, GET | 303 to `/ui/login?next=<original URI>` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case); sign-in returns to the original destination. `verified`. | No change. The `next` handoff returns the owner to the requested work. |
 | Session expiry, POST | 303 to `/ui/login?next=/ui/status` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case); the form input is gone. `verified` for the redirect; the lost input is `inferred` from the absence of any form state. | Sign-in returns to the interrupted form with its input, or the destination says the work was lost and where to restart. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
-| Wizard session expiry | A silent new session ([wizard.go](../../agent/internal/ui/wizard.go), `getOrCreate`); `/ui/wizard/done` redirects to review, which redirects to camera. There is no message and no values. `verified`; the expiry after one idle hour is `inferred` because no test exercises it. | A named restart state that says what was cleared and whether the apply happened. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the apply result is [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
+| Wizard session expiry | A silent new session ([wizard.go](../../agent/internal/ui/wizard.go), `getOrCreate`); `/ui/wizard/done` redirects to review, which redirects to camera. There is no message and no values. `verified`; the expiry after one idle hour is `inferred` because no test exercises it. | A named restart state that says what was cleared, including the pending camera list, and whether the apply happened. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) for the list; the apply result is [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
 | Wizard cancel | 303 to `/ui/wizard` after deleting the session ([wizard.go](../../agent/internal/ui/wizard.go), `cancel`); no template invokes the route. `verified` (latent). | Cancel leaves the flow for its entry or the object it came from, without restarting the wizard. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
 | Unknown path or handler failure | The error page ([ui.go](../../agent/internal/ui/ui.go), `notFound`; [auth.go](../../agent/internal/ui/auth.go), `csrfFailure`; [cameras.go](../../agent/internal/ui/cameras.go), `renderError`), with a filled "Open setup" and an "Open status" link. `verified`. | An error destination whose filled exit belongs to the flow that failed, with no return to a flow that cannot recover. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-007](../plan/implementation-plan.md#bit-007-bittern-ui-first-run-wizard-skeleton) for the shared page. |
 
@@ -377,7 +476,10 @@ rendered for the owner who copied it.
 | Camera remove | `/ui/cameras/{id}/remove` | Yes, object scoped | Same, and the effect statement names the camera. |
 | Sign in | `/ui/login` | Yes | Renders the sign-in form. `?next=` is contextual and not required. |
 | First-run setup | `/ui/setup` | Conditional | Only while setup is required. After completion a signed-out visit redirects to sign-in, and a signed-in visit redirects to status. |
-| Wizard welcome to review | `/ui/wizard`, `/ui/wizard/network`, `/ui/wizard/storage`, `/ui/wizard/camera`, `/ui/wizard/review` | No | The screen depends on the server-side wizard session. A bookmark without the cookie gets a fresh session, and review redirects to camera when no camera value is stored. |
+| Wizard welcome to review | `/ui/wizard`, `/ui/wizard/network`, `/ui/wizard/storage`, `/ui/wizard/review` | No | The screen depends on the server-side wizard session. A bookmark without the cookie gets a fresh session, and review redirects to the camera step when the list is empty. |
+| Camera step | `/ui/wizard/camera` | No | The rows come from the wizard session, so a URL without that session renders the empty step, not the owner's list. A reload in the same browser keeps the list. |
+| Camera add | `/ui/wizard/camera/add` | No | The form and the search result re-render from the route and the live search, so a reload in the same browser repeats no add. The camera it adds lands in that browser's list. |
+| Camera settings | `/ui/wizard/camera/{ref}/settings` | No, object shaped | The reference exists only in the wizard session. A reference the session does not hold renders the missing-camera state with the camera step as the exit. |
 | Apply operation | `/ui/wizard/apply` | Yes | Reads the persisted operation record, so a reload, a reopened tab, or a second browser shows the same running operation or redirects to its result. Query `?busy=1` only adds the refusal message. |
 | Apply result | `/ui/wizard/result` | Yes | Renders the persisted terminal result until the next operation replaces it. A running operation redirects back to the operation page. |
 | Wizard done | `/ui/wizard/done` | No | The older success page. Requires `session.Applied`; otherwise it redirects to review and then to camera. The apply flow reaches the result page, which remains readable after the wizard session expires. |
@@ -405,8 +507,12 @@ The table above is the current assignment; that question records the recommendat
 - The operation destination and its states. [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress)
   owns them, and the route is intentionally absent here.
 - The resume lifetime of the wizard. It is one hour in
-  [wizard.go](../../agent/internal/ui/wizard.go) (`sessionTTL`), the owner is not told, and the
-  value is provisional until the operation view and the interruption test exist.
+  [wizard.go](../../agent/internal/ui/wizard.go) (`sessionTTL`), the owner is not told, the pending
+  camera list is cleared with it, and the value is provisional until the operation view and the
+  interruption test exist.
+- How the add destination lays out the candidate list, the manual fallback, the required stream
+  fields and the disclosure. [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux)
+  owns the form; this document owns the destinations around it.
 - Whether a configured appliance can ever re-enter the wizard. [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)
   gives configuration reset as the reconfiguration path, so the answer here is no; the handler
   change is not part of this document.

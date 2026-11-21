@@ -216,9 +216,10 @@ The next hardware gate is Level 2, item 3.
 12. **BIT-021 camera native UI proxy.** It is not setup-critical, but BIT-029 declares it as a
     dependency. It is scheduled here only to unblock BIT-029. If the proxy is not ready, revisit the
     BIT-029 dependency rather than silently dropping the native UI action.
-13. **BIT-029 multi-camera inventory and add from listing.** Complete the setup gateway: add from
-    the listing, several cameras, per-camera offline state, atomic add, and no return to the
-    first-run wizard. It depends on BIT-021 and BIT-028.
+13. **BIT-029 multi-camera inventory and add from listing.** Complete the setup gateway: the camera
+    step's list of cameras with their own settings, one review, one apply, add from the listing,
+    several cameras, per-camera offline state, atomic add, and no return to the first-run wizard. It
+    depends on BIT-021 and BIT-028.
 14. **BIT-012 storage selection and preparation.** It removes the remaining Level 2 storage
     exception for a drive that is not a prepared ext4 device labelled `bittern-media`, and is a
     declared dependency of BIT-025 and BIT-026. `packaging/storage-setup.sh` runs from `install.sh`
@@ -1559,6 +1560,12 @@ ticket's master-detail, advanced-disclosure and prefill scope, not a new ticket.
   review. Show the source of each value, do not replace a discovered value with a form default, and
   let the owner override it. Mark required fields visibly and move optional fields, including the
   manual MAC and other fallback overrides, into an advanced disclosure.
+- Keep every camera's values its own. The form is per camera: name, address, stream port and path,
+  sign-in, hardware address and the optional overrides belong to the camera being added or edited,
+  and opening one camera's form never carries a value into another. The step that holds several
+  cameras and their own settings is owned by
+  [BIT-029](#bit-029-multi-camera-inventory-and-add-from-listing); the destinations around this form
+  are in [flows.md](../design/flows.md#the-camera-step).
 - Replace the radio button above a fully expanded card with a master-detail or stepwise flow. Show a
   short selected-camera summary, keep the evidence available on demand, and keep the form and the
   apply action reachable without scrolling through every candidate.
@@ -1583,6 +1590,8 @@ ticket's master-detail, advanced-disclosure and prefill scope, not a new ticket.
 - The selected camera's discovered profile, stream URI, and snapshot URI are prefilled and visible
   before apply. A missing or partial ONVIF response leaves the manual fields available and does not
   silently show the `554` and `/` defaults as discovered values.
+- Two cameras added in one session keep their own name, address, port, path and sign-in, and editing
+  one leaves the other camera's values and sign-in unchanged.
 - Required fields are visibly marked, optional fields are inside the advanced disclosure, and the
   master-detail or stepwise flow passes the phone and desktop checks without horizontal scrolling.
 - Discovery, validation, and apply progress are visible through BIT-014, survive a reload, and name
@@ -1593,46 +1602,94 @@ ticket's master-detail, advanced-disclosure and prefill scope, not a new ticket.
 re-probe evidence is required for the prefilled values. **Size.** M.
 
 ### BIT-029 Multi-camera inventory and add from listing
-**Goal.** Make the camera list a real inventory for several cameras and add a camera from that list
-without returning to the first-run wizard.
+**Goal.** Make the first-run camera step hold every camera for the setup, each with its own settings
+and its own sign-in, so one review and one apply cover all of them; and make the camera list a real
+inventory for several cameras with an add action that does not return to the first-run wizard.
+
+**Maintainer requirement (2026-11-21).** The maintainer decided the multi-camera add step: a list of
+the cameras already added at the top of the step, discovery and manual entry to add more, one review
+at the end, and one apply. The hard requirement is that every camera keeps its own settings,
+including its own sign-in, port and path, because cameras on one appliance often have different
+usernames and passwords. The destinations, states, transitions and per-camera rules are specified in
+[flows.md](../design/flows.md#the-camera-step); the rows, per-item settings and validation are the
+[add-and-list pattern](../design/patterns.md#add-and-list); the decision and its risks are in
+[the specification note](../notes/2026-11-21-multi-camera-step-spec.md).
 
 **Level 2 evidence (2026-11-17).** The Level 2 run raised this ticket for the sequential path: it
 confirmed the current one-camera-at-a-time flow will not support adding many cameras at once, and
-the maintainer said bulk add will be needed. This ticket remains the sequential add-from-listing
-path. The batch scope is [OQ-30](../open-questions.md), not this ticket. See
-[the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#findings).
+the maintainer said bulk add will be needed. This ticket remains the sequential path, now with the
+step's list and its single review specified; the maintainer's 2026-11-21 decision settles where
+cameras accumulate, not how many one search pass may adopt. The batch scope is
+[OQ-30](../open-questions.md#oq-30-is-bulk-camera-add-in-scope-for-v1-and-if-so-what-is-the-batch-flow),
+not this ticket. See [the Level 2 note](../notes/2026-11-17-level2-hardware-run.md#findings).
 
 **Scope.**
+- Build the camera step's three destinations: the list, an add destination for one camera, and a
+  settings destination for one camera already in the list. The step's single filled action continues
+  to the one review, and the step, its add and its settings are transient under
+  [F8](../design/flows.md#f8-a-linkable-state-has-a-stable-url-and-a-transient-state-is-not-offered-as-one).
+  Hold a list of cameras in the wizard session, not one camera, and keep each camera's own name,
+  address, stream port, path, sign-in, hardware address and discovered source.
 - Keep the setup wizard as the first-run path. Add an add action to `/ui/cameras` that starts the
   same adoption flow as BIT-028 for one camera and returns to the listing. The action must be
-  available when the list already has cameras, not only in the empty state.
+  available when the list already has cameras, not only in the empty state, and it reuses the add
+  destination and its validation rather than a second wizard.
+- Validate and add one camera at a time. A failed add creates no row and changes no existing row, the
+  next add is available immediately, and a camera whose check failed stays in the list without
+  blocking the review or the next add. An address or a name already in the list is a field error
+  naming the camera that already has it.
+- Remove a camera from the pending list without a confirmation, because nothing is written yet. The
+  action is not the destructive remove: it takes the camera out of the list, it changes nothing on
+  the appliance, and it says that the sign-in typed for that camera is dropped.
+- Keep one sign-in per camera. Store each camera's credential under its own reference, never render
+  it after it is saved, keep a blank field only while the address, port and path are unchanged, and
+  ask for it again when the endpoint changes. A camera's saved identity is assigned when it is added
+  and does not change when its name changes, so a rename keeps its sign-in.
+- Review lists every camera with its own values, its discovered sources and its sign-in state, and
+  gives each camera group a Change settings link. One apply writes every camera and every credential
+  in one validated transaction; a failure leaves the whole inventory and every secret unchanged.
+  The apply result reports each camera's check separately and names the camera that failed.
 - Support several cameras in the inventory from `appliance.yaml` and the status contract, with each
   camera's name, address, MAC, vendor or model, stream and snapshot health, recording state, last
   seen, and enabled state. Keep the existing edit, remove, and test actions, and keep the BIT-021
   native UI action when it lands.
 - Show offline and failed states per camera without hiding or disabling the rest of the inventory.
   Add, edit, remove, and test each go through the same validated apply transaction and preserve the
-  other cameras and their secrets. A failed add changes nothing.
+  other cameras and their secrets.
 - Do not repeat the network and storage wizard steps when adding a camera from the listing. Reuse
   the camera adoption component and its validation, not a second wizard.
-- Add tests for adding a second camera from the listing, several cameras in the inventory, edit and
-  remove with other cameras present, test and offline states, a failed add leaving the inventory
-  unchanged, and duplicate or invalid addresses. Add phone and desktop checks for the inventory and
-  the add flow.
+- Add tests for adding several cameras in one setup session, per-camera settings, a failed add that
+  changes nothing, a camera whose check failed that does not block, a remove from the pending list,
+  duplicate and invalid addresses and names, a rename that keeps its sign-in, the review that lists
+  every camera, one apply with three cameras and three credentials, and the add-from-listing path.
+  Add phone and desktop checks for the step, the add destination, the settings destination and the
+  inventory.
 
 **Acceptance.**
-- With one camera configured, the listing shows an add action. Adding a second camera uses the same
-  discovery and credential flow as setup, applies atomically, and returns to a listing that shows
-  both cameras with their own health and actions.
+- The camera step lists every camera added so far, adds another from discovery or a manual address,
+  and reaches one review whose single action applies all of them. Each camera keeps its own address,
+  port, path and sign-in, and editing or removing one leaves the others and their credentials
+  unchanged.
+- With one camera configured in the inventory, the listing shows an add action. Adding a second
+  camera uses the same discovery and credential flow as setup, applies atomically, and returns to a
+  listing that shows both cameras with their own health and actions.
 - The inventory supports several cameras, and editing, removing, or testing one preserves the others
   and their credentials. An offline camera shows its offline state while the other cameras remain
   usable.
-- A failed add leaves the existing inventory, reservations, and secrets unchanged.
+- A camera that fails validation or a check does not block adding the next camera, and the review and
+  the add control stay available.
+- Removing a camera from the pending list needs no confirmation, changes nothing on the appliance,
+  and is labelled differently from the destructive remove.
+- A failed add leaves the existing inventory, reservations, and secrets unchanged. The review lists
+  every camera with its own values, no saved sign-in is rendered, and the apply result names each
+  camera's check.
 - The listing and the add flow pass the BIT-020 phone and desktop checks with no horizontal page
   scrolling and with keyboard access.
-- The test suite covers the multi-camera inventory, add from listing, per-camera offline state,
-  failed add atomicity, and duplicate or invalid address handling.
-**Depends on.** BIT-008, BIT-020, BIT-021, BIT-028. **Size.** M.
+- The test suite covers the multi-camera step, per-camera settings and credentials, the failed add,
+  the failed check, the remove from the pending list, the add-from-listing path, per-camera offline
+  state, failed add atomicity, and duplicate or invalid address and name handling.
+**Depends on.** BIT-008, BIT-020, BIT-021, BIT-028. **Size.** L, raised from M on 2026-11-21 because
+adding several cameras to the step, with their own settings and sign-ins, is now in scope.
 
 ### BIT-021 Camera native UI proxy
 **Goal.** Add the "Open native UI" action to the managed-camera listing from BIT-008 and serve each
