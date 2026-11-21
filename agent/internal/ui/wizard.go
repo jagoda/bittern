@@ -439,7 +439,7 @@ func (h *handler) showApplyResult(w http.ResponseWriter, r *http.Request) {
 		case operationStateSucceeded:
 			title = "Configuration applied"
 		case operationStateRolledBack:
-			title = "Configuration rolled back"
+			title = "Previous configuration restored"
 		case operationStateFailed:
 			title = "Configuration not applied"
 		}

@@ -23,11 +23,31 @@ truth. The record fields are `kind`, `state`, `current_step`, `current_step_labe
 `snapshots`. It contains no secret, rendered file, or camera URL.
 
 The terminal destination is `/ui/wizard/result` for every outcome. On success it says
-"Configuration applied" and shows the steps, elapsed time, generation, camera check, and next
-actions; on failure it names the failing step, the restored generation when a rollback completed,
-the failure text, and the next action. It never reports success when a required unit failed to
-start, because that failure rolls the transaction back. The older `/ui/wizard/done` page remains
-for a direct visit.
+"Configuration applied" and shows the steps, time taken, camera check, and next actions; on failure
+it names the owner stage that did not finish, says whether the previous configuration was restored,
+and gives the next action. Saved-configuration numbers and raw error text sit in Technical details.
+It never reports success when a required unit failed to start, because that failure restores the
+previous configuration. The older `/ui/wizard/done` page remains for a direct visit.
+
+## Copy pass
+
+The first operation screen landed before the audience and copy guides. The templates now use the
+owner terms from [copy.md](../../docs/design/copy.md), and the raw names sit in one Technical details
+disclosure on the operation and result pages.
+
+| Before | After |
+| --- | --- |
+| `Restarting Frigate` | `Starting the recording service` |
+| `checking the Frigate configuration` | `checking the recording service settings` |
+| `writing the Frigate configuration` | `saving the recording service settings` |
+| `enabling Frigate` | `preparing the recording service to start with the appliance` |
+| `Docker is downloading the Frigate container image` | `Bittern is downloading the recording software it needs` |
+| card heading `Applying the configuration` beside page heading `Applying configuration` | one page heading |
+| `Generation 3` and `Rolled back to` in primary copy | `Previous configuration` / `Restored`, with the numbers in Technical details |
+| raw camera-check error in the alert | owner action in the alert, raw error in Technical details |
+
+The progress control is a measured step bar, not the 14 pixel spinner that read as a stray glyph at
+360. The step count and time taken remain in the fact list below it.
 
 ## Verification
 
@@ -35,6 +55,8 @@ for a direct visit.
   verifies one apply call and one start time, and verifies the busy refusal.
 - `TestFailedApplyResultNamesTheFailingStep` checks the persisted terminal result and the result
   page copy.
+- `TestApplyStepLabelsUseOwnerTerms` checks every apply and restore step label against the glossary's
+  internal component names.
 - `make ui-test`, `make apply-test`, `make check`, `make design-check` and `make ui-browser-check`
   are the run evidence for the change.
 

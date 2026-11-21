@@ -289,7 +289,7 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 	if statusCode != http.StatusOK {
 		t.Fatalf("done status: %d\n%s", statusCode, done)
 	}
-	assertContains(t, done, "Configuration applied", "Frigate returned a picture", "image/jpeg", "4096 bytes")
+	assertContains(t, done, "Configuration applied", "The appliance received a picture from the camera", "Camera check")
 	if len(applier.calls) != 1 {
 		t.Fatalf("apply calls: %d", len(applier.calls))
 	}
@@ -437,9 +437,10 @@ func TestWizardShowsFailedCameraCheckAfterApply(t *testing.T) {
 	}
 	assertContains(t, done,
 		"Configuration applied",
-		"has not delivered a picture yet",
+		"The camera has not sent a picture yet",
+		"Check that the camera is switched on",
+		"Technical details",
 		"HTTP 404",
-		"The configuration is applied",
 	)
 }
 
@@ -455,7 +456,7 @@ func TestStubApplyExplainsWhatToDoNext(t *testing.T) {
 		"Configuration not applied",
 		"Apply is not available in this preview build",
 		"Nothing on the appliance has changed",
-		"No completed rollback is recorded",
+		"No completed restore is recorded",
 		"Open status",
 	)
 	if strings.Contains(body, "goroutine") || strings.Contains(body, "panic:") {

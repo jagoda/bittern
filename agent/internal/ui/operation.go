@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/render"
 )
 
 const (
@@ -66,24 +67,26 @@ type OperationView struct {
 	StateLabel string
 	StateClass string
 
-	CurrentStep      string
-	CurrentLabel     string
-	StepsCompleted   int
-	StepsTotal       int
-	StepsRemaining   int
-	ImagePull        bool
-	Busy             bool
-	StartedAt        string
-	FinishedAt       string
-	Elapsed          string
-	Failure          string
-	Interrupted      bool
-	FailingStep      string
-	FailingStepLabel string
-	RollbackFailed   string
-	Generation       int
-	Previous         int
-	Snapshots        []SnapshotResult
+	CurrentStep        string
+	CurrentLabel       string
+	StepsCompleted     int
+	StepsTotal         int
+	StepsRemaining     int
+	ImagePull          bool
+	ImageReference     string
+	Busy               bool
+	StartedAt          string
+	FinishedAt         string
+	Elapsed            string
+	Failure            string
+	Interrupted        bool
+	FailingStep        string
+	FailingStepLabel   string
+	RollbackFailed     string
+	RollbackFailedStep string
+	Generation         int
+	Previous           int
+	Snapshots          []SnapshotResult
 }
 
 type operationManager struct {
@@ -119,7 +122,7 @@ func newOperationManager(root string, now func() time.Time) *operationManager {
 		record.Interrupted = true
 		record.UpdatedAt = stamp
 		record.FinishedAt = stamp
-		record.Failure = "The appliance agent restarted before this apply finished. The apply journal keeps the last completed step, so start the apply again to continue."
+		record.Failure = "Bittern restarted before this apply finished. The appliance did not finish saving the configuration, so start the apply again from the review page."
 		record.Result = &apply.Result{
 			Status:            apply.StatusInterrupted,
 			Failure:           record.Failure,
@@ -144,7 +147,7 @@ func (m *operationManager) start(kind string) (*Operation, bool, error) {
 		SchemaVersion:    operationSchemaVersion,
 		Kind:             kind,
 		State:            operationStateRunning,
-		CurrentStepLabel: "Preparing the apply",
+		CurrentStepLabel: "Preparing the configuration",
 		StartedAt:        stamp,
 		UpdatedAt:        stamp,
 	}
@@ -360,24 +363,25 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 		return OperationView{}
 	}
 	view := OperationView{
-		Present:          true,
-		Running:          record.State == operationStateRunning,
-		Kind:             record.Kind,
-		State:            record.State,
-		CurrentStep:      record.CurrentStep,
-		CurrentLabel:     record.CurrentStepLabel,
-		StepsCompleted:   record.StepsCompleted,
-		StepsTotal:       record.StepsTotal,
-		Busy:             busy,
-		Failure:          record.Failure,
-		Interrupted:      record.Interrupted,
-		FailingStep:      record.FailingStep,
-		FailingStepLabel: record.FailingStepLabel,
-		RollbackFailed:   record.RollbackFailedStepName,
-		Snapshots:        append([]SnapshotResult(nil), record.Snapshots...),
+		Present:            true,
+		Running:            record.State == operationStateRunning,
+		Kind:               record.Kind,
+		State:              record.State,
+		CurrentStep:        record.CurrentStep,
+		CurrentLabel:       record.CurrentStepLabel,
+		StepsCompleted:     record.StepsCompleted,
+		StepsTotal:         record.StepsTotal,
+		Busy:               busy,
+		Failure:            record.Failure,
+		Interrupted:        record.Interrupted,
+		FailingStep:        record.FailingStep,
+		FailingStepLabel:   record.FailingStepLabel,
+		RollbackFailed:     record.RollbackFailedStepName,
+		RollbackFailedStep: record.RollbackFailedStep,
+		Snapshots:          append([]SnapshotResult(nil), record.Snapshots...),
 	}
 	if view.CurrentLabel == "" && view.Running {
-		view.CurrentLabel = "Preparing the apply"
+		view.CurrentLabel = "Preparing the configuration"
 	}
 	if view.StepsTotal > 0 {
 		view.StepsRemaining = view.StepsTotal - view.StepsCompleted
@@ -387,6 +391,11 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 	}
 	view.StateLabel, view.StateClass = operationStateLabel(record.State)
 	view.ImagePull = view.Running && isFrigateStartStep(record.CurrentStep)
+	if view.ImagePull {
+		if reference, err := render.FrigateImageReference(); err == nil {
+			view.ImageReference = reference
+		}
+	}
 	if record.Result != nil {
 		view.Generation = record.Result.Generation
 		view.Previous = record.Result.PreviousGeneration
@@ -414,6 +423,21 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 		}
 	}
 	return view
+}
+
+// HasTechnicalDetails reports whether the result has anything for the one
+// "Technical details" disclosure. Primary copy never carries these values.
+func (v OperationView) HasTechnicalDetails() bool {
+	if v.Failure != "" || v.FailingStep != "" || v.RollbackFailedStep != "" ||
+		v.Generation != 0 || v.Previous != 0 {
+		return true
+	}
+	for _, snapshot := range v.Snapshots {
+		if snapshot.Err != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func operationStateLabel(state string) (string, string) {
@@ -463,12 +487,12 @@ func humanDuration(duration time.Duration) string {
 }
 
 func applyStepLabel(phase string, step apply.Step) string {
-	label := baseStepLabel(step)
 	if phase == "rollback" {
-		return "Rolling back: " + label
+		return "Restoring the previous configuration"
 	}
+	label := baseStepLabel(step)
 	if label == "" {
-		return "Working on the configuration"
+		return "Updating the configuration"
 	}
 	return strings.ToUpper(label[:1]) + label[1:]
 }
@@ -476,113 +500,124 @@ func applyStepLabel(phase string, step apply.Step) string {
 func baseStepLabel(step apply.Step) string {
 	switch step.Kind {
 	case "generation":
-		return "preparing the generated configuration"
+		return "preparing the saved configuration"
 	case "check":
 		switch step.Check.Kind {
 		case apply.CheckNft:
 			return "checking the firewall rules"
 		case apply.CheckDnsmasq:
-			return "checking the DNS and DHCP configuration"
+			return "checking the camera network addresses"
 		case apply.CheckChrony:
-			return "checking the time service configuration"
+			return "checking the time setting"
 		case apply.CheckFrigate:
-			return "checking the Frigate configuration"
+			return "checking the recording service settings"
 		default:
-			return "checking the generated configuration"
+			return "checking the configuration"
 		}
 	case "write":
-		return "writing " + destinationLabel(step.Destination)
+		return "saving " + destinationLabel(step.Destination)
 	case "remove":
-		return "removing the replaced configuration"
+		return "removing the replaced settings"
 	case "udev-reload":
-		return "reloading the device rules"
+		return "refreshing the connected hardware"
 	case "udev-trigger":
-		return "refreshing the network interfaces"
+		return "refreshing the network connections"
 	case "udev-wait":
-		return "waiting for the network interfaces"
+		return "waiting for the network connections"
 	case "daemon-reload":
-		return "reloading the service manager"
+		return "refreshing the appliance services"
 	case "stop":
 		return "stopping " + unitLabel(step.Unit)
 	case "enable":
-		return "enabling " + unitLabel(step.Unit)
+		return "preparing " + unitLabel(step.Unit) + " to start with the appliance"
 	case "disable":
-		return "disabling " + unitLabel(step.Unit)
+		return "turning off " + unitLabel(step.Unit) + " at startup"
 	case "start":
 		return "starting " + unitLabel(step.Unit)
 	case "restart":
-		return "restarting " + unitLabel(step.Unit)
+		return "starting " + unitLabel(step.Unit)
 	case "health":
 		return "checking " + probeLabel(step.Probe)
 	case "commit":
-		return "saving the applied configuration"
+		return "finishing the configuration"
 	case "rollback-commit":
-		return "saving the restored configuration"
+		return "restoring the previous configuration"
 	default:
-		return "working on the configuration"
+		return "updating the configuration"
 	}
 }
 
 func destinationLabel(destination string) string {
 	switch {
 	case strings.HasPrefix(destination, "etc/systemd/network/"):
-		return "the network configuration"
+		return "the network settings"
 	case destination == "etc/nftables.conf":
 		return "the firewall rules"
 	case strings.HasPrefix(destination, "etc/dnsmasq.d/"):
-		return "the DNS and DHCP configuration"
+		return "the camera network addresses"
 	case destination == "etc/chrony/chrony.conf":
-		return "the time service configuration"
+		return "the time setting"
 	case destination == "var/lib/bittern/frigate/config.yml":
-		return "the Frigate configuration"
+		return "the recording service settings"
 	case destination == "var/lib/bittern/frigate/cameras.env":
-		return "the camera sign-in configuration"
+		return "the camera sign-in"
 	case destination == "var/lib/bittern/compose/compose.yaml":
-		return "the container configuration"
+		return "the recording service settings"
 	case strings.HasPrefix(destination, "etc/systemd/system/"):
-		return "the Frigate service"
+		return "the recording service"
 	default:
-		return "a configuration file"
+		return "the configuration"
 	}
 }
 
 func unitLabel(unit string) string {
 	switch unit {
 	case "bittern-frigate.service":
-		return "Frigate"
+		return "the recording service"
 	case "systemd-networkd.service":
-		return "the network service"
+		return "the network connection"
 	case "dnsmasq.service":
-		return "DNS and DHCP"
+		return "the camera network addresses"
 	case "nftables.service":
 		return "the firewall"
 	case "chrony.service":
-		return "the time service"
+		return "the time setting"
 	default:
-		if unit == "" {
-			return "the service"
-		}
-		return unit
+		return "the appliance service"
 	}
 }
 
 func probeLabel(probe apply.Probe) string {
 	switch probe.Kind {
 	case apply.ProbeHTTP:
-		return "the Frigate API"
+		return "the recording service"
 	case apply.ProbeLink:
-		return "the " + probe.Target + " link"
+		switch probe.Target {
+		case "lan0":
+			return "the house network link"
+		case "cam0":
+			return "the camera network link"
+		default:
+			return "the network link"
+		}
 	case apply.ProbeAddress:
-		return "the " + probe.Target + " address"
+		switch probe.Target {
+		case "lan0":
+			return "the house network address"
+		case "cam0":
+			return "the camera network address"
+		default:
+			return "the network address"
+		}
 	case apply.ProbeDHCP:
-		return "the DHCP listener"
+		return "the camera network addresses"
 	case apply.ProbeChrony:
-		return "the time service configuration"
+		return "the time setting"
 	case apply.ProbeNftTable:
-		return "the firewall table"
+		return "the firewall"
 	case apply.ProbeUnit:
-		return "the " + probe.Target + " service"
+		return unitLabel(probe.Target)
 	default:
-		return "the appliance health"
+		return "the appliance"
 	}
 }

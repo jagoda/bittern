@@ -9,35 +9,46 @@
 </div>
 {{else if eq .Operation.State "succeeded"}}
 <h1>Configuration applied</h1>
-<p class="lede">The configuration was written, the required services were started, and their health checks passed.</p>
+<p class="lede">Bittern saved the configuration and started the recording service. The checks passed.</p>
 {{template "preview-notice" .}}
 <div class="card">
   <h2>Apply result</h2>
   <dl class="facts">
-    <dt>State</dt>
+    <dt>Status</dt>
     <dd><span class="state-badge state-{{.Operation.StateClass}}">{{.Operation.StateLabel}}</span></dd>
     <dt>Started</dt>
     <dd>{{.Operation.StartedAt}} UTC</dd>
     <dt>Finished</dt>
     <dd>{{.Operation.FinishedAt}} UTC</dd>
-    <dt>Elapsed</dt>
+    <dt>Time taken</dt>
     <dd>{{.Operation.Elapsed}}</dd>
-    {{if .Operation.StepsTotal}}<dt>Steps</dt>
-    <dd>{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} done</dd>{{end}}
-    {{if .Operation.Generation}}<dt>Generation</dt>
-    <dd>{{.Operation.Generation}}</dd>{{end}}
+    {{if .Operation.StepsTotal}}<dt>Steps done</dt>
+    <dd>{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps done</dd>{{end}}
   </dl>
 </div>
+{{if .Operation.HasTechnicalDetails}}
+<details class="disclosure">
+  <summary>Technical details</summary>
+  <dl class="facts">
+    {{if .Operation.Previous}}<dt>Previous saved configuration</dt>
+    <dd>{{.Operation.Previous}}</dd>{{end}}
+    {{if .Operation.Generation}}<dt>Saved configuration</dt>
+    <dd>{{.Operation.Generation}}</dd>{{end}}
+    {{range .Operation.Snapshots}}{{if .Err}}<dt>Camera check ({{.CameraID}})</dt>
+    <dd>{{.Err}}</dd>{{end}}{{end}}
+  </dl>
+</details>
+{{end}}
 {{if .Operation.Snapshots}}
 <div class="card">
   <h2>Camera check</h2>
   {{range .Operation.Snapshots}}
   {{if .Succeeded}}
-  <p>Frigate returned a picture from {{.CameraID}} ({{.ContentType}}, {{.Bytes}} bytes).</p>
+  <p>The appliance received a picture from the camera.</p>
   {{else}}
   <div class="alert" role="alert">
-    <h3>{{.CameraID}} has not delivered a picture yet</h3>
-    <p>{{.Err}}. The configuration is applied; check the camera power, the network link, and the RTSP path, then run the camera test again.</p>
+    <h3>The camera has not sent a picture yet</h3>
+    <p>Check that the camera is switched on, connected to the camera network, and that its sign-in is correct. Then test the picture again.</p>
   </div>
   {{end}}
   {{end}}
@@ -46,65 +57,80 @@
 <div class="card">
   <h2>What happens next</h2>
   <ul>
-    <li>Open status to see the running services and the appliance checks.</li>
+    <li>Open status to see the recording service and the appliance checks.</li>
     <li>Manage cameras to edit or test the camera configuration.</li>
   </ul>
   <p class="action-links"><a href="/ui/status">Open status</a> <a href="/ui/cameras">Manage cameras</a></p>
 </div>
 {{else}}
-<h1>{{if eq .Operation.State "rolled-back"}}Configuration rolled back{{else}}Configuration not applied{{end}}</h1>
-<p class="lede">{{if eq .Operation.State "rolled-back"}}The apply did not finish. The appliance restored the previous configuration, so the new settings are not running.{{else}}The apply did not finish and did not commit the new configuration.{{end}}</p>
+<h1>{{if eq .Operation.State "rolled-back"}}Previous configuration restored{{else}}Configuration not applied{{end}}</h1>
+<p class="lede">{{if eq .Operation.State "rolled-back"}}The new configuration was not applied. Bittern restored the previous configuration, so the appliance is still running the settings it had before.{{else}}The new configuration was not applied. No completed restore is recorded, so open status to see what the appliance is running.{{end}}</p>
 {{template "preview-notice" .}}
 <div class="alert" role="alert">
   {{if .Operation.RollbackFailed}}
-  <h2>The rollback did not finish</h2>
-  <p>The apply failed, and restoring the previous configuration also failed at {{.Operation.RollbackFailed}}. The appliance may be partly configured. Open status and use the support path before retrying.</p>
-  {{else if eq .Operation.State "rolled-back"}}
-  <h2>The apply failed and was rolled back</h2>
-  <p>{{if .Operation.FailingStepLabel}}The apply failed at this step: {{.Operation.FailingStepLabel}}.{{else}}The apply failed before it reported a transaction step.{{end}}</p>
+  <h2>The previous configuration was not fully restored</h2>
+  <p>The appliance may be partly configured. Open status and use the support path before trying another apply.</p>
   {{else}}
-  <h2>The apply failed</h2>
-  <p>{{if .Operation.FailingStepLabel}}The apply failed at this step: {{.Operation.FailingStepLabel}}.{{else}}The apply failed before it reported a transaction step.{{end}}</p>
+  <h2>The new configuration was not applied</h2>
+  <p>Open status to see what needs attention, then return to review and apply again.</p>
   {{end}}
-  {{if .Operation.Failure}}<p class="hint">{{.Operation.Failure}}</p>{{end}}
 </div>
 <div class="card">
   <h2>Apply result</h2>
   <dl class="facts">
-    <dt>State</dt>
+    <dt>Status</dt>
     <dd><span class="state-badge state-{{.Operation.StateClass}}">{{.Operation.StateLabel}}</span></dd>
-    {{if .Operation.FailingStepLabel}}<dt>Failing step</dt>
+    {{if .Operation.FailingStepLabel}}<dt>Stopped at</dt>
     <dd>{{.Operation.FailingStepLabel}}</dd>{{end}}
-    {{if .Operation.RollbackFailed}}<dt>Rollback failed at</dt>
+    {{if .Operation.RollbackFailed}}<dt>Restore stopped at</dt>
     <dd>{{.Operation.RollbackFailed}}</dd>{{end}}
-    {{if eq .Operation.State "rolled-back"}}<dt>Rolled back to</dt>
-    <dd>{{if .Operation.Previous}}Generation {{.Operation.Previous}}{{else}}No earlier configuration{{end}}</dd>{{end}}
+    {{if eq .Operation.State "rolled-back"}}<dt>Previous configuration</dt>
+    <dd>Restored</dd>{{end}}
     <dt>Started</dt>
     <dd>{{.Operation.StartedAt}} UTC</dd>
     <dt>Finished</dt>
     <dd>{{.Operation.FinishedAt}} UTC</dd>
-    <dt>Elapsed</dt>
+    <dt>Time taken</dt>
     <dd>{{.Operation.Elapsed}}</dd>
     {{if .Operation.StepsTotal}}<dt>Steps completed</dt>
-    <dd>{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}}</dd>{{end}}
+    <dd>{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps</dd>{{end}}
   </dl>
 </div>
+{{if .Operation.HasTechnicalDetails}}
+<details class="disclosure">
+  <summary>Technical details</summary>
+  <dl class="facts">
+    {{if .Operation.Failure}}<dt>Reported error</dt>
+    <dd>{{.Operation.Failure}}</dd>{{end}}
+    {{if .Operation.FailingStep}}<dt>Step</dt>
+    <dd>{{.Operation.FailingStep}}</dd>{{end}}
+    {{if .Operation.RollbackFailedStep}}<dt>Restore step</dt>
+    <dd>{{.Operation.RollbackFailedStep}}</dd>{{end}}
+    {{if .Operation.Previous}}<dt>Previous saved configuration</dt>
+    <dd>{{.Operation.Previous}}</dd>{{end}}
+    {{if .Operation.Generation}}<dt>Saved configuration</dt>
+    <dd>{{.Operation.Generation}}</dd>{{end}}
+    {{range .Operation.Snapshots}}{{if .Err}}<dt>Camera check ({{.CameraID}})</dt>
+    <dd>{{.Err}}</dd>{{end}}{{end}}
+  </dl>
+</details>
+{{end}}
 <div class="card">
-  <h2>What was rolled back</h2>
+  <h2>The previous configuration</h2>
   {{if .Operation.RollbackFailed}}
-  <p>The rollback stopped at {{.Operation.RollbackFailed}}. Some of the new configuration may still be on the appliance. The previous generation was not fully restored.</p>
+  <p>Bittern could not fully restore the previous configuration. Some of the new settings may still be on the appliance.</p>
   {{else if eq .Operation.State "rolled-back"}}
-  <p>{{if .Operation.Previous}}The appliance restored generation {{.Operation.Previous}} and its running services.{{else}}There was no earlier configuration. The appliance returned to its unconfigured state.{{end}}</p>
+  <p>Bittern restored the previous configuration. The settings the appliance had before this apply are running again.</p>
   {{else}}
-  <p>No completed rollback is recorded for this apply. The failure above says where it stopped; open status before trying another apply.</p>
+  <p>No completed restore is recorded for this apply. Open status to see what the appliance is running.</p>
   {{end}}
 </div>
 <div class="card">
   <h2>What you can do next</h2>
   <ul>
-    <li>Open status to see the current appliance state and the failing service.</li>
-    <li>Correct the cause named above, then return to review and apply again.</li>
-    <li>If the appliance reports a rollback failure, use the support path before trying another apply.</li>
+    <li>Open status to see what needs attention and which step did not finish.</li>
+    <li>Correct the cause, then return to review and apply again.</li>
+    <li>If the status page says the previous configuration was not fully restored, use the support path before trying another apply.</li>
   </ul>
   <p class="action-links"><a href="/ui/status">Open status</a> <a href="/ui/wizard/review">Return to review</a></p>
 </div>

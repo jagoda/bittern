@@ -2,33 +2,44 @@
 {{if not .Operation.Present}}
 <div class="card">
   <h2>No apply is running</h2>
-  <p>There is no apply operation to show. The appliance has not started one from this browser session, or its result is no longer the current operation.</p>
+  <p>There is no apply to show. The appliance has not started one from this browser session, or its result is no longer the current operation.</p>
   <p class="action-links"><a href="/ui/wizard/review">Return to review</a> <a href="/ui/status">Open status</a></p>
 </div>
 {{else if .Operation.Running}}
 <div class="card">
-  <h2>Applying the configuration</h2>
   {{if .Operation.Busy}}
   <div class="alert" role="alert">
-    <h3>An apply is already running</h3>
+    <h2>An apply is already running</h2>
     <p>This request did not start another apply. The page below shows the apply that is already running.</p>
   </div>
   {{end}}
-  <p><span class="button-spinner" aria-hidden="true"></span><strong>{{.Operation.CurrentLabel}}</strong></p>
+  {{if .Operation.StepsTotal}}
+  <progress class="operation-progress" value="{{.Operation.StepsCompleted}}" max="{{.Operation.StepsTotal}}" aria-label="Steps completed">{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps completed</progress>
+  {{end}}
+  <p><strong>{{.Operation.CurrentLabel}}</strong></p>
   {{if .Operation.ImagePull}}
   <div class="notice">
-    <p>This step can take several minutes because Docker is downloading the Frigate container image. The appliance is working on it; the image pull is the slow part.</p>
+    <p>This step can take several minutes. Bittern is downloading the recording software it needs, and that download is the slow part. You can leave this page; the appliance keeps working.</p>
   </div>
+  <details class="disclosure">
+    <summary>Technical details</summary>
+    <dl class="facts">
+      {{if .Operation.ImageReference}}<dt>Recording software</dt>
+      <dd>{{.Operation.ImageReference}}</dd>{{end}}
+      {{if .Operation.CurrentStep}}<dt>Current step</dt>
+      <dd>{{.Operation.CurrentStep}}</dd>{{end}}
+    </dl>
+  </details>
   {{end}}
   <dl class="facts">
-    <dt>State</dt>
+    <dt>Status</dt>
     <dd><span class="state-badge state-{{.Operation.StateClass}}">{{.Operation.StateLabel}}</span></dd>
     <dt>Started</dt>
     <dd>{{.Operation.StartedAt}} UTC</dd>
-    <dt>Elapsed</dt>
+    <dt>Time taken</dt>
     <dd>{{.Operation.Elapsed}}</dd>
-    <dt>Steps</dt>
-    <dd>{{if .Operation.StepsTotal}}{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} done; {{.Operation.StepsRemaining}} remaining{{else}}Waiting for the first transaction step{{end}}</dd>
+    <dt>Steps done</dt>
+    <dd>{{if .Operation.StepsTotal}}{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps done; {{.Operation.StepsRemaining}} remaining{{else}}Starting the first step{{end}}</dd>
   </dl>
   <p>It is safe to close this page. The apply continues on the appliance; open status or return to this page to see the result.</p>
 </div>

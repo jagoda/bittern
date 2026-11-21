@@ -1,7 +1,7 @@
 {{define "operation"}}{{template "head" .}}
 {{template "wizard-progress" .}}
 <h1>Applying configuration</h1>
-<p class="lede">Bittern is validating, writing, and starting the configuration. You can leave this page; the appliance continues the apply.</p>
+<p class="lede">Bittern is checking the configuration, saving it, and starting the recording service. You can leave this page; the appliance continues the apply.</p>
 {{template "preview-notice" .}}
 <div id="operation-panel" hx-get="{{.OperationFragmentURL}}" hx-trigger="every 2s" hx-target="this" hx-swap="innerHTML" aria-live="polite">
 {{template "operation-panel" .}}

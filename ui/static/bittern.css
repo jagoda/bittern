@@ -711,6 +711,13 @@ button:disabled {
   }
 }
 
+.operation-progress {
+  inline-size: 100%;
+  block-size: var(--space-12);
+  margin-block: 0 var(--space-12);
+  accent-color: var(--color-action);
+}
+
 .state-badge {
   display: inline-block;
   border-radius: var(--radius-pill);

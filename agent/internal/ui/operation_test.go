@@ -118,10 +118,12 @@ func TestApplyOperationSurvivesReloadAndRefusesASecondStart(t *testing.T) {
 	}
 	assertContains(t, body,
 		"Applying configuration",
-		"Restarting Frigate",
-		"downloading the Frigate container image",
-		"0 of 2 done; 2 remaining",
+		"Starting the recording service",
+		"downloading the recording software",
+		`<progress class="operation-progress" value="0" max="2"`,
+		"0 of 2 steps done; 2 remaining",
 		"It is safe to close this page",
+		"Technical details",
 	)
 	record, err := readOperation(stateRoot)
 	if err != nil {
@@ -144,7 +146,7 @@ func TestApplyOperationSurvivesReloadAndRefusesASecondStart(t *testing.T) {
 
 	// A reload is the same operation, not a second one.
 	_, body = getPage(t, client, server.URL+"/ui/wizard/apply")
-	assertContains(t, body, "Restarting Frigate", "0 of 2 done")
+	assertContains(t, body, "Starting the recording service", "0 of 2 steps done")
 	record, err = readOperation(stateRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +170,7 @@ func TestApplyOperationSurvivesReloadAndRefusesASecondStart(t *testing.T) {
 		t.Fatalf("second apply location = %q, want the busy operation page", location)
 	}
 	_, body = getPage(t, client, server.URL+"/ui/wizard/apply?busy=1")
-	assertContains(t, body, "An apply is already running", "did not start another apply", "Restarting Frigate")
+	assertContains(t, body, "An apply is already running", "did not start another apply", "Starting the recording service")
 	if applier.callCount() != 1 {
 		t.Fatalf("second start ran another apply: calls = %d", applier.callCount())
 	}
@@ -179,7 +181,7 @@ func TestApplyOperationSurvivesReloadAndRefusesASecondStart(t *testing.T) {
 	assertContains(t, result,
 		"Configuration applied",
 		"Succeeded",
-		"2 of 2 done",
+		"2 of 2 steps done",
 	)
 	if applier.callCount() != 1 {
 		t.Fatalf("completed operation ran %d applies, want 1", applier.callCount())
@@ -199,14 +201,23 @@ func TestFailedApplyResultNamesTheFailingStep(t *testing.T) {
 		t.Fatalf("result status = %d\n%s", status, body)
 	}
 	assertContains(t, body,
-		"Configuration rolled back",
-		"The apply failed at this step: Restarting Frigate.",
-		"Rolled back to",
-		"Generation 3",
+		"Previous configuration restored",
+		"The new configuration was not applied",
+		"Stopped at",
+		"Starting the recording service",
+		"Previous configuration",
+		"Restored",
+		"Technical details",
+		"Reported error",
 		"health check frigate-api failed",
-		"What was rolled back",
+		"The previous configuration",
 		"Open status",
 	)
+	for _, unwanted := range []string{"Configuration rolled back", "Generation 3", "Rolled back to"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("result primary copy contains %q", unwanted)
+		}
+	}
 
 	record, err := readOperation(stateRoot)
 	if err != nil {
@@ -216,11 +227,53 @@ func TestFailedApplyResultNamesTheFailingStep(t *testing.T) {
 		t.Fatalf("operation record = %+v, want rolled back", record)
 	}
 	if record.FailingStep != "restart:bittern-frigate.service" ||
-		record.FailingStepLabel != "Restarting Frigate" {
+		record.FailingStepLabel != "Starting the recording service" {
 		t.Fatalf("operation did not record the failing step and its label: %+v", record)
 	}
 	if record.Result == nil || record.Result.PreviousGeneration != 3 {
 		t.Fatalf("operation result did not record the restored generation: %+v", record.Result)
+	}
+}
+
+func TestApplyStepLabelsUseOwnerTerms(t *testing.T) {
+	steps := []apply.Step{
+		{Kind: "generation"},
+		{Kind: "check", Check: apply.Check{Kind: apply.CheckFrigate}},
+		{Kind: "check", Check: apply.Check{Kind: apply.CheckDnsmasq}},
+		{Kind: "check", Check: apply.Check{Kind: apply.CheckChrony}},
+		{Kind: "write", Destination: "etc/systemd/network/10-lan0.network"},
+		{Kind: "write", Destination: "etc/dnsmasq.d/bittern.conf"},
+		{Kind: "write", Destination: "var/lib/bittern/frigate/config.yml"},
+		{Kind: "write", Destination: "var/lib/bittern/frigate/cameras.env"},
+		{Kind: "write", Destination: "etc/systemd/system/bittern-frigate.service"},
+		{Kind: "stop", Unit: "bittern-frigate.service"},
+		{Kind: "enable", Unit: "bittern-frigate.service"},
+		{Kind: "start", Unit: "bittern-frigate.service"},
+		{Kind: "restart", Unit: "bittern-frigate.service"},
+		{Kind: "restart", Unit: "systemd-networkd.service"},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeHTTP, Target: "http://127.0.0.1:5000/api/version"}},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeLink, Target: "lan0"}},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeLink, Target: "cam0"}},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeAddress, Target: "lan0"}},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeDHCP, Target: "cam0"}},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeChrony, Target: "/etc/chrony/chrony.conf"}},
+		{Kind: "health", Probe: apply.Probe{Kind: apply.ProbeNftTable, Target: "inet bittern"}},
+	}
+	forbidden := []string{
+		"Frigate", "Docker", "docker", "container", "bittern-frigate", "systemd",
+		"chrony", "dnsmasq", "nftables", "RTSP", "generation", "image",
+	}
+	for _, step := range steps {
+		for _, label := range []string{
+			applyStepLabel("apply", step),
+			applyStepLabel("rollback", step),
+		} {
+			for _, word := range forbidden {
+				if strings.Contains(label, word) {
+					t.Errorf("step %+v label %q contains internal term %q", step, label, word)
+				}
+			}
+		}
 	}
 }
 
