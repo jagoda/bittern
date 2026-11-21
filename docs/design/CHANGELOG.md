@@ -24,7 +24,8 @@ a date-stamped batch of class changes; the date is how it maps to an app release
 - Class: pattern
 - What changed: the add-and-list pattern is now served on the camera step. The step lists the
   pending cameras with their own values, "Not applied yet", Edit settings and Remove from list; the
-  add form and its discovery stay below the list;
+  add form and its discovery stay below the list, with the filled Review configuration after them
+  and the no-script candidate fallback inside `<noscript>`;
   `/ui/wizard/camera/{ref}/settings` is the per-camera settings destination; and the review lists
   every pending camera with its own values, a Change settings link and one filled Apply action. The
   separate add destination in v0.10 remains a target.

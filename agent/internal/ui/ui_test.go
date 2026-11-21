@@ -322,11 +322,26 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		`hx-target="#camera-identity"`,
 		`class="button secondary">Add camera</button>`,
 	)
+	noscriptStart := strings.Index(body, "<noscript>")
+	fallback := strings.Index(body, `class="button secondary">Use this camera</button>`)
+	noscriptEnd := strings.Index(body, "</noscript>")
+	if noscriptStart == -1 || noscriptEnd == -1 || fallback < noscriptStart || fallback > noscriptEnd {
+		t.Fatal("Use this camera is the JavaScript-enabled fallback; it must sit inside noscript")
+	}
 	if strings.Contains(body, "Review configuration") {
 		t.Error("the empty camera list offers a review action")
 	}
 
-	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+	statusCode, selected := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.50")
+	if statusCode != http.StatusOK {
+		t.Fatalf("selected camera status: %d\n%s", statusCode, selected)
+	}
+	assertContains(t, selected,
+		`id="camera-name" name="name" type="text" value="ACME Camera"`,
+		`id="camera-address" name="address" type="text" value="10.77.0.50"`,
+	)
+
+	statusCode, body = postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
 		"candidate": {"10.77.0.50"},
 		"name":      {"Front door"},
 		"rtsp_port": {"554"},
@@ -338,6 +353,11 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		t.Fatalf("camera list status: %d\n%s", statusCode, body)
 	}
 	assertContains(t, body, "Front door", "10.77.0.50", "aa:bb:cc:dd:ee:50", "Review configuration")
+	addForm := strings.Index(body, `id="camera-form"`)
+	reviewAction := strings.Index(body, `<button type="submit">Review configuration</button>`)
+	if addForm == -1 || reviewAction < addForm {
+		t.Fatal("Review configuration must come after the add form")
+	}
 	review := continueToReview(t, client, server.URL)
 	assertContains(t, review, "Review configuration", "10.77.0.50", "aa:bb:cc:dd:ee:50", "Address reservation")
 	if strings.Contains(review, "p@ss:word/1") {

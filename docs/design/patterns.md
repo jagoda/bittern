@@ -84,11 +84,12 @@ POST blocks, so it fails the operation pattern below.
 commit the whole list once. The camera step is the first use: several cameras on one appliance,
 often with different sign-ins, added in one setup and applied together.
 
-**Primary action.** The step's continue action at the bottom of the list in normal flow, which
-names the destination it leads to: "Review configuration". The add control is a link or a secondary
-button, never a second filled button, and it is available at every list size. Each item's own
-settings destination has one filled action, "Add camera" or "Save camera settings", at the bottom
-of its form. A row's Edit settings and Remove from list are quiet links or secondary buttons.
+**Primary action.** The step's continue action at the end of the step in normal flow, after the add
+form, which names the destination it leads to: "Review configuration". The add control is a link or
+a secondary button, never a second filled button, and it is available at every list size. Each
+item's own settings destination has one filled action, "Add camera" or "Save camera settings", at
+the bottom of its form. A row's Edit settings and Remove from list are quiet links or secondary
+buttons.
 
 **Steps.**
 

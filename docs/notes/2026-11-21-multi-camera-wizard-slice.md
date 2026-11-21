@@ -17,8 +17,10 @@
   The identity is assigned at add and does not change on a rename, so a rename keeps the sign-in.
 - Step 4 is "Cameras". The pending list is at the top with name, address, stream, sign-in state,
   "Not applied yet", Edit settings and Remove from list. Discovery and manual entry stay below it,
-  and the candidate auto-fill is unchanged. Adding a camera returns to the step and changes no other
-  row. The step's one filled action is "Review configuration".
+  and the candidate auto-fill is unchanged; its "Use this camera" fallback is inside `<noscript>`,
+  so it appears only without scripting. Adding a camera returns to the step and changes no other
+  row. The step's one filled action is "Review configuration", at the end of the step after the
+  add form.
 - `/ui/wizard/camera/{ref}/settings` renders and saves one camera's own values. A blank sign-in
   keeps the entered sign-in while the address, port and path are unchanged; a changed endpoint asks
   for it again. The reference is session-scoped, so an unknown reference renders the missing-camera
@@ -59,7 +61,7 @@ Flow: storage -> cameras -> add -> review -> apply; row -> settings -> step or r
 
 | Question | Answer and evidence |
 | --- | --- |
-| Q1 | pass. The step has one filled Review configuration when the list has cameras; Add camera is a secondary button per the add-and-list pattern. Settings has one filled Save camera settings. Review has one filled Apply configuration. |
+| Q1 | pass. The step has one filled Review configuration at the end of the step when the list has cameras; Add camera is a secondary button per the add-and-list pattern. Settings has one filled Save camera settings. Review has one filled Apply configuration. |
 | Q2 | pass. At 360 and 1280 the first three fixations are the page name, the camera list with Not applied yet, then Review configuration. Review: Review configuration, the camera cards, Apply the configuration. |
 | Q3 | pass. No new CSS. The change uses the existing card, facts, state badge, button and disclosure classes; `make design-check` passes. |
 | Q4 | pass. No page scroll, clipping or control outside the viewport at 360/390/1280/1920. The camera cards stack at phone widths and use the list grid at desktop. The review keeps the existing full-width facts layout; its wide empty space is the known [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop) fact-row item. |

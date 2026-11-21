@@ -146,8 +146,8 @@ Step 4 is the first destination in the flow that holds more than one object. The
 list of pending cameras in the wizard session: the list at the top with each camera's name,
 address, "Not applied yet" state, Edit settings and Remove from list, and the search, candidate
 list and add form below. Adding another camera returns to the step and changes no existing row. The
-step's filled "Review configuration" continues to the one review, which renders every camera and
-carries the list to the one apply. The per-camera settings destination is
+step's filled "Review configuration" sits at the end of the step, after the add form, and continues
+to the one review, which renders every camera and carries the list to the one apply. The per-camera settings destination is
 `/ui/wizard/camera/{ref}/settings`, and a save returns to the step or to the review it was opened
 from. This slice keeps the add form on the step; the separate add destination in the target below
 remains with [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) and

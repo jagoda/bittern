@@ -183,10 +183,6 @@
     </li>
     {{end}}
   </ul>
-  <form method="post" action="{{.ContinueAction}}" class="form-actions">
-    {{template "csrf" .}}
-    <button type="submit">Review configuration</button>
-  </form>
   {{else}}
   <p>No cameras in this setup yet. Add the first one below. Nothing is applied until you review.</p>
   {{end}}
@@ -241,9 +237,11 @@
         </li>
         {{end}}
       </ul>
+      <noscript>
       <div class="candidate-actions">
         <button type="submit" class="button secondary">Use this camera</button>
       </div>
+      </noscript>
     </div>
   </form>
   {{else}}
@@ -261,5 +259,11 @@
     </div>
   </form>
 </section>
+{{if .Cameras}}
+<form method="post" action="{{.ContinueAction}}" class="form-actions">
+  {{template "csrf" .}}
+  <button type="submit">Review configuration</button>
+</form>
+{{end}}
 {{end}}
 {{template "foot" .}}{{end}}
