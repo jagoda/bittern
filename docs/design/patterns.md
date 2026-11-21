@@ -7,7 +7,8 @@
   proposed.
 - Applies to: the first-run wizard, status, camera list and detail, camera edit, a long-running
   operation, a destructive action, and a degraded or error state.
-- Companion documents: [README.md](README.md), [tokens.md](tokens.md),
+- Companion documents: [README.md](README.md), [audience.md](audience.md), [copy.md](copy.md),
+  [copy-inventory.md](copy-inventory.md), [tokens.md](tokens.md),
   [components.md](components.md), [flows.md](flows.md),
   [professional-test.md](professional-test.md).
 
@@ -346,6 +347,28 @@ These apply to every pattern above.
 | The page works at all four acceptance widths: 360, the supported minimum, and 390, 1280, and 1920, with no page-level horizontal scroll. | Q4 and the BIT-020 browser check. |
 | Every interactive control meets its role's target: 44 by 44 for navigation, action rows, and whole-row targets, and 24 by 24 elsewhere, including a link inside a sentence. | Q8 and the browser check warning list read by role. |
 | The page works with JavaScript disabled. | Q5 and the no-JavaScript test. |
+
+## Copy rules
+
+These apply to every pattern above and to every owner-facing string in a template or a handler.
+The owner is in [audience.md](audience.md), the glossary and the sentence rules are in
+[copy.md](copy.md), and the current violations and their replacements are in
+[copy-inventory.md](copy-inventory.md).
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| C1 | Primary copy uses only the glossary's owner term. An internal term appears only where the glossary allows it. | Q9 and a string read against [copy.md](copy.md#glossary). |
+| C2 | The default path never names a component the owner did not install. Say what the component does and keep its name for technical details. | Q9 and the component table in [copy.md](copy.md#components-the-owner-did-not-install). |
+| C3 | A hint says what to type, gives one example, and says what happens if the field is left blank. It does not explain the protocol, the file, or the service. | Q7 and a hint read without its label. |
+| C4 | An error names the effect and the next action, says what was kept, and keeps the raw cause out of primary copy. | Q7 and [copy.md](copy.md#errors). |
+| C5 | An empty state says why it is empty and offers one action that fills it. | Q1 and Q5, and [copy.md](copy.md#empty-states). |
+| C6 | A confirmation names the object, what stops, what is deleted, and what is kept. The button repeats the action. | Q9 and [copy.md](copy.md#confirmations). |
+| C7 | A disclosure holds optional detail only. No required field, error, consequence, secret, state, security instruction, or only action is behind a summary. | Q1 and Q5, and the never list in [copy.md](copy.md#disclosures-and-technical-details). |
+| C8 | The same object has the same name on every screen in the flow. | Q9 and a string search. |
+
+The copy rules are new at v0.7 and the current screens do not yet meet them. The inventory is the
+work list, and the rewrite is one change after
+[BIT-035](../plan/implementation-plan.md#bit-035-decouple-qemu-assertions-from-rendered-copy).
 
 ## What the patterns do not decide
 

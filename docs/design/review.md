@@ -5,7 +5,8 @@
   the browser check.
 - Applies to: every change to `ui/templates/`, `ui/static/`, a browser-facing flow, or a
   browser-check fixture, and every UI review.
-- Companion documents: [README.md](README.md), [tokens.md](tokens.md),
+- Companion documents: [README.md](README.md), [audience.md](audience.md), [copy.md](copy.md),
+  [copy-inventory.md](copy-inventory.md), [tokens.md](tokens.md),
   [components.md](components.md), [patterns.md](patterns.md), [flows.md](flows.md),
   [professional-test.md](professional-test.md), [evolution.md](evolution.md),
   [CHANGELOG.md](CHANGELOG.md).
@@ -28,7 +29,9 @@ fixed by a screenshot at step 6.
    job, primary action, steps, states, and rules. Read the destination, its entries, its exits, and
    its transition in [flows.md](flows.md). Read the component entries in
    [components.md](components.md) for every component the screen will use, including the do and
-   don't lines. If no pattern covers the screen, stop: that is a new pattern, and
+   don't lines. Read [audience.md](audience.md) and [copy.md](copy.md) before writing an
+   owner-facing string, and use [copy-inventory.md](copy-inventory.md) when the change is the
+   rewrite. If no pattern covers the screen, stop: that is a new pattern, and
    [evolution.md](evolution.md) sets the evidence bar before any markup.
 2. **Name the job and the one action.** Write the page's job in one sentence without the word
    "page". Decide the one filled button, or that the screen is read-only and has none. Decide the
@@ -98,7 +101,9 @@ order makes that explicit.
    a sticky header or footer never covers the focused control. This is Q6.
 6. **Copy.** Read the screen aloud. Check sentence case, verbs on buttons, one noun per object, a
    state word that matches its badge and its evidence, and no path, status code, or service name
-   in primary copy. This is Q9 and Q10.
+   in primary copy. Read the string against the glossary and the sentence rules in
+   [copy.md](copy.md), including the disclosure boundary and the component rule. This is Q9 and
+   Q10.
 7. **Flow.** Walk the transition: entry, exit, back, reload, failure, and handoff. Read the labels
    against the destinations, and confirm that a transient state says so and a result has a
    persistent home. This is Q11 to Q16 and the flow rules in [flows.md](flows.md).

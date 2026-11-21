@@ -1,15 +1,18 @@
 # Design system
 
 - Date: 2026-11-18; updated 2026-11-21
-- Status: Accepted on 2026-11-18 as design system v0.1; v0.6 current. The token layer, fact-row
+- Status: Accepted on 2026-11-18 as design system v0.1; v0.7 current. The token layer, fact-row
   rule and component variants are implemented in `ui/static/bittern.css` and the templates, and
-  `make design-check` runs in `make check`; the v0.3 flow layer is binding from v0.6.
+  `make design-check` runs in `make check`; the v0.3 flow layer is binding from v0.6, and the
+  audience and copy rules are binding from v0.7.
 - Applies to: every browser surface in `ui/`, the later kiosk view, and any agent or contributor
   changing a template or `ui/static/bittern.css`.
 - Scope: the philosophy, the four-layer model, and the rules that the other design documents
   instantiate. Tokens are in [tokens.md](tokens.md), components in [components.md](components.md),
   patterns in [patterns.md](patterns.md), flows in [flows.md](flows.md), and the review test in
-  [professional-test.md](professional-test.md).
+  [professional-test.md](professional-test.md). The owner the copy is written for is in
+  [audience.md](audience.md), the copy rules and glossary in [copy.md](copy.md), and the rewrite
+  work list in [copy-inventory.md](copy-inventory.md).
 
 ## Why this exists
 
@@ -232,7 +235,7 @@ names inside a component. The change classes and the evidence floor are in
 
 | Change | Evidence floor | Where it lands |
 | --- | --- | --- |
-| Copy fix, wrong label, stale example | The screen and the source of truth | The ticket that owns the screen; spot-check the two widths |
+| Copy fix, wrong label, stale example | The screen against [audience.md](audience.md) and [copy.md](copy.md) | The ticket that owns the screen, or [copy-inventory.md](copy-inventory.md) for the rewrite; spot-check the two widths |
 | Token value or spacing change | Contrast check, affected routes, before and after at 360 and 1280 | [tokens.md](tokens.md), then the token layer and `make design-check` |
 | Component variant or state | Two real uses or one blocking flow, accessibility, screenshots | [components.md](components.md) and a ticket |
 | New pattern or component | Repeated need on two or more screens or flows, or a blocking flow | A ticket; an ADR if it changes a contract or is expensive to reverse |
@@ -243,13 +246,18 @@ a test, following [the findings loop](../notes/2026-11-15-findings-and-principle
 
 ## Reading order
 
-1. [tokens.md](tokens.md): the values and the mapping from today's CSS.
-2. [components.md](components.md): what exists, what is kept, what is retired.
-3. [patterns.md](patterns.md): the screen patterns and where the primary action sits.
-4. [flows.md](flows.md): the destinations, the navigation model, the transitions, and the
+1. [audience.md](audience.md): who the copy is for, what they know, and what they must never be
+   asked to understand.
+2. [copy.md](copy.md): the glossary, the sentence rules, the disclosure boundary, and the
+   component rule.
+3. [tokens.md](tokens.md): the values and the mapping from today's CSS.
+4. [components.md](components.md): what exists, what is kept, what is retired.
+5. [patterns.md](patterns.md): the screen patterns and where the primary action sits.
+6. [flows.md](flows.md): the destinations, the navigation model, the transitions, and the
    linkability rule.
-5. [professional-test.md](professional-test.md): the sixteen questions, the severities, and the
+7. [professional-test.md](professional-test.md): the sixteen questions, the severities, and the
    finding format.
 
 Related: [principles](../principles.md), [UI README](../../ui/README.md),
-[ADR 0019](../adr/0019-ui-stack.md), [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md).
+[ADR 0019](../adr/0019-ui-stack.md), [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md),
+[copy-inventory.md](copy-inventory.md).

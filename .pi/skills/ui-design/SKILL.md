@@ -16,6 +16,10 @@ code comments or commit messages.
 
 Paths are from the repository root.
 
+- `docs/design/audience.md`: the owner the copy is written for, and what they must never be asked
+  to understand.
+- `docs/design/copy.md`: the glossary, the sentence rules, the disclosure boundary, and the
+  component rule. `docs/design/copy-inventory.md` is the current work list.
 - `docs/design/flows.md`: the destination map, navigation model, flow rules, transition contract,
   and linkability.
 - `docs/design/patterns.md`: the flow, its one primary action, its states, its rule IDs.
@@ -71,7 +75,7 @@ Review in this order. States before style; a missing state or a wrong job outran
 5. Keyboard: tab from the skip link to the last control; visible focus, order, disclosures, table
    scroll region, no covered control (Q6).
 6. Copy: sentence case, verbs on buttons, one noun per object, no path or status code in primary
-   copy (Q9, Q10).
+   copy (Q9, Q10), read against `docs/design/copy.md` and the glossary.
 7. Flow: walk the transition entry, exit, back, reload, failure, and handoff (Q11 to Q16). Read the
    labels against the destinations and the result against its stored state.
 8. The rules that apply to the screen: name the pattern rule IDs and the component checks.

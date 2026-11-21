@@ -42,6 +42,21 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   default images a four-width run writes before the expanded copies. The
   [register rows](../open-questions.md#register) carry the full evidence.
 
+- Class: pattern
+- What changed: added [audience.md](audience.md), [copy.md](copy.md) and
+  [copy-inventory.md](copy-inventory.md), and the cross-pattern copy rules C1 to C8 in
+  [patterns.md](patterns.md). The audience is the NVR installer and small-site administrator. The
+  glossary fixes the owner term for Frigate, RTSP, ONVIF, the container image, the DHCP reservation,
+  the MAC address, a filesystem path, YAML, the schema, a generation, a token and a hash. The rules
+  set the hint, error, empty-state, confirmation and disclosure boundaries.
+- Why: primary copy named components, protocols, paths and algorithms the owner never installed or
+  asked about. A reader could finish setup only by understanding the implementation, and the
+  disclosure boundary was unstated, so evidence and consequences ended up in the same place.
+- Evidence: the 133-row inventory in [copy-inventory.md](copy-inventory.md), the 27 coupled QEMU
+  strings counted against
+  [BIT-035](../plan/implementation-plan.md#bit-035-decouple-qemu-assertions-from-rendered-copy),
+  and [the audit note](../notes/2026-11-21-audience-and-copy-audit.md).
+
 ## v0.6: 2026-11-21
 
 - Class: pattern
