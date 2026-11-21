@@ -1,0 +1,359 @@
+# Patterns
+
+- Date: 2026-11-18
+- Status: Proposed for review. Documentation only; no `ui/` change.
+- Applies to: the first-run wizard, status, camera list and detail, camera edit, a long-running
+  operation, a destructive action, and a degraded or error state.
+- Companion documents: [README.md](README.md), [tokens.md](tokens.md),
+  [components.md](components.md), [professional-test.md](professional-test.md).
+
+A pattern is the only layer that knows about a flow. It composes components from
+[components.md](components.md), uses tokens from [tokens.md](tokens.md), and does not restyle a
+component. Each pattern names its one job, where the primary action sits, its steps, its states,
+and the rules a reviewer can check.
+
+## First-run wizard
+
+**Job.** Move an unconfigured appliance to a valid applied configuration once, from a phone, with
+enough evidence for the owner to trust the result.
+
+**Primary action.** One per step, at the bottom of the step in normal flow. The final primary
+action is "Apply configuration" on the review screen. The apply itself moves to the operation
+pattern; the review screen does not hold the request open.
+
+**Steps.**
+
+1. Setup token and administrator password at `/ui/setup`. The token arrives by QR or fragment, or
+   by the grouped fallback code. Nothing is copied between devices.
+2. Welcome at `/ui/wizard`. State what will happen and that nothing is written until Apply.
+3. Network at `/ui/wizard/network`. Show lan0 and cam0, the address, and carrier. One action:
+   continue.
+4. Storage at `/ui/wizard/storage`. Show the media path, presence, free space, and reserve.
+5. Camera at `/ui/wizard/camera`. Discover on cam0, select a compact candidate, or enter an
+   address. Required identity and stream fields stay visible; optional overrides are in a named
+   disclosure.
+6. Review at `/ui/wizard/review`. Group by object, show the source of every discovered value, give
+   each group a Change link, and name the final effect.
+7. Apply. Return the operation view owned by
+   [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress), then the
+   done screen.
+8. Done at `/ui/wizard/done`. Say what was applied, what is running, and what failed, including a
+   partial camera check.
+
+**Components.** Page shell, title block and lede, stepper, preview notice, plain section and card,
+fact list, table and table wrapper, fieldset and field, disclosure, alert, button, busy state, page
+links.
+
+**States.** First visit, token expired, token rate-limited, no JavaScript, network carrier down,
+storage missing, camera found, camera auth required, camera unreachable, no camera found, partial
+discovery, validation error, review, applying, apply failed, apply succeeded but health failed,
+already configured, session expired.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| W1 | A wizard is used only for ordered, unfamiliar work; a repeat owner gets direct edit. | Q1 and template read; a configured appliance does not replay the wizard. |
+| W2 | Show the step and the total: "Step 4 of 6: Camera" at phone width; full list at desktop width. Mark the current step with `aria-current="step"`. | Q2, Q6, and 360 and 1280 screenshots. |
+| W3 | Back never validates and never loses answers. Continue validates only the current step. | Submit test and Q7. |
+| W4 | Every step has one primary action at the bottom in normal flow. The action names the next effect. | Q1 and template read. |
+| W5 | Review groups by object, shows the source of each discovered value, and gives each group a Change link. | Q1, Q3, and Q10; review screenshot. |
+| W6 | The final button names the effect: "Apply configuration", not "Finish" or "OK". | Q9 and template read. |
+| W7 | After apply, the wizard is not the edit surface. The owner edits from the camera list. | Q1 and the route inventory in [routes.go](../../agent/internal/ui/routes.go). |
+| W8 | The flow works without JavaScript, including the setup token and every form. | No-JavaScript test and Q5. |
+| W9 | A partial success names the part that failed. "Setup complete" is not allowed when a camera or health check failed. | Q5 and the done-screen state matrix. |
+| W10 | The primary action stays in normal flow. A sticky bar is allowed only when the form exceeds about one and a half screens, and it must not cover the focused field. | Q4 and Q6 at 360. |
+
+The current review screen has only "Edit camera" and "Back to welcome", so it fails W5. The current
+done screen can say "Setup complete" beside a failed snapshot, so it fails W9. The current apply
+POST blocks, so it fails the operation pattern below.
+
+## Status page
+
+**Job.** Answer "is the appliance working, and if not, what do I do?" in one screen, with evidence
+available on demand.
+
+**Primary action.** When the appliance is ok, the page has no filled button; its primary action is
+the first text link to the next real task, usually "Manage cameras". When the appliance is
+degraded or failed, the first repair action becomes the only filled button and sits at the top of
+the ranked issue list.
+
+**Steps.**
+
+1. Read the overall state sentence and the time the status was built.
+2. Read the ranked issues, first the one that needs a decision.
+3. Open the failing section, then its evidence, if the cause is not obvious.
+4. Take the next action: retry, open a section, or go to the object that owns the failure.
+5. Refresh, or wait for the 15 second fragment update, without losing focus or scroll position.
+
+**Components.** Page shell, title block and lede, status summary, section heading, status badge,
+fact list, table and table wrapper, inline alert, disclosure, empty state, page links.
+
+**States.** Booting, ready, degraded, updating, failed, unknown section, not applicable section,
+stale status, partial data, no data yet, unavailable API, expired session.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| S1 | One overall sentence, then issues ranked by what needs a decision. Do not render nine equal cards with no entry point. | Q2 and 1280 and 1920 screenshots. |
+| S2 | The overall state is a word plus shape plus colour, and the word is repeated in the sentence. | Q5 and greyscale screenshot. |
+| S3 | Unknown is not zero. Not applicable is not "has not reported yet". Stale data says when it was built. | Q5 and the status tests named in [UX-2](../principles.md#ux-2-a-failure-names-the-step-the-effect-and-the-next-action). |
+| S4 | Every failing section names the failing step, the effect, and the next action. | Q7 and the state matrix. |
+| S5 | Evidence, raw paths, and per-check detail sit behind a disclosure, not in the primary sentence. | Q10 and template read. |
+| S6 | The 15 second refresh does not move focus, steal scroll, or announce every unchanged section. | Q6 and a keyboard pass with the fragment refresh. |
+| S7 | Tables are comparison only, inside a named focusable scroll region. | Q4 and Q6; keyboard pass. |
+| S8 | A healthy page may have no filled button. A degraded page has exactly one repair action. | Q1 and the state matrix. |
+
+The current status page has an overall badge and reason, but then nine cards of equal weight. It
+also says "This section has not reported yet" for sections that may be not applicable. S1 and S3
+are the first fixes.
+
+## Managed-device list and detail
+
+**Job.** Show every camera Bittern manages, its state, the one fact that decides the next action,
+and a path to edit, test, or remove it.
+
+**Primary action.** "Add camera" is the page-level primary action. It sits above the list when the
+list is empty and in the page header row when the list is populated. Each card's Edit is a
+secondary button or a link, not a second filled primary action. Testing a snapshot is a secondary
+action on the card. Removing a camera is a quiet destructive link that leads to the destructive
+pattern.
+
+**Steps.**
+
+1. Scan the list for a camera in a failed or degraded state.
+2. Read the address or last seen time as the deciding fact.
+3. Open Details for checks, MAC, vendor, model, and the last snapshot test.
+4. Edit, test, or remove from the card.
+5. Return to the list with a persistent flash that says what changed.
+
+**Components.** Page shell, title block and lede, plain section and card, camera card, status
+badge, state pill, fact list, disclosure, empty state, button, link, page links, inline alert.
+
+**States.** Empty, one camera, many cameras, long name, non-ASCII name, disabled, ok, degraded,
+failed, unknown, never tested, auth required, unreachable, removed, apply running, removal failed.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| L1 | One row or card per camera. Do not repeat a camera in a summary and a detail card. | Q1 and template read. |
+| L2 | Each card shows one state word, the address or last seen time, and one next action. | Q2 and 360 and 1280 screenshots. |
+| L3 | A failing check is shown on the card; the full check set is behind Details. | Q5 and template read. |
+| L4 | Disabled is a lifecycle state, not a health failure. It uses the state pill, not a red status badge. | Q5 and greyscale screenshot. |
+| L5 | The empty state offers a direct add action, not only "Open setup". | Q1 and Q5; empty-state screenshot. |
+| L6 | Long and non-ASCII names wrap without clipping or pushing the action off screen. | Q4 and the long-name fixture at 360. |
+| L7 | Removing a camera never happens from the list; it goes through the destructive pattern. | Q1 and template read. |
+| L8 | A flash result persists after the redirect and is not a toast. | Q5 and the redirect test. |
+
+The current list puts a filled Edit button on every card and the empty state's only action is
+"Open setup", so L5 and the primary-action rule fail. The current card already keeps the detail
+behind a disclosure, which is the part to keep.
+
+## Edit form
+
+**Job.** Change one camera's settings safely, with the current values visible, the secret never
+echoed, and one clear apply action.
+
+**Primary action.** "Apply camera change" at the bottom of the form in normal flow. "Cancel" is a
+link back to the list. The form is one column at every width, with the control maximum from
+[tokens.md](tokens.md).
+
+**Steps.**
+
+1. Open the camera from the list. The page names the camera and the fact that a change is being
+   made.
+2. Show current values, grouped by owner model: identity, stream, sign-in.
+3. Keep required fields visible. Put optional overrides in a named disclosure, not in the main
+   path.
+4. On submit, validate, keep values, link and focus the summary, and repeat the message at the
+   field.
+5. Apply through the operation pattern if the apply is slow. On success, return to the list with a
+   persistent result.
+6. A changed address or stream asks for credentials again. An unchanged secret stays saved and is
+   never rendered.
+
+**Components.** Page shell, title block and lede, fieldset and field, label, hint, error,
+disclosure, button, link, inline alert, error summary, busy state.
+
+**States.** Unchanged, changed, required missing, invalid value, address changed, credentials
+needed, credentials kept, discovery refresh, apply running, apply failed, saved, camera removed
+while editing.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| E1 | The label is visible above the field and never replaced by a placeholder or a visually hidden label. | Q8 and template read. |
+| E2 | Required fields are marked on the field. Optional fields are marked or grouped as optional. Never put a required field inside an "Optional" group. | Q7 and Q8; template read. |
+| E3 | Optional overrides live in a disclosure whose summary names the fields. Required identity and stream fields stay outside it. | Q1 and Q9; template read. |
+| E4 | Validate on submit, not on every keystroke. Keep every value. Link and focus the summary. Repeat the same message at the field. | Q7 and the submit test. |
+| E5 | Error copy says what happened and how to fix it, without "invalid", blame, or a raw status code. | Q7 and Q9; string read. |
+| E6 | A saved secret is never rendered. A blank credential field keeps the saved secret only when the address, port, and path are unchanged. | Q10, the applier tests in [UX-10](../principles.md#ux-10-editing-keeps-unchanged-secrets-and-never-echoes-them), and a template scan. |
+| E7 | Use `inputmode="numeric"` for ports, `inputmode="decimal"` for IPv4, `autocomplete` for credentials and one-time codes, and a show/hide control for a password. | Q8 and a template read. |
+| E8 | The primary action sits at the bottom of the form. A sticky bar is allowed only for a form longer than about one and a half screens, with safe-area padding and no covering of the focused field. | Q4 and Q6 at 360. |
+| E9 | After apply, return to the camera list or detail, not to the wizard. | Q1 and the route inventory in [routes.go](../../agent/internal/ui/routes.go). |
+
+The current form puts required port and path inside "Advanced settings" whose hint says "Optional",
+does not link or focus the error summary, and has no password show/hide. E2, E4, and E7 are the
+first fixes. The current secret behavior is the part to keep.
+
+## Long-running operation
+
+**Job.** Show what is running, how long it has run, what happened last, and whether the owner can
+leave or retry, without faking progress.
+
+**Primary action.** There is no filled primary action while the operation runs. The only actions
+are a safe "Close this page" or "Back to status" link when leaving is safe, and "Retry" after a
+failure. A second start is refused with a plain message.
+
+**Steps.**
+
+1. The owner starts the operation from the review or edit screen.
+2. Under 100ms: no indicator; the result appears directly.
+3. 100ms to 1 second: change the control state, no spinner.
+4. After 250ms: show a sentence with the step and an indeterminate indicator.
+5. After 10 seconds: show named steps, elapsed time, and the last result. Use a percentage only if
+   it is measured.
+6. The operation persists. A refresh or a reopened tab returns to the same state.
+7. On success, show what changed and the next real task.
+8. On failure, name the failing step, the effect, whether it rolled back, and the next action.
+
+**Components.** Page shell, title block and lede, busy button, status badge, fact list, inline
+alert, disclosure, button, link, page links.
+
+**States.** Not started, queued, running, waiting on image pull, validating, writing, restarting,
+health checking, succeeded, succeeded but health failed, failed, rolled back, busy second start,
+reconnected, stale view.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| O1 | No indicator under 100ms. No spinner flash for an instant action. | Q5 and the fake-slow test. |
+| O2 | An indicator appears after about 250ms and has a sentence beside it. | Q5 and [UX-11](../principles.md#ux-11-show-a-visual-progress-indicator-after-250ms). |
+| O3 | Over 10 seconds shows named steps, elapsed time, and the last result. No fake percentage, no stall at 99 percent. | Q5 and the BIT-014 operation test. |
+| O4 | The operation survives refresh, a reopened tab, and a closed browser. The owner can return to it. | BIT-014 acceptance test and Q5. |
+| O5 | One operation at a time. A second start gets a plain "already running" message, not a duplicate run. | BIT-014 acceptance test. |
+| O6 | The page says whether it is safe to close. If it is safe, say so; if not, say why. | Q5 and copy read. |
+| O7 | A failure names the failing step, the effect, the rollback result, and the next action. | Q7 and the failure test. |
+| O8 | Reduced motion removes the spinner movement but keeps the step, the elapsed time, and the result. | Q5 and the reduced-motion pass. |
+| O9 | The result is persistent, not a toast. A refresh shows the same result. | Q5 and the reload test. |
+
+The current apply holds the review POST open, shows a 250ms spinner with "Applying...", and loses
+the view on refresh. O3 and O4 are the gap that
+[BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) owns.
+
+## Destructive action
+
+**Job.** Remove or reset an object with the exact effect stated, a deliberate confirmation, and no
+change if the owner cancels or the action fails.
+
+**Primary action.** The destructive button, placed after the effect statement, in normal flow. It
+repeats the action: "Remove camera", not "Yes". "Cancel" is a link back to the object. A low-blast
+action does not get a dialog; it happens and offers undo. A high-blast action gets a dedicated
+confirmation page, not a modal.
+
+**Steps.**
+
+1. The owner chooses Remove from the camera card.
+2. The confirmation page names the object, what is deleted, what is kept, and what stops.
+3. The owner confirms with the destructive button or cancels with the link.
+4. The action runs. A failure changes nothing and says so. A success returns to the list with a
+   persistent result.
+
+**Components.** Page shell, title block and lede, fact list, inline alert, destructive button,
+link, page links.
+
+**States.** Not confirmed, confirmed, typed phrase required, phrase mismatch, cancelled, running,
+failed, succeeded, object already gone.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| D1 | A destructive action names the object and the exact effect: what stops, what is deleted, what is kept. | Q1 and Q9; template read. |
+| D2 | The primary button repeats the action. No "Yes", "OK", or "Are you sure?". | Q9 and template read. |
+| D3 | Camera removal uses a dedicated confirmation page, not a modal. Typed confirmation is only for wipe and reset, per [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md). | Q1 and the ADR; template read. |
+| D4 | The destructive button uses the destructive variant, not the primary action style, and is not red alone. | Q5 and Q9; greyscale screenshot. |
+| D5 | A cancelled or failed action changes nothing and says so. | Q7 and the remove test. |
+| D6 | A low-blast action prefers undo over a dialog. A routine action is not confirmed just because it is reversible. | Q1 and the interaction research. |
+| D7 | The destructive action is never pre-ticked, never the default focus, and never hidden behind a hover. | Q6 and template read. |
+
+The current camera remove page already names the camera, the address, and the effect, and states
+that recordings are kept. That is the part to keep. It renders "Remove camera" with the default
+filled button, so D4 is the fix.
+
+## Degraded or error state
+
+**Job.** Tell the owner what still works, what does not, why, and what to do next, without calling
+a warning a failure or a stale value live.
+
+**Primary action.** The first repair action: retry, open the failing section, or go to the object
+that owns the failure. It is the only filled button on the screen. If the page cannot repair
+anything, it has no filled button and the next step is a text link.
+
+**Steps.**
+
+1. State the overall condition in one sentence.
+2. Name what still works and what does not.
+3. Name the failing step and the effect.
+4. Offer the next action, then the evidence behind a disclosure.
+5. Say when the state was built and whether it is stale.
+
+**Components.** Page shell, title block and lede, status summary, status badge, inline alert,
+fact list, table, disclosure, button, link.
+
+**States.** Degraded, failed, partial, unknown, not applicable, stale, offline from the update
+channel, authentication required, apply health failure, data missing, API unreachable.
+
+**Rules.**
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| R1 | Degraded is not failed. Amber is not red. A warning names what still works. | Q5 and greyscale screenshot. |
+| R2 | The page says what still works, what does not, and what to watch. | Q5 and copy read. |
+| R3 | The failing step, the effect, and the next action are in text. No "An error occurred". | Q7 and template read. |
+| R4 | Unknown, not applicable, empty, and zero are distinct. None is rendered as a blank or a healthy value. | Q5 and the status tests. |
+| R5 | A stale state says when the last good status was built. It does not pretend to be live. | Q5 and the stale fixture. |
+| R6 | Evidence stays available behind a disclosure. The primary copy does not contain a path, identifier, HTTP status, or service name. | Q10 and template read. |
+| R7 | The page works without JavaScript and the error state is reachable from the normal route. | No-JavaScript test and Q5. |
+
+The current status page separates the overall state from section states, which is the part to
+keep. It does not separate "has not reported yet" from "not applicable", and it uses red for
+several conditions that are not blocking failures. R1 and R4 are the first fixes.
+
+## Cross-pattern rules
+
+These apply to every pattern above.
+
+| Rule | Check |
+| --- | --- |
+| One primary action per decision. A read-only page may have none. | Q1 and template read. |
+| The primary action is in normal flow, at the bottom of the form or at the top of the ranked issue list. | Q1, Q4, and Q6. |
+| State is word plus shape plus colour, and the word is repeated in the sentence. | Q5 and greyscale screenshot. |
+| No modal for a routine action. A modal is only for a short decision that needs the context behind it, and v1 has none. | Q1 and template read; no dialog markup in the route templates. |
+| No action depends on hover. | Q6 and Q8; keyboard and touch pass. |
+| No secret is rendered, logged, or placed in a URL. | Q10 and the security tests in [SEC-1](../principles.md#sec-1-a-secret-has-one-storage-location-and-a-redaction-test). |
+| The same noun is used across the flow: camera, setup, status, configuration, apply. | Q9 and a string search. |
+| A result persists after a redirect or a reload. | Q5 and the reload test. |
+| The page works at 360, 390, 1280, and 1920, with no page-level horizontal scroll. | Q4 and the BIT-020 browser check. |
+| The page works with JavaScript disabled. | Q5 and the no-JavaScript test. |
+
+## What the patterns do not decide
+
+- The exact route for the operation view.
+  [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) owns it.
+- Whether the status page uses one column or two at 1920.
+  [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop)
+  owns the visual pass, and the answer is a layout choice, not a new pattern.
+- Whether the camera flow uses master-detail or a stepwise selection.
+  [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) owns it.
+- The touch-target floor and the acceptance width. [OQ-26](../open-questions.md) and
+  [OQ-27](../open-questions.md) are open; the patterns use the provisional 44 with a 24 floor and
+  measure both 360 and 390.
+
+Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
+[professional-test.md](professional-test.md),
+[the interaction research](../research/2026-11-18-ui-design-interaction.md).

@@ -1,0 +1,307 @@
+# The professional test
+
+- Date: 2026-11-18
+- Status: Proposed for review. Documentation only.
+- Applies to: every UI change, every visual review, and every agent that touches a template or
+  `ui/static/bittern.css`.
+- Companion documents: [README.md](README.md), [tokens.md](tokens.md),
+  [components.md](components.md), [patterns.md](patterns.md).
+
+This is the ten-question test from
+[the precedents research](../research/2026-11-18-ui-design-precedents.md), rewritten for Bittern.
+Every answer is evidence, not opinion. A "no" or an "I do not know" is a finding. The test is run by
+the implementing agent before human review, then by the reviewer on the same evidence. It does not
+replace the BIT-020 browser check; it starts after the check is green.
+
+## Severity
+
+One finding gets one severity and one fix. Severity is about the owner's task, not about how much
+work the fix needs.
+
+| Severity | Definition | Merge rule |
+| --- | --- | --- |
+| Blocker | The owner cannot complete the job, or a core flow fails WCAG 2.2 AA or the security rules. | Stop. Fix before merge. |
+| Major | The owner can complete the job but is misled, cannot tell the state, or the core flow is unreliable. | Fix before merge, or record an approved exception with a removal ticket. |
+| Minor | Friction or inconsistency with a workaround, or a local rule is broken without changing the task. | Fix in the same change or open a ticket with the evidence. |
+| Nit | Polish with no task impact. | Optional. Never blocks a merge. |
+
+A finding is not a severity label on a preference. If the rule, the evidence, or the consequence is
+missing, it is not a finding. The precedents research calls the three-part test rule, evidence,
+consequence. Use it.
+
+## Finding format
+
+Every finding names the question number, the rule, and the evidence. The shortest acceptable form
+is:
+
+```
+[severity] Qn [rule] at [route, viewport, state]: [evidence]. The owner [consequence]. Fix: [smallest change].
+```
+
+Example:
+
+```
+[Major] Q7 visible label and linked error at /ui/cameras/{id}/edit, 390px, empty port:
+the page says "The camera change was not applied" at the top, the port field is not marked,
+and the message does not name the field. The owner has to hunt for the field and cannot tell
+whether the port is optional. Fix: put "Enter a port between 1 and 65535" next to the port
+field and link the summary entry to it.
+```
+
+The finding goes in the change description or a dated note under [docs/notes](../notes/) when it
+comes from a run. The review record below is the short form.
+
+## Review record
+
+Copy this block into the change or the review note. Use `pass`, `fail`, or `n/a` for each question,
+and add the evidence next to the answer. A question that does not apply gets a one-line reason.
+
+```
+Page:
+Route:
+Template:
+Widths: 360 / 390 / 1280 / 1920
+State: empty / one / many / loading / partial / error / success / degraded
+Q1: pass | fail | n/a, evidence
+Q2: pass | fail | n/a, first three fixations and screenshot
+Q3: pass | fail | n/a, off-scale values and CSS lines
+Q4: pass | fail | n/a, wrap, overflow, line length, fact rows
+Q5: pass | fail | n/a, states checked and what each said
+Q6: pass | fail | n/a, tab order and focus evidence
+Q7: pass | fail | n/a, error strings and focus result
+Q8: pass | fail | n/a, visible label, accessible name, target sizes
+Q9: pass | fail | n/a, strings and CSS transforms
+Q10: pass | fail | n/a, paths, identifiers, status codes, service names
+Findings:
+- [severity] Qn [rule] at [route, viewport, state]: evidence. Consequence. Fix.
+```
+
+## Q1: what is the page's one job, and where is the one filled button that does it?
+
+**Look at.** The route, the `h1`, the template, and the buttons. Say the job in one sentence without
+using the word "page". Count the filled buttons. A read-only screen has zero filled buttons and its
+primary action is the first text link that moves the owner to the next real task.
+
+**Pass.** The job is one sentence. There is exactly one filled button, or zero on a read-only
+screen. The filled button is the job, not a secondary action. The primary action is reachable
+without scrolling past unrelated evidence.
+
+**Fail example.** [`ui/templates/cameras.html`](../../ui/templates/cameras.html) renders a filled
+`Edit` button in every camera card. With four cameras there are four filled `Edit` buttons; in the
+empty state the only action is a filled `Open setup`. The owner cannot tell whether the page's job
+is to add, edit, or test. Fix: make `Add camera` the page-level primary action and make each
+card's `Edit` a secondary button or a link.
+
+**Record.** `Q1: fail`, the route and state, the number of filled buttons, and the template lines.
+
+## Q2: squint, what are the first three things you see, in order, and is that the intended order?
+
+**Look at.** A screenshot at 360, 1280, and 1920, blurred by 5 to 10 pixels if possible. Name the
+first three things that survive the blur. Compare them with the order the owner needs. Count the
+loud elements: a loud element is a filled button, a large title, a coloured panel, or a badge that
+competes with the title.
+
+**Pass.** The first three fixations are the page name, the overall state or object, and the next
+action or decision. There are at most two loud elements per region. A decorative icon or a
+navigation item does not win.
+
+**Fail example.** [`ui/templates/status_panel.html`](../../ui/templates/status_panel.html) renders
+nine equal cards with badges. At 1280 the eye lands on the first card, not on the overall state
+sentence, and no card is ranked by what needs a decision. Fix: one summary with the overall state
+and the first repair action, then sections ordered by action, with evidence behind a disclosure.
+
+**Record.** `Q2: fail`, the first three fixations in order, the screenshot path, and the intended
+order.
+
+## Q3: name every spacing, radius, shadow, and type size. Which ones are outside the token set?
+
+**Look at.** The template classes, the computed styles, and `ui/static/bittern.css`. Use a CSS grep
+for `padding`, `margin`, `gap`, `border-radius`, `box-shadow`, `font-size`, and `font-weight`.
+Compare each value with [tokens.md](tokens.md).
+
+**Pass.** Every value is a token. There are one or two rectangular radii plus the pill, no shadow,
+two weights, and four type sizes. Sibling gaps are equal and section gaps are larger. No `clamp()`
+grows type with the viewport.
+
+**Fail example.** [`ui/static/bittern.css`](../../ui/static/bittern.css) defines one radius and one
+spacing token, then uses roughly 25 spacing values, `0.35rem`, `0.4rem`, and `0.45rem` radii,
+`clamp()` type sizes, and `font-weight: 700`. The preview notice alone uses a `0.35rem` radius and
+a `0.25rem` border. Fix: replace each literal with the mapped token in [tokens.md](tokens.md), or
+add a token deliberately in the same change.
+
+**Record.** `Q3: fail`, the off-scale values with CSS line numbers, and the token that replaces
+each one.
+
+## Q4: at 360 and 1280, what wraps, truncates, or runs past 90 characters per line?
+
+**Look at.** Full-page screenshots at 360, 390, 1280, and 1920. Check the page for horizontal
+scroll, clipped text, a control outside the viewport, a table that scrolls the page instead of its
+own container, and a fact row whose label and value sit at opposite edges of a wide card. Measure
+line length in characters.
+
+**Pass.** No page-level horizontal scroll. Body copy is 45 to 90 characters. Hints are at most
+60 characters. Long names and addresses wrap inside their container. A fact row keeps the label and
+value together within a bounded pair. A wide page uses its width for a second column instead of
+leaving half the viewport empty.
+
+**Fail example.**
+[BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop)
+records fact rows stretching a label and value to opposite ends of a 1088 pixel card, and the status
+page staying a single narrow column at 1920 by 1080. Fix: bound the fact pair and let the status
+grid use two columns where the content allows it.
+
+**Record.** `Q4: fail`, the screenshot path, the measured line length, and the element that
+overflowed or stretched.
+
+## Q5: what shows in every state?
+
+**Look at.** The state matrix in [patterns.md](patterns.md). Force each reachable state with
+`--ui-mock` or a test fixture. Check empty, one item, many items, loading at 0, 2, and 30 seconds,
+partial discovery, authentication required, unreachable, validation error, apply running, apply
+failed, apply succeeded but health failed, stale status, and JavaScript disabled.
+
+**Pass.** Every state says what is happening, what is missing or changed, and what the owner can do
+next. Empty is not "No data available". Unknown is not zero. Partial names the known and unknown
+parts. A stale status says when it was built. A partial success does not say "complete".
+
+**Fail example.** [`ui/templates/done.html`](../../ui/templates/done.html) says "Setup complete"
+while a camera snapshot alert below says the camera has not delivered a picture. The status page
+also says "This section has not reported yet" for a section that may be not applicable. Fix: say
+"Configuration applied; camera check failed" and separate never-reported from not-applicable.
+
+**Record.** `Q5: fail`, the state, the exact string, and the missing next action. A state that was
+not checked is recorded as `n/a` with the reason.
+
+## Q6: tab through: is focus visible on every control, in order, and never behind a sticky header?
+
+**Look at.** Keyboard only, from the skip link to the last control. Check focus order, the 3px ring
+at 3px offset, focus on disclosure summaries, table scroll regions, and the primary action. Check
+that the sticky or fixed header does not cover the focused control at 360 and 1280.
+
+**Pass.** Every keyboard-operable control has a visible focus ring. Order matches the reading order.
+No control is hidden behind a header or footer. A scrollable table can receive focus and has a
+name. `outline: none` appears only on a non-interactive skip target.
+
+**Fail example.** [`ui/templates/status_panel.html`](../../ui/templates/status_panel.html) puts
+tables in `.table-wrap`, which scrolls horizontally but has no `tabindex`, `role="region"`, or
+accessible name. A keyboard user cannot reach the hidden columns. Fix: make the wrapper a named,
+focusable region, as the interaction research requires.
+
+**Record.** `Q6: fail`, the tab sequence, the element that cannot be reached, and a focus
+screenshot.
+
+## Q7: does every error name the field, say what is wrong, and state the fix in text?
+
+**Look at.** Submit every form empty, then with one invalid value per field. Read the summary and
+the field message. Check that values are preserved, that the summary links to the field, that focus
+moves to the summary or the field, and that the same words appear in both places. Check that the
+message says what happened and how to fix it, without "invalid", "oops", or a raw status code.
+
+**Pass.** The summary and the field agree. The field is identified by its visible label. The fix is
+a concrete instruction. Values survive. Focus moves to the summary or the first field in error. The
+page does not validate while the owner is still typing.
+
+**Fail example.** [`ui/templates/camera.html`](../../ui/templates/camera.html) renders an error
+summary as a list of `Label: Message`, but the entries are not links and focus is not moved. The
+required RTSP port and path sit inside the "Advanced settings" disclosure, whose hint says
+"Optional". The owner has to hunt for the failing field and is told a required field is optional.
+Fix: link and focus the summary, move required stream fields out of the optional group, and repeat
+the same message at the field.
+
+**Record.** `Q7: fail`, the field, the summary string, the field string, and whether focus moved.
+
+## Q8: does every label match the accessible name, and is every target at least 24 by 24?
+
+**Look at.** The DOM and the rendered page. For every input, compare the visible label, the
+accessible name, and the placeholder. Measure the hit area of every link, button, summary, radio,
+and select at 360. Check the skip link and the header. Inline links inside a sentence are the one
+allowed exception below 44, but not below 24.
+
+**Pass.** Every input has a visible label above it. The accessible name contains the visible label.
+The placeholder is only a format example. Primary controls and whole-row actions are 44 by 44. The
+hard floor is 24 by 24. Icon-only controls have a name.
+
+**Fail example.** [`ui/templates/setup.html`](../../ui/templates/setup.html) uses `visually-hidden`
+labels for the setup token and the administrator password. The accessible name exists, but a
+sighted owner sees only a hint and no persistent field name. Fix: show a visible label and keep the
+hint for the format. Record the header link widths from the BIT-020 warning list as the open
+[OQ-26](../open-questions.md) evidence, not as a pass.
+
+**Record.** `Q8: fail`, the field, the visible label, the accessible name, and the measured target
+size. Use `n/a` for a screen with no inputs.
+
+## Q9: read aloud: sentence case, verbs on buttons, one noun per object across screens?
+
+**Look at.** Read the copy top to bottom, then read only the buttons and links. Check every heading,
+label, button, table header, and status word. Look for Title Case, ALL CAPS, synonyms for the same
+object, and a button that says "OK", "Submit", "Yes", or "Continue" when the next screen does
+something specific.
+
+**Pass.** Sentence case everywhere except proper nouns. Every button starts with a verb and names
+the result. One noun per object across screens. A status word is the same word in the badge, the
+sentence, and the evidence.
+
+**Fail example.** [`ui/static/bittern.css`](../../ui/static/bittern.css) uppercases `.state-badge`
+and `.field-required`. The camera list says `Remove` while the confirmation says `Remove camera`.
+The review page says `Configuration file` and `Apply`, the status page says `Render and
+validation`, and the camera page says `Camera change`. The owner has to decide whether these are
+the same things. Fix: sentence case, one verb for the transaction, and one noun per object.
+
+**Record.** `Q9: fail`, the strings, the CSS transform, and the synonym list.
+
+## Q10: does owner copy contain system nouns?
+
+**Look at.** Primary copy only: headings, ledes, labels, hints, button labels, alerts, and empty
+states. Search for `/`, `cam0`, `lan0`, `appliance.yaml`, `cam0`, `401`, `500`, `render`, `apply`,
+and vendor service names. Then check that the raw value is available in a disclosure, an evidence
+list, or the support bundle.
+
+**Pass.** Primary copy uses the owner's words. A path, identifier, HTTP status, or service name
+appears only in evidence, a disclosure, or a support bundle. A value the owner must type, such as
+an address or a port, is allowed when it is the answer to the field.
+
+**Fail example.** [`ui/templates/review.html`](../../ui/templates/review.html) prints
+`{{.Plan.ConfigPath}}` under "Configuration file".
+[`ui/templates/status_panel.html`](../../ui/templates/status_panel.html) prints a raw path under
+"Path". The setup page explains that the token is in a root-only file. Fix:
+say "Settings file" in primary copy and put the path in evidence; keep the raw path only where the
+owner needs it to act.
+
+**Record.** `Q10: fail`, the string, the template line, and where the raw value should live.
+
+## What is not a finding
+
+The precedents research separates wrong, taste, and unknown. Use the same test:
+
+1. Name the rule: a WCAG criterion, a token, a pattern rule, a platform convention, or a Bittern
+   principle.
+2. Name the evidence: route, viewport, state, screenshot, measurement, or the exact string.
+3. Name the consequence for the owner: what they cannot tell, find, or recover from.
+
+If all three hold, it is a finding. If only the rule holds, it is a principle to discuss. If none
+hold, it is taste. Say so and do not spend review time on it.
+
+A rule with no possible check is marked advisory in the design documents. An advisory rule cannot
+produce a blocker or a major finding on its own. It can support a finding that already has a
+checkable rule behind it.
+
+## The review order
+
+1. Read the route, title, and primary action. Answer Q1.
+2. Blur the screenshot and answer Q2.
+3. Read the CSS and answer Q3.
+4. Check the widths and answer Q4.
+5. Walk the state matrix and answer Q5.
+6. Tab through and answer Q6.
+7. Submit the forms and answer Q7.
+8. Inspect labels and targets and answer Q8.
+9. Read the copy and answer Q9.
+10. Search the owner vocabulary and answer Q10.
+
+The order matters because a missing state or a wrong job is a bigger finding than a radius. Do not
+start with polish. The precedents research says the same: states before style.
+
+Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
+[patterns.md](patterns.md),
+[the precedents research](../research/2026-11-18-ui-design-precedents.md),
+[the foundations research](../research/2026-11-18-ui-design-foundations.md).
