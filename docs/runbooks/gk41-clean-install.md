@@ -123,10 +123,15 @@ format a filesystem, write an fstab entry, mount the drive, or assemble a pool.
 `packaging/storage-setup.sh` is the temporary bridge. It treats whole disks and partitions as
 candidates, selects one ext4 device labelled `bittern-media` automatically for the re-install case,
 and otherwise lists the eligible devices and asks on a terminal. Without a terminal it refuses to
-guess and exits non-zero. It reuses existing ext4 data, rewrites any fstab line for the mountpoint
-instead of appending a duplicate, mounts at `/var/lib/bittern/media`, sets mode 0755 and verifies
-the mount, UUID, single fstab line and a write. A blank, unlabelled or ambiguous device needs an
-explicit choice, and a device without ext4 also needs `--format` approval. `install.sh` runs the
+guess and exits non-zero. It refuses the whole inventory when it cannot map the running `/` to a
+listed block device, so an unknown or overlay root never offers the OS disk or the ESP. It reuses
+existing ext4 data, rewrites any fstab line for the mountpoint instead of appending a duplicate
+(normalising a trailing slash or doubled separator first), mounts at `/var/lib/bittern/media`, sets
+mode 0755 and verifies the mount, UUID, single fstab line and a write. A blank, unlabelled or
+ambiguous device needs an explicit choice, and a device without ext4 also needs `--format` approval,
+which applies only to the exact `--device` path. The whole run holds a lock, so a second run refuses
+instead of racing the first. A format that was interrupted leaves a marker and needs `--format` to
+reformat before the device is reused. `install.sh` runs the
 script in non-destructive mode with no terminal after the packages, so it mounts a labelled
 preformatted drive automatically and continues with a warning when no drive is available.
 
@@ -737,12 +742,15 @@ is the setup, not part of the Bittern acceptance path.
    non-destructive mode after the packages, so a drive labelled `bittern-media` that already carries
    ext4 is mounted without a manual step. If the drive is blank, unlabelled or ambiguous, run
    `sudo ./storage-setup.sh --list` from the unpacked payload and choose the device with `--device`
-   from the list. If it has no ext4 filesystem, run the printed `--format` command only after
-   checking the size and model. The explicit device choice for an unlabelled drive and the format
-   decision for a blank drive are the named BIT-012 temporary exception; the mount, mode, UUID,
-   fstab line and verification are scripted. Record the choice and decision with the result. Until
-   BIT-012 lands, a literal
-   no-manual-steps Level 2 is not achievable.
+   from the list. Name the partition, not the whole disk, when the filesystem is on a partition;
+   the script refuses a whole disk rather than widening the choice. If it has no ext4 filesystem,
+   run the printed `--format` command only after checking the size and model. If a previous format
+   was interrupted, the script exits 3 with a marker under `/var/lib/bittern` and the `--format`
+   command that reformats the device; do not mount a device it refuses this way. The explicit
+   device choice for an unlabelled drive and the format decision for a blank drive are the named
+   BIT-012 temporary exception; the mount, mode, UUID, fstab line and verification are scripted.
+   Record the choice and decision with the result. Until BIT-012 lands, a literal no-manual-steps
+   Level 2 is not achievable.
 6. Leave the camera on DHCP with its camera username and password available. Do not set a static
    address, reservation, or secret by hand.
 7. Run the install and verification section above without changes, then run the reboot checks.

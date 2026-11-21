@@ -9,6 +9,26 @@
 # path selects and prepares storage in the wizard and renders mount units; see
 # BIT-012.
 #
+# Safety properties this script holds:
+# - One run at a time. The whole run holds flock(2) on
+#   /run/lock/bittern-storage.lock, and the fstab content is stamped before the
+#   run and re-checked immediately before the rename. A second run refuses
+#   instead of racing another mkfs or another read-modify-write of fstab.
+# - Fail closed on the system disk. When / cannot be mapped to a listed block
+#   device (overlay, NFS or 9p root, findmnt failing) no device is offered at
+#   all. findmnt is cross-checked against /proc/self/mountinfo and root= in
+#   /proc/cmdline, and a FAT (EFI system partition) filesystem is never a
+#   candidate.
+# - The approval names the object. --format applies only to the exact --device
+#   path: a whole disk whose filesystem is on a partition is refused, never
+#   silently widened to the partition. The serial, model, size and UUID of the
+#   selection are re-read and compared immediately before mkfs and before a
+#   reuse mount.
+# - A format is recoverable. A marker under /var/lib/bittern is written before
+#   mkfs and removed after the new UUID is read. A run that finds the marker for
+#   the selected device refuses to reuse or mount the filesystem and needs
+#   --format to reformat it.
+#
 # Whole disks and partitions are candidates. A hand-prepared drive often has a
 # partition table with the ext4 filesystem and the bittern-media label on
 # /dev/sdb1 while /dev/sdb itself has no filesystem and no label. The candidate
@@ -57,6 +77,7 @@ FS_MODEL=
 FS_SERIAL=
 FS_LABEL=
 FS_UUID=
+FS_INVENTORY_UUID=
 NEEDS_FORMAT=0
 CANDIDATE_NOTE=
 PROBE_FILE=
@@ -66,6 +87,18 @@ SAFE_DISKS_FILE=
 CANDIDATES_FILE=
 SELECTED_FILE=
 RAW_FILE=
+LOCK_FILE=
+FORMAT_MARKER=
+SYSTEM_SOURCES_FILE=
+SYSTEM_DISKS_FILE=
+ROOT_MAPPED=0
+FSTAB_STAMP=
+FSTAB_BACKUP=
+FSTAB_HAD_FILE=0
+FSTAB_COMMITTED=0
+PENDING_FORMAT=0
+FS_DEVICE_FSTYPE=
+CURRENT_MOUNT=0
 
 usage() {
     cat <<'EOF'
@@ -77,6 +110,12 @@ detects a whole disk or partition, reuses an existing ext4 filesystem, mounts
 it, sets mode 0755, writes one fstab line by UUID with defaults,noatime, and
 verifies the result. It never formats without explicit approval.
 
+One run holds a lock for its whole duration, and the inventory fails closed:
+when the running / cannot be mapped to a listed block device the script offers
+no device at all, because it cannot prove that the OS disk or the ESP is not a
+candidate. The serial, model, size and UUID of the selection are re-read
+immediately before mkfs and before a reuse mount.
+
   --format       approve formatting the selected device non-interactively.
                  Formatting destroys all data on it. Without --format the
                  script stops and prints the exact command when the selected
@@ -87,6 +126,8 @@ verifies the result. It never formats without explicit approval.
   --device PATH  select a whole disk or partition explicitly instead of
                  automatic detection. The path may be a /dev/disk/by-id name.
                  Every safety check still runs before the device is touched.
+                 --format applies only to this exact path: when the filesystem
+                 is on a partition, name the partition.
   --list         print the eligible recording devices and exit. This is a
                  read-only inventory for a person or a later wizard.
   --json         with --list, print stable machine-readable JSON instead of
@@ -95,7 +136,8 @@ verifies the result. It never formats without explicit approval.
                  known, and change nothing. A dry run never prompts.
   --root PATH    test only: apply file changes under PATH with a temporary
                  fstab and fake mount commands. It never selects a real device.
-  --fstab PATH   test only: use PATH instead of <root>/etc/fstab.
+  --fstab PATH   test only: use PATH instead of <root>/etc/fstab. PATH must
+                 resolve under --root.
   -h, --help     show this help
 
 Detection never uses transport or the removable flag. A USB SATA enclosure is a
@@ -136,6 +178,13 @@ Exit status:
 Test-only environment:
   BITTERN_STORAGE_LSBLK_FIXTURE  read captured `lsblk -P -b -o ...` output
                                  instead of running lsblk. Requires --root.
+  A file at <root>/proc/self/mountinfo or <root>/proc/cmdline replaces that
+  /proc file when it exists, so a test can model an overlay or container root.
+
+A format that is interrupted leaves a marker at
+/var/lib/bittern/storage-format-in-progress. The next run refuses to reuse or
+mount that filesystem and needs --format to reformat it, so a half-written
+ext4 is never mounted and recorded into.
 
 This is the temporary POC path. BIT-012 replaces it with wizard storage
 selection and rendered pool mount units.
@@ -152,6 +201,7 @@ warn() {
 
 die() {
     printf 'error: %s\n' "$*" >&2
+    rollback_fstab
     exit 1
 }
 
@@ -173,6 +223,47 @@ canonical_path() {
 
 canonical_device() {
     canonical_path "$1"
+}
+
+# Print the /proc file that describes this machine. Under --root a fixture at
+# <root>/proc/... is used when it exists, so a test can model a container or an
+# overlay root without reading the host's own /proc.
+proc_path() {
+    _proc_wanted=$1
+    if [ "$TEST_MODE" -eq 1 ]; then
+        _proc_candidate=$(root_path "$_proc_wanted")
+        if [ -r "$_proc_candidate" ]; then
+            printf '%s' "$_proc_candidate"
+            return 0
+        fi
+        return 1
+    fi
+    [ -r "$_proc_wanted" ] || return 1
+    printf '%s' "$_proc_wanted"
+}
+
+# Resolve a root= kernel argument to a device path. Only local block devices
+# are resolved; an NFS or 9p root spec returns nothing.
+resolve_root_spec() {
+    _root_spec=$1
+    case "$_root_spec" in
+        UUID=*)
+            _root_by=/dev/disk/by-uuid/${_root_spec#UUID=}
+            ;;
+        PARTUUID=*)
+            _root_by=/dev/disk/by-partuuid/${_root_spec#PARTUUID=}
+            ;;
+        LABEL=*)
+            _root_by=/dev/disk/by-label/${_root_spec#LABEL=}
+            ;;
+        /dev/*)
+            _root_by=$_root_spec
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    canonical_device "$_root_by"
 }
 
 human_size() {
@@ -279,6 +370,35 @@ parse_args() {
             die "--fstab must be an absolute path"
             ;;
     esac
+    # Resolve the parent so ".." and a symlinked directory cannot lift the
+    # fstab out of the test root, then require it to stay inside that root.
+    _fstab_dir=${FSTAB%/*}
+    _fstab_base=${FSTAB##*/}
+    [ -n "$_fstab_dir" ] || _fstab_dir=/
+    if [ -d "$_fstab_dir" ]; then
+        _fstab_dir=$(CDPATH='' cd -- "$_fstab_dir" && pwd -P) ||
+            die "cannot resolve the fstab directory: $_fstab_dir"
+    fi
+    case "$_fstab_dir" in
+        */)
+            FSTAB=$_fstab_dir$_fstab_base
+            ;;
+        *)
+            FSTAB=$_fstab_dir/$_fstab_base
+            ;;
+    esac
+    if [ "$TEST_MODE" -eq 1 ]; then
+        case "$FSTAB" in
+            "$ROOT"/*)
+                ;;
+            *)
+                die "--fstab must be inside --root ($ROOT): $FSTAB; a test-root run must never write the host fstab"
+                ;;
+        esac
+    fi
+
+    LOCK_FILE=$(root_path /run/lock/bittern-storage.lock)
+    FORMAT_MARKER=$(root_path /var/lib/bittern/storage-format-in-progress)
 
     if [ "$TEST_MODE" -eq 0 ]; then
         if [ -n "${BITTERN_STORAGE_LSBLK_FIXTURE:-}" ]; then
@@ -312,7 +432,7 @@ parse_args() {
 }
 
 check_environment() {
-    for _command in findmnt mount stat awk sort grep sed mktemp chmod install sync readlink; do
+    for _command in findmnt mount stat awk sort grep sed mktemp chmod chown install sync readlink flock cksum date; do
         command -v "$_command" >/dev/null 2>&1 ||
             die "$_command is required"
     done
@@ -324,6 +444,11 @@ check_environment() {
             die "lsblk fixture does not exist: $BITTERN_STORAGE_LSBLK_FIXTURE"
         [ -r "$BITTERN_STORAGE_LSBLK_FIXTURE" ] ||
             die "lsblk fixture is not readable: $BITTERN_STORAGE_LSBLK_FIXTURE"
+    fi
+
+    if [ "$LIST" -eq 0 ]; then
+        command -v blkid >/dev/null 2>&1 ||
+            die "blkid is required to read the filesystem UUID that is written to fstab; install util-linux and rerun"
     fi
 
     if [ "$TEST_MODE" -eq 0 ] && [ "$LIST" -eq 0 ]; then
@@ -374,6 +499,22 @@ check_paths() {
                 die "refusing $FSTAB: it is owned by uid $_uid, not the test user; fix its ownership and rerun"
         fi
     fi
+}
+
+# Take the whole-run lock. fd 9 stays open for the life of the script, so the
+# lock is released only when the run ends. --list is read-only and takes no
+# lock and writes no file.
+acquire_lock() {
+    if [ "$LIST" -eq 1 ]; then
+        return 0
+    fi
+    _lock_dir=${LOCK_FILE%/*}
+    [ -d "$_lock_dir" ] || install -d -m 0755 "$_lock_dir" ||
+        die "could not create the lock directory $_lock_dir"
+    exec 9>"$LOCK_FILE" ||
+        die "could not open the lock file $LOCK_FILE"
+    flock -n 9 ||
+        die "another storage-setup run is in progress (lock $LOCK_FILE); wait for it to finish and rerun"
 }
 
 pair_value() {
@@ -596,34 +737,169 @@ disk_boot_media_reason() {
     return 0
 }
 
+# Print the whole-disk name that contains a root or boot source, or nothing
+# when the source is not a listed block device.
+disk_for_source() {
+    _source_path=$(canonical_device "$1")
+    _source_name=$(name_for_path "$_source_path")
+    if [ -n "$_source_name" ]; then
+        whole_disk_name "$_source_name"
+        return 0
+    fi
+    case "$_source_path" in
+        /dev/*)
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    _source_disk=
+    _listed_file=$TEMP_DIR/system-listed-disks.txt
+    awk -F '\t' '$3 == "disk" { print $1 }' "$DEVICES_FILE" > "$_listed_file"
+    while IFS= read -r _listed || [ -n "$_listed" ]; do
+        [ -n "$_listed" ] || continue
+        _listed_path=$(field "$_listed" 2)
+        case "$_source_path" in
+            "$_listed_path"|"$_listed_path"p*|"$_listed_path"[0-9]*)
+                _source_disk=$_listed
+                ;;
+        esac
+    done < "$_listed_file"
+    [ -n "$_source_disk" ] || return 1
+    printf '%s' "$_source_disk"
+}
+
+# Collect every source that can back /, /boot or the ESP. findmnt is the
+# primary source; /proc/self/mountinfo and root= in /proc/cmdline are
+# cross-checks so an overlay, NFS or 9p root, or a container whose lsblk shows
+# no MOUNTPOINTS, cannot hide the OS disk. ROOT_MAPPED stays 0 when no source
+# for / resolves to a listed device, and the caller then fails closed.
+collect_system_sources() {
+    if [ -n "$SYSTEM_SOURCES_FILE" ] && [ -f "$SYSTEM_SOURCES_FILE" ]; then
+        return 0
+    fi
+    SYSTEM_SOURCES_FILE=$TEMP_DIR/system-sources.tsv
+    SYSTEM_DISKS_FILE=$TEMP_DIR/system-disks.txt
+    : > "$SYSTEM_DISKS_FILE"
+    _raw_sources=$TEMP_DIR/system-raw.tsv
+    : > "$_raw_sources"
+
+    for _mount in / /boot /boot/efi; do
+        _source=$(findmnt -n -o SOURCE --target "$(root_path "$_mount")" 2>/dev/null || true)
+        _source=${_source%%\[*}
+        [ -n "$_source" ] || continue
+        printf '%s\t%s\n' "$_mount" "$_source" >> "$_raw_sources"
+    done
+
+    _mountinfo=$(proc_path /proc/self/mountinfo || true)
+    if [ -n "$_mountinfo" ]; then
+        awk '
+            {
+                mountpoint = $5
+                gsub(/\\040/, " ", mountpoint)
+                if (mountpoint != "/" && mountpoint != "/boot" && mountpoint != "/boot/efi") next
+                for (i = 7; i <= NF; i++) {
+                    if ($i == "-" && i + 2 <= NF) {
+                        print mountpoint "\t" $(i + 2)
+                        break
+                    }
+                }
+            }
+        ' "$_mountinfo" >> "$_raw_sources" || true
+    fi
+
+    _cmdline=$(proc_path /proc/cmdline || true)
+    if [ -n "$_cmdline" ]; then
+        _root_specs=$TEMP_DIR/root-specs.txt
+        awk '{
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^root=/) {
+                    sub(/^root=/, "", $i)
+                    print $i
+                }
+            }
+        }' "$_cmdline" > "$_root_specs" || true
+        while IFS= read -r _root_spec || [ -n "$_root_spec" ]; do
+            [ -n "$_root_spec" ] || continue
+            _root_device=$(resolve_root_spec "$_root_spec" || true)
+            [ -n "$_root_device" ] || continue
+            printf '/\t%s\n' "$_root_device" >> "$_raw_sources"
+        done < "$_root_specs"
+    fi
+
+    sort -u "$_raw_sources" > "$SYSTEM_SOURCES_FILE"
+
+    ROOT_MAPPED=0
+    while IFS="$TAB" read -r _mount _source; do
+        [ -n "$_source" ] || continue
+        _source_disk=$(disk_for_source "$_source" || true)
+        [ -n "$_source_disk" ] || continue
+        printf '%s\n' "$_source_disk" >> "$SYSTEM_DISKS_FILE"
+        if [ "$_mount" = / ]; then
+            ROOT_MAPPED=1
+        fi
+    done < "$SYSTEM_SOURCES_FILE"
+}
+
+# Refuse the whole inventory when the running root cannot be mapped to a listed
+# block device. Offering the ESP or an OS partition as a recording target is
+# the failure this prevents, so an unknown root offers nothing at all.
+require_known_system_devices() {
+    collect_system_sources
+    if [ "$ROOT_MAPPED" -eq 1 ]; then
+        return 0
+    fi
+    {
+        printf 'error: cannot establish the running root device; refusing to offer any device as a recording target\n'
+        printf 'findmnt did not map / to a listed block device, and /proc/self/mountinfo and root= in /proc/cmdline did not name one either.\n'
+        printf 'a container, overlay, NFS or 9p root reports no single OS disk, so the ESP and the OS partitions cannot be excluded.\n'
+        printf 'run this script from a normal block-device root, or fix findmnt, then rerun. --device does not override this check.\n'
+    } >&2
+    exit 1
+}
+
+# A FAT filesystem is what an EFI system partition uses. It is never a
+# recording target, even when the ESP is not mounted and no root mapping names
+# its disk.
+node_boot_fs_reason() {
+    case "$(field "$1" 9)" in
+        vfat|fat|fat12|fat16|fat32|msdos)
+            printf 'carries a FAT filesystem, which is what an EFI system partition uses; it is never a recording target, choose another device'
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 disk_is_system_reason() {
     _system_disk=$1
     _system_path=$(field "$_system_disk" 2)
+    collect_system_sources
 
     for _mount in / /boot /boot/efi; do
         if subtree_has_mount_at "$_system_disk" "$_mount"; then
             printf 'backs the running filesystem at %s; it is never a recording target, choose another device' "$_mount"
             return 0
         fi
-        _source=$(findmnt -n -o SOURCE --target "$(root_path "$_mount")" 2>/dev/null || true)
-        _source=${_source%%\[*}
-        [ -n "$_source" ] || continue
-        _source=$(canonical_device "$_source")
-        _source_name=$(name_for_path "$_source")
-        if [ -n "$_source_name" ]; then
-            if [ "$(whole_disk_name "$_source_name")" = "$_system_disk" ]; then
-                printf 'backs the running filesystem at %s; it is never a recording target, choose another device' "$_mount"
-                return 0
-            fi
-        else
+    done
+
+    if [ -f "$SYSTEM_DISKS_FILE" ] && grep -Fqx -- "$_system_disk" "$SYSTEM_DISKS_FILE" 2>/dev/null; then
+        printf 'backs the running filesystem; it is never a recording target, choose another device'
+        return 0
+    fi
+
+    if [ -f "$SYSTEM_SOURCES_FILE" ]; then
+        while IFS="$TAB" read -r _mount _source; do
+            [ -n "$_source" ] || continue
+            _source=$(canonical_device "$_source")
             case "$_source" in
                 "$_system_path"|"$_system_path"p*|"$_system_path"[0-9]*)
                     printf 'backs the running filesystem at %s; it is never a recording target, choose another device' "$_mount"
                     return 0
                     ;;
             esac
-        fi
-    done
+        done < "$SYSTEM_SOURCES_FILE"
+    fi
     return 1
 }
 
@@ -757,6 +1033,11 @@ collect_candidates() {
         _node_size=$(field "$_node" 4)
         if [ "$_node_size" -le 0 ]; then
             skip_disk "$(field "$_node" 2)" "has no size; choose another device"
+            continue
+        fi
+        _reason=$(node_boot_fs_reason "$_node" || true)
+        if [ -n "$_reason" ]; then
+            skip_disk "$(field "$_node" 2)" "$_reason"
             continue
         fi
         add_candidate_node "$_node"
@@ -901,6 +1182,9 @@ load_selected_candidate() {
     FS_SERIAL=$CANDIDATE_SERIAL
     FS_LABEL=$CANDIDATE_LABEL
     FS_UUID=$CANDIDATE_UUID
+    FS_INVENTORY_UUID=$CANDIDATE_UUID
+    FS_DEVICE_FSTYPE=$_CANDIDATE_FS
+    [ "$FS_DEVICE_FSTYPE" = none ] && FS_DEVICE_FSTYPE=
     NEEDS_FORMAT=$CANDIDATE_NEEDS_FORMAT
     [ "$FS_MODEL" = - ] && FS_MODEL=
     [ "$FS_SERIAL" = - ] && FS_SERIAL=
@@ -936,6 +1220,8 @@ select_explicit_candidate() {
     if [ "$(field "$_explicit_name" 12)" != 0 ]; then
         die "refusing $_explicit_path: it is read-only; make it writable or choose another device"
     fi
+    _reason=$(node_boot_fs_reason "$_explicit_name" || true)
+    [ -z "$_reason" ] || die "refusing $_explicit_path: $_reason"
     _reason=$(disk_is_system_reason "$_explicit_disk" || true)
     [ -z "$_reason" ] || die "refusing $_explicit_path: $_reason"
     _reason=$(disk_unsafe_reason "$_explicit_disk" || true)
@@ -961,25 +1247,17 @@ select_explicit_candidate() {
             [ -n "$(field "$_name" 9)" ] || continue
             printf '%s\t%s\n' "$(field "$_name" 2)" "$(field "$_name" 9)" >> "$_descendants"
         done
-        _descendant_count=$(grep -c '' "$_descendants" 2>/dev/null || true)
-        if [ "${_descendant_count:-0}" -eq 0 ]; then
+        if [ ! -s "$_descendants" ]; then
             add_candidate_node "$_explicit_name"
-        elif [ "${_descendant_count:-0}" -eq 1 ]; then
-            _only_partition=$(cut -f 1 "$_descendants")
-            _only_name=$(name_for_path "$_only_partition")
-            [ -n "$_only_name" ] ||
-                die "internal error: could not resolve the only partition $_only_partition"
-            if [ "$(field "$_only_name" 12)" != 0 ]; then
-                die "refusing $_only_partition: it is read-only; make it writable or choose another device"
-            fi
-            if [ "$(field "$_only_name" 4)" -le 0 ]; then
-                die "refusing $_only_partition: it has no size; choose another device"
-            fi
-            log "using partition $_only_partition; the whole disk $_explicit_path has no filesystem of its own"
-            add_candidate_node "$_only_name"
         else
-            printf 'error: refusing %s: it has no filesystem of its own and its partitions are candidates\n' \
+            # The whole disk has no filesystem of its own, so the real target is
+            # a partition that was never named. Never widen the approval from
+            # the disk to that partition: refuse and name the exact commands.
+            printf 'error: refusing %s: it has no filesystem of its own; the filesystem is on one of its partitions\n' \
                 "$_explicit_path" >&2
+            if [ "$FORMAT" -eq 1 ]; then
+                printf '%s\n' '--format would format a partition that was not named; name the partition itself.' >&2
+            fi
             while IFS="$TAB" read -r _partition _fstype; do
                 printf '  choose %s (%s): sudo %s --device %s\n' \
                     "$_partition" "$_fstype" "$0" "$_partition" >&2
@@ -1052,6 +1330,8 @@ select_current_mount() {
     FS_SERIAL=$(field "$_source_disk" 6)
     FS_LABEL=$(field "$_source_name" 8)
     FS_UUID=$(field "$_source_name" 10)
+    FS_INVENTORY_UUID=$FS_UUID
+    FS_DEVICE_FSTYPE=$(field "$_source_name" 9)
     NEEDS_FORMAT=0
     CANDIDATE_NOTE=ext4
     CURRENT_MOUNT=1
@@ -1062,14 +1342,37 @@ fstab_line_for_uuid() {
         "$1" "$MOUNT" "$FSTAB_OPTIONS" "$FSTAB_DUMP" "$FSTAB_PASS"
 }
 
+# Normalise field 2 so one directory always yields one line: collapse repeated
+# separators and drop trailing slashes, but keep / itself.
+AWK_NORM_MOUNT='
+function norm_mount(p) {
+    gsub(/\/+/, "/", p)
+    while (length(p) > 1 && substr(p, length(p), 1) == "/") {
+        p = substr(p, 1, length(p) - 1)
+    }
+    return p
+}
+'
+
+# Content stamp for the fstab. The run stamps the file before any work and
+# re-checks the stamp immediately before the rename, so an edit made while the
+# run is in flight is never overwritten.
+fstab_stamp() {
+    if [ -f "$FSTAB" ]; then
+        cksum < "$FSTAB" 2>/dev/null || printf 'unreadable'
+        return 0
+    fi
+    printf 'absent'
+}
+
 fstab_mountpoint_count() {
     [ -f "$FSTAB" ] || {
         printf '0'
         return 0
     }
-    awk -v mp="$MOUNT" '
+    awk -v mp="$MOUNT" "$AWK_NORM_MOUNT"'
         /^[[:space:]]*#/ { next }
-        NF >= 2 && $2 == mp { n++ }
+        NF >= 2 && norm_mount($2) == norm_mount(mp) { n++ }
         END { print n + 0 }
     ' "$FSTAB"
 }
@@ -1089,10 +1392,31 @@ fstab_is_correct() {
 
 print_existing_fstab_lines() {
     [ -f "$FSTAB" ] || return 0
-    awk -v mp="$MOUNT" '
+    awk -v mp="$MOUNT" "$AWK_NORM_MOUNT"'
         /^[[:space:]]*#/ { next }
-        NF >= 2 && $2 == mp { print "existing fstab line: " $0 }
+        NF >= 2 && norm_mount($2) == norm_mount(mp) { print "existing fstab line: " $0 }
     ' "$FSTAB"
+}
+
+# Put the fstab back the way it was when a run fails after the rename.
+rollback_fstab() {
+    [ "$FSTAB_COMMITTED" -eq 1 ] || return 0
+    FSTAB_COMMITTED=0
+    if [ "$FSTAB_HAD_FILE" -eq 1 ] && [ -n "$FSTAB_BACKUP" ] && [ -f "$FSTAB_BACKUP" ]; then
+        if cp -p -- "$FSTAB_BACKUP" "$FSTAB"; then
+            sync -- "$FSTAB" 2>/dev/null || true
+            printf 'restored %s after the failed verification; the previous content is back\n' "$FSTAB" >&2
+        else
+            printf 'error: could not restore %s from %s; check the file by hand\n' "$FSTAB" "$FSTAB_BACKUP" >&2
+        fi
+    else
+        if rm -f -- "$FSTAB"; then
+            printf 'removed %s after the failed verification; there was no fstab before this run\n' "$FSTAB" >&2
+        else
+            printf 'error: could not remove the fstab line from %s; remove it by hand\n' "$FSTAB" >&2
+        fi
+    fi
+    sync -- "${FSTAB%/*}" 2>/dev/null || true
 }
 
 update_fstab() {
@@ -1113,15 +1437,28 @@ update_fstab() {
         return 0
     fi
 
+    # The mount, mode, UUID and root checks must pass before the line is
+    # committed. A line for a device that is not mounted correctly is worse
+    # than no line at all: it can fail local-fs.target at the next boot.
+    verify_mount_state
+
     _fstab_dir=${FSTAB%/*}
     [ -d "$_fstab_dir" ] || install -d -m 0755 "$_fstab_dir" ||
         die "could not create the fstab directory $_fstab_dir"
+    FSTAB_HAD_FILE=0
+    FSTAB_BACKUP=
+    if [ -f "$FSTAB" ]; then
+        FSTAB_HAD_FILE=1
+        FSTAB_BACKUP=$TEMP_DIR/fstab.before
+        cp -p -- "$FSTAB" "$FSTAB_BACKUP" ||
+            die "could not save $FSTAB before replacing it; nothing was written"
+    fi
     _temporary=$(mktemp "${FSTAB}.bittern.XXXXXX") ||
         die "could not create a temporary fstab beside $FSTAB"
-    if [ -f "$FSTAB" ]; then
-        awk -v mp="$MOUNT" -v line="$FSTAB_LINE" '
+    if [ "$FSTAB_HAD_FILE" -eq 1 ]; then
+        awk -v mp="$MOUNT" -v line="$FSTAB_LINE" "$AWK_NORM_MOUNT"'
             /^[[:space:]]*#/ || NF < 2 { print; next }
-            $2 == mp {
+            norm_mount($2) == norm_mount(mp) {
                 if (!seen) {
                     print line
                     seen = 1
@@ -1144,12 +1481,25 @@ update_fstab() {
             chown --reference="$FSTAB" -- "$_temporary" 2>/dev/null || true
         fi
     else
-        printf '%s\n' "$FSTAB_LINE" > "$_temporary" ||
+        printf '%s\n' "$FSTAB_LINE" > "$_temporary" || {
+            rm -f -- "$_temporary"
             die "could not write the temporary fstab $_temporary"
+        }
         chmod 0644 -- "$_temporary"
     fi
+    sync -- "$_temporary" || {
+        rm -f -- "$_temporary"
+        die "could not flush the temporary fstab $_temporary; nothing was written"
+    }
+    [ "$(fstab_stamp)" = "$FSTAB_STAMP" ] || {
+        rm -f -- "$_temporary"
+        die "$FSTAB changed while this run was in progress; nothing was written. Rerun to pick up the new content"
+    }
     mv -f -- "$_temporary" "$FSTAB" ||
         die "could not install the new fstab at $FSTAB"
+    FSTAB_COMMITTED=1
+    sync -- "$_fstab_dir" 2>/dev/null ||
+        warn "could not flush the fstab directory $_fstab_dir; the rename may not survive a power loss"
 }
 
 ensure_mountpoint() {
@@ -1191,8 +1541,9 @@ set_mount_mode() {
     fi
 }
 
-# blkid is an optional cross-check, not a requirement: the lsblk value is the
-# baseline, and a disagreement warns and prefers the blkid value.
+# blkid is the authority for the UUID: lsblk is udev-backed and can still show
+# the previous filesystem's UUID right after mkfs. The lsblk value is only a
+# cross-check and is used when blkid has nothing to say about a reused device.
 read_uuid() {
     _uuid_device=$1
     _uuid_known=${2:-}
@@ -1227,19 +1578,116 @@ read_uuid() {
     return 1
 }
 
+settle_udev() {
+    if [ "$TEST_MODE" -eq 1 ]; then
+        return 0
+    fi
+    command -v udevadm >/dev/null 2>&1 || return 0
+    udevadm settle --timeout=15 2>/dev/null ||
+        warn "udevadm settle did not finish in time; the new UUID is read from blkid"
+}
+
+# Read the UUID of a filesystem this run has just created. A stale udev value
+# here would put the wrong UUID in fstab, which fails the boot mount, so this
+# path requires blkid and refuses an empty answer.
+read_uuid_after_format() {
+    command -v blkid >/dev/null 2>&1 ||
+        die "blkid is required to read the new filesystem UUID of $1; install util-linux and rerun"
+    _uuid_new=$(blkid -s UUID -o value "$1" 2>/dev/null | head -n 1 || true)
+    _uuid_new=$(trim "$_uuid_new")
+    [ -n "$_uuid_new" ] ||
+        die "blkid cannot read a filesystem UUID from $1 after formatting; the format may be incomplete. Rerun with --format to reformat it"
+    printf '%s' "$_uuid_new"
+}
+
+# The marker names the device whose format started and did not finish. It is
+# written before mkfs and removed only after the new UUID has been read, so a
+# power cut or an I/O error leaves evidence the next run can act on.
+marker_field() {
+    [ -f "$FORMAT_MARKER" ] || return 1
+    sed -n "s/^$1=//p" "$FORMAT_MARKER" | head -n 1
+}
+
+write_format_marker() {
+    _marker_dir=${FORMAT_MARKER%/*}
+    install -d -m 0750 "$_marker_dir" ||
+        die "could not create $_marker_dir for the format marker"
+    if ! (umask 077 && printf 'device=%s\nserial=%s\nmodel=%s\nsize=%s\ndisk=%s\nstarted=%s\n' \
+        "$FS_DEVICE" "$FS_SERIAL" "$FS_MODEL" "$FS_DEVICE_SIZE" "$FS_DISK" \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$FORMAT_MARKER"); then
+        die "could not write the format marker $FORMAT_MARKER"
+    fi
+    chmod 0600 -- "$FORMAT_MARKER" 2>/dev/null || true
+    sync -- "$FORMAT_MARKER" 2>/dev/null ||
+        warn "could not flush the format marker $FORMAT_MARKER; an interrupted format may not be detected"
+    sync -- "$_marker_dir" 2>/dev/null || true
+}
+
+clear_format_marker() {
+    [ -f "$FORMAT_MARKER" ] || return 0
+    rm -f -- "$FORMAT_MARKER" ||
+        warn "could not remove the format marker $FORMAT_MARKER; the next run will ask before reusing $FS_DEVICE"
+    sync -- "${FORMAT_MARKER%/*}" 2>/dev/null || true
+}
+
+marker_matches_selection() {
+    [ -f "$FORMAT_MARKER" ] || return 1
+    _marker_device=$(marker_field device || true)
+    _marker_size=$(marker_field size || true)
+    _marker_serial=$(marker_field serial || true)
+    [ "$_marker_size" = "$FS_DEVICE_SIZE" ] || return 1
+    if [ "$_marker_device" = "$FS_DEVICE" ]; then
+        return 0
+    fi
+    if [ -n "$_marker_serial" ] && [ -n "$FS_SERIAL" ] && [ "$_marker_serial" = "$FS_SERIAL" ]; then
+        return 0
+    fi
+    return 1
+}
+
+detect_pending_format() {
+    PENDING_FORMAT=0
+    [ -f "$FORMAT_MARKER" ] || return 0
+    if ! marker_matches_selection; then
+        warn "ignoring the format marker $FORMAT_MARKER: it names $(marker_field device || printf 'another device'), not $FS_DEVICE"
+        return 0
+    fi
+    PENDING_FORMAT=1
+    warn "a previous format of $FS_DEVICE did not finish; its ext4 filesystem may be incomplete"
+    if [ "$CURRENT_MOUNT" -eq 1 ]; then
+        die "refusing to keep $FS_DEVICE mounted at $MOUNT: the previous format did not finish and the filesystem may be incomplete; unmount it with: umount $MOUNT, then rerun with --format --device $FS_DEVICE"
+    fi
+    if [ "$NEEDS_FORMAT" -eq 0 ]; then
+        NEEDS_FORMAT=1
+        CANDIDATE_NOTE='interrupted format'
+    fi
+}
+
 format_target() {
     command -v mkfs.ext4 >/dev/null 2>&1 ||
         die "mkfs.ext4 is required to format $FS_DEVICE; install e2fsprogs and rerun"
+    if [ -n "$DEVICE" ]; then
+        _approved=$(canonical_device "$DEVICE")
+        _format_path=$(canonical_device "$FS_DEVICE")
+        [ "$_approved" = "$_format_path" ] ||
+            die "refusing to format $_format_path: --format approved $_approved, not $_format_path"
+    fi
+    _previous_uuid=$FS_UUID
     log "formatting $FS_DEVICE as ext4; this destroys all data on $FS_DEVICE"
     log "+ mkfs.ext4 -F -L $MEDIA_LABEL $FS_DEVICE"
     if [ "$DRY_RUN" -eq 1 ]; then
         return 0
     fi
+    write_format_marker
     mkfs.ext4 -F -L "$MEDIA_LABEL" "$FS_DEVICE" ||
-        die "mkfs.ext4 failed on $FS_DEVICE"
-    FS_UUID=$(read_uuid "$FS_DEVICE" || true)
-    [ -n "$FS_UUID" ] ||
-        die "could not read the filesystem UUID after formatting $FS_DEVICE"
+        die "mkfs.ext4 failed on $FS_DEVICE; the device may be partially formatted. Rerun with --format to reformat it"
+    settle_udev
+    FS_UUID=$(read_uuid_after_format "$FS_DEVICE")
+    if [ -n "$_previous_uuid" ]; then
+        [ "$FS_UUID" != "$_previous_uuid" ] ||
+            die "the filesystem UUID after formatting $FS_DEVICE is still $_previous_uuid, the value before formatting; udev has not caught up and fstab would name the old filesystem. Wait a moment and rerun"
+    fi
+    clear_format_marker
     FSTAB_LINE=$(fstab_line_for_uuid "$FS_UUID")
 }
 
@@ -1297,7 +1745,26 @@ refuse_needs_format() {
     exit 3
 }
 
-verify_state() {
+refuse_interrupted_format() {
+    {
+        printf 'error: a previous format of %s did not finish; its ext4 filesystem may be incomplete\n' "$FS_DEVICE"
+        printf 'device: %s (%s)\n' "$FS_DEVICE" "$FS_DEVICE_TYPE"
+        printf 'size: %s (%s bytes)\n' "$(human_size "$FS_DEVICE_SIZE")" "$FS_DEVICE_SIZE"
+        printf 'disk: %s\n' "$FS_DISK"
+        printf 'model: %s\n' "${FS_MODEL:--}"
+        printf 'serial: %s\n' "${FS_SERIAL:--}"
+        printf 'marker: %s\n' "$FORMAT_MARKER"
+        printf 'The script will not reuse or mount a partially formatted %s.\n' "$FS_DEVICE"
+        printf 'Reformat it only when you accept that the incomplete contents are destroyed:\n'
+        printf '  sudo %s --format --device %s\n' "$0" "$FS_DEVICE"
+    } >&2
+    exit 3
+}
+
+# Everything except the fstab line: the mount, its source and filesystem, the
+# mode, the root check and the live UUID. update_fstab calls this before the
+# rename, so a line is never committed for a mount that is not what it claims.
+verify_mount_state() {
     if ! media_is_mount; then
         die "verification failed: findmnt does not show $FS_DEVICE mounted at $MOUNT"
     fi
@@ -1321,29 +1788,36 @@ verify_state() {
         [ "$(canonical_device "${_root_source%%\[*}")" = "$(canonical_device "$_source")" ]; then
         die "verification failed: $MOUNT is on the root filesystem"
     fi
+    _current_uuid=$(read_uuid "$FS_DEVICE" "$FS_UUID") ||
+        die "verification failed: could not read the filesystem UUID of $FS_DEVICE"
+    [ "$_current_uuid" = "$FS_UUID" ] ||
+        die "verification failed: fstab UUID $FS_UUID does not match the filesystem UUID $_current_uuid"
+}
+
+verify_state() {
+    verify_mount_state
+
     _fstab_count=$(fstab_mountpoint_count)
     [ "$_fstab_count" = 1 ] ||
         die "verification failed: $FSTAB has $_fstab_count lines for $MOUNT; expected exactly one"
     _fstab_exact=$(fstab_exact_count)
     [ "$_fstab_exact" = 1 ] ||
         die "verification failed: expected fstab line missing or duplicated in $FSTAB; found $_fstab_exact exact matches for: $FSTAB_LINE"
-    _current_uuid=$(read_uuid "$FS_DEVICE" "$FS_UUID") ||
-        die "verification failed: could not read the filesystem UUID of $FS_DEVICE"
-    [ "$_current_uuid" = "$FS_UUID" ] ||
-        die "verification failed: fstab UUID $FS_UUID does not match the filesystem UUID $_current_uuid"
 
     if [ "$DRY_RUN" -eq 0 ]; then
         PROBE_FILE=$(mktemp "$MOUNT/.bittern-storage-write.XXXXXX") ||
             die "verification failed: could not create a write-test file at $MOUNT"
         (umask 077 && printf '%s\n' "bittern storage write test" > "$PROBE_FILE") ||
             die "verification failed: could not write to $MOUNT"
-        sync "$PROBE_FILE" ||
+        sync -- "$PROBE_FILE" ||
             die "verification failed: sync failed for $PROBE_FILE"
         rm -f -- "$PROBE_FILE" ||
             die "verification failed: could not remove the write-test file $PROBE_FILE"
         PROBE_FILE=
     fi
 
+    # The run is verified. A later failure must not roll the fstab back.
+    FSTAB_COMMITTED=0
     log "recording storage verified: $FS_DEVICE at $MOUNT"
     log "fstab: $FSTAB_LINE"
 }
@@ -1355,6 +1829,87 @@ cleanup() {
     if [ -n "$TEMP_DIR" ]; then
         rm -rf -- "$TEMP_DIR"
     fi
+}
+
+# Prove the selected device is still the same object immediately before it is
+# formatted or mounted. The kernel can reassign /dev/sdX after a replug, so the
+# name is not the identity: serial, model, size, UUID and the mount, RAID and
+# system checks are re-read from a fresh inventory and compared to the
+# selection. The by-id path is resolved again here, at the last moment.
+recheck_selected_device() {
+    settle_udev
+    index_devices
+    _recheck_name=$(name_for_path "$FS_DEVICE")
+    [ -n "$_recheck_name" ] ||
+        die "refusing $FS_DEVICE: it is no longer in the block-device inventory; nothing was changed"
+    _recheck_path=$(field "$_recheck_name" 2)
+    _recheck_type=$(field "$_recheck_name" 3)
+    _recheck_size=$(field "$_recheck_name" 4)
+    _recheck_fstype=$(field "$_recheck_name" 9)
+    _recheck_uuid=$(field "$_recheck_name" 10)
+    _recheck_disk=$(whole_disk_name "$_recheck_name")
+    _recheck_disk_path=$(field "$_recheck_disk" 2)
+    _recheck_disk_size=$(field "$_recheck_disk" 4)
+    _recheck_model=$(field "$_recheck_disk" 5)
+    _recheck_serial=$(field "$_recheck_disk" 6)
+
+    [ "$_recheck_type" = "$FS_DEVICE_TYPE" ] ||
+        die "refusing $_recheck_path: it was a $FS_DEVICE_TYPE when selected and is a $_recheck_type now; nothing was changed"
+    [ "$_recheck_size" = "$FS_DEVICE_SIZE" ] ||
+        die "refusing $_recheck_path: the size changed from $FS_DEVICE_SIZE to $_recheck_size since it was selected; nothing was changed"
+    [ "$_recheck_disk_path" = "$FS_DISK" ] ||
+        die "refusing $_recheck_path: its disk changed from $FS_DISK to $_recheck_disk_path since it was selected; nothing was changed"
+    [ "$_recheck_disk_size" = "$FS_DISK_SIZE" ] ||
+        die "refusing $_recheck_path: the disk size changed from $FS_DISK_SIZE to $_recheck_disk_size since it was selected; nothing was changed"
+    [ "$_recheck_model" = "$FS_MODEL" ] ||
+        die "refusing $_recheck_path: the model changed from ${FS_MODEL:--} to ${_recheck_model:--} since it was selected; nothing was changed"
+    [ "$_recheck_serial" = "$FS_SERIAL" ] ||
+        die "refusing $_recheck_path: the serial changed from ${FS_SERIAL:--} to ${_recheck_serial:--} since it was selected; nothing was changed"
+    [ "$_recheck_fstype" = "$FS_DEVICE_FSTYPE" ] ||
+        die "refusing $_recheck_path: the filesystem changed from ${FS_DEVICE_FSTYPE:-none} to ${_recheck_fstype:-none} since it was selected; nothing was changed"
+    if [ "$NEEDS_FORMAT" -eq 0 ] && [ -n "$FS_INVENTORY_UUID" ]; then
+        [ "$_recheck_uuid" = "$FS_INVENTORY_UUID" ] ||
+            die "refusing $_recheck_path: the filesystem UUID changed from $FS_INVENTORY_UUID to ${_recheck_uuid:-none} since it was selected; nothing was changed"
+    fi
+
+    _reason=$(disk_is_system_reason "$_recheck_disk" || true)
+    [ -z "$_reason" ] || die "refusing $_recheck_path: $_reason"
+    _reason=$(disk_unsafe_reason "$_recheck_disk" || true)
+    [ -z "$_reason" ] || die "refusing $_recheck_path: $_reason"
+    _reason=$(disk_boot_media_reason "$_recheck_disk" || true)
+    [ -z "$_reason" ] || die "refusing $_recheck_path: $_reason"
+    _recheck_allow=
+    if [ "$CURRENT_MOUNT" -eq 1 ]; then
+        _recheck_allow=$MOUNT
+    fi
+    _reason=$(disk_mount_reason "$_recheck_disk" "$_recheck_allow" || true)
+    [ -z "$_reason" ] || die "refusing $_recheck_path: $_reason"
+
+    if [ -n "$DEVICE" ]; then
+        [ "$(canonical_device "$DEVICE")" = "$(canonical_device "$_recheck_path")" ] ||
+            die "refusing $_recheck_path: --device $DEVICE now resolves elsewhere; nothing was changed"
+    fi
+    FS_DEVICE=$_recheck_path
+}
+
+resolve_format_decision() {
+    if [ "$NEEDS_FORMAT" -eq 1 ]; then
+        if [ "$FORMAT" -eq 1 ]; then
+            return 0
+        fi
+        if [ "$INTERACTIVE" -eq 1 ]; then
+            interactive_format_approval
+            return 0
+        fi
+        if [ "$PENDING_FORMAT" -eq 1 ]; then
+            refuse_interrupted_format
+        fi
+        refuse_needs_format
+    fi
+    if [ "$FORMAT" -eq 1 ]; then
+        warn "--format was given but $FS_DEVICE already carries ext4; reusing it and keeping its data"
+    fi
+    return 0
 }
 
 describe_selection() {
@@ -1382,7 +1937,10 @@ main() {
     trap cleanup EXIT HUP INT TERM
     SELECTED_FILE=$TEMP_DIR/selected.tsv
 
+    acquire_lock
+
     index_devices
+    require_known_system_devices
 
     if [ "$LIST" -eq 1 ]; then
         collect_candidates "$MOUNT"
@@ -1395,6 +1953,7 @@ main() {
     fi
 
     check_paths
+    FSTAB_STAMP=$(fstab_stamp)
 
     log "Bittern recording storage setup"
     log "root: $ROOT"
@@ -1439,19 +1998,9 @@ main() {
         load_selected_candidate
     fi
 
+    detect_pending_format
     describe_selection
-
-    if [ "$NEEDS_FORMAT" -eq 1 ]; then
-        if [ "$FORMAT" -eq 1 ]; then
-            :
-        elif [ "$INTERACTIVE" -eq 1 ]; then
-            interactive_format_approval
-        else
-            refuse_needs_format
-        fi
-    elif [ "$FORMAT" -eq 1 ]; then
-        warn "--format was given but $FS_DEVICE already carries ext4; reusing it and keeping its data"
-    fi
+    resolve_format_decision
 
     if [ "$NEEDS_FORMAT" -eq 0 ]; then
         FS_UUID=$(read_uuid "$FS_DEVICE" "$FS_UUID") ||
@@ -1485,6 +2034,7 @@ main() {
     fi
 
     ensure_mountpoint
+    recheck_selected_device
     if [ "$NEEDS_FORMAT" -eq 1 ]; then
         format_target
         if [ "$DRY_RUN" -eq 1 ]; then

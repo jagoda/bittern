@@ -102,7 +102,10 @@ The script treats whole disks and partitions as candidates, so a hand-prepared `
 label works the same as a whole-disk `/dev/sdb`. It never uses transport or the removable flag to
 reject a drive: the reference recording drive is a USB SATA enclosure. It refuses a disk that backs
 `/`, `/boot`, or the ESP, a mounted disk, a RAID or LVM member, read-only media, and installer
-media.
+media. It also refuses a FAT partition, which is what an EFI system partition uses. When it cannot
+map the running `/` to a listed block device at all (an overlay, NFS or 9p root, or `findmnt`
+failing) it refuses the whole inventory instead of offering anything, because it cannot prove that
+the OS disk and the ESP are not candidates. `--device` does not override that refusal.
 
 - [ ] Print the inventory. This is read-only and also accepts `--json` for the later BIT-012 wizard:
 
@@ -127,8 +130,21 @@ no prompt. That is the re-install case. Otherwise the script prints a numbered l
 and asks which device to use. It shows what will be destroyed, asks whether to format a device
 without ext4, defaulting to no, and then requires a second typed confirmation: the device path or
 `--format`. A bare `y` is not enough. An existing ext4 filesystem is reused and its data is kept.
-The script rewrites any fstab line for the mountpoint instead of appending a duplicate, and verifies
-the mount, the UUID, the single fstab line and a write before it exits 0.
+Before `mkfs` and before a reuse mount it re-reads the device inventory and refuses the run when the
+serial, model, size or filesystem UUID is no longer the one that was selected, so a disk that was
+replugged into the same `/dev/sdX` name is never formatted. The script rewrites any fstab line for
+the mountpoint instead of appending a duplicate (a trailing slash or doubled separator is the same
+mountpoint), and verifies the mount, the UUID, the single fstab line and a write before it exits 0.
+A failed verification puts the previous fstab content back.
+
+The run holds `/run/lock/bittern-storage.lock` for its whole duration. A second run, including an
+`install.sh` that starts while a person is still at the prompt, refuses with the lock path instead
+of racing the first one's `mkfs` or fstab rewrite. An edit to `/etc/fstab` made while a run is in
+progress also aborts the run before the rename.
+
+A format that is interrupted (power cut, I/O error) leaves
+`/var/lib/bittern/storage-format-in-progress`. The next run will not reuse or mount that device as
+if it were a finished filesystem: it exits 3 and prints the `--format` command that reformats it.
 
 Without a terminal, an unlabelled or ambiguous drive is not chosen: the script prints the inventory,
 says why, and exits non-zero. The installer treats that as a warning and continues. Review the
@@ -141,7 +157,10 @@ sudo ./storage-setup.sh --device /dev/sdb1
 If the chosen device has no ext4 filesystem, the script shows what will be destroyed and asks for a
 format decision. It requires the device path or `--format` typed at the prompt; `--yes` and a bare
 `y` are not enough. A non-interactive refusal prints the exact `--format` command, which is the
-explicit approval when a person runs it. `--device` still runs every safety check. Do not use `mkfs`
+explicit approval when a person runs it. `--device` still runs every safety check, and `--format`
+applies only to the exact path that was named: when the filesystem is on a partition, name the
+partition (`--device /dev/sdb1`). Naming the whole disk is refused with the partition commands,
+because formatting it would destroy a path the operator never approved. Do not use `mkfs`
 by hand unless the manual fallback below is required. Do not use `nofail`: a missing recording drive
 is a hard failure, not a silent fallback to the OS drive.
 
