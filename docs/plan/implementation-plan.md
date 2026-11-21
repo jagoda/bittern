@@ -40,10 +40,10 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   2026-11-17 run failed its reboot checks; another Level 1 retry is not a gate. The reorder and its
   evidence are in
   [the backlog grooming note](../notes/2026-11-15-backlog-grooming.md).
-- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0027, with ADR 0021 and ADR
-  0027 proposed; the design session note; research docs; this plan; open questions; component
-  READMEs; the design system through v0.4, with v0.3 proposed, and `make design-check`; the
-  four-width browser check under `tests/browser`; schema v2, its validator and migration; the Go
+- Exists: README and AGENTS; vision and architecture; ADRs 0001 to 0027, with ADR 0021 proposed;
+  the design session note; research docs; this plan; open questions; component READMEs; the design
+  system through v0.6, with the v0.3 flow layer binding, and `make design-check`; the four-width
+  browser check under `tests/browser`; schema v2, its validator and migration; the Go
   config loader and renderer; read-only hardware detection; the apply transaction and first-boot
   provisioning; the status contract and daemon; the wizard and status page with vendored HTMX,
   the BIT-019 setup token QR and live setup checks; the TLS UI listener, sessions, CSRF and login

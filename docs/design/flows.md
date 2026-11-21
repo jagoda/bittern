@@ -1,10 +1,11 @@
 # Flows
 
 - Date: 2026-11-21
-- Status: Proposed as design system v0.3 on 2026-11-21
-  ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)). The token, component and fact-row layer
-  below this proposal is implemented in `ui/static/bittern.css` and the templates; this flow layer
-  remains documentation until the ADR is accepted.
+- Status: Accepted as design system v0.3 on 2026-11-21
+  ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)), with amendments P1 and P3; the acceptance
+  is recorded as v0.6 in [CHANGELOG.md](CHANGELOG.md). The token, component and fact-row layer is
+  implemented in `ui/static/bittern.css` and the templates; this flow layer is binding for routes,
+  entries, exits, redirects and destinations, and descriptive for the wording of copy.
 - Applies to: every destination under `/ui`, every redirect a handler performs, and every flow
   change that touches more than one screen.
 - Companion documents: [README.md](README.md), [patterns.md](patterns.md),
@@ -173,6 +174,11 @@ than fixed here.
 
 ## Flow rules
 
+These rules, and the map and navigation model above them, are binding for routes, entries, exits,
+redirects and destinations, together with the transition contract below. The wording of copy is
+descriptive: a copy change does not require a change to this document, and a rule is not used to
+litigate wording ([ADR 0027](../adr/0027-flow-layer-above-patterns.md), amendment P1).
+
 Each rule names its cost. A rule without a cost is a slogan, and a slogan cannot be reviewed.
 
 ### F1 One decision per step
@@ -287,40 +293,45 @@ destination. A transient state that silently becomes a different screen is a fin
 
 ## The transition contract
 
-A terminal action commits something or ends the flow. The destination column is what the handlers
-do today, not what this document wishes. `Undefined` means no route and no state renders the result;
-the owner sees a screen that was not designed for it. The navigation column records the header as
-`base.html` renders it today.
+A terminal action commits something or ends the flow. Each row states two things: what the handlers
+do today, and the target this document requires. The current column was checked against the named
+handler and template for this change and is marked `verified` when that code states the destination,
+or `inferred` when only browser behaviour or elapsed state would prove it. The target column names
+the owning ticket when no handler serves it. A target is never presented as current behaviour
+([ADR 0027](../adr/0027-flow-layer-above-patterns.md), amendment P3).
 
-| Terminal action | Destination (implemented) | What the owner sees | Navigation after | Defined |
-| --- | --- | --- | --- | --- |
-| Apply success | 303 to `/ui/wizard/done` ([wizard.go](../../agent/internal/ui/wizard.go), `apply`). | Done, titled "Setup complete", with the camera check and the next-step links. | Unchanged: Setup, Cameras, Status, Sign out. | Yes |
-| Apply, committed but the camera check failed | The same done destination. There is no separate route or state. | Done, still titled "Setup complete", with an alert that the camera has not delivered a picture. | Unchanged. | Undefined: a partial success has no destination and no honest title |
-| Apply hard failure | The review re-renders at 200 from the POST ([wizard.go](../../agent/internal/ui/wizard.go), `apply`). | The review with "The configuration was not applied" and every value intact. | Unchanged. | Yes, but not reload-safe |
-| Camera save, applied | 303 to `/ui/cameras?flash=edited` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`). | The list with "The camera change was applied" and the changed row. | Unchanged. | Yes |
-| Camera save, applied but the snapshot failed | 303 to `/ui/cameras?flash=snapshot-failed` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`). | The list with "The snapshot test failed" and the failing row. | Unchanged. | Yes, misreported: the flash does not say the change was applied |
-| Camera save failure | The edit form re-renders at 200 with the apply error ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`); a validation failure is 422 on the same destination. | The camera form with its values and the error. | Unchanged. | Yes, but not reload-safe |
-| Camera remove success | 303 to `/ui/cameras?flash=removed` ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). | The list with "The camera was removed and its saved credential was deleted". | Unchanged. | Yes |
-| Camera remove, apply failure | The remove page re-renders at 200 with "The camera was not removed" ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). | The remove page and its effect statement. | Unchanged. | Yes, but not reload-safe |
-| Camera removed, credential delete failed | The error page at 500 ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). | "The credential could not be deleted", a path to edit by hand, and a filled "Open setup". | Unchanged, with a filled exit out of the flow. | Yes as a page, no as a flow |
-| Setup completion (administrator) | 303 to `/ui/wizard` ([auth.go](../../agent/internal/ui/auth.go), `setup`). | Welcome, step 1 of 6. | Unchanged: Setup, Cameras, Status, Sign out. | Yes |
-| Login success | 303 to `next`, else `/ui/status` ([auth.go](../../agent/internal/ui/auth.go), `login`, and `SafeNext`). | The destination the owner asked for, else status. | Signed-in header. | Yes |
-| Logout | 303 to `/ui/login` ([auth.go](../../agent/internal/ui/auth.go), `logout`). | Sign in. | Setup, Cameras, Status, with no sign-out; all three bounce. | Yes, with the wrong navigation |
-| Session expiry, GET | 303 to `/ui/login?next=<original URI>` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case). | Sign in, then the original destination after a successful sign-in. | Signed-out header. | Yes, resumable |
-| Session expiry, POST | 303 to `/ui/login?next=/ui/status` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case). | Sign in, then status, not the form. The form input is gone. | Signed-out header. | Yes, but the work is lost |
-| Wizard session expiry | A silent new session ([wizard.go](../../agent/internal/ui/wizard.go), `getOrCreate`); `/ui/wizard/done` redirects to review, which redirects to camera. | The camera step, or welcome, with no message and no values. | Unchanged. | Undefined |
-| Unknown path or handler failure | The error page ([ui.go](../../agent/internal/ui/ui.go), `notFound`; [auth.go](../../agent/internal/ui/auth.go), `csrfFailure`; [cameras.go](../../agent/internal/ui/cameras.go), `renderError`). | A title, a message, "What to do next", and the filled "Open setup" exit. | Unchanged, with an exit out of the flow. | Undefined as a flow destination |
+The header after every transition is rendered by `base.html`. Today it is the same three links plus
+sign-out for an authenticated session; the target is the table in
+[the navigation model](#the-navigation-model): `Setup` disappears after a successful apply, and the
+signed-out header shows only sign-in.
 
-Two destinations are missing rather than wrong:
+| Terminal action | Current (verified or inferred) | Target |
+| --- | --- | --- |
+| Apply success | 303 to `/ui/wizard/done` ([wizard.go](../../agent/internal/ui/wizard.go), `apply`); done is titled "Setup complete" with the camera check when one ran, and the next-step links. `verified`. | The same destination. The header drops `Setup` once the configuration is applied (N5), owned by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the done copy stays descriptive. |
+| Apply, committed but the camera check failed | The same done destination. There is no separate route or state, and the alert says the camera has not delivered a picture under the "Setup complete" title ([wizard.go](../../agent/internal/ui/wizard.go), `apply`, `showDone`; [done.html](../../ui/templates/done.html)). `verified`. | A partial result renders as its own state, not as complete. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the result surface belongs to [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
+| Apply hard failure | The review re-renders at 200 from the POST with every value intact ([wizard.go](../../agent/internal/ui/wizard.go), `apply`). `verified`; that a reload re-submits the POST is `inferred` browser behaviour. | The failing step is rendered from a GET so a reload does not repeat the apply, with the input intact. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the operation result is [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
+| Apply in progress | `POST /ui/wizard/apply` holds the request open ([review.html](../../ui/templates/review.html), the apply form); no route renders progress ([routes.go](../../agent/internal/ui/routes.go)). `verified` against the route inventory. | The operation destination and its states, owned by [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). This document does not invent its URL or its states. |
+| Camera save, applied | 303 to `/ui/cameras?flash=edited` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`); the list says the change was applied. `verified`. | No change. The result is transient under F8 and the changed row is the persistent record. |
+| Camera save, applied but the snapshot failed | 303 to `/ui/cameras?flash=snapshot-failed`; the message reports only that the snapshot test failed ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`, `flashMessage`). `verified`. | The result states both that the change was applied and that the snapshot failed. Owning ticket: [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing). |
+| Camera save failure | The edit form re-renders at 200 from the POST with the apply error; a validation failure is 422 on the same destination ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`, `renderCameraEdit`). `verified`; the reload repeating the apply is `inferred`. | The failing edit step is rendered from a GET so a reload does not repeat the apply, with the values intact. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) for the form. |
+| Camera remove success | 303 to `/ui/cameras?flash=removed` ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`); the list says the camera and its saved credential were removed. `verified`. | No change to the destination. A Back step after the removal must not land on a removed object; [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) owns it. |
+| Camera remove, apply failure | The remove page re-renders at 200 with "The camera was not removed" ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). `verified`; the reload repeating the destructive commit is `inferred`. | The failing remove step is rendered from a GET so a reload does not repeat the commit. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing). |
+| Camera removed, credential delete failed | The error page at 500, with a hand-edit instruction and a filled "Open setup" ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`; [error.html](../../ui/templates/error.html)). `verified`. | A remove result that names the credential failure and offers an in-product retry, with an exit to the camera list. Owning ticket: [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing), with [BIT-010](../plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton) for the credential path. |
+| Setup completion (administrator) | 303 to `/ui/wizard` ([auth.go](../../agent/internal/ui/auth.go), `setup`); welcome, step 1 of 6. `verified`. | The same destination on success. The header entry remains while the first run is incomplete and drops after the apply (N1, N5), owned by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the replacement name is [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run). |
+| Login success | 303 to `next`, else `/ui/status` ([auth.go](../../agent/internal/ui/auth.go), `login`, and `SafeNext`). `verified`. | No change. The destination is stable and the sign-in handoff is transient, as F8 requires. |
+| Logout | 303 to `/ui/login` ([auth.go](../../agent/internal/ui/auth.go), `logout`). The signed-out header still renders `Setup`, `Cameras` and `Status`, and each one bounces ([base.html](../../ui/templates/base.html); [auth.go](../../agent/internal/ui/auth.go), the unauthenticated case). `verified`. | 303 to `/ui/login` with a signed-out header that lists only sign-in. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
+| Session expiry, GET | 303 to `/ui/login?next=<original URI>` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case); sign-in returns to the original destination. `verified`. | No change. The `next` handoff returns the owner to the requested work. |
+| Session expiry, POST | 303 to `/ui/login?next=/ui/status` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case); the form input is gone. `verified` for the redirect; the lost input is `inferred` from the absence of any form state. | Sign-in returns to the interrupted form with its input, or the destination says the work was lost and where to restart. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
+| Wizard session expiry | A silent new session ([wizard.go](../../agent/internal/ui/wizard.go), `getOrCreate`); `/ui/wizard/done` redirects to review, which redirects to camera. There is no message and no values. `verified`; the expiry after one idle hour is `inferred` because no test exercises it. | A named restart state that says what was cleared and whether the apply happened. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the apply result is [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
+| Wizard cancel | 303 to `/ui/wizard` after deleting the session ([wizard.go](../../agent/internal/ui/wizard.go), `cancel`); no template invokes the route. `verified` (latent). | Cancel leaves the flow for its entry or the object it came from, without restarting the wizard. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
+| Unknown path or handler failure | The error page ([ui.go](../../agent/internal/ui/ui.go), `notFound`; [auth.go](../../agent/internal/ui/auth.go), `csrfFailure`; [cameras.go](../../agent/internal/ui/cameras.go), `renderError`), with a filled "Open setup" and an "Open status" link. `verified`. | An error destination whose filled exit belongs to the flow that failed, with no return to a flow that cannot recover. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-007](../plan/implementation-plan.md#bit-007-bittern-ui-first-run-wizard-skeleton) for the shared page. |
 
-- **The apply operation view.** `POST /ui/wizard/apply` holds the request open
-  ([review.html](../../ui/templates/review.html), the apply form) and no route in
-  [routes.go](../../agent/internal/ui/routes.go) renders progress. The operation destination is
-  [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress), and this
-  document does not invent its URL or its states.
-- **Committed with a failed health check.** The applier returns one error or none, and the only
-  post-commit check is the camera snapshot on the done destination. A partial result therefore has
-  no destination of its own; the done destination carries it under a title that says the opposite.
+Two destinations are missing rather than wrong. The operation view has no route: the apply POST
+holds the request open, and [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress)
+owns the destination and its states. A committed apply whose camera check failed has no destination
+of its own: the done page carries it under a title that says the opposite, and
+[BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)
+owns the separate state. Neither URL is invented here.
 
 The navigation after every transition is unchanged today: the same three links, plus sign-out only
 when the owner is authenticated. The target is the table in
@@ -357,6 +368,10 @@ The rule for a new flow is F8: declare one of three classes before the first tem
 A transient state is not a bug. A transient state that silently becomes a different screen, or that
 is the only record of a result, is.
 
+The class definitions are binding. Which state belongs to which class, and the consequence for
+bookmarks, refresh and future HTMX swaps, is [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states).
+The table above is the current assignment; that question records the recommendation.
+
 ## What this document does not decide
 
 - The operation destination and its states. [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress)
@@ -369,6 +384,10 @@ is the only record of a result, is.
   change is not part of this document.
 - Whether the header shows the flow name or the current step label while the first run is
   incomplete. Either satisfies N1, and the choice belongs to the wizard ticket.
+- Which destination replaces `Setup` in the header after the first run completes. [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run)
+  owns the decision; this document requires only that the completed flow is not offered (N5).
+- Which states are stable URLs and which are transient. [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states)
+  owns the state-by-state assignment; F8 and the class table above are binding.
 - The kiosk entry model. [OQ-25](../open-questions.md) is open, and the kiosk would inherit these
   destinations rather than fork them.
 

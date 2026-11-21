@@ -2,7 +2,8 @@
 
 - Date: 2026-11-21
 - Status: consolidated register; findings and rankings unchanged. Follow-up on 2026-11-21 creates
-  BIT-037 to BIT-041 from the proposed list and records OQ-31 from the decisions to frame.
+  BIT-037 to BIT-041 from the proposed list, records OQ-31 from the decisions to frame, and records
+  the acceptance of ADR 0027 with the two questions deferred to OQ-32 and OQ-33.
 - Scope: the four 2026-11-21 review notes and the flow-layer inventory, checked against the tree at
   `3cd197f`; the audits themselves were read at `b1d4c4e`
 - Related: [document truth](2026-11-21-review-docs-truth.md),
@@ -208,8 +209,21 @@ IDs below are the register's; the tickets hold the scope.
 
 ## Decisions to frame
 
-These are open questions for the maintainer, not decisions taken here. The boot hazard is now OQ-31;
-no ADR is written in this change.
+These were open questions for the maintainer. [ADR 0027](../adr/0027-flow-layer-above-patterns.md)
+was accepted on 2026-11-21, with two amendments and two deferred questions, and is recorded here so
+the register does not still read as open. The remaining items below are still open questions, not
+decisions taken here. The boot hazard is now OQ-31; no other ADR is written in this change.
+
+**ADR 0027, the flow layer (accepted 2026-11-21).** The maintainer accepted the flow layer with
+amendment P1, which makes the map, navigation model, flow rules and transition contract binding for
+routes, entries, exits, redirects and destinations while copy stays descriptive, and amendment P3,
+which requires the transition contract to state the current handler behaviour and the target
+separately and to name the owning ticket for an unimplemented target. Two questions were deferred:
+[OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run), the navigation
+destination after the first run, and
+[OQ-33](../open-questions.md#oq-33-linkable-and-transient-states), which states must be stable
+URLs. The decision is [ADR 0027](../adr/0027-flow-layer-above-patterns.md); the fixes remain owned
+by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer).
 
 **ST-9, the boot hazard
 ([OQ-31](../open-questions.md#oq-31-may-a-missing-recording-drive-block-boot)).** Options: keep the

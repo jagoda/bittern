@@ -44,6 +44,11 @@ Blocking status, stated honestly:
 - OQ-31 (boot on a missing recording drive) does not block the Level 2 rerun, which keeps the drive
   connected. It must be answered before BIT-012 renders the product mount units, because the mount
   options and the Frigate start gate depend on it.
+- OQ-32 (the header destination after first run) and OQ-33 (linkable and transient states) do not
+  block BIT-036, which fixes the current flow contradictions. OQ-32 decides what replaces `Setup`
+  once a settings surface exists; OQ-33 decides the state-by-state linkability assignment, which
+  BIT-014 declares for the operation view when it lands. Accepting ADR 0027 does not mandate either
+  change.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
   [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy),
   OQ-20 (upstream time sources), OQ-21 (audio capture), OQ-22 (device I/O boundary) and OQ-23
@@ -82,6 +87,8 @@ Blocking status, stated honestly:
 | OQ-29 | How do later UI tickets extend the browser check route list? | Updates, logs, support, reset and live view do not exist yet, so the check cannot cover them, and BIT-022, BIT-023, BIT-024, BIT-025, BIT-030 and BIT-031 all cite the BIT-020 checks. Without a rule each ticket either adds routes ad hoc or silently stays uncovered. | Every UI ticket adds its routes to the manifest in the same change; a separate coverage ticket per surface; the check derives routes from the UI README route table; no extension until the surface exists. | Answered provisionally on 2026-11-17: every UI ticket adds its routes to the [browser-check manifest](../tests/browser/routes.json) in the same change, and the manifest drift test fails a missing route instead of letting it stay unnoticed. This is a working rule, not a review decision, so it stays provisional; owner: frontend. |
 | OQ-30 | Is bulk camera add in scope for v1, and if so what is the batch flow? | The [Level 2 hardware run](notes/2026-11-17-level2-hardware-run.md) reported that the one-camera-at-a-time flow will not support adding many cameras at once. The MVP asks for four cameras in under 30 minutes, and a batch flow changes discovery, credential collection, reservation writing, review, apply atomicity and failure handling. | Sequential add from the listing ([BIT-029](plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)); select several discovered cameras and adopt them in one batch; import a list of addresses and credentials; defer bulk add until measured evidence shows sequential add misses the budget. | Measure the sequential add time after BIT-029, then decide against the four-camera MVP budget; owner: frontend. |
 | OQ-31 | May a missing recording drive block boot? | ADR 0014 requires the drive to be mounted at boot and calls a missing drive a hard failure, with Frigate not starting and the UI reporting the fault. `storage-setup.sh` writes an fstab line without `nofail`, so an unplugged or failed enclosure fails `local-fs.target` and a headless appliance needs a console. The question is whether the whole boot blocks or only storage and Frigate degrade. | Keep the hard fstab failure; a systemd mount unit with `nofail` plus an explicit degraded storage state and a Frigate start gate; a mount that falls back to the OS disk (rejected in the note below). | Measure the boot and Frigate behaviour on the GK41 with the enclosure unplugged, then write an ADR that settles the mount unit, the start gate and the status state; owner: image/runtime. |
+| OQ-32 | Which destination replaces `Setup` in the header after the first run completes? | `Setup` stays in the header after setup completes and is the only route to change configuration. [ADR 0027](adr/0027-flow-layer-above-patterns.md) says a completed flow is absent from the header (N5), and a rename with no settings surface would relabel the first-run wizard instead of replacing it. | Keep the entry and rename it `Settings` when a settings surface exists; hide it until a settings surface exists; leave it as it is and record the intent. | Leave the header unchanged for now and let [BIT-036](plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer) own the rename and the settings surface; see the note below. Owner: frontend. |
+| OQ-33 | Which UI states must be stable URLs, and which are transient? | The answer decides what a bookmark or refresh returns and whether a future HTMX swap can change state without a URL. F8 defines three classes but not every state's assignment; the current table marks setup conditional and camera remove object scoped, while the apply operation view has no route yet. | Status, camera list and camera edit stable, with setup, review, apply and remove transient; status and camera list stable only, with every object-scoped screen transient; every GET-rendered state stable, including the wizard steps encoded in the URL. | Decide with the operation view before any HTMX swap replaces a state; see the note below. Owner: frontend. |
 
 **OQ-10 reference device.** The reference device for
 [BIT-027](plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability) is
@@ -139,6 +146,43 @@ Recommended: the mount unit with `nofail`, the degraded storage state and the Fr
 after measuring the boot and gate behaviour on the GK41. That option changes the runbook's blanket
 no-`nofail` rule and the reading of ADR 0014's "must be mounted at boot", so it needs an ADR; this
 note does not decide it.
+
+**OQ-32 navigation destination after first run.** `Setup` stays in the header after the first run
+completes and is the only route to change configuration
+([base.html](../ui/templates/base.html), line 18; [flows.md](design/flows.md#the-setup-defect)).
+[ADR 0027](adr/0027-flow-layer-above-patterns.md) makes the navigation model binding, and N5 says a
+completed flow is absent from the header, so leaving the entry is a known contradiction rather than
+an undecided label.
+
+Options: keep the entry and rename it `Settings` when a settings surface exists, with
+[BIT-036](plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)
+owning the route and the surface; hide the entry after the first run completes, with reconfiguration
+staying a reset ([ADR 0017](adr/0017-reset-levels-and-decommissioning.md)); leave it as it is and
+record the intent that the first-run wizard remains the only route to change configuration.
+
+Recommended: leave the header unchanged for now and let BIT-036 own the rename, so accepting
+ADR 0027 does not mandate an undesigned navigation change. A settings surface is not designed, and
+renaming the entry to `Settings` while it opens the first-run wizard would relabel the defect
+instead of fixing it.
+
+**OQ-33 linkable and transient states.** F8 classifies a state as persistent, object scoped or
+transient, and the table in [flows.md](design/flows.md#linkability) records the current assignment.
+The assignment decides what a bookmark or refresh returns and what a future HTMX swap may replace
+without a URL. The current table marks `/ui/setup` conditional and
+`/ui/cameras/{id}/remove` object scoped, while the apply operation view has no route yet
+([BIT-014](plan/implementation-plan.md#bit-014-long-running-operation-progress)). No HTMX swap
+changes a state today; the status fragment is the only fragment.
+
+Options: stable for status, the camera list and a camera edit page, with setup, review, apply and
+remove transient; stable for status and the camera list only, with every object-scoped screen
+transient; every GET-rendered state stable, including the wizard steps, with the session encoded in
+the URL.
+
+Recommended: the first. Status and the camera list render from appliance state, and a camera edit
+page is worth a bookmark while the camera exists. Setup, review, apply and remove depend on a
+session, a one-shot result or a destructive commit, so they redirect with an explanation when their
+state is gone and are never the only record of a result. A future HTMX swap must keep a stable URL
+for a persistent state and must not silently replace a transient one.
 
 ## Dependencies between questions
 

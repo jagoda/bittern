@@ -1,9 +1,9 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.5 current, v0.3 proposed. The tokens, fact rows and component variants from
-  v0.1 to v0.5 are implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer
-  remains documentation until [ADR 0027](../adr/0027-flow-layer-above-patterns.md) is accepted.
+- Status: Accepted; v0.6 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+  implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
+  when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
   [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
   [patterns.md](patterns.md), [flows.md](flows.md), or [professional-test.md](professional-test.md).
@@ -18,6 +18,24 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.6: 2026-11-21
+
+- Class: pattern
+- What changed: accepted [ADR 0027](../adr/0027-flow-layer-above-patterns.md) with amendments P1 and
+  P3, and marked [flows.md](flows.md) v0.3 binding for routes, entries, exits, redirects and
+  destinations, with the wording of copy descriptive. The transition contract now states, for every
+  terminal action, what the handlers do today and what the target is, with the owning ticket where
+  no handler serves the target.
+- Why: the review accepted the flow layer but found two gaps. Without a stated scope a flow rule
+  could be used to litigate copy, and without a current-versus-target split an unimplemented
+  destination could read as current behaviour. The two questions the decision did not settle, the
+  header destination after the first run and the state-by-state linkability rule, are deferred.
+- Evidence: [the review register](../notes/2026-11-21-review-register.md),
+  [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer),
+  [ADR 0027](../adr/0027-flow-layer-above-patterns.md), [flows.md](flows.md), and
+  [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run) and
+  [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states).
 
 ## v0.5: 2026-11-21
 

@@ -3,13 +3,15 @@
 *The design system gains a flow layer that governs destinations, entries, exits, transitions, and
 linkability above the screen patterns.*
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-21
 - Deciders: maintainer
 - Related: [ADR 0026](./0026-design-system-and-ui-review.md),
   [flows](../design/flows.md), [patterns](../design/patterns.md),
   [professional test](../design/professional-test.md), [README](../design/README.md),
   [the flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md),
+  [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run),
+  [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states),
   [routes.go](../../agent/internal/ui/routes.go)
 
 ## Context
@@ -52,6 +54,16 @@ three layers compose one way only is replaced by the composition order above. Ev
 ADR 0026 remains binding, including the review protocol, the four change classes, the no-build-step
 rule, and the offline `make check`. No decision text of ADR 0026 is edited.
 
+**Amendment P1, binding scope (accepted 2026-11-21).** The information architecture map, the
+navigation model, the flow rules, and the transition contract are binding for routes, entries,
+exits, redirects, and destinations. The wording of copy is descriptive: a copy change does not
+require a flow document change, and a flow rule is not used to litigate wording.
+
+**Amendment P3, current versus target (accepted 2026-11-21).** The transition contract must mark,
+for each terminal action, what the handlers do today and what the target is. A target that no
+handler serves is named as a target with the owning ticket. The document may not present an
+unimplemented destination as current behaviour.
+
 This ADR does not add a route, change a handler, add a dependency, or add a check to `make check`.
 The apply operation destination remains
 [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress).
@@ -90,6 +102,11 @@ a fifth class.
 - Add the wizard interruption test that F3 and Q14 name, and record its ticket.
 - Decide the apply operation destination and its states in
   [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress).
+- The header destination after the first run is deferred to
+  [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run), and the state-by-state
+  linkability rule to [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states). Both are
+  recorded rather than decided, so this acceptance does not mandate an undesigned navigation
+  change.
 - Update the flow map in the same change as any new route, redirect, or result destination.
 
 ## Alternatives considered
