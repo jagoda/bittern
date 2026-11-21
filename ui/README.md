@@ -130,17 +130,21 @@ key which is missing fails before the config is written. No password is ever ret
 browser or written to a log.
 
 The discovery list shows one compact row per candidate: the radio, address and seen state, with
-MAC, vendor, model and sources on one line below. Each candidate's layer results stay behind a
-no-script evidence disclosure. Selecting a candidate and choosing Use this camera issues a GET for
-the same page with `selected=<address>`; the handler fills the address and MAC only from a candidate
-discovery actually reported, keeps the wizard session untouched, and never invents either value. A
-failed probe is evidence, not a dead end, so manual entry always remains available. The optional MAC,
-RTSP port, path and sign-in fields sit in one collapsed Advanced settings disclosure, grouped as
-camera identity, stream and camera sign-in, already filled with port `554` and path `/`. When the
-address is inside the pool and discovery has no MAC,
-the owner can open that disclosure and finish the reservation by hand. The chosen camera's vendor and
-model are stored as display metadata in its `appliance.yaml` entry. Discovery never sends
-credentials, refuses an XAddr outside `cam0`, and refuses redirects.
+the hardware address, vendor, model and sources on one line below. Each candidate's layer results
+stay behind a no-script evidence disclosure. Choosing a radio sends an HTMX GET for the same page
+with `selected=<address>` and swaps the camera identity fields; the handler fills the name, address
+and hardware address from a candidate discovery actually reported, keeps the wizard session
+untouched, and never invents a value. The name is the reported vendor and model, or `Camera N` in
+list order when neither is useful. With HTMX, a name the owner has typed is sent with the selection
+and is never replaced. The secondary Use this camera button submits the same GET without HTMX and
+renders the full page, so a browser without JavaScript still completes the step. A status line names
+the camera that filled the form. A failed probe is evidence, not a dead end, so manual entry always
+remains available. The optional hardware address, RTSP port, path and sign-in fields sit in one
+collapsed Advanced settings disclosure, grouped as camera identity, stream and camera sign-in,
+already filled with port `554` and path `/`. When the address is inside the pool and discovery has
+no hardware address, the owner can open that disclosure and finish the reservation by hand. The
+chosen camera's vendor and model are stored as display metadata in its `appliance.yaml` entry.
+Discovery never sends credentials, refuses an XAddr outside `cam0`, and refuses redirects.
 
 If the selected address is inside the `cam0` dynamic pool, the wizard uses the MAC from its own
 discovery result (never from the form) and writes a reservation. The renderer emits the Bittern-owned

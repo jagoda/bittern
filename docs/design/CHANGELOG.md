@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.7 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.9 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,23 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.9: 2026-11-21
+
+- Class: component
+- What changed: the camera candidate radio now fills the name, address and hardware address in the
+  camera identity section through an HTMX GET with `selected=<address>`, and a status line names
+  the camera that filled the form. The secondary Use this camera button remains as the same-GET
+  fallback for a browser without HTMX or JavaScript. The name is the reported vendor and model, or
+  `Camera N` in list order, and with HTMX a name the owner typed is kept.
+- Why: the radio looked inert because the form stayed empty until a separate button was pressed, and
+  choosing only the radio then submitting produced validation errors. Making the selection the
+  action removes that intermediate state without adding JavaScript or a second primary action.
+- Evidence: `build/ui-screenshots/wizard-camera-360x800.png`,
+  `build/ui-screenshots/wizard-camera-1280x800.png`,
+  `build/ui-screenshots/selection-after-360x800.png`,
+  `build/ui-screenshots/selection-after-1280x800.png`, and
+  `TestWizardDerivesCameraNameAndReturnsIdentityFragment` in `agent/internal/ui/ui_test.go`.
 
 ## v0.8: 2026-11-21
 

@@ -3,7 +3,8 @@
 // Templates and static assets live in ui/ at the repository root. The asset
 // sync step copies them into agent/internal/assets before a build, and this
 // package parses them from the embedded copy. Every flow works without
-// JavaScript; HTMX only refreshes the status fragment.
+// JavaScript; HTMX refreshes the status fragment and fills the camera identity
+// fields from a selected discovery candidate.
 package ui
 
 import (
@@ -151,7 +152,10 @@ type pageData struct {
 	Form                   cameraForm
 	Errors                 map[string]string
 	ErrorList              []fieldError
-	Candidates             []discovery.Candidate
+	Candidates             []candidateChoice
+	SelectionNotice        string
+	NameAutoFilled         bool
+	MacOOB                 bool
 	DiscoveryError         string
 	DiscoveryRateLimited   bool
 	Snapshots              []SnapshotResult

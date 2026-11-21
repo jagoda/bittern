@@ -509,7 +509,8 @@ disclosure with a fact list, and because the list has no page-level primary acti
 
 - Class: extend.
 - Purpose: let the owner choose a discovered camera without expanding every piece of evidence.
-- Anatomy: list; row; radio; address; seen state; metadata line; evidence disclosure; action.
+- Anatomy: list; row; radio with automatic fill; address; seen state; metadata line; evidence
+  disclosure; secondary fallback action.
 - Target: the whole row is the target at 44 by 44 CSS pixels or more from `--touch-target`, because
   the row is the label for its radio. The radio itself may stay 24 by 24 from `--touch-target-min`;
   its box is not the target and does not have to grow. Hit area counts, visual size does not.
@@ -519,13 +520,14 @@ disclosure with a fact list, and because the list has no page-level primary acti
 - Tokens: `--color-surface`, `--color-border-control`, `--color-action`,
   `--color-notice-surface`, `--radius-control`, `--space-8`, `--space-12`, `--touch-target`,
   `--touch-target-min`, `--type-body`, `--type-meta`, `--color-text-muted`, `--focus-ring`.
-- Do: keep one compact row per candidate. Put evidence behind a disclosure. Keep manual entry
-  visible when discovery fails.
+- Do: keep one compact row per candidate. Put evidence behind a disclosure. Fill the camera
+  identity fields from the chosen radio, name the camera in a status line, and keep the secondary
+  fallback action for a browser without HTMX. Keep manual entry visible when discovery fails.
 - Don't: expand a full evidence card for every candidate. Do not put the form and primary action
   below the whole candidate list without a selected-camera summary.
 - Accessibility: the whole row is a label for the radio and carries the 44 by 44 target; the radio
   keeps its 24 by 24 box, the evidence summary names the address, focus-within is visible, the
-  selection is not colour-only.
+  selection is not colour-only, and the status line names the camera that filled the form.
 - Check: Q1, Q5, and Q6 in [the professional test](professional-test.md); 360 screenshot and
   keyboard pass.
 

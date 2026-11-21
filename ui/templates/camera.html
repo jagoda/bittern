@@ -1,3 +1,30 @@
+{{define "camera-mac-input"}}<input id="camera-mac" name="camera_mac" type="text" value="{{.Form.MAC}}" autocomplete="off" aria-describedby="camera-mac-hint{{if hasError .Errors "mac"}} camera-mac-error{{end}}"{{if hasError .Errors "mac"}} aria-invalid="true"{{end}}{{if .MacOOB}} hx-swap-oob="outerHTML"{{end}} />{{end}}
+
+{{define "camera-identity"}}
+<div id="camera-identity">{{template "camera-identity-content" .}}</div>
+{{end}}
+
+{{define "camera-identity-content"}}
+{{if .SelectionNotice}}<p class="notice" role="status">{{.SelectionNotice}}</p>{{end}}
+<input id="camera-name-auto" name="name_auto" type="hidden" value="{{if .NameAutoFilled}}{{.Form.Name}}{{end}}" />
+<fieldset>
+  <legend>Camera</legend>
+  <div class="field">
+    <label for="camera-name">Camera name <span class="field-required">Required</span></label>
+    <p class="hint" id="camera-name-hint">A short name, for example Front door.</p>
+    {{if hasError .Errors "name"}}<p class="field-error" id="camera-name-error">{{index .Errors "name"}}</p>{{end}}
+    <input id="camera-name" name="name" type="text" value="{{.Form.Name}}" maxlength="64" required="required" autocomplete="off" aria-describedby="camera-name-hint{{if hasError .Errors "name"}} camera-name-error{{end}}"{{if hasError .Errors "name"}} aria-invalid="true"{{end}} />
+  </div>
+  <div class="field">
+    <label for="camera-address">Camera address <span class="field-required">Required</span></label>
+    <p class="hint" id="camera-address-hint">{{if .Editing}}The IPv4 address on the camera network.{{else}}Choose a camera above, or type its IPv4 address on the camera network.{{end}}</p>
+    {{if hasError .Errors "address"}}<p class="field-error" id="camera-address-error">{{index .Errors "address"}}</p>{{end}}
+    <input id="camera-address" name="address" type="text" value="{{.Form.Address}}" inputmode="decimal" autocomplete="off" required="required" aria-describedby="camera-address-hint{{if hasError .Errors "address"}} camera-address-error{{end}}"{{if hasError .Errors "address"}} aria-invalid="true"{{end}} />
+  </div>
+</fieldset>
+{{if .MacOOB}}{{template "camera-mac-input" .}}{{end}}
+{{end}}
+
 {{define "camera"}}{{template "head" .}}
 {{if not .Editing}}{{template "wizard-progress" .}}{{end}}
 <h1>{{if .Editing}}Edit camera{{else}}Add a camera{{end}}</h1>
@@ -33,12 +60,12 @@
   <div class="card">
     <h2>Cameras found on cam0</h2>
     {{if .DiscoveryRateLimited}}<p class="hint">Discovery ran a moment ago, so this is the previous result.</p>{{end}}
-    <p class="hint">Choose the camera to add, then use this camera to fill its address and MAC.</p>
+    <p class="hint" id="candidate-hint">Choose a camera to fill in its name, address, and hardware address. You can change the name before you review.</p>
     <ul class="candidate-list">
       {{range .Candidates}}
       <li>
         <label class="candidate-row" for="candidate-{{.Address}}">
-          <input id="candidate-{{.Address}}" type="radio" name="selected" value="{{.Address}}" required="required"{{if eq .Address $.Form.Address}} checked="checked"{{end}} />
+          <input id="candidate-{{.Address}}" type="radio" name="selected" value="{{.Address}}" required="required"{{if eq .Address $.Form.Address}} checked="checked"{{end}} hx-get="{{$.CameraAction}}" hx-trigger="change" hx-target="#camera-identity" hx-swap="innerHTML" hx-include="#camera-name,#camera-name-auto" aria-describedby="candidate-hint" />
           <span class="candidate-address">{{.Address}}</span>
           <span class="badge">{{if eq .Status "online"}}Online{{else}}Seen{{end}}</span>
         </label>
@@ -80,21 +107,7 @@
 {{end}}
 <form method="post" action="{{.CameraAction}}" id="camera-form">
   {{template "csrf" .}}
-  <fieldset>
-    <legend>Camera</legend>
-    <div class="field">
-      <label for="camera-name">Camera name <span class="field-required">Required</span></label>
-      <p class="hint" id="camera-name-hint">A short name, for example Front door.</p>
-      {{if hasError .Errors "name"}}<p class="field-error" id="camera-name-error">{{index .Errors "name"}}</p>{{end}}
-      <input id="camera-name" name="name" type="text" value="{{.Form.Name}}" maxlength="64" required="required" autocomplete="off" aria-describedby="camera-name-hint{{if hasError .Errors "name"}} camera-name-error{{end}}"{{if hasError .Errors "name"}} aria-invalid="true"{{end}} />
-    </div>
-    <div class="field">
-      <label for="camera-address">Camera address <span class="field-required">Required</span></label>
-      <p class="hint" id="camera-address-hint">{{if .Editing}}The IPv4 address on the camera network.{{else}}Choose a camera above, or type its IPv4 address on the camera network.{{end}}</p>
-      {{if hasError .Errors "address"}}<p class="field-error" id="camera-address-error">{{index .Errors "address"}}</p>{{end}}
-      <input id="camera-address" name="address" type="text" value="{{.Form.Address}}" inputmode="decimal" autocomplete="off" required="required" aria-describedby="camera-address-hint{{if hasError .Errors "address"}} camera-address-error{{end}}"{{if hasError .Errors "address"}} aria-invalid="true"{{end}} />
-    </div>
-  </fieldset>
+  {{template "camera-identity" .}}
   <fieldset>
     <legend>Stream</legend>
     <div class="field">
@@ -119,7 +132,7 @@
         <label for="camera-mac">Camera MAC address</label>
         <p class="hint" id="camera-mac-hint">Only needed when discovery did not see it and the address is in the DHCP pool.</p>
         {{if hasError .Errors "mac"}}<p class="field-error" id="camera-mac-error">{{index .Errors "mac"}}</p>{{end}}
-        <input id="camera-mac" name="camera_mac" type="text" value="{{.Form.MAC}}" autocomplete="off" aria-describedby="camera-mac-hint{{if hasError .Errors "mac"}} camera-mac-error{{end}}"{{if hasError .Errors "mac"}} aria-invalid="true"{{end}} />
+        {{template "camera-mac-input" .}}
       </div>
     </fieldset>
     <fieldset>

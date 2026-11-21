@@ -84,6 +84,27 @@ func getPage(t *testing.T, client *http.Client, target string) (int, string) {
 	return response.StatusCode, string(body)
 }
 
+func getPageWithHeaders(t *testing.T, client *http.Client, target string, headers map[string]string) (int, string) {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, string(body)
+}
+
 func postPage(t *testing.T, client *http.Client, target string, values url.Values) (int, string) {
 	t.Helper()
 	response, err := client.PostForm(target, values)
@@ -264,6 +285,8 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		"dhcp lease, onvif",
 		`class="button secondary">Discover cameras again</button>`,
 		`class="button secondary">Use this camera</button>`,
+		`hx-get="/ui/wizard/camera"`,
+		`hx-target="#camera-identity"`,
 		`<button type="submit">Review configuration</button>`,
 	)
 
@@ -332,6 +355,7 @@ func TestWizardPrefillsSelectedCameraAndKeepsSessionState(t *testing.T) {
 	_, body := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.50")
 	assertContains(t, body,
 		`name="selected" value="10.77.0.50" required="required" checked="checked"`,
+		`id="camera-name" name="name" type="text" value="Camera 1"`,
 		`id="camera-address" name="address" type="text" value="10.77.0.50"`,
 		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:50"`,
 		`id="camera-port" name="rtsp_port" type="number" value="554"`,
@@ -355,6 +379,110 @@ func TestWizardPrefillsSelectedCameraAndKeepsSessionState(t *testing.T) {
 		`id="camera-address" name="address" type="text" value="10.77.0.51"`,
 		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:51"`,
 	)
+}
+
+func TestWizardDerivesCameraNameAndReturnsIdentityFragment(t *testing.T) {
+	discovered := fakeDiscovery{result: discovery.Result{Candidates: []discovery.Candidate{
+		{
+			Address: "10.77.0.50",
+			MAC:     "aa:bb:cc:dd:ee:50",
+			Vendor:  "ACME",
+			Model:   "Door Cam",
+		},
+		{
+			Address: "10.77.0.51",
+			Vendor:  "Sample Cameras",
+		},
+		{
+			Address: "10.77.0.52",
+			Sources: []string{"arp"},
+		},
+	}}}
+	server, client := newTestServer(t, Options{Discovery: discovered})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	_, body := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.50")
+	assertContains(t, body,
+		`id="camera-name" name="name" type="text" value="ACME Door Cam"`,
+		`id="camera-name-auto" name="name_auto" type="hidden" value="ACME Door Cam"`,
+		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:50"`,
+		"ACME Door Cam at 10.77.0.50 filled the camera form. Change the name if you like, then review the configuration.",
+	)
+
+	_, body = getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.51")
+	assertContains(t, body,
+		`id="camera-name" name="name" type="text" value="Sample Cameras"`,
+		"Sample Cameras at 10.77.0.51 filled the camera form.",
+	)
+
+	_, body = getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.52")
+	assertContains(t, body,
+		`id="camera-name" name="name" type="text" value="Camera 3"`,
+		"Camera 3 at 10.77.0.52 filled the camera form.",
+	)
+
+	statusCode, fragment := getPageWithHeaders(t, client,
+		server.URL+"/ui/wizard/camera?selected=10.77.0.50",
+		map[string]string{"HX-Request": "true"})
+	if statusCode != http.StatusOK {
+		t.Fatalf("fragment status: %d\n%s", statusCode, fragment)
+	}
+	assertContains(t, fragment,
+		`id="camera-name" name="name" type="text" value="ACME Door Cam"`,
+		`id="camera-name-auto" name="name_auto" type="hidden" value="ACME Door Cam"`,
+		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:50"`,
+		`hx-swap-oob="outerHTML"`,
+		"ACME Door Cam at 10.77.0.50 filled the camera form.",
+	)
+	for _, unwanted := range []string{"<html", "<h1", "Review configuration", "Cameras found on cam0"} {
+		if strings.Contains(fragment, unwanted) {
+			t.Errorf("identity fragment contains full-page content %q", unwanted)
+		}
+	}
+
+	ownerName := server.URL + "/ui/wizard/camera?" + url.Values{
+		"selected":  {"10.77.0.52"},
+		"name":      {"Front door"},
+		"name_auto": {"Camera 3"},
+	}.Encode()
+	_, body = getPageWithHeaders(t, client, ownerName, map[string]string{"HX-Request": "true"})
+	assertContains(t, body,
+		`id="camera-name" name="name" type="text" value="Front door"`,
+		`id="camera-name-auto" name="name_auto" type="hidden" value=""`,
+	)
+
+	generatedName := server.URL + "/ui/wizard/camera?" + url.Values{
+		"selected":  {"10.77.0.50"},
+		"name":      {"Camera 3"},
+		"name_auto": {"Camera 3"},
+	}.Encode()
+	_, body = getPageWithHeaders(t, client, generatedName, map[string]string{"HX-Request": "true"})
+	assertContains(t, body,
+		`id="camera-name" name="name" type="text" value="ACME Door Cam"`,
+		`id="camera-name-auto" name="name_auto" type="hidden" value="ACME Door Cam"`,
+	)
+}
+
+func TestCandidateDisplayName(t *testing.T) {
+	cases := []struct {
+		name      string
+		candidate discovery.Candidate
+		index     int
+		want      string
+	}{
+		{name: "vendor and model", candidate: discovery.Candidate{Vendor: " ACME ", Model: "Door  Cam"}, want: "ACME Door Cam"},
+		{name: "model only", candidate: discovery.Candidate{Model: "Door Cam"}, index: 1, want: "Door Cam"},
+		{name: "repeated value", candidate: discovery.Candidate{Vendor: "ACME", Model: "acme"}, want: "ACME"},
+		{name: "fallback by list position", candidate: discovery.Candidate{}, index: 1, want: "Camera 2"},
+		{name: "capped at the form limit", candidate: discovery.Candidate{Vendor: strings.Repeat("a", 70)}, want: strings.Repeat("a", 64)},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := candidateDisplayName(test.candidate, test.index); got != test.want {
+				t.Fatalf("candidateDisplayName() = %q, want %q", got, test.want)
+			}
+		})
+	}
 }
 
 func TestWizardIgnoresSelectedCameraThatDiscoveryDidNotReport(t *testing.T) {

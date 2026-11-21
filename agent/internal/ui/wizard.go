@@ -135,6 +135,14 @@ type cameraForm struct {
 	Password string
 }
 
+// candidateChoice is a discovery result with the owner-facing name the camera
+// step derives for it. The discovery package stays the source of the camera
+// facts; this type only adds presentation.
+type candidateChoice struct {
+	discovery.Candidate
+	Name string
+}
+
 type fieldError struct {
 	Field   string
 	Label   string
@@ -216,21 +224,44 @@ func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
 	}
 	candidates, discoveryError, rateLimited := h.discover(r.Context())
 	form := formFromCamera(session.Camera)
-	form = formFromSelectedCandidate(form, candidates, r.URL.Query().Get("selected"))
-	h.render(w, r, http.StatusOK, "camera", pageData{
+
+	// HTMX sends the current name field with the selected candidate. A name
+	// equal to the hidden auto-filled value belongs to Bittern, so a new
+	// candidate may replace it; anything else is the owner's and is kept.
+	query := r.URL.Query()
+	queryName := strings.TrimSpace(query.Get("name"))
+	if queryName != "" && queryName != strings.TrimSpace(query.Get("name_auto")) {
+		form.Name = queryName
+	}
+	nameBeforeSelection := strings.TrimSpace(form.Name)
+	form = formFromSelectedCandidate(form, candidates, query.Get("selected"))
+	choice, hasSelection := selectedCandidate(candidates, query.Get("selected"))
+	selectionNotice := ""
+	if hasSelection {
+		selectionNotice = choice.Name + " at " + choice.Address + " filled the camera form. Change the name if you like, then review the configuration."
+	}
+	data := pageData{
 		Title:                "Add a camera",
 		Step:                 4,
 		Preview:              h.preview,
 		Form:                 form,
 		Errors:               map[string]string{},
-		Candidates:           candidates,
+		Candidates:           candidateChoices(candidates),
+		SelectionNotice:      selectionNotice,
+		NameAutoFilled:       hasSelection && nameBeforeSelection == "" && strings.TrimSpace(form.Name) == choice.Name,
 		DiscoveryError:       discoveryError,
 		DiscoveryRateLimited: rateLimited,
 		CameraAction:         BasePath + "/wizard/camera",
 		DiscoveryAction:      BasePath + "/wizard/camera/discover",
 		BackURL:              BasePath + "/wizard/storage",
 		BackLabel:            "Back to storage",
-	})
+	}
+	if strings.EqualFold(r.Header.Get("HX-Request"), "true") {
+		data.MacOOB = hasSelection
+		h.render(w, r, http.StatusOK, "camera-identity-content", data)
+		return
+	}
+	h.render(w, r, http.StatusOK, "camera", data)
 }
 
 // refreshDiscovery re-runs discovery after the rate-limit interval. The POST
@@ -309,7 +340,7 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 			Form:                 form,
 			Errors:               validationErrors,
 			ErrorList:            orderedCameraErrors(validationErrors),
-			Candidates:           candidates,
+			Candidates:           candidateChoices(candidates),
 			DiscoveryError:       discoveryError,
 			DiscoveryRateLimited: rateLimited,
 			CameraAction:         BasePath + "/wizard/camera",
@@ -580,22 +611,74 @@ func formFromCamera(camera *config.Camera) cameraForm {
 	}
 }
 
-// formFromSelectedCandidate fills the address and MAC only when discovery
-// reported that exact address. An unknown query value is ignored, and an
-// empty reported MAC stays empty rather than being invented.
+// formFromSelectedCandidate fills the name, address and hardware address when
+// discovery reported that exact address. An unknown query value is ignored, an
+// empty reported hardware address stays empty rather than being invented, and
+// a name that is already present is never replaced.
 func formFromSelectedCandidate(form cameraForm, candidates []discovery.Candidate, selected string) cameraForm {
-	selected = strings.TrimSpace(selected)
-	if selected == "" {
+	choice, ok := selectedCandidate(candidates, selected)
+	if !ok {
 		return form
 	}
-	for _, candidate := range candidates {
-		if candidate.Address == selected {
-			form.Address = candidate.Address
-			form.MAC = candidate.MAC
-			break
-		}
+	form.Address = choice.Address
+	form.MAC = choice.MAC
+	if strings.TrimSpace(form.Name) == "" {
+		form.Name = choice.Name
 	}
 	return form
+}
+
+func selectedCandidate(candidates []discovery.Candidate, selected string) (candidateChoice, bool) {
+	selected = strings.TrimSpace(selected)
+	if selected == "" {
+		return candidateChoice{}, false
+	}
+	for index, candidate := range candidates {
+		if candidate.Address == selected {
+			return candidateChoice{Candidate: candidate, Name: candidateDisplayName(candidate, index)}, true
+		}
+	}
+	return candidateChoice{}, false
+}
+
+func candidateChoices(candidates []discovery.Candidate) []candidateChoice {
+	choices := make([]candidateChoice, len(candidates))
+	for index, candidate := range candidates {
+		choices[index] = candidateChoice{Candidate: candidate, Name: candidateDisplayName(candidate, index)}
+	}
+	return choices
+}
+
+// candidateDisplayName uses the vendor and model discovery reported, keeps a
+// repeated value once, and falls back to the candidate's position in the list.
+// The form caps a camera name at 64 characters, so the derived name does too.
+func candidateDisplayName(candidate discovery.Candidate, index int) string {
+	parts := make([]string, 0, 2)
+	for _, value := range []string{candidate.Vendor, candidate.Model} {
+		value = strings.Join(strings.Fields(value), " ")
+		if value == "" {
+			continue
+		}
+		repeated := false
+		for _, part := range parts {
+			if strings.EqualFold(part, value) {
+				repeated = true
+				break
+			}
+		}
+		if !repeated {
+			parts = append(parts, value)
+		}
+	}
+	name := strings.Join(parts, " ")
+	if name == "" {
+		name = "Camera " + strconv.Itoa(index+1)
+	}
+	runes := []rune(name)
+	if len(runes) > 64 {
+		name = strings.TrimSpace(string(runes[:64]))
+	}
+	return name
 }
 
 func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, knownMAC string) (config.Camera, map[string]string) {
