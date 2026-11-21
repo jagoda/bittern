@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/discovery"
 	"bittern.invalid/agent/internal/logging"
@@ -45,11 +46,28 @@ var version = "dev"
 
 // mockApplyApplier lets the browser check finish the wizard's apply page in the
 // preview build. It writes nothing; the real applier is never selected with
-// --ui-mock.
+// --ui-mock. The short pause and the synthetic Frigate step let the browser
+// check see the operation page before it lands on the result.
 type mockApplyApplier struct{}
 
-func (mockApplyApplier) Apply(context.Context, bitternui.ApplyRequest) error {
-	return nil
+const mockApplyDelay = 2 * time.Second
+
+func (a mockApplyApplier) Apply(ctx context.Context, request bitternui.ApplyRequest) error {
+	_, err := a.ApplyWithProgress(ctx, request, nil)
+	return err
+}
+
+func (mockApplyApplier) ApplyWithProgress(ctx context.Context, _ bitternui.ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
+	step := apply.Step{Key: "restart:bittern-frigate.service", Kind: "restart", Unit: "bittern-frigate.service"}
+	if progress != nil {
+		progress(apply.StepProgress{Phase: "apply", Index: 5, Total: 9, Completed: 5, Step: step})
+	}
+	select {
+	case <-time.After(mockApplyDelay):
+		return apply.Result{Status: apply.StatusApplied, Generation: 1}, nil
+	case <-ctx.Done():
+		return apply.Result{Status: apply.StatusInterrupted}, ctx.Err()
+	}
 }
 
 func main() {

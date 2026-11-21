@@ -32,9 +32,9 @@ func TestRouteTableResponses(t *testing.T) {
 			if templates.Lookup(route.Template) == nil {
 				t.Fatalf("template %q is not embedded", route.Template)
 			}
-			if route.Name == "status-fragment" {
+			if route.Name == "status-fragment" || route.Name == "wizard-operation-fragment" {
 				if strings.Contains(body, "<!DOCTYPE html>") || strings.Contains(body, "<main") {
-					t.Fatal("status fragment is a full page")
+					t.Fatalf("%s is a full page", route.Name)
 				}
 				return
 			}
@@ -101,7 +101,8 @@ func TestRouteTableMarksEveryFullPageResponsive(t *testing.T) {
 		if route.Responsive && route.Template == "" {
 			t.Errorf("%s: responsive route has no template", route.Name)
 		}
-		if route.Name != "status-fragment" && route.Template != "" && !route.Responsive && route.Method == http.MethodGet {
+		if route.Name != "status-fragment" && route.Name != "wizard-operation-fragment" &&
+			route.Template != "" && !route.Responsive && route.Method == http.MethodGet {
 			t.Errorf("%s: full-page GET route is not marked responsive", route.Name)
 		}
 	}
@@ -174,11 +175,15 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 	case "wizard-apply":
 		server, client := newTestServer(t, Options{Applier: &fakeApplier{err: errors.New("apply failed")}})
 		completeToReview(t, client, server.URL)
+		disableRedirects(client)
 		return postPage(t, client, server.URL+path, url.Values{})
 	case "wizard-done":
 		server, client := newTestServer(t, Options{})
 		completeToReview(t, client, server.URL)
-		return postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+		if status, body := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{}); status != http.StatusOK {
+			t.Fatalf("apply result status = %d\n%s", status, body)
+		}
+		return getPage(t, client, server.URL+path)
 	case "wizard-camera-submit":
 		server, client := newTestServer(t, Options{})
 		return postPage(t, client, server.URL+path, url.Values{})

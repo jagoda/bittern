@@ -121,9 +121,9 @@ func validateBrowserRouteManifest(manifest []browserRouteManifestEntry, responsi
 			problems = append(problems, fmt.Sprintf("%s: flow %q is not setup, guest, or auth", line, entry.Flow))
 		}
 		switch entry.Prepare {
-		case "", "review", "applied":
+		case "", "review", "started", "applied":
 		default:
-			problems = append(problems, fmt.Sprintf("%s: prepare %q is not review or applied", line, entry.Prepare))
+			problems = append(problems, fmt.Sprintf("%s: prepare %q is not review, started, or applied", line, entry.Prepare))
 		}
 	}
 	for _, entry := range uiRoutes {

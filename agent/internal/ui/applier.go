@@ -32,18 +32,29 @@ type AgentApplier struct {
 // transaction to render and activate it. It never writes rendered files
 // directly.
 func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
+	_, err := a.apply(ctx, request, nil)
+	return err
+}
+
+// ApplyWithProgress is the operation-aware Apply. The progress callback observes
+// the transaction steps; it does not change them.
+func (a AgentApplier) ApplyWithProgress(ctx context.Context, request ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
+	return a.apply(ctx, request, progress)
+}
+
+func (a AgentApplier) apply(ctx context.Context, request ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return err
+			return apply.Result{}, err
 		}
 	}
 	if strings.TrimSpace(request.ConfigPath) == "" {
-		return errors.New("ui: appliance.yaml path is empty")
+		return apply.Result{}, errors.New("ui: appliance.yaml path is empty")
 	}
 
 	cfg, validationErrors := config.Load(request.ConfigPath)
 	if len(validationErrors) > 0 || cfg == nil {
-		return fmt.Errorf("ui: cannot load %s: %s", request.ConfigPath, summarizeConfigErrors(validationErrors))
+		return apply.Result{}, fmt.Errorf("ui: cannot load %s: %s", request.ConfigPath, summarizeConfigErrors(validationErrors))
 	}
 
 	if hostname := strings.TrimSpace(request.Hostname); hostname != "" {
@@ -75,29 +86,29 @@ func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
 
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
-		return fmt.Errorf("ui: encode appliance.yaml: %w", err)
+		return apply.Result{}, fmt.Errorf("ui: encode appliance.yaml: %w", err)
 	}
 	data = append([]byte("# Bittern appliance configuration written by the setup wizard.\n"+
 		"# Rendered files are generated from this document; do not edit them directly.\n\n"), data...)
 
 	validated, validationErrors := config.Parse(data)
 	if len(validationErrors) > 0 || validated == nil {
-		return fmt.Errorf("ui: the setup changes are not valid: %s", summarizeConfigErrors(validationErrors))
+		return apply.Result{}, fmt.Errorf("ui: the setup changes are not valid: %s", summarizeConfigErrors(validationErrors))
 	}
 
 	secretsPath := secretsPathFor(request.ConfigPath, firstNonEmpty(request.SecretsPath, a.SecretsPath))
 	if err := ensureCameraSecrets(validated, secretsPath, request.CameraCredentials); err != nil {
-		return err
+		return apply.Result{}, err
 	}
 	data, err = yaml.Marshal(validated)
 	if err != nil {
-		return fmt.Errorf("ui: encode appliance.yaml: %w", err)
+		return apply.Result{}, fmt.Errorf("ui: encode appliance.yaml: %w", err)
 	}
 	data = append([]byte("# Bittern appliance configuration written by the setup wizard.\n"+
 		"# Rendered files are generated from this document; do not edit them directly.\n\n"), data...)
 
 	if err := writeConfigFile(request.ConfigPath, data); err != nil {
-		return fmt.Errorf("ui: write appliance.yaml: %w", err)
+		return apply.Result{}, fmt.Errorf("ui: write appliance.yaml: %w", err)
 	}
 
 	applyFn := a.applyFn
@@ -107,11 +118,9 @@ func (a AgentApplier) Apply(ctx context.Context, request ApplyRequest) error {
 	options := apply.Options{
 		Logger:      logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New())},
 		SecretsPath: secretsPath,
+		Progress:    progress,
 	}
-	if _, err := applyFn(validated, options); err != nil {
-		return err
-	}
-	return nil
+	return applyFn(validated, options)
 }
 
 func summarizeConfigErrors(validationErrors []config.Error) string {

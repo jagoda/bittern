@@ -79,7 +79,7 @@ The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 | desktop | 1280 by 800 |
 | desktop-wide | 1920 by 1080 |
 
-The manifest has 17 screens from 13 routes, so each run checks 68 route-width screens and writes 68
+The manifest has 19 screens from 15 routes, so each run checks 76 route-width screens and writes 76
 default full-page screenshots, plus an `-expanded` copy for each screen with a closed disclosure.
 Each form factor has two sizes so a layout that only breaks at one end of
 its range is caught: two phone widths for the narrow end and two desktop widths for the wide end.
@@ -122,12 +122,12 @@ the floor, so a control that matches both a 44 role and the floor gets 44. The s
 A failure names the role and the measured size, for example `a "Refresh now" is 99x32, below the
 44x44 navigation target`. A control in the floor role between 24 and 43 warns instead, so an inline
 prose link stays visible as advisory without failing the run. The current templates have no inline
-prose links, so a clean run reports 0 failures and 0 warnings across the 68 route-width screens; the
+prose links, so a clean run reports 0 failures and 0 warnings across the 76 route-width screens; the
 state links and every back link are in a 44 role.
 
 `routes.json` covers every `Responsive` row in `agent/internal/ui/routes.go`, plus all five status
 states. Each entry names the route, the concrete path, the auth flow (`setup`, `guest`, or `auth`),
-and any wizard preparation (`review` or `applied`).
+and any wizard preparation (`review`, `started`, or `applied`).
 
 The Go test in `agent/internal/ui/ui_browser_manifest_test.go` fails when a responsive route is
 missing from the manifest or the manifest names a route that is not a responsive entry. Regenerate

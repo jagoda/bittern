@@ -67,7 +67,9 @@ appear in [the transition contract](#the-transition-contract).
 |   |-- storage           step 3
 |   |-- camera            step 4
 |   |-- review            step 5
-|   `-- done              step 6, result
+|   |-- apply             running operation
+|   |-- result            success, failure, or rollback
+|   `-- done              step 6, legacy success page
 |-- status                persistent, signed in
 |-- cameras               persistent, signed in
 |   |-- {id}/edit         object scoped, transient
@@ -93,8 +95,10 @@ without that session is not the state it names.
 | `/ui/wizard/network` | Show the two links and their carrier before the owner continues. | Welcome submit; storage "Back to network". | `/ui/wizard/storage`; welcome. | Transient |
 | `/ui/wizard/storage` | Show the recording drive, its free space, and the reserve. | Network submit; camera "Back to storage". | `/ui/wizard/camera`; network. | Transient |
 | `/ui/wizard/camera` | Discover or enter the first camera, with discovery evidence and manual fallback. | Storage submit; review when no camera is stored; review "Edit camera". | `/ui/wizard/review`; storage. | Transient |
-| `/ui/wizard/review` | Show exactly what will be written and take the one commit. | Camera submit; done when the session is not applied; apply failure re-renders here. | Apply; camera; welcome. | Transient |
-| `/ui/wizard/done` | Say what was applied, what is running, and what failed. | Apply success redirect only. | Camera list; status; setup today. | Transient, requires `session.Applied` |
+| `/ui/wizard/review` | Show exactly what will be written and take the one commit. | Camera submit; done when the session is not applied. | Apply; camera; welcome. | Transient |
+| `/ui/wizard/apply` | Show the apply that is running, its current step, elapsed time, and whether leaving is safe. | Apply start redirect; reload; reopened tab; the two-second fragment. | `/ui/wizard/result` on completion; status; review when no operation exists. | Transient, resumable from the persisted operation. |
+| `/ui/wizard/result` | Say what happened, including the failing step, the rollback result, the camera check, and the next action. | Apply completion redirect; direct; reload. | Review; status; camera list. | Persistent until the next operation replaces it. |
+| `/ui/wizard/done` | The older success page, retained for a direct visit and existing links. | Direct only; the apply flow now ends at `/ui/wizard/result`. | Camera list; status; setup today. | Transient, requires `session.Applied` |
 
 ### Signed-in destinations
 
@@ -327,10 +331,11 @@ signed-out header shows only sign-in.
 
 | Terminal action | Current (verified or inferred) | Target |
 | --- | --- | --- |
-| Apply success | 303 to `/ui/wizard/done` ([wizard.go](../../agent/internal/ui/wizard.go), `apply`); done is titled "Setup complete" with the camera check when one ran, and the next-step links. `verified`. | The same destination. The header drops `Setup` once the configuration is applied (N5), owned by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the done copy stays descriptive. |
-| Apply, committed but the camera check failed | The same done destination. There is no separate route or state, and the alert says the camera has not delivered a picture under the "Setup complete" title ([wizard.go](../../agent/internal/ui/wizard.go), `apply`, `showDone`; [done.html](../../ui/templates/done.html)). `verified`. | A partial result renders as its own state, not as complete. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the result surface belongs to [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
-| Apply hard failure | The review re-renders at 200 from the POST with every value intact ([wizard.go](../../agent/internal/ui/wizard.go), `apply`). `verified`; that a reload re-submits the POST is `inferred` browser behaviour. | The failing step is rendered from a GET so a reload does not repeat the apply, with the input intact. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer); the operation result is [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
-| Apply in progress | `POST /ui/wizard/apply` holds the request open ([review.html](../../ui/templates/review.html), the apply form); no route renders progress ([routes.go](../../agent/internal/ui/routes.go)). `verified` against the route inventory. | The operation destination and its states, owned by [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). This document does not invent its URL or its states. |
+| Apply start | `POST /ui/wizard/apply` starts one persisted operation and 303s to `/ui/wizard/apply`; an operation that finishes within 100ms redirects straight to its terminal destination ([wizard.go](../../agent/internal/ui/wizard.go), `apply`; [routes.go](../../agent/internal/ui/routes.go)). A second start while one runs 303s to `/ui/wizard/apply?busy=1` and runs nothing. `verified` by `operation_test.go`. | The same destination. The operation section in the status contract remains [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
+| Apply in progress | The operation page shows the current step, elapsed time, completed and remaining steps, and whether leaving is safe. A reload reads the same operation record; the fragment polls every two seconds ([operation.html](../../ui/templates/operation.html), [operation_panel.html](../../ui/templates/operation_panel.html)). `verified`. | The same destination, with the status page showing the same operation after [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) adds its status section. |
+| Apply success | The operation 303s to `/ui/wizard/result`, titled "Configuration applied" with the steps, elapsed time, generation, camera check, and next-step links ([wizard.go](../../agent/internal/ui/wizard.go), `showApplyResult`; [operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The same destination. The header drops `Setup` once the configuration is applied (N5), owned by [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
+| Apply, committed but the camera check failed | The same result destination. The success page says "Configuration applied" and the camera check alert says the camera has not delivered a picture ([operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The result distinguishes the committed apply from the failed camera check. A separate partial-result state remains with [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
+| Apply hard failure | The operation 303s to `/ui/wizard/result`, which names the failing step, the restored generation, the failure, and the next action ([wizard.go](../../agent/internal/ui/wizard.go), `showApplyResult`; [operation_result.html](../../ui/templates/operation_result.html)). `verified`. | The same destination. A failed apply is never rendered from the POST, so a reload does not repeat it. |
 | Camera save, applied | 303 to `/ui/cameras?flash=edited` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`); the list says the change was applied. `verified`. | No change. The result is transient under F8 and the changed row is the persistent record. |
 | Camera save, applied but the snapshot failed | 303 to `/ui/cameras?flash=snapshot-failed`; the message reports only that the snapshot test failed ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`, `flashMessage`). `verified`. | The result states both that the change was applied and that the snapshot failed. Owning ticket: [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing). |
 | Camera save failure | The edit form re-renders at 200 from the POST with the apply error; a validation failure is 422 on the same destination ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`, `renderCameraEdit`). `verified`; the reload repeating the apply is `inferred`. | The failing edit step is rendered from a GET so a reload does not repeat the apply, with the values intact. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) for the form. |
@@ -346,12 +351,13 @@ signed-out header shows only sign-in.
 | Wizard cancel | 303 to `/ui/wizard` after deleting the session ([wizard.go](../../agent/internal/ui/wizard.go), `cancel`); no template invokes the route. `verified` (latent). | Cancel leaves the flow for its entry or the object it came from, without restarting the wizard. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer). |
 | Unknown path or handler failure | The error page ([ui.go](../../agent/internal/ui/ui.go), `notFound`; [auth.go](../../agent/internal/ui/auth.go), `csrfFailure`; [cameras.go](../../agent/internal/ui/cameras.go), `renderError`), with a filled "Open setup" and an "Open status" link. `verified`. | An error destination whose filled exit belongs to the flow that failed, with no return to a flow that cannot recover. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-007](../plan/implementation-plan.md#bit-007-bittern-ui-first-run-wizard-skeleton) for the shared page. |
 
-Two destinations are missing rather than wrong. The operation view has no route: the apply POST
-holds the request open, and [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress)
-owns the destination and its states. A committed apply whose camera check failed has no destination
-of its own: the done page carries it under a title that says the opposite, and
+One state is missing rather than wrong. A committed apply whose camera check failed has no separate
+state: the result page says "Configuration applied" and the camera check alert carries the failed
+picture, and
 [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)
-owns the separate state. Neither URL is invented here.
+owns the separate state. The operation destination now exists at `/ui/wizard/apply`; its status
+counterpart and the update, reset and prewarm writers remain with
+[BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress).
 
 The navigation after every transition is unchanged today: the same three links, plus sign-out only
 when the owner is authenticated. The target is the table in
@@ -372,7 +378,9 @@ rendered for the owner who copied it.
 | Sign in | `/ui/login` | Yes | Renders the sign-in form. `?next=` is contextual and not required. |
 | First-run setup | `/ui/setup` | Conditional | Only while setup is required. After completion a signed-out visit redirects to sign-in, and a signed-in visit redirects to status. |
 | Wizard welcome to review | `/ui/wizard`, `/ui/wizard/network`, `/ui/wizard/storage`, `/ui/wizard/camera`, `/ui/wizard/review` | No | The screen depends on the server-side wizard session. A bookmark without the cookie gets a fresh session, and review redirects to camera when no camera value is stored. |
-| Wizard done | `/ui/wizard/done` | No | Requires `session.Applied`; otherwise it redirects to review and then to camera. |
+| Apply operation | `/ui/wizard/apply` | Yes | Reads the persisted operation record, so a reload, a reopened tab, or a second browser shows the same running operation or redirects to its result. Query `?busy=1` only adds the refusal message. |
+| Apply result | `/ui/wizard/result` | Yes | Renders the persisted terminal result until the next operation replaces it. A running operation redirects back to the operation page. |
+| Wizard done | `/ui/wizard/done` | No | The older success page. Requires `session.Applied`; otherwise it redirects to review and then to camera. The apply flow reaches the result page, which remains readable after the wizard session expires. |
 | Camera result | `/ui/cameras?flash=edited`, `?flash=removed`, `?flash=snapshot-failed` | No | A one-shot result carried in the query. The next navigation loses it. |
 | Sign-in handoff | `/ui/login?next=...` | No | Contextual to the request that was interrupted. |
 | Error page | any failing route | No | It renders the failure of one request, not a destination. |

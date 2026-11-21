@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/discovery"
 )
@@ -25,6 +26,11 @@ const (
 
 	defaultConfigPath = "/etc/bittern/appliance.yaml"
 	discoveryTimeout  = 4 * time.Second
+
+	// applyStartGrace is how long the start request waits for an operation
+	// that finishes immediately. It keeps a fast apply from flashing the
+	// operation page, and never holds the browser for a slow transaction.
+	applyStartGrace = 100 * time.Millisecond
 )
 
 // NetworkCheck is the setup view of the two appliance links.
@@ -99,6 +105,13 @@ type ApplyRequest struct {
 // until BIT-011 builds the apply transaction; tests use a fake.
 type Applier interface {
 	Apply(context.Context, ApplyRequest) error
+}
+
+// OperationApplier runs an apply and exposes the transaction steps as they
+// start. AgentApplier implements it; a plain Applier still works and reports
+// only the operation start and result.
+type OperationApplier interface {
+	ApplyWithProgress(context.Context, ApplyRequest, func(apply.StepProgress)) (apply.Result, error)
 }
 
 // ErrApplyNotImplemented is returned by StubApplier.
@@ -308,8 +321,7 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 	}
 
 	session.Camera = &camera
-	session.Applied = false
-	session.Snapshots = nil
+	session.resetApplied()
 	http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
 }
 
@@ -336,16 +348,119 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	request := h.applyRequest(r, session)
-	if err := h.applier.Apply(r.Context(), request); err != nil {
-		data := h.reviewData(r, session)
-		data.ApplyError = applyFailureMessage(err)
-		h.render(w, r, http.StatusOK, "review", data)
+	_, started, err := h.operations.start(operationKindApply)
+	if err != nil {
+		h.render(w, r, http.StatusInternalServerError, "error", pageData{
+			Title:    "The apply could not start",
+			Message:  "Bittern could not record the apply operation, so it did not start the transaction.",
+			NextStep: "Open status to check the appliance, then return to review and try again. This request changed nothing.",
+		})
+		return
+	}
+	if !started {
+		// A second start never queues and never runs beside the first one.
+		http.Redirect(w, r, BasePath+"/wizard/apply?busy=1", http.StatusSeeOther)
 		return
 	}
 
-	session.Applied = true
-	session.Snapshots = h.snapshotResults(r.Context(), request.Cameras)
-	http.Redirect(w, r, BasePath+"/wizard/done", http.StatusSeeOther)
+	go h.runApplyOperation(request, session)
+
+	select {
+	case <-h.operations.doneChannel():
+		http.Redirect(w, r, h.operationDestination(), http.StatusSeeOther)
+	case <-time.After(applyStartGrace):
+		// The browser is free before the long work. Reloading this destination
+		// shows the same operation.
+		http.Redirect(w, r, BasePath+"/wizard/apply", http.StatusSeeOther)
+	}
+}
+
+// runApplyOperation owns the background apply. It deliberately does not use the
+// request context: closing the browser must not cancel the appliance change.
+func (h *handler) runApplyOperation(request ApplyRequest, session *wizardSession) {
+	ctx := context.Background()
+	var (
+		result apply.Result
+		err    error
+	)
+	if applier, ok := h.applier.(OperationApplier); ok {
+		result, err = applier.ApplyWithProgress(ctx, request, h.operations.progress)
+	} else {
+		err = h.applier.Apply(ctx, request)
+	}
+	if err != nil && result.Failure == "" {
+		result.Failure = operationFailureMessage(err)
+	}
+
+	var snapshots []SnapshotResult
+	if err == nil && (result.Status == "" || result.Status == apply.StatusApplied) {
+		h.operations.note("Checking the camera picture")
+		snapshots = h.snapshotResults(ctx, request.Cameras)
+		session.markApplied(snapshots)
+	}
+	h.operations.finish(result, err, snapshots)
+}
+
+func (h *handler) showApplyOperation(w http.ResponseWriter, r *http.Request) {
+	record := h.operations.snapshot()
+	if record != nil && record.State != operationStateRunning {
+		http.Redirect(w, r, h.operationDestination(), http.StatusSeeOther)
+		return
+	}
+	h.render(w, r, http.StatusOK, "operation", pageData{
+		Title:                "Applying configuration",
+		Step:                 5,
+		Preview:              h.preview,
+		Operation:            operationView(record, h.now(), r.URL.Query().Get("busy") == "1"),
+		OperationFragmentURL: BasePath + "/wizard/apply/fragment",
+	})
+}
+
+func (h *handler) showApplyOperationFragment(w http.ResponseWriter, r *http.Request) {
+	record := h.operations.snapshot()
+	if record != nil && record.State != operationStateRunning {
+		w.Header().Set("HX-Redirect", h.operationDestination())
+		return
+	}
+	h.render(w, r, http.StatusOK, "operation-panel", pageData{
+		Operation: operationView(record, h.now(), false),
+	})
+}
+
+func (h *handler) showApplyResult(w http.ResponseWriter, r *http.Request) {
+	record := h.operations.snapshot()
+	if record != nil && record.State == operationStateRunning {
+		http.Redirect(w, r, BasePath+"/wizard/apply", http.StatusSeeOther)
+		return
+	}
+	title := "Apply result"
+	if record != nil {
+		switch record.State {
+		case operationStateSucceeded:
+			title = "Configuration applied"
+		case operationStateRolledBack:
+			title = "Configuration rolled back"
+		case operationStateFailed:
+			title = "Configuration not applied"
+		}
+	}
+	h.render(w, r, http.StatusOK, "operation-result", pageData{
+		Title:     title,
+		Step:      resultStep(record),
+		Preview:   h.preview,
+		Operation: operationView(record, h.now(), false),
+	})
+}
+
+func (h *handler) operationDestination() string {
+	return BasePath + "/wizard/result"
+}
+
+func resultStep(record *Operation) int {
+	if record != nil && record.State == operationStateSucceeded {
+		return 6
+	}
+	return 5
 }
 
 func (h *handler) showDone(w http.ResponseWriter, r *http.Request) {
@@ -353,7 +468,8 @@ func (h *handler) showDone(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !session.Applied {
+	applied, snapshots := session.appliedResult()
+	if !applied {
 		http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
 		return
 	}
@@ -361,7 +477,7 @@ func (h *handler) showDone(w http.ResponseWriter, r *http.Request) {
 		Title:     "Setup complete",
 		Step:      6,
 		Preview:   h.preview,
-		Snapshots: session.Snapshots,
+		Snapshots: snapshots,
 	})
 }
 
@@ -423,6 +539,17 @@ func (h *handler) applyRequest(r *http.Request, session *wizardSession) ApplyReq
 		Cameras:           cameras,
 		CameraCredentials: credentials,
 	}
+}
+
+func operationFailureMessage(err error) string {
+	if errors.Is(err, ErrApplyNotImplemented) {
+		return "Apply is not available in this preview build. Nothing on the appliance has changed."
+	}
+	message := err.Error()
+	if len(message) > 300 {
+		message = message[:300]
+	}
+	return message
 }
 
 func applyFailureMessage(err error) string {
@@ -702,12 +829,33 @@ func cameraViews(cameras []config.Camera) []cameraView {
 }
 
 type wizardSession struct {
+	mu            sync.Mutex
 	token         string
 	expires       time.Time
 	Camera        *config.Camera
 	CredentialURL string
 	Applied       bool
 	Snapshots     []SnapshotResult
+}
+
+func (s *wizardSession) resetApplied() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Applied = false
+	s.Snapshots = nil
+}
+
+func (s *wizardSession) markApplied(snapshots []SnapshotResult) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Applied = true
+	s.Snapshots = append([]SnapshotResult(nil), snapshots...)
+}
+
+func (s *wizardSession) appliedResult() (bool, []SnapshotResult) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Applied, append([]SnapshotResult(nil), s.Snapshots...)
 }
 
 type sessionStore struct {

@@ -1,0 +1,10 @@
+{{define "operation"}}{{template "head" .}}
+{{template "wizard-progress" .}}
+<h1>Applying configuration</h1>
+<p class="lede">Bittern is validating, writing, and starting the configuration. You can leave this page; the appliance continues the apply.</p>
+{{template "preview-notice" .}}
+<div id="operation-panel" hx-get="{{.OperationFragmentURL}}" hx-trigger="every 2s" hx-target="this" hx-swap="innerHTML" aria-live="polite">
+{{template "operation-panel" .}}
+</div>
+<p class="action-links"><a href="/ui/wizard/apply">Refresh now</a> <a href="/ui/status">Open status</a></p>
+{{template "foot" .}}{{end}}

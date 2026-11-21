@@ -33,8 +33,10 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   BIT-028.
 - Backlog status on 2026-11-15: the near-term queue was reordered after the camera adoption POC
   slice, the camera wizard UX findings, the findings and principles process, and the status-page
-  tickets. BIT-014 operation progress is not implemented and is the shared dependency for BIT-028,
-  BIT-030 and BIT-031. BIT-031 is blocked until the BIT-010 support-bundle slice lands. BIT-009
+  tickets. The apply operation view from BIT-014 landed on 2026-11-21. The status operation section,
+  the update, reset and prewarm writers, and the automatic no-JavaScript refresh remain open, so
+  BIT-014 is still the shared dependency for BIT-028, BIT-030 and BIT-031. BIT-031 is blocked until
+  the BIT-010 support-bundle slice lands. BIT-009
   updates, BIT-010 reset and the mkosi image are release-critical and stay ahead of the NVR
   surfaces. The next hardware gate is the Level 2 rerun on a fresh Debian install after the
   2026-11-17 run failed its reboot checks; another Level 1 retry is not a gate. The reorder and its
@@ -46,11 +48,13 @@ over TLS ([ADR 0019](../adr/0019-ui-stack.md)). Live video remains open
   browser check under `tests/browser`; schema v2, its validator and migration; the Go
   config loader and renderer; read-only hardware detection; the apply transaction and first-boot
   provisioning; the status contract and daemon; the wizard and status page with vendored HTMX,
-  the BIT-019 setup token QR and live setup checks; the TLS UI listener, sessions, CSRF and login
+  the BIT-019 setup token QR and live setup checks; the persisted apply operation view; the TLS UI
+  listener, sessions, CSRF and login
   rate limiting; the `bittern` CLI; `packaging/storage-setup.sh`, run by `install.sh`; render,
   status and first-boot goldens.
 - Missing: the rest of camera adoption (ONVIF device evidence, a bounded unicast sweep, re-probe),
-  BIT-014 operation progress, the support bundle, updates, reset, signing, the image, and a separate
+  the rest of BIT-014 (status operation section, update, reset and prewarm writers, automatic
+  no-JavaScript refresh), the support bundle, updates, reset, signing, the image, and a separate
   live verification record for the wired Frigate env file (unknown). The QEMU reboot proves the unit
   lifecycle and Frigate health, not the env file contents. The setup network and storage checks now
   read the live status builder. The QEMU harness and the Frigate fixture ran for the first time on
@@ -153,13 +157,14 @@ The next hardware gate is Level 2, item 3.
    cycle. It is a prerequisite of BIT-020 because the responsive check must cover the QR,
    the grouped token and the short code. The numbers are kept, not renumbered, so every item
    still matches its ticket.
-2. **BIT-020 responsive and mobile-friendly UI.** Landed on 2026-11-17 for the 13 routes that exist:
-   `make ui-browser-check` checked 68 of 68 route-width screens, wrote 68 screenshots, and covered
-   13 routes at four widths: 360 by 800, 390 by 844, 1280 by 800 and 1920 by 1080. It passed with
-   0 failures and 216 warnings. It depends on BIT-019. Updates, logs, support and reset have no
-   routes yet (BIT-010, BIT-030, BIT-031), so the check cannot cover them until they exist; the
-   ticket's status paragraph records the rest of the open coverage. The head of the queue is now
-   item 3, the hardware Level 2 gate.
+2. **BIT-020 responsive and mobile-friendly UI.** Landed on 2026-11-17 for the 13 routes that
+   existed then: `make ui-browser-check` checked 68 of 68 route-width screens and wrote 68
+   screenshots at four widths: 360 by 800, 390 by 844, 1280 by 800 and 1920 by 1080, with 0
+   failures and 216 warnings. On 2026-11-21 the apply operation routes brought the check to 19
+   screens from 15 routes, 76 of 76 route-width screens, 0 failures and 0 warnings. It depends on
+   BIT-019. Updates, logs, support and reset have no routes yet (BIT-010, BIT-030, BIT-031), so the
+   check cannot cover them until they exist; the ticket's status paragraph records the rest of the
+   open coverage. The head of the queue is now item 3, the hardware Level 2 gate.
 3. **Hardware Level 2 on a fresh Debian 13 install.** This replaces the Level 1 retry. Level 2 ran
    on 2026-11-17 and failed its reboot checks: `systemd-networkd` was disabled, and
    `bittern-frigate` was disabled and inactive, so neither survived the reboot. Both are fixed in
@@ -179,10 +184,12 @@ The next hardware gate is Level 2, item 3.
 5. **BIT-013 Frigate image prewarm and offline path.** Release-critical for the first-camera apply
    and a declared dependency of BIT-014. It keeps the cold image pull out of the first apply and out
    of the Level 2 failure path once it lands.
-6. **BIT-014 long-running operation progress.** The shared dependency for BIT-028 (probe and apply
-   progress), BIT-030 and BIT-031. It must land before any of them; it is not optional polish. Its
-   declared dependency on BIT-013 puts BIT-009 and BIT-013 on the critical path to the setup
-   gateway, not only on the release path.
+6. **BIT-014 long-running operation progress.** The apply operation view and its tests landed on
+   2026-11-21. The status operation section, the update, reset and prewarm writers, and the automatic
+   no-JavaScript refresh remain. It is the shared dependency for BIT-028 (probe and apply progress),
+   BIT-030 and BIT-031, so it must finish before any of them; it is not optional polish. Its declared
+   dependency on BIT-013 puts BIT-009 and BIT-013 on the critical path to the setup gateway, not only
+   on the release path.
 7. **BIT-010 support-bundle slice.** The support bundle is the blocker for BIT-031. The minimal
    slice is the collector, the path and field allowlist, the redaction report, the manifest and
    SHA256SUMS, the bounded size defaults, and the fixture tests. The reset levels are not required
@@ -795,22 +802,25 @@ the fragment, the same token in readable groups, and a short one-time code fallb
 **Depends on.** BIT-007, BIT-011. **Size.** M.
 
 ### BIT-020 Responsive and mobile-friendly web UI
-**Status.** Landed on 2026-11-17 for the routes that exist, not a blanket done.
+**Status.** Landed on 2026-11-17 for the routes that existed then, not a blanket done.
 `make ui-browser-check`, the check from
 [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md), checked 68 of 68 route-width
 screens, wrote 68 screenshots, and covered 13 routes at four widths: 360 by 800, 390 by 844,
 1280 by 800 and 1920 by 1080. It passed with 0 failures: no page-level horizontal overflow, no
 control outside the viewport, no overlapped or unfocusable control, and nothing below the 24 by 24
 floor. It reported 216 warnings, all below 44 by 44: the 25 to 31 pixel links (status navigation,
-"Refresh now", "Manage cameras", "Back to setup", "Open status") and the header controls. That
-warning list is the evidence for [OQ-26](../open-questions.md) and does not answer it. The route
+"Refresh now", "Manage cameras", "Back to setup", "Open status") and the header controls. The
+2026-11-21 apply operation run covered 19 screens from 15 routes, 76 of 76 route-width screens, and
+passed with 0 failures and 0 warnings; the new operation and result links use the 44 by 44
+navigation role. That warning history is the evidence for [OQ-26](../open-questions.md) and does
+not answer it. The route
 manifest drift test, the generated README route table test and the stylesheet layout invariants test
 keep the check from drifting silently. The run evidence is in
 [the browser check first-run note](../notes/2026-11-17-browser-check-first-run.md) and
 [the 360 width note](../notes/2026-11-17-360-width-browser-check.md).
 
 Three things keep this from a blanket done. Updates, logs, support and reset have no routes yet
-(BIT-010, BIT-030, BIT-031), so the check covers 13 routes and cannot cover them until they exist;
+(BIT-010, BIT-030, BIT-031), so the check covers 15 routes and cannot cover them until they exist;
 [OQ-29](../open-questions.md) makes each UI ticket add its routes in the same change. Screenshots go
 to the gitignored `build/ui-screenshots/` because [OQ-28](../open-questions.md) is open, so the
 ticket's "linked from the UI README" acceptance path is satisfied by that link. A real phone scan of

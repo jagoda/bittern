@@ -161,7 +161,7 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 	if statusCode != http.StatusOK {
 		t.Fatalf("done status: %d\n%s", statusCode, done)
 	}
-	assertContains(t, done, "Setup complete", "Open status")
+	assertContains(t, done, "Configuration applied", "Open status")
 	if len(applier.calls) != 1 {
 		t.Fatalf("apply calls: %d", len(applier.calls))
 	}
@@ -289,7 +289,7 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 	if statusCode != http.StatusOK {
 		t.Fatalf("done status: %d\n%s", statusCode, done)
 	}
-	assertContains(t, done, "Setup complete", "Frigate returned a picture", "image/jpeg", "4096 bytes")
+	assertContains(t, done, "Configuration applied", "Frigate returned a picture", "image/jpeg", "4096 bytes")
 	if len(applier.calls) != 1 {
 		t.Fatalf("apply calls: %d", len(applier.calls))
 	}
@@ -436,7 +436,7 @@ func TestWizardShowsFailedCameraCheckAfterApply(t *testing.T) {
 		t.Fatalf("done status: %d\n%s", statusCode, done)
 	}
 	assertContains(t, done,
-		"Setup complete",
+		"Configuration applied",
 		"has not delivered a picture yet",
 		"HTTP 404",
 		"The configuration is applied",
@@ -452,10 +452,11 @@ func TestStubApplyExplainsWhatToDoNext(t *testing.T) {
 		t.Fatalf("apply status: %d", statusCode)
 	}
 	assertContains(t, body,
-		"apply is not implemented",
+		"Configuration not applied",
+		"Apply is not available in this preview build",
 		"Nothing on the appliance has changed",
-		"BIT-011",
-		"The configuration was not applied",
+		"No completed rollback is recorded",
+		"Open status",
 	)
 	if strings.Contains(body, "goroutine") || strings.Contains(body, "panic:") {
 		t.Fatal("apply error page leaks a stack trace")

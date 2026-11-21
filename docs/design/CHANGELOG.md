@@ -19,6 +19,23 @@ Versions are internal to the design documents. Bittern does not publish a packag
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
 
+## v0.8: 2026-11-21
+
+- Class: flow
+- What changed: added `/ui/wizard/apply` and `/ui/wizard/result` to the first-run destination map,
+  and recorded that the apply operation is resumable, refuses a second start, and terminates at the
+  result page for success, failure, and rollback. The operation pattern's apply
+  state now exists in the templates; its status section and the update, reset and prewarm writers
+  remain with [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress).
+- Why: the review POST previously held the browser open through a multi-minute cold pull, so the
+  owner could not see the running step, the elapsed time, or a persistent result. The new
+  destinations make reload, back, and a second tab safe.
+- Evidence: `build/ui-screenshots/wizard-operation-360x800.png`,
+  `build/ui-screenshots/wizard-operation-1280x800.png`,
+  `build/ui-screenshots/wizard-result-360x800.png`, and
+  `build/ui-screenshots/wizard-result-1280x800.png`; the reload and busy tests in
+  `agent/internal/ui/operation_test.go`.
+
 ## v0.7: 2026-11-21
 
 - Class: token

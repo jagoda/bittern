@@ -103,6 +103,8 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 		templates:   templates,
 		static:      http.FileServer(http.FS(staticFS)),
 		sessions:    newSessionStore(options.Now),
+		operations:  newOperationManager(options.StateRoot, options.Now),
+		now:         options.Now,
 		status:      options.Status,
 		checks:      options.Checks,
 		applier:     options.Applier,
@@ -125,6 +127,8 @@ type handler struct {
 	templates   *template.Template
 	static      http.Handler
 	sessions    *sessionStore
+	operations  *operationManager
+	now         func() time.Time
 	status      StatusProvider
 	checks      ChecksProvider
 	applier     Applier
@@ -163,6 +167,8 @@ type pageData struct {
 	BackURL                string
 	BackLabel              string
 	ApplyError             string
+	Operation              OperationView
+	OperationFragmentURL   string
 	Message                string
 	NextStep               string
 	Status                 status.Document

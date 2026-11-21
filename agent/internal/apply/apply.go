@@ -261,6 +261,15 @@ func (r *runner) executeFrom(index int) (Result, error) {
 		}
 		for i := index; i < len(r.journal.Steps); i++ {
 			step := r.journal.Steps[i]
+			if r.options.Progress != nil {
+				r.options.Progress(StepProgress{
+					Phase:     r.journal.Phase,
+					Index:     i,
+					Total:     len(r.journal.Steps),
+					Completed: i,
+					Step:      step,
+				})
+			}
 			if r.options.BeforeStep != nil {
 				if err := r.options.BeforeStep(step); err != nil {
 					if errors.Is(err, ErrPowerLoss) {

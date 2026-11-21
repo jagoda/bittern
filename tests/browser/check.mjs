@@ -189,21 +189,40 @@ async function ensureCameraReview(page, baseURL, state) {
   }
 }
 
+async function startApply(page, baseURL, state) {
+  await ensureCameraReview(page, baseURL, state);
+  if (state.started || state.applied) {
+    return;
+  }
+  try {
+    await Promise.all([
+      page.waitForURL("**/ui/wizard/apply", { timeout: 15_000 }),
+      page.getByRole("button", { name: "Apply configuration" }).click(),
+    ]);
+    state.started = true;
+  } catch (error) {
+    const alert = await page.locator(".alert").innerText().catch(() => "");
+    throw new Error(
+      `the apply step did not reach the operation page: ${error.message}${alert ? ` (${alert})` : ""}`,
+    );
+  }
+}
+
 async function ensureApplied(page, baseURL, state) {
   await ensureCameraReview(page, baseURL, state);
   if (state.applied) {
     return;
   }
+  if (!state.started) {
+    await startApply(page, baseURL, state);
+  }
   try {
-    await Promise.all([
-      page.waitForURL("**/ui/wizard/done", { timeout: 15_000 }),
-      page.getByRole("button", { name: "Apply configuration" }).click(),
-    ]);
+    await page.waitForURL("**/ui/wizard/result", { timeout: 20_000 });
     state.applied = true;
   } catch (error) {
     const alert = await page.locator(".alert").innerText().catch(() => "");
     throw new Error(
-      `the apply step did not reach done: ${error.message}${alert ? ` (${alert})` : ""}`,
+      `the apply step did not reach the result page: ${error.message}${alert ? ` (${alert})` : ""}`,
     );
   }
 }
@@ -211,6 +230,8 @@ async function ensureApplied(page, baseURL, state) {
 async function prepareEntry(page, entry, baseURL, state) {
   if (entry.prepare === "review") {
     await ensureCameraReview(page, baseURL, state);
+  } else if (entry.prepare === "started") {
+    await startApply(page, baseURL, state);
   } else if (entry.prepare === "applied") {
     await ensureApplied(page, baseURL, state);
   }
@@ -316,7 +337,7 @@ async function main() {
       }
       await signIn(page, server.adminPassword);
 
-      const state = { review: false, applied: false };
+      const state = { review: false, started: false, applied: false };
       for (const entry of authEntries) {
         try {
           await prepareEntry(page, entry, server.baseURL, state);

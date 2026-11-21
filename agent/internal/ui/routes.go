@@ -110,8 +110,21 @@ var uiRoutes = []route{
 		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showReview),
 	},
 	{
-		Name: "wizard-apply", Method: http.MethodPost, Pattern: "/ui/wizard/apply", Template: "review",
-		Auth: true, Status: http.StatusOK, Handler: routeHandler((*handler).apply),
+		Name: "wizard-apply", Method: http.MethodPost, Pattern: "/ui/wizard/apply",
+		Auth: true, Status: http.StatusSeeOther, Handler: routeHandler((*handler).apply),
+	},
+	{
+		Name: "wizard-operation", Method: http.MethodGet, Pattern: "/ui/wizard/apply", Template: "operation",
+		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showApplyOperation),
+	},
+	{
+		Name: "wizard-operation-fragment", Method: http.MethodGet, Pattern: "/ui/wizard/apply/fragment",
+		Template: "operation-panel", Auth: true, Status: http.StatusOK,
+		Handler: routeHandler((*handler).showApplyOperationFragment),
+	},
+	{
+		Name: "wizard-result", Method: http.MethodGet, Pattern: "/ui/wizard/result", Template: "operation-result",
+		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showApplyResult),
 	},
 	{
 		Name: "wizard-done", Method: http.MethodGet, Pattern: "/ui/wizard/done", Template: "done",

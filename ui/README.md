@@ -17,8 +17,14 @@ the product service. The status API stays on its separate loopback listener.
 ## Implemented flow
 
 The UI is served behind `bitternd --ui`. Without `--ui-mock` its applier persists the wizard's
-`appliance.yaml` changes and calls the BIT-011 apply transaction. `--ui-mock` keeps the stub and
-writes nothing. The camera step discovers cameras on `cam0` with layered, best-effort evidence:
+`appliance.yaml` changes and calls the BIT-011 apply transaction. The apply POST starts one
+persisted operation under the state root and redirects to `/ui/wizard/apply`; the operation page
+polls a fragment with HTMX, shows the current step, elapsed time, completed and remaining steps, and
+survives a reload or a closed browser. A second start is refused while one runs. On completion the
+operation leads to `/ui/wizard/result`, which reports success with the camera check, or names the
+failing step, the restored generation, and the next action after a failure or rollback. `--ui-mock`
+keeps the stub and writes nothing. The camera step discovers cameras on `cam0` with layered,
+best-effort evidence:
 the dnsmasq lease and ARP table, ONVIF WS-Discovery, an unauthenticated ONVIF device-information
 attempt, and an RTSP `OPTIONS` probe. ONVIF is an optimization, not a requirement. Discovery is
 read-only and bounded; every layer result is shown, and a camera that does not appear can always be
@@ -79,7 +85,10 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | POST | `/ui/wizard/camera/discover` | - | Yes | No |
 | POST | `/ui/wizard/camera` | `camera` | Yes | No |
 | GET | `/ui/wizard/review` | `review` | Yes | Yes |
-| POST | `/ui/wizard/apply` | `review` | Yes | No |
+| POST | `/ui/wizard/apply` | - | Yes | No |
+| GET | `/ui/wizard/apply` | `operation` | Yes | Yes |
+| GET | `/ui/wizard/apply/fragment` | `operation-panel` | Yes | No |
+| GET | `/ui/wizard/result` | `operation-result` | Yes | Yes |
 | GET | `/ui/wizard/done` | `done` | Yes | Yes |
 | POST | `/ui/wizard/cancel` | - | Yes | No |
 | GET | `/ui/cameras` | `cameras` | Yes | Yes |
@@ -106,7 +115,10 @@ remaining cards pair up. The fragment carries the same grid wrapper, so the HTMX
 layout. A preview build names the review configuration as a preview instead of showing the temporary
 preview path; a real appliance shows the configured path. The apply boundary is an `Applier`
 interface: `AgentApplier` writes the validated config and calls the apply transaction, `StubApplier`
-returns `apply is not implemented`, and tests use a fake.
+returns `apply is not implemented`, and tests use a fake. `AgentApplier` also implements
+`OperationApplier`, which observes the transaction steps without changing them. The operation
+record is `<state-root>/operation.json` at mode 0600 and contains the step key and label, counts,
+start and finish times, and the redacted result; it never contains a camera URL or secret.
 
 The camera form collects a username and password. The wizard builds the complete RTSP URL with
 percent-encoded credentials, keeps the password out of every rendered page, and passes the URL to the
@@ -134,7 +146,7 @@ If the selected address is inside the `cam0` dynamic pool, the wizard uses the M
 discovery result (never from the form) and writes a reservation. The renderer emits the Bittern-owned
 `/etc/dnsmasq.d/bittern-reservation.conf`, and the cleanup script recognises its name and generated
 header. A manual reservation in another file is left alone and fails the clean-state check.
-After apply, the done page asks Frigate for the camera's latest JPEG through the loopback API and
+After apply, the result page asks Frigate for the camera's latest JPEG through the loopback API and
 shows success or a specific failure.
 
 `/ui/cameras` is the managed list. It reads the status document's `cameras` section, which combines

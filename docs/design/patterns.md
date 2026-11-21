@@ -247,9 +247,11 @@ reconnected, stale view.
 | O8 | Reduced motion removes the spinner movement but keeps the step, the elapsed time, and the result. | Q5 and the reduced-motion pass. |
 | O9 | The result is persistent, not a toast. A refresh shows the same result. | Q5 and the reload test. |
 
-The current apply holds the review POST open, shows a 250ms spinner with "Applying...", and loses
-the view on refresh. O3 and O4 are the gap that
-[BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) owns.
+The apply now starts a persisted operation, redirects to `/ui/wizard/apply`, and records the
+current step, the elapsed time, and the terminal result. A reload shows the same operation, and a
+second start is refused. The operation section in the status contract, the update, reset and
+prewarm writers, and the no-JavaScript automatic refresh remain with
+[BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress).
 
 ## Destructive action
 

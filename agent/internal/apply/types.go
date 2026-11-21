@@ -74,6 +74,18 @@ type Logger interface {
 	Printf(format string, args ...any)
 }
 
+// StepProgress is one observation of the transaction before a step runs. It is
+// read-only: a Progress callback cannot change the plan, the journal, or the
+// result. Phase is PhaseApply or PhaseRollback, Index is zero-based, and
+// Completed counts the steps whose journal entries are already written.
+type StepProgress struct {
+	Phase     string `json:"phase"`
+	Index     int    `json:"index"`
+	Total     int    `json:"total"`
+	Completed int    `json:"completed"`
+	Step      Step   `json:"step"`
+}
+
 // Check is one native validation of a generated artifact.
 type Check struct {
 	Name    string `json:"name"`
@@ -262,4 +274,9 @@ type Options struct {
 	// BeforeStep is a test seam. Returning ErrPowerLoss stops the process
 	// model without rolling back or marking the current step complete.
 	BeforeStep func(Step) error
+
+	// Progress observes the step that is about to run. It is a UI seam and
+	// never changes the transaction. The callback may run on the goroutine that
+	// drives Apply.
+	Progress func(StepProgress)
 }

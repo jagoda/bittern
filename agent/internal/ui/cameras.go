@@ -91,6 +91,10 @@ func (h *handler) submitCameraEdit(w http.ResponseWriter, r *http.Request) {
 	if credentialURL != "" {
 		request.CameraCredentials[camera.ID] = credentialURL
 	}
+	if h.operations.running() {
+		h.renderCameraEdit(w, r, existing, form, nil, "An apply is already running. Wait for it to finish on the operation page, then save the camera change again. This form was not applied.")
+		return
+	}
 	if err := h.applier.Apply(r.Context(), request); err != nil {
 		h.renderCameraEdit(w, r, existing, form, nil, applyFailureMessage(err))
 		return
@@ -148,6 +152,16 @@ func (h *handler) removeCamera(w http.ResponseWriter, r *http.Request) {
 		ConfigPath:  h.configPath(),
 		SecretsPath: h.secretsPath(),
 		Cameras:     cameras,
+	}
+	if h.operations.running() {
+		h.render(w, r, http.StatusOK, "camera-remove", pageData{
+			Title:      "Remove camera",
+			Preview:    h.preview,
+			CameraID:   camera.ID,
+			CameraList: status.CamerasSection{Items: []status.CameraSection{{ID: camera.ID, Name: camera.Name, Address: camera.Address}}},
+			ApplyError: "An apply is already running. Wait for it to finish on the operation page, then remove the camera again. Nothing was removed.",
+		})
+		return
 	}
 	if err := h.applier.Apply(r.Context(), request); err != nil {
 		h.render(w, r, http.StatusOK, "camera-remove", pageData{
