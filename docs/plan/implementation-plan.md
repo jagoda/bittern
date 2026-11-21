@@ -1949,6 +1949,10 @@ the camera-variant field fix in
 The proposed security-release policy and release automation are in
 [ADR 0021](../adr/0021-security-updates.md). The transaction scope above is unchanged.
 
+**Signing and slots.** Signing depends on [ADR 0029](../adr/0029-release-signing-and-key-custody.md),
+proposed, and the slot assumption is [ADR 0030](../adr/0030-ab-from-the-first-image.md), proposed;
+the transaction never writes a bootloader or claims an OS slot.
+
 **Acceptance.**
 - An injected start failure restores the previous bundle and config.
 - The database backup restores; unsigned or wrong-generation manifests are rejected.
@@ -2141,6 +2145,11 @@ Debian installer or a manual payload copy.
   an answer to OQ-04 or OQ-05; the A/B layout follows those decisions.
 - Do not add a second installer, a desktop, or a package set that the manual Debian path does not
   need. The image is the same appliance, not a new product.
+
+**Slot assumption.** [ADR 0030](../adr/0030-ab-from-the-first-image.md), proposed, would make the
+shipped image two-slot; the mechanism remains [OQ-04](../open-questions.md) and a single-slot image
+stays a test artifact until the ADR is accepted.
+
 **Acceptance.**
 - The documented build command produces the image from a clean checkout and fails with a clear
   message when an input is missing or a package cannot be pinned.
