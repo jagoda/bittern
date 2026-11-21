@@ -52,13 +52,9 @@ func TestPaletteMeetsWCAGAA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	colorPattern := regexp.MustCompile(`--color-([a-z0-9-]+):\s*(#[0-9a-fA-F]{6});`)
-	colors := make(map[string]string)
-	for _, match := range colorPattern.FindAllStringSubmatch(string(css), -1) {
-		colors[match[1]] = match[2]
-	}
-	if len(colors) == 0 {
-		t.Fatal("no palette colors found in stylesheet")
+	variables := stylesheetVariables(string(css))
+	if len(variables) == 0 {
+		t.Fatal("no variables found in stylesheet")
 	}
 
 	pairs := []struct {
@@ -66,25 +62,25 @@ func TestPaletteMeetsWCAGAA(t *testing.T) {
 		background string
 		minimum    float64
 	}{
-		{"text", "background", 4.5},
-		{"muted", "background", 4.5},
-		{"link", "background", 4.5},
-		{"text", "surface", 4.5},
-		{"muted", "surface", 4.5},
-		{"link", "surface", 4.5},
-		{"on-primary", "primary", 4.5},
-		{"on-primary", "primary-hover", 4.5},
-		{"ok-text", "ok-background", 4.5},
-		{"degraded-text", "degraded-background", 4.5},
-		{"failed-text", "failed-background", 4.5},
-		{"unknown-text", "unknown-background", 4.5},
-		{"info-text", "info-background", 4.5},
-		{"focus", "background", 3.0},
-		{"focus", "surface", 3.0},
+		{"color-text", "color-page", 4.5},
+		{"color-text-muted", "color-page", 4.5},
+		{"color-link", "color-page", 4.5},
+		{"color-text", "color-surface", 4.5},
+		{"color-text-muted", "color-surface", 4.5},
+		{"color-link", "color-surface", 4.5},
+		{"color-on-action", "color-action", 4.5},
+		{"color-on-action", "color-action-hover", 4.5},
+		{"color-ok-text", "color-ok-surface", 4.5},
+		{"color-degraded-text", "color-degraded-surface", 4.5},
+		{"color-failed-text", "color-failed-surface", 4.5},
+		{"color-unknown-text", "color-unknown-surface", 4.5},
+		{"color-notice-text", "color-notice-surface", 4.5},
+		{"color-focus", "color-page", 3.0},
+		{"color-focus", "color-surface", 3.0},
 	}
 	for _, pair := range pairs {
-		foreground, foregroundOK := colors[pair.foreground]
-		background, backgroundOK := colors[pair.background]
+		foreground, foregroundOK := resolveStylesheetValue(variables, pair.foreground)
+		background, backgroundOK := resolveStylesheetValue(variables, pair.background)
 		if !foregroundOK || !backgroundOK {
 			t.Errorf("palette is missing %s or %s", pair.foreground, pair.background)
 			continue
@@ -94,6 +90,35 @@ func TestPaletteMeetsWCAGAA(t *testing.T) {
 			t.Errorf("%s on %s contrast %.2f is below %.2f", pair.foreground, pair.background, ratio, pair.minimum)
 		}
 	}
+}
+
+func stylesheetVariables(css string) map[string]string {
+	variablePattern := regexp.MustCompile(`(?m)(--[a-z0-9-]+):\s*([^;]+);`)
+	variables := make(map[string]string)
+	for _, match := range variablePattern.FindAllStringSubmatch(css, -1) {
+		variables[match[1]] = strings.TrimSpace(match[2])
+	}
+	return variables
+}
+
+func resolveStylesheetValue(variables map[string]string, name string) (string, bool) {
+	value, ok := variables["--"+name]
+	if !ok {
+		return "", false
+	}
+	referencePattern := regexp.MustCompile(`var\((--[a-z0-9-]+)\)`)
+	for {
+		match := referencePattern.FindStringSubmatch(value)
+		if match == nil {
+			break
+		}
+		referenced, ok := resolveStylesheetValue(variables, strings.TrimPrefix(match[1], "--"))
+		if !ok {
+			return "", false
+		}
+		value = strings.Replace(value, match[0], referenced, 1)
+	}
+	return value, true
 }
 
 func findRoute(t *testing.T, name string) route {

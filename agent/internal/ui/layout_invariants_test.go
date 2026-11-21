@@ -25,7 +25,8 @@ func TestStylesheetKeepsBrowserLayoutInvariants(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(stylesheetRule(t, stylesheet, ".wrap"), "width: min(100%") {
+	wrapRule := stylesheetRule(t, stylesheet, ".wrap")
+	if !strings.Contains(wrapRule, "width: min(") || !strings.Contains(wrapRule, "100%") {
 		t.Error(".wrap no longer uses a fluid width")
 	}
 
