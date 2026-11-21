@@ -1,6 +1,8 @@
 // Layout assertions for one loaded page. ADR 0025 makes page-level horizontal
 // overflow a failure, a control outside the viewport a failure, and a control
-// below its role's touch target a failure or a warning.
+// below its role's touch target a failure or a warning. A visible image is a
+// replaced element, so it is measured separately: it must be decoded and its
+// rendered box must fit in the viewport.
 //
 // The accepted touch-target rule is 44 by 44 CSS pixels for a control in a
 // navigation, an action row, or a whole-row target, and 24 by 24 as the hard
@@ -28,6 +30,10 @@ const CONTROL_SELECTOR = [
   "[contenteditable='true']",
   "[contenteditable='']",
 ].join(", ");
+
+// A replaced element is not a control, so images are measured separately. A
+// visible image must be decoded and its rendered box must fit in the viewport.
+const IMAGE_SELECTOR = "img";
 
 // One readable role list. `containers` match the control or an ancestor with
 // closest(); `controls` match the control itself. The order is the priority, so
@@ -216,8 +222,62 @@ function describeSize(control) {
     : `${size} on its label (control ${controlSize})`;
 }
 
+async function inspectImages(page) {
+  return page.evaluate((selector) => {
+    const describe = (element) => {
+      const label = (element.getAttribute("alt") || element.getAttribute("src") || "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .slice(0, 48);
+      return `${element.tagName.toLowerCase()}${label ? ` "${label}"` : ""}`;
+    };
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const images = [];
+    for (const element of document.querySelectorAll(selector)) {
+      if (element.closest("[inert]")) {
+        continue;
+      }
+      const style = getComputedStyle(element);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse" ||
+        element.getClientRects().length === 0
+      ) {
+        continue;
+      }
+      element.scrollIntoView({
+        block: "center",
+        inline: "center",
+        behavior: "instant",
+      });
+      const rect = element.getBoundingClientRect();
+      images.push({
+        description: describe(element),
+        width: rect.width,
+        height: rect.height,
+        naturalWidth: element.naturalWidth,
+        naturalHeight: element.naturalHeight,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        inside:
+          rect.left >= -1 &&
+          rect.top >= -1 &&
+          rect.right <= viewportWidth + 1 &&
+          rect.bottom <= viewportHeight + 1,
+      });
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    return { viewportWidth, viewportHeight, images };
+  }, IMAGE_SELECTOR);
+}
+
 export async function checkLayout(page) {
   const layout = await inspectControls(page);
+  const images = await inspectImages(page);
   const failures = [];
   const warnings = [];
 
@@ -261,5 +321,31 @@ export async function checkLayout(page) {
     }
   }
 
-  return { failures, warnings, controlCount: layout.controls.length };
+  for (const image of images.images) {
+    const size = `${Math.round(image.width)}x${Math.round(image.height)}`;
+    if (image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+      failures.push(
+        `${image.description} is visible but not decoded ` +
+          `(natural ${image.naturalWidth}x${image.naturalHeight})`,
+      );
+    }
+    if (image.width <= 0 || image.height <= 0) {
+      failures.push(`${image.description} has no rendered box (${size})`);
+    }
+    if (!image.inside) {
+      failures.push(
+        `${image.description} is outside the viewport after scrolling to it ` +
+          `(box ${Math.round(image.left)},${Math.round(image.top)} to ` +
+          `${Math.round(image.right)},${Math.round(image.bottom)} in ` +
+          `${images.viewportWidth}x${images.viewportHeight})`,
+      );
+    }
+  }
+
+  return {
+    failures,
+    warnings,
+    controlCount: layout.controls.length,
+    imageCount: images.images.length,
+  };
 }

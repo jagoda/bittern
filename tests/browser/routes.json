@@ -65,6 +65,24 @@
     "variant": "picture"
   },
   {
+    "route": "cameras",
+    "path": "/ui/cameras",
+    "flow": "auth",
+    "variant": "picture-taken",
+    "actions": [
+      {
+        "action": "click",
+        "selector": "form[action='/ui/cameras/front_door/snapshot'] button[type='submit']"
+      },
+      {
+        "action": "wait",
+        "selector": "img[data-picture-image]",
+        "state": "visible",
+        "decoded": true
+      }
+    ]
+  },
+  {
     "route": "camera-edit",
     "path": "/ui/cameras/front_door/edit",
     "flow": "auth"

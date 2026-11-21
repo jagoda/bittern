@@ -5,8 +5,9 @@
 // the real auth flow, walks tests/browser/routes.json at every width, writes
 // one full-page screenshot per route and width under build/ui-screenshots for
 // visual review, plus a second image with every closed disclosure opened, and
-// fails on page overflow, an unreachable control, an overlapped control, or a
-// control below its role's touch target measured in the viewport.
+// fails on page overflow, an unreachable control, an overlapped control, a
+// visible image outside the viewport, or a control below its role's touch
+// target measured in the viewport.
 
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
@@ -25,6 +26,43 @@ const WIDTHS = [
   { name: "desktop", width: 1280, height: 800 },
   { name: "desktop-wide", width: 1920, height: 1080 },
 ];
+const ACTION_TIMEOUT = 15_000;
+const WAIT_STATES = new Set(["attached", "detached", "visible", "hidden"]);
+
+// The manifest actions are deliberately a short list, not a test framework:
+// each one performs one browser step before the screenshot is written.
+const ACTIONS = {
+  click: async (page, action) => {
+    await page.locator(action.selector).first().click();
+  },
+  wait: async (page, action) => {
+    const state = action.state ?? "visible";
+    if (!WAIT_STATES.has(state)) {
+      throw new Error(
+        `unknown wait state ${JSON.stringify(state)}; ` +
+          `supported states are ${[...WAIT_STATES].join(", ")}`,
+      );
+    }
+    await page
+      .locator(action.selector)
+      .first()
+      .waitFor({ state, timeout: ACTION_TIMEOUT });
+    if (action.decoded) {
+      await page.waitForFunction(
+        (selector) => {
+          const element = document.querySelector(selector);
+          return (
+            element instanceof HTMLImageElement &&
+            element.complete &&
+            element.naturalWidth > 0
+          );
+        },
+        action.selector,
+        { timeout: ACTION_TIMEOUT },
+      );
+    }
+  },
+};
 
 async function readJSON(file) {
   return JSON.parse(await readFile(file, "utf8"));
@@ -36,6 +74,36 @@ function slugFor(entry) {
 
 async function waitForPage(page) {
   await page.evaluate(() => document.fonts.ready.then(() => true));
+}
+
+async function runActions(page, entry) {
+  const actions = entry.actions ?? [];
+  if (!Array.isArray(actions)) {
+    throw new Error(`entry ${slugFor(entry)} actions must be a list`);
+  }
+  for (const [index, action] of actions.entries()) {
+    const name = action && typeof action === "object" ? action.action : undefined;
+    const run = Object.hasOwn(ACTIONS, name) ? ACTIONS[name] : undefined;
+    if (!run) {
+      throw new Error(
+        `entry ${slugFor(entry)} action ${index + 1} names unknown action ` +
+          `${JSON.stringify(name)}; supported actions are ${Object.keys(ACTIONS).join(", ")}`,
+      );
+    }
+    if (!action || typeof action.selector !== "string" || action.selector.trim() === "") {
+      throw new Error(
+        `entry ${slugFor(entry)} action ${index + 1} (${name}) needs a selector`,
+      );
+    }
+    try {
+      await run(page, action);
+    } catch (error) {
+      throw new Error(
+        `entry ${slugFor(entry)} action ${index + 1} (${name} ${action.selector}) ` +
+          `failed: ${error.message}`,
+      );
+    }
+  }
 }
 
 // Open every closed <details> after the default state has been measured, so a
@@ -103,6 +171,7 @@ async function runEntry({ page, entry, width, baseURL, results }) {
   try {
     await page.goto(target, { waitUntil: "load", timeout: 15_000 });
     await waitForPage(page);
+    await runActions(page, entry);
     // Full-page capture is a review artifact, not a measurement change: the
     // layout assertions below still measure the viewport. Write the image
     // before any assertion so a failing screen still produces its screenshot.

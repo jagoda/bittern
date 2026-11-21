@@ -2,8 +2,9 @@
 
 `tests/browser/` is the opt-in Playwright check for the responsive Bittern UI. It loads every
 owner-facing route in a real Chromium layout engine at two phone widths and two desktop widths, fails
-on page-level horizontal overflow, an unreachable control, an overlapped control, or a control below
-its role's touch target, and writes one full-page screenshot per route and width. The screenshots
+on page-level horizontal overflow, an unreachable control, an overlapped control, a visible image
+outside the viewport, or a control below its role's touch target, and writes one full-page screenshot
+per route and width. The screenshots
 exist for the agent implementing a change to read at every width before human review, not only for a
 human reviewer; the assertions still measure the viewport. The decision and its boundaries are
 in [ADR 0025](../../docs/adr/0025-browser-check-for-the-responsive-ui.md).
@@ -67,6 +68,27 @@ full-page image. A disclosure that throws or disappears while opening produces a
 screen and never fails the check. That directory is already covered by the repository's `/build/`
 ignore rule. No screenshot is committed while [OQ-28](../../docs/open-questions.md) is open.
 
+## Actions
+
+An entry may also name `actions`, an ordered list of interaction steps to run after the page loads
+and before its screenshot. Each step has an `action` name and a CSS `selector` for the first matching
+element:
+
+| Action | Fields | Effect |
+| --- | --- | --- |
+| `click` | `selector` | Clicks the first element matching the selector. |
+| `wait` | `selector`; optional `state`; optional `decoded` | Waits for the first element to reach `state` (`attached`, `detached`, `visible`, or `hidden`; default `visible`). With `decoded: true` it then waits for the element to be an `img` that is `complete` with `naturalWidth > 0`. |
+
+The screenshot is written after every action succeeds, so a failed action leaves no image for that
+screen and fails the check. An unknown action, unknown wait state, missing selector, or timeout is a
+failure that names the entry and step; nothing is skipped. This list exists to reach a state that
+only appears after interaction, not to become a general test framework.
+
+The camera list with a test picture taken is the first screen to use it. The `picture-taken` entry
+clicks `Test picture` on `/ui/cameras`, waits for `img[data-picture-image]` to become visible and
+decoded, then captures and measures that state as `cameras-picture-taken-<width>x<height>.png`. The
+`-expanded` capture still applies.
+
 ## What is checked
 
 The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
@@ -79,7 +101,7 @@ The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 | desktop | 1280 by 800 |
 | desktop-wide | 1920 by 1080 |
 
-The manifest has 21 screens from 16 routes, so each run checks 84 route-width screens and writes 84
+The manifest has 22 screens from 16 routes, so each run checks 88 route-width screens and writes 88
 default full-page screenshots, plus an `-expanded` copy for each screen with a closed disclosure.
 Each form factor has two sizes so a layout that only breaks at one end of
 its range is caught: two phone widths for the narrow end and two desktop widths for the wide end.
@@ -95,6 +117,9 @@ For every route and width the harness asserts, against that width's viewport:
   element covering it.
 - A control below its role's touch target fails. A control in the 24 floor role that reaches 24
   but not 44 warns instead of failing. The rule is [touch targets by role](#touch-targets-by-role).
+- Every visible image is decoded and its rendered box has non-zero width and height and fits inside
+  the viewport after scrolling to it. An image is a replaced element, so it is measured separately
+  from the controls.
 
 A skip link that is deliberately off-screen until focused is measured after focus brings it into
 view. An off-screen control that does not appear on focus still fails.
@@ -122,14 +147,15 @@ the floor, so a control that matches both a 44 role and the floor gets 44. The s
 A failure names the role and the measured size, for example `a "Refresh now" is 99x32, below the
 44x44 navigation target`. A control in the floor role between 24 and 43 warns instead, so an inline
 prose link stays visible as advisory without failing the run. The current templates have no inline
-prose links, so a clean run reports 0 failures and 0 warnings across the 84 route-width screens; the
+prose links, so a clean run reports 0 failures and 0 warnings across the 88 route-width screens; the
 state links and every back link are in a 44 role.
 
 `routes.json` covers every `Responsive` row in `agent/internal/ui/routes.go`, plus all five status
-states. The `cameras` route has a `picture` variant that previews the test picture in `--ui-mock`,
-and the `camera-picture` route loads the image endpoint directly. Each entry names the route, the
-concrete path, the auth flow (`setup`, `guest`, or `auth`), and any wizard preparation (`review`,
-`started`, or `applied`).
+states. The `cameras` route has a `picture` variant that previews the test picture in `--ui-mock`, a
+`picture-taken` variant that clicks `Test picture` and captures the loaded image, and the
+`camera-picture` route loads the image endpoint directly. Each entry names the route, the concrete
+path, the auth flow (`setup`, `guest`, or `auth`), and any wizard preparation (`review`, `started`,
+or `applied`).
 
 The Go test in `agent/internal/ui/ui_browser_manifest_test.go` fails when a responsive route is
 missing from the manifest or the manifest names a route that is not a responsive entry. Regenerate
