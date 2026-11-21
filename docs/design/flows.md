@@ -1,0 +1,383 @@
+# Flows
+
+- Date: 2026-11-21
+- Status: Proposed as design system v0.3 on 2026-11-21
+  ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)). Documentation only; no `ui/` change.
+- Applies to: every destination under `/ui`, every redirect a handler performs, and every flow
+  change that touches more than one screen.
+- Companion documents: [README.md](README.md), [patterns.md](patterns.md),
+  [components.md](components.md), [professional-test.md](professional-test.md).
+
+The design system governs screens. It did not govern the space between them: which destination
+follows which, what an entry point must carry, what back and reload mean, where a failure lands,
+and which states can be bookmarked. That gap produced real defects, not hypothetical ones: `Setup`
+stays in the header after setup completes and offers the first-run wizard as an ordinary
+destination, a failure re-renders a POST, and an expired wizard session lands on the camera step
+with no message. This document owns that layer.
+
+It is deliberately small. It does not add a component, a token, or a pattern. It names the
+destinations that already exist in [routes.go](../../agent/internal/ui/routes.go), states the rules
+between them, and records the transitions the handlers actually perform. Where the implemented flow
+has no defined destination, it says so instead of inventing one.
+
+## What this layer owns
+
+A pattern owns one job and the screens it needs: its primary action, its steps, its states, and its
+component composition. A flow owns the sequence around that job: the entry points, the exit, the
+terminal destination, the back and reload behavior, the failure destination, and which states are
+linkable.
+
+| Layer | Decides | Does not decide |
+| --- | --- | --- |
+| Tokens | Colour, type, spacing, radius, motion, and target values | Anything about a route or a screen |
+| Components | Anatomy, variants, states, and the accessible name of a fragment | A route, a flow, or a product noun |
+| Patterns | One job: primary action, steps, states, and composition | The entry and exit around the job, and the transition between jobs |
+| Flows | Destinations, entries, exits, transitions, resume, and linkability | A component's style, a pattern's state matrix, or a token value |
+
+The one-way rule extends:
+
+```
+tokens -> components -> patterns -> flows
+```
+
+- A pattern may not decide a redirect, a destination, or a session lifetime. Those are flow rules.
+- A flow may not restyle a component or change a pattern's state matrix. If a transition needs a new
+  screen state, the pattern changes first.
+- A flow is the only layer that knows a route, a redirect, a one-shot result, or a bookmark rule.
+- A token never references a pattern or a flow.
+
+This layer sits above [patterns.md](patterns.md), so the sentence there that makes a pattern the
+only layer that knows about a flow now reads: a pattern knows the shape of one job and its steps,
+not the route sequence or the transition between destinations.
+
+## The information architecture map
+
+The tree is the destination set, not the URL set. Redirects and POST handlers are transitions and
+appear in [the transition contract](#the-transition-contract).
+
+```
+/ui
+|-- login                 sign in
+|-- setup                 first-run lock, before the administrator exists
+|-- wizard                first run, transient
+|   |-- network           step 2
+|   |-- storage           step 3
+|   |-- camera            step 4
+|   |-- review            step 5
+|   `-- done              step 6, result
+|-- status                persistent, signed in
+|-- cameras               persistent, signed in
+|   |-- {id}/edit         object scoped, transient
+|   `-- {id}/remove       object scoped, destructive
+`-- error                 any failure or unknown path
+```
+
+### Signed-out destinations
+
+| Destination | Job | Entry points | Exits | In the header |
+| --- | --- | --- | --- | --- |
+| `/ui/login` | Prove the owner is the administrator and return them to the work they asked for. | Any signed-in route while signed out ([auth.go](../../agent/internal/ui/auth.go)); sign-out; session expiry; direct. | The `next` destination, else `/ui/status`; the same destination on a failed attempt. | Signed out only |
+| `/ui/setup` | Exchange the one-time setup token for an administrator password. | Any non-static `/ui` path while setup is required; direct. | `/ui/wizard` on success; the same destination on a failed attempt. | Setup required only |
+
+### First-run destinations
+
+All of these are transient. Their content depends on the server-side wizard session, so a URL
+without that session is not the state it names.
+
+| Destination | Job | Entry points | Exits | In the header |
+| --- | --- | --- | --- | --- |
+| `/ui/wizard` | Say what the first run will do and that nothing is written until Apply. | `Setup` in the header while first run is incomplete; `/ui/{$}`; setup completion; review "Back to welcome"; error page "Open setup". | `/ui/wizard/network`; also `/ui/wizard` from cancel today. | Transient, header entry only while first run is incomplete |
+| `/ui/wizard/network` | Show the two links and their carrier before the owner continues. | Welcome submit; storage "Back to network". | `/ui/wizard/storage`; welcome. | Transient |
+| `/ui/wizard/storage` | Show the recording drive, its free space, and the reserve. | Network submit; camera "Back to storage". | `/ui/wizard/camera`; network. | Transient |
+| `/ui/wizard/camera` | Discover or enter the first camera, with discovery evidence and manual fallback. | Storage submit; review when no camera is stored; review "Edit camera". | `/ui/wizard/review`; storage. | Transient |
+| `/ui/wizard/review` | Show exactly what will be written and take the one commit. | Camera submit; done when the session is not applied; apply failure re-renders here. | Apply; camera; welcome. | Transient |
+| `/ui/wizard/done` | Say what was applied, what is running, and what failed. | Apply success redirect only. | Camera list; status; setup today. | Transient, requires `session.Applied` |
+
+### Signed-in destinations
+
+| Destination | Job | Entry points | Exits | In the header |
+| --- | --- | --- | --- | --- |
+| `/ui/status` | Answer "is it working, and what do I do next" from the current status document. | Header; sign-in default; done; camera list; refresh link; the 15 second fragment. | Cameras; setup today; refresh; fragment update. | Persistent |
+| `/ui/cameras` | Show every managed camera, its state, and the path to edit, test, or remove it. | Header; status "Manage cameras"; done "Manage cameras"; edit save; remove confirm; edit and remove cancel. | Camera edit; remove; snapshot action; status; setup today. | Persistent |
+| `/ui/cameras/{id}/edit` | Change one camera with its current values and one apply action. | Camera card "Edit". | Camera list on save or cancel; the same destination on a validation or apply failure. | Transient, object scoped |
+| `/ui/cameras/{id}/remove` | Remove one camera with its exact effect stated before the commit. | Camera card "Remove". | Camera list on confirm or cancel; the same destination on an apply failure; the error page when the saved credential cannot be deleted. | Transient, object scoped |
+| `error` | Say what failed and what to do next when no destination fits. | An unknown path; unreadable configuration; failed form token; session store failure; credential deletion failure. | Setup, and status; no return to the failing flow. | None |
+
+The `Setup` header entry and the "Back to setup" links are recorded as implemented above. They
+contradict the navigation model below; the defects are inventoried in
+[the flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md).
+
+## The navigation model
+
+The header answers one question: where can this owner go from here, in this state? It is not a site
+map, not a stepper, and not a set of shortcuts to a flow that has already finished.
+
+| Rule | Statement |
+| --- | --- |
+| N1 | The header lists only destinations the current session can open and that have a job in the current state. |
+| N2 | A header entry resolves in one request. It never redirects to sign-in or to another destination. |
+| N3 | One name per destination, matching its title and its primary action. |
+| N4 | The header is not the wizard stepper. The step count lives in the flow, not in the site header. |
+| N5 | A flow that has completed is absent from the header, not disabled and not renamed. |
+
+### What the header shows
+
+| Session state | Header | Why |
+| --- | --- | --- |
+| Signed out | Brand, Sign in | Every other route redirects to sign-in, and a header entry that bounces is not a destination. |
+| Setup required | Brand, Set up | `/ui/setup` is the only served destination until the administrator exists. |
+| Signed in, first run incomplete | Brand, Setup, Cameras, Status, Sign out | The first run is the current job, and the camera list shows what exists so far. `Setup` points at the current step. |
+| Signed in, first run complete | Brand, Cameras, Status, Sign out | Setup is gone permanently. Camera changes go through the list; reconfiguration is a reset. |
+
+A signed-out visitor can reach `/ui/login`, and `/ui/setup` while setup is required. Every other
+`/ui` path redirects to sign-in with the requested path in `next`, so the header must not offer a
+destination the visitor cannot open.
+
+The current header renders `Setup`, `Cameras`, `Status`, and the sign-out form unconditionally for
+every authenticated session ([base.html](../../ui/templates/base.html), line 18 for `Setup`), and
+the signed-out login and setup pages render the same three links. The signed-out case violates N2:
+`Cameras` and `Status` redirect to `/ui/login?next=...`, and `Setup` after completion redirects to
+`/ui/login?next=/ui/setup` and then, after sign-in, to `/ui/status`
+([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case and the `setupPath` case).
+
+### The `Setup` defect
+
+`Setup` after the first run completes is a defect against N1 and N5, and against
+[W1](patterns.md#first-run-wizard): a repeat owner gets direct edit, not the first-run wizard. The
+implemented wizard has no configured check: `welcome` always renders step 1
+([wizard.go](../../agent/internal/ui/wizard.go)), and `/ui/wizard` is reachable by the header, by
+the done screen, by the status page, by the camera list, and by the error page.
+
+The rule it violates: a destination whose job is complete for this appliance must not be offered as
+a normal destination. The first-run wizard's job is to move an unconfigured appliance to a valid
+applied configuration. Once that configuration exists, the job is done, and replaying the wizard
+either duplicates the setup surface or overwrites a working configuration without calling it an
+edit.
+
+What replaces it:
+
+| Need | Destination |
+| --- | --- |
+| Change a camera | Camera list, then camera edit ([W7](patterns.md#first-run-wizard) and [E9](patterns.md#edit-form)). |
+| Add another camera | Camera list, once [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) lands the add path. |
+| Change the network, storage, or identity | Configuration reset ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)), not the first-run wizard. |
+| Recover the administrator password | Factory reset ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)), not setup. |
+| See the appliance | Status. |
+| Reach the first-run wizard again | Not at all. `/ui/wizard` redirects to `/ui/status` when an applied configuration exists. |
+
+The redirect and the header change are targets, not implemented behavior. They belong to the
+ticket that owns the wizard and the navigation, and they are recorded in the defect note rather
+than fixed here.
+
+## Flow rules
+
+Each rule names its cost. A rule without a cost is a slogan, and a slogan cannot be reviewed.
+
+### F1 One decision per step
+
+A destination asks for one decision. It has one filled button that carries that decision, or none
+when it is read-only. A step does not combine two unrelated questions, and it does not ask the owner
+to confirm a value that the next screen will confirm anyway.
+
+Cost: more destinations and more taps. A combined form that would have saved a screen becomes two,
+and the owner meets the step count more often.
+
+Check: Q1 and Q11 in [the professional test](professional-test.md), and a count of filled buttons
+per destination against [routes.go](../../agent/internal/ui/routes.go). A destination with two
+unrelated decisions is a finding.
+
+### F2 Every step is reversible or explicitly not
+
+Before a commit, back returns to the previous step with its input. After a commit, the exit names
+what changed and what cannot be undone. A destructive step states its effect before the button, as
+[D1 to D7](patterns.md#destructive-action) require. "Cancel" returns to the object, not to the
+start of the flow.
+
+Cost: more copy, and one explicit sentence on steps that cannot be undone. Some flows gain a
+confirmation destination that a reversible step would not need.
+
+Check: Q12 and Q13, and the destructive-pattern rules for the commit. A back link that lands on a
+different flow, or a cancel that restarts the flow, is a finding.
+
+### F3 An interrupted flow can be resumed or restarted without losing work
+
+Input the owner entered survives a reload, a closed tab, an expired session, and a daemon restart,
+or the flow says that it restarted and what was cleared. Resume state has a named lifetime, and the
+owner is told when it ends. A completed commit is never repeated by a resume.
+
+Cost: server-side session state with an expiry, or state encoded in the URL, plus a cleanup path.
+A transient flow has to say "this expired" instead of silently starting over.
+
+Check: Q14, a reload at every step, and a resume after the session lifetime. The wizard interruption
+test is not written; this is a recorded gap, not a pass.
+
+### F4 A failure lands on the failing step with the input intact
+
+A failure renders the destination that failed, not a generic page and not a new flow. Every value
+survives except a secret; a secret is the stated exception, and the flow says which secret must be
+entered again. One message names the field or step, the effect, and the next action, following
+[UX-2](../principles.md#ux-2-a-failure-names-the-step-the-effect-and-the-next-action). The owner can
+retry without retyping the non-secret input.
+
+Cost: the failing destination must be able to render an error state, so a generic template cannot
+carry every failure. Error copy grows, and a handler that used to render one page now has two
+states.
+
+Check: Q15 and Q7, the submit test for every form, and the failure test for every commit. A failure
+that lands on the error page with no path back to the form is a finding.
+
+### F5 No flow asks for a value the appliance can discover
+
+Discovery fills the value, the screen shows where it came from, and manual entry is the fallback.
+A default is not a discovered value. Do not ask for an address, port, path, MAC, vendor, model, or
+identity that discovery already reported, following [UX-1](../principles.md#ux-1-discovery-before-credentials)
+and [UX-3](../principles.md#ux-3-prefill-discovered-values-and-show-their-source).
+
+Cost: discovery adds latency and a failure mode, so the flow needs a known, partial, and failed
+state beside the manual path. The manual path cannot be removed.
+
+Check: Q5 and the discovery states in [patterns.md](patterns.md#first-run-wizard), plus a template
+read for a default that is presented as discovered. A flow that asks for a value the appliance
+holds is a finding.
+
+### F6 The owner always knows where they are and what happens next
+
+Every destination has one name, used in the header, the title, and the action that leads to it.
+A step shows its position and total. Every terminal action names its destination before it is taken,
+and the destination the owner lands on matches that name. A screen with no next action is a dead
+end, even when it has no failure.
+
+Cost: longer headings and button labels, and one repeated step line on every wizard destination.
+A short label such as "Continue" is not available.
+
+Check: Q11, Q12, and Q9, and the route inventory against this document's map. A link label that
+does not match the destination title is a finding.
+
+### F7 No flow requires moving a secret between devices
+
+A first-run secret reaches the device that runs the flow by QR or fragment, or it is entered once on
+that device. No step asks the owner to copy a token, password, or key from one device to another.
+A handoff that cannot be removed is named in the step, uses a one-time expiring value, and is
+consumed when used, following [UX-7](../principles.md#ux-7-first-run-secrets-travel-by-qr-or-fragment-never-by-copy)
+and [SEC-1](../principles.md#sec-1-a-secret-has-one-storage-location-and-a-redaction-test).
+
+Cost: the QR and fragment code, the short-code fallback, and the expiry and rate-limit machinery.
+The flow cannot fall back to "read the value on the console and type it on the phone" as the normal
+path.
+
+Check: Q16, the setup token tests named in [BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange),
+and a template read for an instruction that moves a secret. A step that asks the owner to copy a
+secret is a finding unless it names why no automatic path exists.
+
+### F8 A linkable state has a stable URL, and a transient state is not offered as one
+
+A destination that renders from the appliance state, or from its route, has a stable URL and is safe
+to bookmark or share. A destination whose content depends on a server-side session, a one-shot
+result, or a login handoff is transient: it says so, redirects with an explanation when its state is
+gone, and does not present itself as a permanent destination. A new flow declares the class of every
+state before the first template is written.
+
+Cost: state that would be convenient in a session has to be encoded in the URL or dropped, and a
+transient result needs a persistent home so the owner can still see what happened.
+
+Check: Q14 and the [linkability](#linkability) table, plus a bookmark-and-reload pass on every
+destination. A transient state that silently becomes a different screen is a finding.
+
+## The transition contract
+
+A terminal action commits something or ends the flow. The destination column is what the handlers
+do today, not what this document wishes. `Undefined` means no route and no state renders the result;
+the owner sees a screen that was not designed for it. The navigation column records the header as
+`base.html` renders it today.
+
+| Terminal action | Destination (implemented) | What the owner sees | Navigation after | Defined |
+| --- | --- | --- | --- | --- |
+| Apply success | 303 to `/ui/wizard/done` ([wizard.go](../../agent/internal/ui/wizard.go), `apply`). | Done, titled "Setup complete", with the camera check and the next-step links. | Unchanged: Setup, Cameras, Status, Sign out. | Yes |
+| Apply, committed but the camera check failed | The same done destination. There is no separate route or state. | Done, still titled "Setup complete", with an alert that the camera has not delivered a picture. | Unchanged. | Undefined: a partial success has no destination and no honest title |
+| Apply hard failure | The review re-renders at 200 from the POST ([wizard.go](../../agent/internal/ui/wizard.go), `apply`). | The review with "The configuration was not applied" and every value intact. | Unchanged. | Yes, but not reload-safe |
+| Camera save, applied | 303 to `/ui/cameras?flash=edited` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`). | The list with "The camera change was applied" and the changed row. | Unchanged. | Yes |
+| Camera save, applied but the snapshot failed | 303 to `/ui/cameras?flash=snapshot-failed` ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`). | The list with "The snapshot test failed" and the failing row. | Unchanged. | Yes, misreported: the flash does not say the change was applied |
+| Camera save failure | The edit form re-renders at 200 with the apply error ([cameras.go](../../agent/internal/ui/cameras.go), `submitCameraEdit`); a validation failure is 422 on the same destination. | The camera form with its values and the error. | Unchanged. | Yes, but not reload-safe |
+| Camera remove success | 303 to `/ui/cameras?flash=removed` ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). | The list with "The camera was removed and its saved credential was deleted". | Unchanged. | Yes |
+| Camera remove, apply failure | The remove page re-renders at 200 with "The camera was not removed" ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). | The remove page and its effect statement. | Unchanged. | Yes, but not reload-safe |
+| Camera removed, credential delete failed | The error page at 500 ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). | "The credential could not be deleted", a path to edit by hand, and a filled "Open setup". | Unchanged, with a filled exit out of the flow. | Yes as a page, no as a flow |
+| Setup completion (administrator) | 303 to `/ui/wizard` ([auth.go](../../agent/internal/ui/auth.go), `setup`). | Welcome, step 1 of 6. | Unchanged: Setup, Cameras, Status, Sign out. | Yes |
+| Login success | 303 to `next`, else `/ui/status` ([auth.go](../../agent/internal/ui/auth.go), `login`, and `SafeNext`). | The destination the owner asked for, else status. | Signed-in header. | Yes |
+| Logout | 303 to `/ui/login` ([auth.go](../../agent/internal/ui/auth.go), `logout`). | Sign in. | Setup, Cameras, Status, with no sign-out; all three bounce. | Yes, with the wrong navigation |
+| Session expiry, GET | 303 to `/ui/login?next=<original URI>` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case). | Sign in, then the original destination after a successful sign-in. | Signed-out header. | Yes, resumable |
+| Session expiry, POST | 303 to `/ui/login?next=/ui/status` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case). | Sign in, then status, not the form. The form input is gone. | Signed-out header. | Yes, but the work is lost |
+| Wizard session expiry | A silent new session ([wizard.go](../../agent/internal/ui/wizard.go), `getOrCreate`); `/ui/wizard/done` redirects to review, which redirects to camera. | The camera step, or welcome, with no message and no values. | Unchanged. | Undefined |
+| Unknown path or handler failure | The error page ([ui.go](../../agent/internal/ui/ui.go), `notFound`; [auth.go](../../agent/internal/ui/auth.go), `csrfFailure`; [cameras.go](../../agent/internal/ui/cameras.go), `renderError`). | A title, a message, "What to do next", and the filled "Open setup" exit. | Unchanged, with an exit out of the flow. | Undefined as a flow destination |
+
+Two destinations are missing rather than wrong:
+
+- **The apply operation view.** `POST /ui/wizard/apply` holds the request open
+  ([review.html](../../ui/templates/review.html), the apply form) and no route in
+  [routes.go](../../agent/internal/ui/routes.go) renders progress. The operation destination is
+  [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress), and this
+  document does not invent its URL or its states.
+- **Committed with a failed health check.** The applier returns one error or none, and the only
+  post-commit check is the camera snapshot on the done destination. A partial result therefore has
+  no destination of its own; the done destination carries it under a title that says the opposite.
+
+The navigation after every transition is unchanged today: the same three links, plus sign-out only
+when the owner is authenticated. The target is the table in
+[the navigation model](#the-navigation-model): `Setup` disappears after a successful apply, and the
+signed-out header shows only sign-in.
+
+## Linkability
+
+A linkable state is one that a bookmark, a reload, or a pasted URL renders as the same thing it
+rendered for the owner who copied it.
+
+| State | URL | Linkable | Why |
+| --- | --- | --- | --- |
+| Status, current | `/ui/status` | Yes | Renders the current status document. `?state=` is a preview-only switch and is not a product state. |
+| Camera list, current | `/ui/cameras` | Yes | Renders the current camera inventory. |
+| Camera edit | `/ui/cameras/{id}/edit` | Yes, object scoped | Stable while the camera exists. After removal it names the missing camera and the next step. |
+| Camera remove | `/ui/cameras/{id}/remove` | Yes, object scoped | Same, and the effect statement names the camera. |
+| Sign in | `/ui/login` | Yes | Renders the sign-in form. `?next=` is contextual and not required. |
+| First-run setup | `/ui/setup` | Conditional | Only while setup is required. After completion a signed-out visit redirects to sign-in, and a signed-in visit redirects to status. |
+| Wizard welcome to review | `/ui/wizard`, `/ui/wizard/network`, `/ui/wizard/storage`, `/ui/wizard/camera`, `/ui/wizard/review` | No | The screen depends on the server-side wizard session. A bookmark without the cookie gets a fresh session, and review redirects to camera when no camera value is stored. |
+| Wizard done | `/ui/wizard/done` | No | Requires `session.Applied`; otherwise it redirects to review and then to camera. |
+| Camera result | `/ui/cameras?flash=edited`, `?flash=removed`, `?flash=snapshot-failed` | No | A one-shot result carried in the query. The next navigation loses it. |
+| Sign-in handoff | `/ui/login?next=...` | No | Contextual to the request that was interrupted. |
+| Error page | any failing route | No | It renders the failure of one request, not a destination. |
+
+The rule for a new flow is F8: declare one of three classes before the first template.
+
+| Class | Test | Requirement |
+| --- | --- | --- |
+| Persistent | Renders from appliance state or from the route alone | A stable URL, safe to bookmark and share, with no session dependency |
+| Object scoped | Renders from an object id plus appliance state | A stable URL while the object exists, and a named missing-object state with the next step when it does not |
+| Transient | Depends on a session, a one-shot result, or a login handoff | Never the only place a result is shown; redirects with an explanation when its state is gone |
+
+A transient state is not a bug. A transient state that silently becomes a different screen, or that
+is the only record of a result, is.
+
+## What this document does not decide
+
+- The operation destination and its states. [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress)
+  owns them, and the route is intentionally absent here.
+- The resume lifetime of the wizard. It is one hour in
+  [wizard.go](../../agent/internal/ui/wizard.go) (`sessionTTL`), the owner is not told, and the
+  value is provisional until the operation view and the interruption test exist.
+- Whether a configured appliance can ever re-enter the wizard. [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)
+  gives configuration reset as the reconfiguration path, so the answer here is no; the handler
+  change is not part of this document.
+- Whether the header shows the flow name or the current step label while the first run is
+  incomplete. Either satisfies N1, and the choice belongs to the wizard ticket.
+- The kiosk entry model. [OQ-25](../open-questions.md) is open, and the kiosk would inherit these
+  destinations rather than fork them.
+
+The implemented contradictions are inventoried with file and line in
+[the flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md) and owned by
+[BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer).
+They are not fixed in this change: the note is the evidence, and the ticket owns the fix.
+
+Related: [README.md](README.md), [patterns.md](patterns.md), [components.md](components.md),
+[professional-test.md](professional-test.md),
+[the interaction research](../research/2026-11-21-ui-design-interaction.md),
+[the precedents research](../research/2026-11-21-ui-design-precedents.md),
+[principles](../principles.md), [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md),
+[ADR 0019](../adr/0019-ui-stack.md).

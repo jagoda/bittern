@@ -1,10 +1,10 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.1 current. Documentation only; no `ui/` change.
-- Applies to: every change to a token, a component, a pattern, or a rule in
+- Status: Accepted; v0.4 current, v0.3 proposed. Documentation only; no `ui/` change.
+- Applies to: every change to a token, a component, a pattern, a flow, or a rule in
   [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
-  [patterns.md](patterns.md), or [professional-test.md](professional-test.md).
+  [patterns.md](patterns.md), [flows.md](flows.md), or [professional-test.md](professional-test.md).
 - Process: [evolution.md](evolution.md) defines the change classes and the evidence bar.
   [review.md](review.md) defines the review that a change passes before it is recorded here.
 
@@ -31,6 +31,28 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   `build/ui-screenshots/camera-remove-360x800.png` and
   `build/ui-screenshots/camera-remove-1920x1080.png` to confirm the confirmation page is unchanged;
   the contrast pair `--color-failed-text` on `--color-surface` in [tokens.md](tokens.md).
+
+## v0.3: 2026-11-21
+
+- Class: pattern
+- Status: Proposed
+- What changed: added [flows.md](flows.md) as a fourth layer above patterns. It carries the
+  information architecture map, the navigation model, the flow rules F1 to F8 with their costs and
+  checks, the transition contract for every terminal action, and the linkability classes. Extended
+  [professional-test.md](professional-test.md) with Q11 to Q16 for entry, exit, back, reload,
+  failure, and cross-device handoff, and linked the new layer from [README.md](README.md) and the
+  [ui-design skill](../../.pi/skills/ui-design/SKILL.md).
+- Why: the doctrine governed screens and not the space between them. `Setup` stays in the header
+  after setup completes and offers the first-run wizard as an ordinary destination
+  ([base.html](../../ui/templates/base.html), line 18, and [wizard.go](../../agent/internal/ui/wizard.go),
+  `welcome`), while failure destinations are implicit: an apply failure re-renders the review at
+  200, the generic error page offers `Open setup` for a camera failure, and an expired wizard
+  session lands on the camera step with no message. Back, reload, and resume had no rule at all.
+- Evidence: [the flow-layer defect inventory](../notes/2026-11-21-flow-layer-defects.md),
+  [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer),
+  [ADR 0027](../adr/0027-flow-layer-above-patterns.md), the route inventory in
+  [routes.go](../../agent/internal/ui/routes.go), and the redirects in
+  [wizard.go](../../agent/internal/ui/wizard.go) and [cameras.go](../../agent/internal/ui/cameras.go).
 
 ## v0.1: 2026-11-18
 

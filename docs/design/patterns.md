@@ -5,9 +5,11 @@
 - Applies to: the first-run wizard, status, camera list and detail, camera edit, a long-running
   operation, a destructive action, and a degraded or error state.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),
-  [components.md](components.md), [professional-test.md](professional-test.md).
+  [components.md](components.md), [flows.md](flows.md),
+  [professional-test.md](professional-test.md).
 
-A pattern is the only layer that knows about a flow. It composes components from
+A pattern knows the shape of one screen and the steps inside it, not the route sequence or the
+transition between screens; those are in [flows.md](flows.md). A pattern composes components from
 [components.md](components.md), uses tokens from [tokens.md](tokens.md), and does not restyle a
 component. Each pattern names its one job, where the primary action sits, its steps, its states,
 and the rules a reviewer can check.

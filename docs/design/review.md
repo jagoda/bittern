@@ -5,7 +5,7 @@
 - Applies to: every change to `ui/templates/`, `ui/static/`, a browser-facing flow, or a
   browser-check fixture, and every UI review.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),
-  [components.md](components.md), [patterns.md](patterns.md),
+  [components.md](components.md), [patterns.md](patterns.md), [flows.md](flows.md),
   [professional-test.md](professional-test.md), [evolution.md](evolution.md),
   [CHANGELOG.md](CHANGELOG.md).
 
@@ -23,11 +23,12 @@ exists and named as an accepted risk when none does.
 Work in this order. Each step is cheaper than the one after it, and a failure at step 1 is not
 fixed by a screenshot at step 6.
 
-1. **Read the pattern.** Find the flow in [patterns.md](patterns.md) and read its job, primary
-   action, steps, states, and rules. Read the component entries in [components.md](components.md)
-   for every component the screen will use, including the do and don't lines. If no pattern covers
-   the flow, stop: that is a new pattern, and [evolution.md](evolution.md) sets the evidence bar
-   before any markup.
+1. **Read the pattern and the flow.** Find the screen in [patterns.md](patterns.md) and read its
+   job, primary action, steps, states, and rules. Read the destination, its entries, its exits, and
+   its transition in [flows.md](flows.md). Read the component entries in
+   [components.md](components.md) for every component the screen will use, including the do and
+   don't lines. If no pattern covers the screen, stop: that is a new pattern, and
+   [evolution.md](evolution.md) sets the evidence bar before any markup.
 2. **Name the job and the one action.** Write the page's job in one sentence without the word
    "page". Decide the one filled button, or that the screen is read-only and has none. Decide the
    states before the layout: empty, one, many, loading, partial, error, success, degraded, stale.
@@ -50,9 +51,10 @@ fixed by a screenshot at step 6.
    colour, a badge, or a boundary. This is the step that catches what the check cannot:
    [UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right) and
    [UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review).
-7. **Apply the professional test.** Answer Q1 to Q10 from
-   [professional-test.md](professional-test.md) for each changed screen and state, with the
-   evidence beside the answer. Write each failure as a finding, not as a note to self.
+7. **Apply the professional test.** Answer Q1 to Q16 from
+   [professional-test.md](professional-test.md) for each changed screen and state, and Q11 to Q16
+   for each changed transition, with the evidence beside the answer. Write each failure as a
+   finding, not as a note to self.
 8. **Record and land the checks.** Put the review record and the findings in the change
    description. Fix every blocker and major finding or record the approved exception with its
    removal ticket. Land the check the change created, and the changelog entry when the change is
@@ -95,7 +97,10 @@ order makes that explicit.
 6. **Copy.** Read the screen aloud. Check sentence case, verbs on buttons, one noun per object, a
    state word that matches its badge and its evidence, and no path, status code, or service name
    in primary copy. This is Q9 and Q10.
-7. **The rules that apply to the screen.** Name the pattern rule IDs and the component checks that
+7. **Flow.** Walk the transition: entry, exit, back, reload, failure, and handoff. Read the labels
+   against the destinations, and confirm that a transient state says so and a result has a
+   persistent home. This is Q11 to Q16 and the flow rules in [flows.md](flows.md).
+8. **The rules that apply to the screen.** Name the pattern rule IDs and the component checks that
    the change touches, for example W5 and W6 for the review step, E2 and E4 for the camera form,
    L5 for the empty state. A rule that is broken is a finding with the rule ID. A rule that is
    wrong is an [evolution.md](evolution.md) change, not a review comment that the next reader will
@@ -164,7 +169,7 @@ They do not go into a second tracker.
 
 ## Review record
 
-Copy this into the change. The ten-question record in
+Copy this into the change. The sixteen-question record in
 [professional-test.md](professional-test.md) is the canonical per-screen form; this is the short
 version the review sequence produces.
 
@@ -174,7 +179,7 @@ Routes:
 Widths read: 360 / 390 / 1280 / 1920, colour; greyscale for state changes
 Expanded disclosures read: yes | no | n/a
 States walked:
-Pattern rules applied: W__ S__ L__ E__ O__ D__ R__
+Pattern and flow rules applied: W__ S__ L__ E__ O__ D__ R__ F__
 Component checks: template read / CSS grep / keyboard / submit / reduced motion
 Browser check: pass | fail, command and date
 Gestalt:
@@ -183,6 +188,7 @@ States verdict:
 Widths verdict:
 Keyboard verdict:
 Copy verdict:
+Flow verdict:
 Findings:
 - [severity] Qn [rule] at [route, viewport, state]: evidence. Consequence. Fix.
 Deferred:
@@ -236,6 +242,8 @@ A change is good enough to merge when all of these are true:
   carries the class evidence that [evolution.md](evolution.md) requires.
 - The states the pattern names are reachable and each one says what is happening and what to do
   next. A state that could not be reached is recorded as `n/a` with the reason.
+- Every changed transition was walked with Q11 to Q16, including browser Back, a reload of the
+  result, and one forced failure.
 - The offline checks pass: `make check`.
 - The changelog has an entry if the change is a token, component, pattern, or breaking change.
 
@@ -255,7 +263,7 @@ ticket that owns it, and, when it is a standing gap, in the design debt table in
 [evolution.md](evolution.md) with the trigger that would make it worth fixing.
 
 Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
-[patterns.md](patterns.md), [professional-test.md](professional-test.md),
+[patterns.md](patterns.md), [flows.md](flows.md), [professional-test.md](professional-test.md),
 [evolution.md](evolution.md), [CHANGELOG.md](CHANGELOG.md),
 [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md),
 [ADR 0026](../adr/0026-design-system-and-ui-review.md),

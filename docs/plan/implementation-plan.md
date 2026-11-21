@@ -896,6 +896,41 @@ updating the strings.
   framework.
 **Depends on.** BIT-004, BIT-008 (landed). **Size.** S.
 
+### BIT-036 First-run and flow contradictions from the flow layer
+**Status.** New from the [flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md) on
+2026-11-21. Unqueued; this ticket records the contradictions and does not change the near-term
+queue.
+**Goal.** Make the first-run and camera flows obey the navigation model, transition contract, and
+flow rules in [flows.md](../design/flows.md), so an interrupted or failed step keeps the owner's
+input, a result states what happened, and a finished flow is not offered again.
+**Evidence.** The note inventories 18 contradictions with file and line. The wizard, the camera
+list, and the shared error page are the common surfaces.
+**Priority.** Fix the rows in the note in this order.
+1. **Input loss and false success.** The expired-session POST, the setup token, the camera snapshot
+   flash, the done title, the wizard session expiry, the missing apply operation destination, the
+   credential-deletion hand-edit, and the form-token failure.
+2. **Navigation and back/reload.** `Setup` in the header and the "Back to setup" links, the wizard
+   guard, the error-page exit, the failed commits that render at 200 from a POST, Back after a
+   removal, and the signed-out header.
+3. **Copy and state.** The not-found copy, `cancel` restarting the wizard, and the empty camera
+   list's setup action.
+**Scope.**
+- Fix the rows in the note in the priority order, starting with the wizard and camera flows.
+- Add the wizard interruption test that [flows.md](../design/flows.md) names, and a reload test for
+  each commit that currently renders at 200 from a POST.
+- Update the route inventory and the flow map in [flows.md](../design/flows.md) in the same change
+  as any new destination or redirect.
+**Acceptance.**
+- No flow loses non-secret input on a failed POST, and every failure lands on the failing step with
+  a named next action.
+- No result claims success when a check failed; a partial apply names the part that failed.
+- `Setup` is absent from the navigation after an applied configuration exists, and `/ui/wizard`
+  does not replay the first run.
+- A reload of a failed commit does not repeat the commit.
+- The interruption test and Q11 to Q16 pass for the changed transitions.
+- `make check` and `make ui-browser-check` pass.
+**Depends on.** BIT-007, BIT-014, BIT-028, BIT-029. **Size.** M.
+
 ### BIT-022 Tailscale remote access and Frigate UI support path
 **Goal.** Make Tailscale remote access an owner-managed, audited feature of the Bittern UI, and use a
 tailnet-only `tailscale serve` endpoint for the loopback Frigate UI as the interim review, event and

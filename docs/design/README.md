@@ -1,13 +1,13 @@
 # Design system
 
 - Date: 2026-11-18
-- Status: Accepted on 2026-11-18 as design system v0.1; decider: maintainer. Documentation only;
-  no `ui/` change.
+- Status: Accepted on 2026-11-18 as design system v0.1; v0.4 current, v0.3 proposed. Documentation
+  only; no `ui/` change.
 - Applies to: every browser surface in `ui/`, the later kiosk view, and any agent or contributor
   changing a template or `ui/static/bittern.css`.
-- Scope: the philosophy, the three-layer model, and the rules that the other design documents
+- Scope: the philosophy, the four-layer model, and the rules that the other design documents
   instantiate. Tokens are in [tokens.md](tokens.md), components in [components.md](components.md),
-  patterns in [patterns.md](patterns.md), and the review test in
+  patterns in [patterns.md](patterns.md), flows in [flows.md](flows.md), and the review test in
   [professional-test.md](professional-test.md).
 
 ## Why this exists
@@ -147,7 +147,7 @@ indeterminate progress indicator, and it must have text beside it.
 
 ## The model
 
-The system has three layers. Composition goes one way only.
+The system has four layers. Composition goes one way only.
 
 ### Tokens
 
@@ -168,19 +168,34 @@ inventory, including what is kept, extended, and retired, is in [components.md](
 Patterns compose components into a job: first-run setup, status, camera list, edit, a long apply, a
 destructive action, a degraded state. A pattern may choose layout and order. It may use spacing and
 layout tokens. It may not restyle a component, invent a one-off visual value, or add a variant that
-belongs in the component layer. The flows are in [patterns.md](patterns.md).
+belongs in the component layer. The screen patterns are in [patterns.md](patterns.md); the sequence
+between them, including the navigation model and the transition contract, is in
+[flows.md](flows.md).
+
+### Flows
+
+Flows compose patterns into a sequence: which destination follows which, what an entry point must
+carry, what back, reload and resume mean, where a failure lands, and which states are linkable. A
+flow may choose a route, an entry, an exit, a redirect, and a result destination. It may not
+restyle a component, change a pattern's state matrix, or invent a destination that no handler
+serves. The information architecture, the navigation model, the flow rules, the transition
+contract, and the linkability rule are in [flows.md](flows.md).
 
 ### The one-way rule
 
 ```
-tokens -> components -> patterns
+tokens -> components -> patterns -> flows
 ```
 
 - A component may not hard-code a colour, size, radius, weight, or spacing that a token should own.
 - A pattern may not redefine a component's colour, radius, or type. If it needs a different
   component, the component layer changes first.
-- A pattern is the only layer that knows about a flow, a route, a step, or a product decision.
-- A token never references a component or a pattern.
+- A pattern owns one job and the screens it needs: its primary action, steps, states, and
+  composition. It does not decide which job or pattern follows which, or what an entry, exit,
+  reload, or failure means across destinations.
+- A flow is the only layer that knows a route, a redirect, a session lifetime, a one-shot result,
+  or a bookmark rule. It may not restyle a component or change a pattern's state matrix.
+- A token never references a component, a pattern, or a flow.
 - A one-off exception is allowed only with a reason, a scope, an expiry, and a removal ticket. It
   is recorded as a finding, not as a silent class.
 
@@ -223,8 +238,10 @@ a test, following [the findings loop](../notes/2026-11-15-findings-and-principle
 
 1. [tokens.md](tokens.md): the values and the mapping from today's CSS.
 2. [components.md](components.md): what exists, what is kept, what is retired.
-3. [patterns.md](patterns.md): the flows and where the primary action sits.
-4. [professional-test.md](professional-test.md): the ten questions, the severities, and the
+3. [patterns.md](patterns.md): the screen patterns and where the primary action sits.
+4. [flows.md](flows.md): the destinations, the navigation model, the transitions, and the
+   linkability rule.
+5. [professional-test.md](professional-test.md): the sixteen questions, the severities, and the
    finding format.
 
 Related: [principles](../principles.md), [UI README](../../ui/README.md),

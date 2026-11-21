@@ -16,10 +16,12 @@ code comments or commit messages.
 
 Paths are from the repository root.
 
+- `docs/design/flows.md`: the destination map, navigation model, flow rules, transition contract,
+  and linkability.
 - `docs/design/patterns.md`: the flow, its one primary action, its states, its rule IDs.
 - `docs/design/components.md`: the anatomy, variants, states, do and don't for each component.
 - `docs/design/tokens.md`: every colour, size, spacing, radius, border, motion, and target value.
-- `docs/design/professional-test.md`: Q1 to Q10, severity, the finding format.
+- `docs/design/professional-test.md`: Q1 to Q16, severity, the finding format.
 - `docs/design/review.md`: the authoring and review order, and when to stop.
 - `docs/design/evolution.md`: change classes, deprecation, design debt, when a variant is allowed.
 - `docs/design/CHANGELOG.md`: entry format; add one for a token, component, pattern, or breaking
@@ -40,7 +42,8 @@ change reviewed. Provision it once from `tests/browser/README.md`.
 ## Write the change
 
 1. Name the page's job in one sentence, the one filled button that does it (or none on a read-only
-   screen), and every reachable state before writing markup.
+   screen), every reachable state, and the flow's entry, exit, and back destination before writing
+   markup.
 2. Use only tokens. No hex value or raw pixel value outside the token block, no off-scale spacing,
    no `clamp()`, shadow, or non-state transition. A missing value is a token change in
    `docs/design/tokens.md`, not a literal.
@@ -54,8 +57,8 @@ change reviewed. Provision it once from `tests/browser/README.md`.
    copy for every screen with a closed disclosure. Read the 360 and 1280 images again in greyscale
    when the change touches a state colour, badge, or boundary. Read them yourself; never ask a
    human to find the defects and never hand over a green check with the images unread.
-7. Apply the professional test to each changed screen and state. Record Q1 to Q10 with the evidence
-   beside each answer, then the findings.
+7. Apply the professional test to each changed screen and state. Record Q1 to Q16 with the evidence
+   beside each answer, then the findings. Q11 to Q16 are answered for each changed transition.
 
 ## Review the change
 
@@ -69,7 +72,9 @@ Review in this order. States before style; a missing state or a wrong job outran
    scroll region, no covered control (Q6).
 6. Copy: sentence case, verbs on buttons, one noun per object, no path or status code in primary
    copy (Q9, Q10).
-7. The rules that apply to the screen: name the pattern rule IDs and the component checks.
+7. Flow: walk the transition entry, exit, back, reload, failure, and handoff (Q11 to Q16). Read the
+   labels against the destinations and the result against its stored state.
+8. The rules that apply to the screen: name the pattern rule IDs and the component checks.
 
 ## Write a finding
 
@@ -89,7 +94,8 @@ finding.
 
 Merge when no blocker or major finding is open and every minor one is fixed or ticketed, the
 browser check passes, every changed screen was read at all four widths including expanded
-disclosures, the states that the pattern names were walked, and `make check` passes.
+disclosures, the states that the pattern names were walked, every changed transition was walked
+with Q11 to Q16, and `make check` passes.
 
 Defer instead of fixing in this change when the fix needs a new token, variant, or pattern, when the
 defect predates the change and is off the changed flow, when another ticket owns the flow, when it

@@ -2,16 +2,21 @@
 
 - Date: 2026-11-18
 - Status: Accepted. Documentation only.
-- Applies to: every UI change, every visual review, and every agent that touches a template or
-  `ui/static/bittern.css`.
+- Applies to: every UI change, every visual review, every flow change that touches more than one
+  screen, and every agent that touches a template or `ui/static/bittern.css`.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),
-  [components.md](components.md), [patterns.md](patterns.md).
+  [components.md](components.md), [patterns.md](patterns.md), [flows.md](flows.md).
 
-This is the ten-question test from
-[the precedents research](../research/2026-11-21-ui-design-precedents.md), rewritten for Bittern.
-Every answer is evidence, not opinion. A "no" or an "I do not know" is a finding. The test is run by
-the implementing agent before human review, then by the reviewer on the same evidence. It does not
-replace the BIT-020 browser check; it starts after the check is green.
+This is the sixteen-question test. Q1 to Q10 come from
+[the precedents research](../research/2026-11-21-ui-design-precedents.md), rewritten for Bittern;
+Q11 to Q16 come from [the flow layer](flows.md). Every answer is evidence, not opinion. A "no" or
+an "I do not know" is a finding. The test is run by the implementing agent before human review,
+then by the reviewer on the same evidence. It does not replace the BIT-020 browser check; it starts
+after the check is green.
+
+Q1 to Q10 are answered for a screen and its states. Q11 to Q16 are answered for a transition and the
+destination it lands on. A screen-only change may record the flow questions as `n/a` with the
+reason; a change to an entry, an exit, a redirect, or a result answers all sixteen.
 
 ## Severity
 
@@ -62,6 +67,7 @@ Route:
 Template:
 Widths: 360 / 390 / 1280 / 1920
 State: empty / one / many / loading / partial / error / success / degraded
+Flow: entry -> destination -> exit, or n/a
 Q1: pass | fail | n/a, evidence
 Q2: pass | fail | n/a, first three fixations and screenshot
 Q3: pass | fail | n/a, off-scale values and CSS lines
@@ -72,6 +78,12 @@ Q7: pass | fail | n/a, error strings and focus result
 Q8: pass | fail | n/a, visible label, accessible name, target sizes
 Q9: pass | fail | n/a, strings and CSS transforms
 Q10: pass | fail | n/a, paths, identifiers, status codes, service names
+Q11: pass | fail | n/a, entry paths and what the destination needs
+Q12: pass | fail | n/a, exit labels and where they land
+Q13: pass | fail | n/a, browser Back and the back link
+Q14: pass | fail | n/a, method, status, and reload result
+Q15: pass | fail | n/a, failing step, kept values, next action
+Q16: pass | fail | n/a, handoff, lifetime, value moved
 Findings:
 - [severity] Qn [rule] at [route, viewport, state]: evidence. Consequence. Fix.
 ```
@@ -268,6 +280,127 @@ owner needs it to act.
 
 **Record.** `Q10: fail`, the string, the template line, and where the raw value should live.
 
+## Q11: how does the owner get here, and does the destination have what it needs when they do?
+
+**Look at.** Every entry point in [the information architecture map](flows.md#the-information-architecture-map):
+the header, a link, a redirect, a bookmark, and browser Back. Read what the handler does when the
+state the destination needs is missing, and count the redirects between the label and the screen.
+
+**Pass.** Every entry matches an intent the destination serves. The destination either has the state
+it needs or says what is missing and how to get it. The label matches the destination title, and no
+entry silently cascades through more than one redirect.
+
+**Fail example.** `/ui/wizard/done` requires `session.Applied`
+([wizard.go](../../agent/internal/ui/wizard.go), `showDone`). When the one-hour wizard session
+expires, `showDone` redirects to review, and `showReview` redirects to the camera step
+([wizard.go](../../agent/internal/ui/wizard.go), `showReview`). The owner asked for the result of
+an apply and landed on an empty camera form with no message. Fix: render a "This setup session
+expired" state with "Start setup again" and "Open status", and do not cascade through two
+redirects.
+
+**Record.** `Q11: fail`, the entry path, the redirect chain, and the first screen without context.
+
+## Q12: does every exit do what its label says, including the exit after a result?
+
+**Look at.** The primary action's destination, every secondary link, the header, and browser Back.
+Compare each label with the destination title. Read the result destination: does it offer the next
+real task and a way back to the object, or does it exit the flow?
+
+**Pass.** Every exit names its destination. The primary action lands where its copy said. A result
+offers the next real task and the object it changed. No exit leaves the flow for a page with no way
+back, and the header is not the only exit.
+
+**Fail example.** [`error.html`](../../ui/templates/error.html) makes "Open setup" the filled exit
+for every failure, including a failed form token on a camera form and a failed credential deletion
+after a camera removal ([auth.go](../../agent/internal/ui/auth.go), `csrfFailure`;
+[cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). The owner is sent to the
+first-run wizard instead of the form or the camera list. Fix: the error template names the failing
+flow and offers "Back to the camera form" or "Open cameras".
+
+**Record.** `Q12: fail`, the route, the exit label, the destination, and what the owner expected.
+
+## Q13: what does browser Back do here, and does the back link agree?
+
+**Look at.** The POST to redirect to GET history, the previous entry in the history, and every
+"Back to ..." link. Check whether the previous screen still exists after the action, and whether the
+input and the result survive the return.
+
+**Pass.** Back never resubmits a mutation. Back from a result returns to the object or the list with
+the result still visible. A back link names the previous step and keeps its input. An object that
+was removed gets a named "already removed" state with a link to the list, not a generic error.
+
+**Fail example.** After a successful camera removal, the list is at
+`/ui/cameras?flash=removed`. Back returns to `/ui/cameras/{id}/remove`, and `loadCamera` now renders
+"Camera not found" with a filled "Open setup" ([cameras.go](../../agent/internal/ui/cameras.go),
+`removeCamera` and `loadCamera`; [error.html](../../ui/templates/error.html)). The owner cannot see
+the result and is offered the wrong flow. Fix: render "This camera is already removed" with a link
+to the camera list when the remove destination has no object.
+
+**Record.** `Q13: fail`, the history step, the resulting screen, and whether the input and result
+survived.
+
+## Q14: what happens if the owner reloads at this point?
+
+**Look at.** The response method and status, the redirect, where the state lives, and any one-shot
+result in the query. Reload the form, the result, and the failure state.
+
+**Pass.** Every mutation is POST, then redirect, then GET. A reload of a result shows the same
+result. A reload of a form keeps its values and does not repeat the change. A transient state that
+has expired says so or redirects with an explanation. A one-shot result has a persistent home.
+
+**Fail example.** An apply failure renders the review at 200 from the POST
+([wizard.go](../../agent/internal/ui/wizard.go), `apply`), and a camera edit apply failure renders
+the form at 200 from the POST ([cameras.go](../../agent/internal/ui/cameras.go),
+`submitCameraEdit`). A reload re-submits the apply, and the browser asks to confirm a commit that
+may already have run. Fix: redirect to a GET result state that renders the error, or use the
+operation destination [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress)
+owns.
+
+**Record.** `Q14: fail`, the method, the status, where the state lives, and what the reload did.
+
+## Q15: when the step fails, where does the owner land, what is kept, and what is the next action?
+
+**Look at.** Every error return in the handler, the template it renders, the values it passes, and
+the action it offers. Walk the failure with the form half filled. Treat a secret as the stated
+exception and check that the page says which secret must be re-entered.
+
+**Pass.** The failure lands on the failing step with the values intact, except a secret. One message
+names the field or step, the effect, and the next action. The owner can retry without retyping the
+non-secret input. A secret is named as needing re-entry. No failure lands on a generic page that
+offers a different flow.
+
+**Fail example.** An expired session on a form POST redirects to `/ui/login?next=/ui/status`
+([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case), so the camera or wizard
+input is gone and sign-in lands on status. The setup page also loses the token after a password
+mismatch and does not say it must be re-entered ([setup.html](../../ui/templates/setup.html), the
+token field). Fix: keep the failing destination in `next`, and say "Enter the setup token again"
+in the setup error.
+
+**Record.** `Q15: fail`, the failing step, the kept and lost values, the message, and the next
+action.
+
+## Q16: does any step move a secret between devices, and is that handoff named and expiring?
+
+**Look at.** The setup token and its QR or fragment, the short fallback code, and every instruction
+to read a value on one device and enter it on another. Read the terminal steps too: a flow that
+sends the owner to a shell to edit a secret is a handoff even when no second device is named.
+
+**Pass.** A first-run secret reaches the device that runs the flow by QR or fragment, or it is
+entered once on that device. A fallback is short, one-time, and expiring. No step asks the owner to
+copy a password, key, or token between devices. A handoff that cannot be removed is named in the
+step.
+
+**Fail example.** No between-device secret copy exists in the current setup, and the QR path is the
+model ([BIT-019](../plan/implementation-plan.md#bit-019-setup-token-qr-exchange)). The nearest
+failure is the credential-deletion error after a camera removal, which sends the owner to edit
+`/etc/bittern/secrets.yaml` by hand ([cameras.go](../../agent/internal/ui/cameras.go),
+`removeCamera`). That is a secret operation with no in-product path. Fix: delete the credential
+through the agent, or state the exact key and why no automatic path exists; never ask the owner to
+read the secret.
+
+**Record.** `Q16: pass` or `fail`, the handoff, its lifetime, and the value moved. Use `n/a` when
+no handoff exists, with the reason.
+
 ## What is not a finding
 
 The precedents research separates wrong, taste, and unknown. Use the same test:
@@ -284,7 +417,7 @@ A rule with no possible check is marked advisory in the design documents. An adv
 produce a blocker or a major finding on its own. It can support a finding that already has a
 checkable rule behind it.
 
-## The review order
+## The screen review order
 
 1. Read the route, title, and primary action. Answer Q1.
 2. Blur the screenshot and answer Q2.
@@ -300,7 +433,26 @@ checkable rule behind it.
 The order matters because a missing state or a wrong job is a bigger finding than a radius. Do not
 start with polish. The precedents research says the same: states before style.
 
+## The flow review order
+
+Run this on a change to an entry, an exit, a redirect, a result, or a resume. It is also the order
+to walk a transition that a screen change affects.
+
+1. Entry: list every path in, and read what the destination does without its state (Q11).
+2. Exit: follow every action and link, including the result, and compare the label with the landing
+   screen (Q12).
+3. Back: use browser Back from the result and from the form, then follow every back link (Q13).
+4. Reload: reload the form, the failure, and the result, and watch the method and status (Q14).
+5. Failure: force each failure, including an expired session, and check the kept values, the
+   message, and the next action (Q15).
+6. Handoff: walk the first-run secret and any instruction that moves a value between devices or to
+   a terminal (Q16).
+
+A flow that cannot answer one of the six is not reviewed. A transition with no defined destination
+is a finding against [F8](flows.md#f8-a-linkable-state-has-a-stable-url-and-a-transient-state-is-not-offered-as-one),
+not a note to self.
+
 Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
-[patterns.md](patterns.md),
+[patterns.md](patterns.md), [flows.md](flows.md),
 [the precedents research](../research/2026-11-21-ui-design-precedents.md),
 [the foundations research](../research/2026-11-21-ui-design-foundations.md).
