@@ -172,10 +172,10 @@ func completeToReview(t *testing.T, client *http.Client, base string) string {
 		t.Fatalf("welcome status: %d", statusCode)
 	}
 	assertContains(t, body, "Welcome to Bittern", "Check the network")
-	if _, body = postPage(t, client, base+"/ui/wizard/network", url.Values{}); !strings.Contains(body, "Network check") {
+	if _, body = postPage(t, client, base+"/ui/wizard/network", url.Values{}); !strings.Contains(body, `data-step-name="network"`) {
 		t.Fatal("network step did not render after welcome")
 	}
-	if _, body = postPage(t, client, base+"/ui/wizard/storage", url.Values{}); !strings.Contains(body, "Storage check") {
+	if _, body = postPage(t, client, base+"/ui/wizard/storage", url.Values{}); !strings.Contains(body, `data-step-name="storage"`) {
 		t.Fatal("storage step did not render after network")
 	}
 	addCamera(t, client, base, frontDoorValues())
@@ -243,7 +243,7 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 func TestReviewInPreviewNamesAPreviewConfiguration(t *testing.T) {
 	server, client := newTestServer(t, Options{MockPreview: true})
 	review := completeToReview(t, client, server.URL)
-	assertContains(t, review, "Preview configuration, not written to disk")
+	assertContains(t, review, "Preview, not saved")
 	if strings.Contains(review, "/tmp/") {
 		t.Fatal("the preview review page leaked a temporary configuration path")
 	}
@@ -308,7 +308,7 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 
 	_, body := getPage(t, client, server.URL+"/ui/wizard/camera")
 	assertContains(t, body,
-		"Cameras found on cam0",
+		"Cameras found",
 		"10.77.0.50",
 		"aa:bb:cc:dd:ee:50",
 		"ACME Camera",
@@ -316,7 +316,7 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		"dhcp lease: active dnsmasq lease",
 		"onvif-device: No ONVIF XAddr; WS-Discovery did not answer",
 		"dhcp lease, onvif",
-		`class="button secondary">Discover cameras again</button>`,
+		`class="button secondary">Search again</button>`,
 		`class="button secondary">Use this camera</button>`,
 		`hx-get="/ui/wizard/camera"`,
 		`hx-target="#camera-identity"`,
@@ -494,7 +494,7 @@ func TestWizardDerivesCameraNameAndReturnsIdentityFragment(t *testing.T) {
 		`hx-swap-oob="outerHTML"`,
 		"ACME Door Cam at 10.77.0.50 filled the camera form.",
 	)
-	for _, unwanted := range []string{"<html", "<h1", "Review configuration", "Cameras found on cam0"} {
+	for _, unwanted := range []string{"<html", "<h1", "Review configuration", "Cameras found"} {
 		if strings.Contains(fragment, unwanted) {
 			t.Errorf("identity fragment contains full-page content %q", unwanted)
 		}
@@ -556,7 +556,7 @@ func TestWizardIgnoresSelectedCameraThatDiscoveryDidNotReport(t *testing.T) {
 
 	_, body := getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.99")
 	assertContains(t, body,
-		"Cameras found on cam0",
+		"Cameras found",
 		`id="camera-address" name="address" type="text" value=""`,
 		`id="camera-mac" name="camera_mac" type="text" value=""`,
 	)
@@ -577,8 +577,13 @@ func TestWizardDoesNotInventMACForSelectedCamera(t *testing.T) {
 	assertContains(t, body,
 		`id="camera-address" name="address" type="text" value="10.77.0.51"`,
 		`id="camera-mac" name="camera_mac" type="text" value=""`,
-		"MAC not seen",
+		"Technical details",
+		"Found by",
+		"arp",
 	)
+	if strings.Contains(body, "MAC not seen") {
+		t.Fatal("the camera row names a missing hardware address")
+	}
 }
 
 func TestWizardRefusesInPoolAddressWithoutDiscoveryEvidence(t *testing.T) {
@@ -595,7 +600,7 @@ func TestWizardRefusesInPoolAddressWithoutDiscoveryEvidence(t *testing.T) {
 	if statusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("camera status: %d\n%s", statusCode, body)
 	}
-	assertContains(t, body, "Bittern needs its MAC")
+	assertContains(t, body, "needs the camera&#39;s hardware address")
 
 	statusCode, body = postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
 		"name":       {"Dynamic camera"},
@@ -646,7 +651,7 @@ func TestStubApplyExplainsWhatToDoNext(t *testing.T) {
 	}
 	assertContains(t, body,
 		"Configuration not applied",
-		"Apply is not available in this preview build",
+		"This build cannot apply a configuration yet",
 		"Nothing on the appliance has changed",
 		"No completed restore is recorded",
 		"Open status",
@@ -672,9 +677,9 @@ func TestCameraValidationKeepsValuesAndExplainsFix(t *testing.T) {
 	assertContains(t, body,
 		"Check the details for not-an-address",
 		"Enter a camera name",
-		"Enter an IPv4 address",
-		"Enter a port from 1 to 65535",
-		"Start the RTSP path with a slash",
+		"Enter an address such as 10.77.0.20",
+		"Enter a port number from 1 to 65535",
+		"Start the stream path with /",
 		`value="not-an-address"`,
 		`value="stream1"`,
 		"Hardware address and sign-in",
@@ -813,7 +818,7 @@ func TestWizardFailedAddDoesNotBlockTheNext(t *testing.T) {
 	if statusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("failed add status: %d\n%s", statusCode, body)
 	}
-	assertContains(t, body, "Check the details for Bad camera", "Enter an IPv4 address")
+	assertContains(t, body, "Check the details for Bad camera", "Enter an address such as 10.77.0.20")
 	if strings.Contains(body, "<h3>Bad camera</h3>") {
 		t.Fatal("a failed add created a row")
 	}
@@ -1022,7 +1027,7 @@ func TestWizardManualEntryWithoutDiscovery(t *testing.T) {
 
 	_, cameraPage := getPage(t, client, server.URL+"/ui/wizard/camera")
 	assertContains(t, cameraPage, "Add a camera", "Camera address")
-	if strings.Contains(cameraPage, "Cameras found on cam0") {
+	if strings.Contains(cameraPage, "Cameras found") {
 		t.Fatal("the manual path rendered a discovery result")
 	}
 
@@ -1420,12 +1425,12 @@ func TestCameraEditDoesNotShowTheWizardSelectionFlow(t *testing.T) {
 		"Apply camera change",
 		`value="Front door"`,
 		`value="10.77.0.20"`,
-		"MAC address and sign-in",
+		"Hardware address and sign-in",
 		"Camera identity",
 		"Stream",
 		"Camera sign-in",
 	)
-	for _, unwanted := range []string{"Cameras found on cam0", "Use this camera", "Discover cameras again", "Setup progress"} {
+	for _, unwanted := range []string{"Cameras found", "Use this camera", "Discover cameras again", "Setup progress"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("edit page contains the wizard-only text %q", unwanted)
 		}

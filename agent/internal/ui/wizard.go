@@ -71,7 +71,7 @@ func (MockChecks) Network(context.Context) NetworkCheck {
 		LANCarrier: true,
 		CAMAddress: "10.77.0.1/24",
 		CAMCarrier: true,
-		Detail:     "The house LAN has a DHCP address. The camera network has the appliance address 10.77.0.1 and no route to the house LAN.",
+		Detail:     "The house network has an automatic address. The camera network is separate and cannot reach the house network or the internet.",
 	}
 }
 
@@ -82,7 +82,7 @@ func (MockChecks) Storage(context.Context) StorageCheck {
 		Present: true,
 		Free:    "1 TiB",
 		Reserve: "100 GiB",
-		Detail:  "The recording drive is separate from the operating system and has room for new recordings.",
+		Detail:  "The recording drive is separate from the one the appliance runs from and has room for new recordings.",
 	}
 }
 
@@ -206,7 +206,7 @@ func (h *handler) showStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, http.StatusOK, "storage", pageData{
-		Title:   "Storage check",
+		Title:   "Recording drive",
 		Step:    3,
 		Preview: h.preview,
 		Storage: h.checks.Storage(r.Context()),
@@ -292,7 +292,7 @@ func (h *handler) cameraPageData(session *wizardSession, form cameraForm, valida
 		ContinueAction:       BasePath + "/wizard/camera/continue",
 		DiscoveryAction:      BasePath + "/wizard/camera/discover",
 		BackURL:              BasePath + "/wizard/storage",
-		BackLabel:            "Back to storage",
+		BackLabel:            "Back to recording drive",
 	}
 }
 
@@ -313,8 +313,8 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		h.render(w, r, http.StatusBadRequest, "error", pageData{
 			Title:    "The form could not be read",
-			Message:  "The camera details did not arrive in a usable form.",
-			NextStep: "Return to the camera step, check the fields, and submit the form again.",
+			Message:  "The camera details did not reach the appliance. Nothing was saved.",
+			NextStep: "Go back to the camera step, check the details, and send the form again.",
 		})
 		return
 	}
@@ -394,8 +394,8 @@ func (h *handler) submitCameraSettings(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		h.render(w, r, http.StatusBadRequest, "error", pageData{
 			Title:    "The form could not be read",
-			Message:  "The camera settings did not arrive in a usable form.",
-			NextStep: "Return to the camera settings, check the fields, and save again.",
+			Message:  "The camera settings did not reach the appliance. Nothing was saved.",
+			NextStep: "Go back to camera settings, check the details, and save again.",
 		})
 		return
 	}
@@ -750,8 +750,15 @@ func (h *handler) showDone(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
 		return
 	}
+	title := "Setup complete"
+	for _, snapshot := range snapshots {
+		if !snapshot.Succeeded() {
+			title = "Setup finished with a problem"
+			break
+		}
+	}
 	h.render(w, r, http.StatusOK, "done", pageData{
-		Title:     "Setup complete",
+		Title:     title,
 		Step:      6,
 		Preview:   h.preview,
 		Snapshots: snapshots,
@@ -768,8 +775,8 @@ func (h *handler) session(w http.ResponseWriter, r *http.Request) (*wizardSessio
 	if err != nil {
 		h.render(w, r, http.StatusInternalServerError, "error", pageData{
 			Title:    "The setup session could not start",
-			Message:  "Bittern could not create a private browser session.",
-			NextStep: "Reload this page. If it still fails, restart bitternd and open setup again.",
+			Message:  "Bittern could not start a private session for this browser.",
+			NextStep: "Reload the page. If it still fails, restart the appliance and open setup again.",
 		})
 		return nil, false
 	}
@@ -818,7 +825,7 @@ func (h *handler) applyRequestFor(r *http.Request, pending []pendingCamera) Appl
 
 func operationFailureMessage(err error) string {
 	if errors.Is(err, ErrApplyNotImplemented) {
-		return "Apply is not available in this preview build. Nothing on the appliance has changed."
+		return "This build cannot apply a configuration yet. Nothing on the appliance has changed."
 	}
 	message := err.Error()
 	if len(message) > 300 {
@@ -829,13 +836,9 @@ func operationFailureMessage(err error) string {
 
 func applyFailureMessage(err error) string {
 	if errors.Is(err, ErrApplyNotImplemented) {
-		return "apply is not implemented. Nothing on the appliance has changed. The apply pipeline arrives with BIT-011; try again after that update."
+		return "This build cannot apply a configuration yet. Nothing on the appliance has changed."
 	}
-	message := err.Error()
-	if len(message) > 300 {
-		message = message[:300]
-	}
-	return "The appliance reported: " + message + ". The apply transaction did not commit; a previous generation was restored when one existed. Check the status page, then try again."
+	return "The configuration was not applied. The previous configuration is still running. Check status, then try again."
 }
 
 func formFromCamera(camera *config.Camera) cameraForm {
@@ -934,7 +937,7 @@ func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, known
 	manualMAC := strings.ToLower(strings.TrimSpace(f.MAC))
 	if knownMAC == "" && manualMAC != "" {
 		if parsed, err := net.ParseMAC(manualMAC); err != nil || len(parsed) != 6 {
-			validationErrors["mac"] = "Enter a MAC address such as aa:bb:cc:dd:ee:50, or leave this blank to use discovery."
+			validationErrors["mac"] = "Enter the hardware address, for example aa:bb:cc:dd:ee:50, or leave it blank and let Bittern find the camera."
 		} else {
 			knownMAC = parsed.String()
 		}
@@ -948,27 +951,27 @@ func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, known
 	}
 
 	if address == "" {
-		validationErrors["address"] = "Enter the camera IPv4 address, for example 10.77.0.20."
+		validationErrors["address"] = "Enter the camera address on the camera network, for example 10.77.0.20."
 	} else if parsed := net.ParseIP(address); parsed == nil || parsed.To4() == nil {
-		validationErrors["address"] = "Enter an IPv4 address such as 10.77.0.20."
+		validationErrors["address"] = "Enter an address such as 10.77.0.20, with no letters or spaces."
 	} else if parsed.IsLoopback() || parsed.IsMulticast() || parsed.IsUnspecified() {
-		validationErrors["address"] = "Use the camera address on the camera network, not a loopback, multicast, or unspecified address."
+		validationErrors["address"] = "Use the camera's own address on the camera network."
 	}
 
 	port := 554
 	if portValue == "" {
-		validationErrors["port"] = "Enter the RTSP port, usually 554."
+		validationErrors["port"] = "Enter the stream port, usually 554."
 	} else if parsed, err := strconv.Atoi(portValue); err != nil || parsed < 1 || parsed > 65535 {
-		validationErrors["port"] = "Enter a port from 1 to 65535, usually 554."
+		validationErrors["port"] = "Enter a port number from 1 to 65535, usually 554."
 	} else {
 		port = parsed
 	}
 
 	switch {
 	case path == "":
-		validationErrors["path"] = "Enter the RTSP path, beginning with a slash. Use / when the camera has no path."
+		validationErrors["path"] = "Enter the stream path, beginning with /. Use / when the camera manual gives no path."
 	case !strings.HasPrefix(path, "/"):
-		validationErrors["path"] = "Start the RTSP path with a slash, for example /stream1."
+		validationErrors["path"] = "Start the stream path with /, for example /stream1."
 	}
 
 	id := cameraID
@@ -993,7 +996,7 @@ func (f cameraForm) validate(existing *config.Camera, pool *cam0PoolRange, known
 	if pool != nil && len(validationErrors) == 0 {
 		if parsed, err := netip.ParseAddr(address); err == nil && pool.contains(parsed) {
 			if knownMAC == "" {
-				validationErrors["address"] = "This address is inside the DHCP pool, so Bittern needs its MAC for a reservation. Enter the camera MAC in advanced stream settings, choose a discovered camera, or use a static address outside the pool."
+				validationErrors["address"] = "This address is in the range Bittern hands out automatically, so Bittern needs the camera's hardware address to keep it fixed. Choose a camera Bittern found, enter the hardware address, or use an address outside that range."
 			} else {
 				mac := strings.ToLower(strings.TrimSpace(knownMAC))
 				camera.MAC = &mac
@@ -1085,7 +1088,7 @@ func (h *handler) discover(ctx context.Context) ([]discovery.Candidate, string, 
 	defer cancel()
 	result, err := h.discovery.Discover(ctx)
 	if err != nil {
-		return nil, "Discovery on cam0 did not finish: " + err.Error() + ". You can still enter the camera address by hand.", false
+		return nil, "The search on the camera network did not finish. You can still type the camera address below.", false
 	}
 	return result.Candidates, "", result.RateLimited
 }
@@ -1114,9 +1117,9 @@ func orderedCameraErrors(validationErrors map[string]string) []fieldError {
 	}{
 		{field: "name", label: "Camera name"},
 		{field: "address", label: "Camera address"},
-		{field: "port", label: "RTSP port"},
-		{field: "path", label: "RTSP path"},
-		{field: "mac", label: "Camera MAC"},
+		{field: "port", label: "Stream port"},
+		{field: "path", label: "Stream path"},
+		{field: "mac", label: "Hardware address"},
 		{field: "username", label: "Camera username"},
 		{field: "password", label: "Camera password"},
 	}

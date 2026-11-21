@@ -190,7 +190,7 @@ func (h *handler) setup(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrInvalidSetupToken):
 		h.render(w, r, http.StatusUnauthorized, "setup", pageData{
 			Title:     "Set up Bittern",
-			AuthError: "The setup token or short code is not valid. Check the console block, or run sudo bittern setup-token --qr on the appliance. A short code expires after 10 minutes and can be used once.",
+			AuthError: "That setup code is not valid. Check the code on the appliance console, or show it again there. A backup code works once and expires after 10 minutes.",
 		})
 		return
 	case errors.Is(err, auth.ErrWeakPassword):
@@ -227,7 +227,7 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 func (h *handler) csrfFailure(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusForbidden, "error", pageData{
 		Title:    "The form could not be verified",
-		Message:  "This page needs a fresh form token before it can change anything.",
+		Message:  "The form expired before it could save anything.",
 		NextStep: "Reload the page, then submit the form again. Nothing was changed.",
 	})
 }
@@ -235,8 +235,8 @@ func (h *handler) csrfFailure(w http.ResponseWriter, r *http.Request) {
 func (h *handler) authStoreFailure(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusInternalServerError, "error", pageData{
 		Title:    "The sign-in session could not start",
-		Message:  "Bittern could not create a private browser session.",
-		NextStep: "Restart bitternd and open the appliance address again. Check the journal if it still fails.",
+		Message:  "Bittern could not start a private session for this browser.",
+		NextStep: "Reload the page. If it still fails, restart the appliance.",
 	})
 }
 

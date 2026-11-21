@@ -76,7 +76,7 @@ func TestAgentChecksUseLiveStatus(t *testing.T) {
 	if network.CAMAddress != camAddress || !network.CAMCarrier {
 		t.Fatalf("unexpected cam0 check: %+v", network)
 	}
-	assertContains(t, network.Detail, lanAddress, camAddress, "carrier up")
+	assertContains(t, network.Detail, "House network:", lanAddress, "Camera network:", camAddress, "cable connected")
 
 	storage := checks.Storage(context.Background())
 	if storage.Path != status.DefaultMediaPath || !storage.Present {
@@ -85,7 +85,7 @@ func TestAgentChecksUseLiveStatus(t *testing.T) {
 	if storage.Free != "1 TiB" || storage.Reserve != "50 GiB" {
 		t.Fatalf("unexpected storage amounts: %+v", storage)
 	}
-	assertContains(t, storage.Detail, "is mounted", "1 TiB", "50 GiB", "1 member", "No pool members are missing")
+	assertContains(t, storage.Detail, "separate from the one the appliance runs from", "Bittern sees one recording drive", "No drives are missing")
 }
 
 func TestAgentChecksReportsCameraCarrierDown(t *testing.T) {
@@ -108,7 +108,7 @@ func TestAgentChecksReportsCameraCarrierDown(t *testing.T) {
 	if check.CAMCarrier {
 		t.Fatal("cam0 carrier is reported up with the link down")
 	}
-	assertContains(t, check.Detail, camAddress, "carrier down", "degraded")
+	assertContains(t, check.Detail, camAddress, "cable disconnected", "found a problem")
 }
 
 func TestAgentChecksReportsMissingMediaPath(t *testing.T) {
@@ -128,7 +128,7 @@ func TestAgentChecksReportsMissingMediaPath(t *testing.T) {
 	if check.Free != "Unavailable" {
 		t.Fatalf("free space = %q, want Unavailable", check.Free)
 	}
-	assertContains(t, check.Detail, "detail state is unavailable", "no such file or directory")
+	assertContains(t, check.Detail, "Bittern could not check the recording drive", "Open status for the reason")
 }
 
 func TestAgentChecksDescribesTheThreeStorageFailures(t *testing.T) {
@@ -141,12 +141,12 @@ func TestAgentChecksDescribesTheThreeStorageFailures(t *testing.T) {
 		{
 			name:        "drive not attached",
 			observation: status.StorageObservation{MissingMembers: []string{"UUID=recordings-0000"}},
-			want:        []string{"not attached", "UUID=recordings-0000", "recording is stopped", "still work"},
+			want:        []string{"not connected", "Missing drives: UUID=recordings-0000", "Recording is stopped"},
 		},
 		{
 			name:        "drive attached but not mounted",
 			observation: status.StorageObservation{Present: true},
-			want:        []string{"attached but", "is not mounted", "recording is stopped"},
+			want:        []string{"connected but Bittern cannot write to it", "Recording is stopped"},
 		},
 		{
 			name: "mounted but not writable",
@@ -156,8 +156,8 @@ func TestAgentChecksDescribesTheThreeStorageFailures(t *testing.T) {
 				FreeBytes:  freeBytes(1 << 40),
 				WriteError: "read-only file system",
 			},
-			want:      []string{"mounted but failed its write test", "read-only file system", "recording fails"},
-			forbidden: []string{"is not mounted"},
+			want:      []string{"connected but Bittern could not write to it", "Recording fails"},
+			forbidden: []string{"cannot write to it"},
 		},
 	}
 	for _, testCase := range tests {
@@ -184,13 +184,13 @@ func TestAgentChecksWithoutBuilderReportsUnavailable(t *testing.T) {
 	if network.LANAddress != "Unavailable" || network.CAMAddress != "Unavailable" {
 		t.Fatalf("network check invented an address without a builder: %+v", network)
 	}
-	assertContains(t, network.Detail, "unavailable", "not configured")
+	assertContains(t, network.Detail, "Bittern could not check the network", "Open status for the reason")
 
 	storage := checks.Storage(context.Background())
 	if storage.Path != "Unavailable" || storage.Present {
 		t.Fatalf("storage check invented a drive without a builder: %+v", storage)
 	}
-	assertContains(t, storage.Detail, "unavailable", "not configured")
+	assertContains(t, storage.Detail, "Bittern could not check the recording drive", "Open status for the reason")
 }
 
 func TestMockChecksStillReturnSamples(t *testing.T) {

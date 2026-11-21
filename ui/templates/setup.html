@@ -1,6 +1,6 @@
 {{define "setup"}}{{template "head" .}}
 <h1>Set up Bittern</h1>
-<p class="lede">First run is locked until you enter the one-time setup token or its short fallback code. Scan the QR shown on the appliance console with this device, or read the token on the appliance terminal with <code>sudo bittern setup-token --qr</code>.</p>
+<p class="lede">First run is locked until you enter the setup code. Scan the QR on the appliance console with this device, or type the backup code shown there.</p>
 {{if .AuthError}}
 <div class="alert" role="alert" tabindex="-1">
   <h2>Setup did not complete</h2>
@@ -11,10 +11,10 @@
   <form method="post" action="/ui/setup">
     {{template "csrf" .}}
     <fieldset>
-      <legend>One-time setup token or short code</legend>
+      <legend>Setup code or backup code</legend>
       <div class="field">
-        <label class="visually-hidden" for="setup-token">Setup token or short code</label>
-        <p class="hint" id="setup-token-hint">Scan the console QR on this device, or type the grouped token or the short code from the console. The token is in a root-only file; the short code is single use and expires in 10 minutes.</p>
+        <label class="visually-hidden" for="setup-token">Setup code or backup code</label>
+        <p class="hint" id="setup-token-hint">Scan the QR on the appliance console with this device, or type the code exactly as the console shows it. A backup code works once and expires after 10 minutes.</p>
         <input id="setup-token" name="setup_token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required="required" aria-describedby="setup-token-hint" />
       </div>
     </fieldset>
@@ -22,7 +22,7 @@
       <legend>Administrator password</legend>
       <div class="field">
         <label class="visually-hidden" for="setup-password">Password</label>
-        <p class="hint" id="setup-password-hint">Use at least 8 characters. The appliance stores only a salted PBKDF2-HMAC-SHA256 hash.</p>
+        <p class="hint" id="setup-password-hint">Use at least 8 characters. The appliance never stores the password itself.</p>
         <input id="setup-password" name="password" type="password" autocomplete="new-password" minlength="8" required="required" aria-describedby="setup-password-hint" />
       </div>
       <div class="field">
@@ -37,15 +37,21 @@
 </div>
 <div class="card">
   <h2>About the certificate warning</h2>
-  <p>The appliance uses a self-signed certificate, so the browser will show a warning before this page loads. That warning is expected. Compare the certificate fingerprint shown by the browser with this value before you continue.</p>
+  <p>The appliance uses its own security certificate, so the browser shows a warning before this page loads. That warning is expected. Compare the fingerprint the browser shows with the one below before you continue.</p>
   {{if .CertificateFingerprint}}
   <dl class="facts">
-    <dt>SHA-256 fingerprint</dt>
+    <dt>Fingerprint</dt>
     <dd><code>{{.CertificateFingerprint}}</code></dd>
   </dl>
   {{else}}
-  <p class="hint">The certificate fingerprint is unavailable on this plain-HTTP connection.</p>
+  <p class="hint">The fingerprint is not shown on this connection. Open the appliance address with a secure connection to compare it.</p>
   {{end}}
 </div>
+<details class="disclosure">
+  <summary>Technical details</summary>
+  <p>To show the setup code again on the appliance console, run <code>sudo bittern setup-token --qr</code>.</p>
+  <p>The setup code is in a root-only file on the appliance. The administrator password is stored as a salted PBKDF2-HMAC-SHA256 hash.</p>
+  <p>The certificate fingerprint is a SHA-256 hash of the certificate.</p>
+</details>
 <script src="/ui/static/setup-fragment.js" defer="defer"></script>
 {{template "foot" .}}{{end}}

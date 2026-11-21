@@ -130,7 +130,7 @@ func completeSetup(t *testing.T, server *authServer) {
 	if statusCode != http.StatusOK {
 		t.Fatalf("setup page status: %d", statusCode)
 	}
-	assertContains(t, body, "Set up Bittern", "AA:BB:CC:DD", "One-time setup token")
+	assertContains(t, body, "Set up Bittern", "AA:BB:CC:DD", "Setup code or backup code")
 	csrf := csrfFromPage(t, body)
 	statusCode, body = requestPage(t, server.client, http.MethodPost, server.server.URL+"/ui/setup", url.Values{
 		auth.CSRFFormField: {csrf},
@@ -179,7 +179,7 @@ func TestSetupRequiresTokenAndCreatesSession(t *testing.T) {
 		"password":         {testPassword},
 		"password_confirm": {testPassword},
 	})
-	if statusCode != http.StatusUnauthorized || !strings.Contains(body, "setup token or short code is not valid") {
+	if statusCode != http.StatusUnauthorized || !strings.Contains(body, "That setup code is not valid") {
 		t.Fatalf("wrong setup token: %d\n%s", statusCode, body)
 	}
 	if strings.Contains(body, token) {
@@ -392,8 +392,8 @@ func TestSetupPageCarriesTheFragmentScriptAndShortCodeHint(t *testing.T) {
 	}
 	assertContains(t, body,
 		"/ui/static/setup-fragment.js",
-		"Setup token or short code",
-		"short code is single use and expires",
+		"Setup code or backup code",
+		"backup code works once and expires",
 	)
 	script, err := assets.UI.ReadFile("ui/static/setup-fragment.js")
 	if err != nil {

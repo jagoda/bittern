@@ -6,10 +6,14 @@
 <div class="card">
   <h2>Before you start</h2>
   <ul>
-    <li>Connect the house LAN cable to the lan0 port.</li>
-    <li>Connect the camera switch to the cam0 port.</li>
-    <li>Have the camera address and its RTSP details ready.</li>
+    <li>Connect the house network cable to the LAN port.</li>
+    <li>Connect the camera switch to the camera port.</li>
+    <li>Have the camera address ready in case Bittern cannot find it.</li>
   </ul>
+  <details class="disclosure">
+    <summary>Port labels</summary>
+    <p>The appliance labels the house network port lan0 and the camera port cam0.</p>
+  </details>
   <form method="post" action="/ui/wizard/network">
     {{template "csrf" .}}
     <div class="form-actions">

@@ -1,21 +1,25 @@
 {{define "storage"}}{{template "head" .}}
 {{template "wizard-progress" .}}
-<h1 data-step-name="storage">Storage check</h1>
-<p class="lede">Recordings and camera snapshots belong on a dedicated drive, separate from the operating system.</p>
+<h1 data-step-name="storage">Recording drive</h1>
+<p class="lede">Recordings belong on their own drive, separate from the one the appliance runs from.</p>
 {{template "preview-notice" .}}
 <div class="card">
-  <h2>Recording drive</h2>
   <dl class="facts">
-    <dt>Media path</dt>
-    <dd data-storage-path="{{.Storage.Path}}">{{.Storage.Path}}</dd>
-    <dt>Drive present</dt>
-    <dd data-storage-present="{{.Storage.Present}}">{{yesno .Storage.Present}}</dd>
+    <dt>Drive</dt>
+    <dd data-storage-present="{{.Storage.Present}}">{{if .Storage.Present}}Connected{{else}}Not found{{end}}</dd>
     <dt>Free space</dt>
     <dd data-storage-free="{{.Storage.Free}}">{{.Storage.Free}}</dd>
-    <dt>Free-space reserve</dt>
+    <dt>Space kept free</dt>
     <dd data-storage-reserve="{{.Storage.Reserve}}">{{.Storage.Reserve}}</dd>
   </dl>
   <p>{{.Storage.Detail}}</p>
+  <details class="disclosure">
+    <summary>Technical details</summary>
+    <dl class="facts">
+      <dt>Path</dt>
+      <dd data-storage-path="{{.Storage.Path}}"><code>{{.Storage.Path}}</code></dd>
+    </dl>
+  </details>
   <form method="post" action="/ui/wizard/camera/continue">
     {{template "csrf" .}}
     <div class="form-actions">

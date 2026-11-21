@@ -62,6 +62,10 @@ late-camera rows above add 5 literals that were not in the original count, so th
 31. Do not delete an assertion to lower it. Convert one table row at a time, keep the value check,
 and remove the row when its hook lands.
 
+The [first-run copy rewrite](2026-11-21-wizard-copy-rewrite.md) converted no row in this table. The
+wizard and adoption checks already read the hooks from `5066a34`, and the remaining rows are camera
+list, journal and installer prose outside the wizard slice.
+
 ## Proof that a copy change no longer breaks the wizard assertions
 
 The proof used the real templates and the same `data_values` and `require_data` helper as the QEMU

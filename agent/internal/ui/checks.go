@@ -40,14 +40,23 @@ func networkCheck(document status.Document) NetworkCheck {
 		CAMCarrier: interfaceCarrier(section.CAM0),
 	}
 	if section.State != status.SectionOK && section.State != status.SectionDegraded {
-		check.Detail = unavailableDetail("network", section.State, document.Reason)
+		check.Detail = "Bittern could not check the network. Open status for the reason, then try again."
 		return check
 	}
-	check.Detail = interfaceDetail("lan0", section.LAN0) + " " + interfaceDetail("cam0", section.CAM0)
+	check.Detail = "House network: " + connectionDetail(check.LANAddress, check.LANCarrier) +
+		" Camera network: " + connectionDetail(check.CAMAddress, check.CAMCarrier)
 	if section.State == status.SectionDegraded {
-		check.Detail = "The network check is degraded. " + check.Detail
+		check.Detail = "The network check found a problem. " + check.Detail
 	}
 	return check
+}
+
+func connectionDetail(address string, carrier bool) string {
+	state := "cable disconnected"
+	if carrier {
+		state = "cable connected"
+	}
+	return "address " + address + ", " + state + "."
 }
 
 func storageCheck(document status.Document) StorageCheck {
@@ -59,48 +68,36 @@ func storageCheck(document status.Document) StorageCheck {
 		Reserve: storageAmount(section.ReserveBytes, "Unknown"),
 	}
 	if section.State == status.SectionUnknown {
-		check.Detail = unavailableDetail("storage", section.State, document.Reason)
+		check.Detail = "Bittern could not check the recording drive. Open status for the reason, then try again."
 		return check
 	}
 
 	details := make([]string, 0, 4)
 	switch section.DetailState {
 	case status.StorageDetailNotAttached:
-		details = append(details, "The recording drive is not attached"+storageMissingMembersClause(section)+". The UI, network, and camera management still work; recording is stopped. Connect the drive and reboot, then check storage again.")
+		details = append(details, "The recording drive is not connected. Recording is stopped. Connect the drive, then check again.")
 	case status.StorageDetailNotMounted:
-		details = append(details, "The recording drive is attached but "+check.Path+" is not mounted. The UI, network, and camera management still work; recording is stopped. Check the fstab line and the mount, then rerun storage-setup.sh.")
+		details = append(details, "The recording drive is connected but Bittern cannot write to it. Recording is stopped. Check the drive, then run the storage setup again.")
 	case status.StorageDetailWriteTestFailed:
-		details = append(details, "The recording media is mounted but failed its write test. The UI, network, and camera management still work; recording fails until the drive is repaired or replaced.")
+		details = append(details, "The recording drive is connected but Bittern could not write to it. Recording fails until the drive is repaired or replaced.")
 	case status.StorageDetailReady:
-		details = append(details, "The recording drive is mounted with "+check.Free+" free and a "+check.Reserve+" reserve.")
+		details = append(details, "The recording drive is separate from the one the appliance runs from and has room for new recordings.")
 	default:
-		details = append(details, "The recording-storage detail state is unavailable.")
+		details = append(details, "Bittern could not check the recording drive. Open status for the reason, then try again.")
 	}
 	if section.MemberCount != nil {
 		details = append(details, memberCountDetail(*section.MemberCount))
 	}
-	if len(section.MissingMembers) > 0 && section.DetailState == status.StorageDetailReady {
-		details = append(details, "Missing pool members: "+strings.Join(section.MissingMembers, ", ")+".")
+	if len(section.MissingMembers) > 0 {
+		details = append(details, "Missing drives: "+strings.Join(section.MissingMembers, ", ")+".")
 	} else if section.MemberCount != nil {
-		details = append(details, "No pool members are missing.")
+		details = append(details, "No drives are missing.")
 	}
-	if section.State != status.SectionOK {
-		if section.State == status.SectionDegraded {
-			details = append([]string{"The storage check is degraded."}, details...)
-		}
-		if reason := strings.TrimSpace(document.Reason); reason != "" {
-			details = append(details, "Status reason: "+strings.TrimSuffix(reason, ".")+".")
-		}
+	if section.State == status.SectionDegraded {
+		details = append([]string{"The recording drive check found a problem."}, details...)
 	}
 	check.Detail = strings.Join(details, " ")
 	return check
-}
-
-func storageMissingMembersClause(section status.StorageSection) string {
-	if len(section.MissingMembers) == 0 {
-		return ""
-	}
-	return ": " + strings.Join(section.MissingMembers, ", ")
 }
 
 func interfaceAddress(section status.InterfaceSection) string {
@@ -112,36 +109,6 @@ func interfaceAddress(section status.InterfaceSection) string {
 
 func interfaceCarrier(section status.InterfaceSection) bool {
 	return section.Carrier != nil && *section.Carrier
-}
-
-func interfaceDetail(role string, section status.InterfaceSection) string {
-	var detail string
-	switch {
-	case section.Address == nil && section.Carrier == nil:
-		detail = role + " is unavailable"
-	case section.Address == nil:
-		detail = role + " has no IPv4 address"
-	default:
-		detail = role + " has " + *section.Address
-	}
-	if section.Address != nil || section.Carrier != nil {
-		detail += " (" + carrierDetail(section.Carrier) + ")"
-	}
-	if section.LastError != "" {
-		detail += ": " + strings.TrimSuffix(section.LastError, ".")
-	}
-	return detail + "."
-}
-
-func carrierDetail(carrier *bool) string {
-	switch {
-	case carrier == nil:
-		return "carrier unknown"
-	case *carrier:
-		return "carrier up"
-	default:
-		return "carrier down"
-	}
 }
 
 func storagePath(value string) string {
@@ -160,18 +127,7 @@ func storageAmount(value *uint64, fallback string) string {
 
 func memberCountDetail(count int) string {
 	if count == 1 {
-		return "The pool reports 1 member."
+		return "Bittern sees one recording drive."
 	}
-	return fmt.Sprintf("The pool reports %d members.", count)
-}
-
-func unavailableDetail(section string, state status.SectionState, reason string) string {
-	detail := "The " + section + " status is unavailable"
-	if state != "" {
-		detail += " (" + string(state) + ")"
-	}
-	if reason = strings.TrimSpace(reason); reason != "" {
-		detail += ": " + strings.TrimSuffix(reason, ".")
-	}
-	return detail + "."
+	return fmt.Sprintf("Bittern sees %d recording drives.", count)
 }
