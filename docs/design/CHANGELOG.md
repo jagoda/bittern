@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Proposed for review. Documentation only; no `ui/` change.
+- Status: Accepted; v0.1 current. Documentation only; no `ui/` change.
 - Applies to: every change to a token, a component, a pattern, or a rule in
   [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
   [patterns.md](patterns.md), or [professional-test.md](professional-test.md).
@@ -16,6 +16,24 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.1: 2026-11-18
+
+- Class: component variant
+- Status: Accepted
+- Recorded: 2026-11-21, with the fact-row decision
+- What changed: accepted the five stances in [README.md](README.md) and each stated cost, and set
+  the system to Accepted as v0.1 with the maintainer as decider. Changed the fact list in
+  [components.md](components.md): the label stacks above the value below 44rem, and above 44rem the
+  row uses two columns with the label column sized to its content. The retire list names a
+  two-column fact row below 44rem.
+- Why: the stances were provisional, so a review could not hold a change to them. The fact-row
+  rule follows the product: the values are long by nature (paths, MAC addresses, fingerprints),
+  and a squeezed two-column row split `/var/lib/bittern/media` across a word boundary, which is
+  worse than two extra lines. It is a deliberate exception to two-column by default, recorded as
+  the rule rather than a per-screen deviation.
+- Evidence: the 360 by 800 screenshot `build/ui-screenshots/wizard-storage-360x800.png` and
+  [the Level 2 hardware run findings](../notes/2026-11-17-level2-hardware-run.md), finding 2.
 
 ## v0: 2026-11-18
 
@@ -80,7 +98,7 @@ together; a version with one entry is normal.
 | Field | Content |
 | --- | --- |
 | Version and date | `## vN: YYYY-MM-DD`, the date the change merged, not the date it was drafted |
-| Class | One of `adoption`, `token`, `component`, `pattern`, `breaking`, from [evolution.md](evolution.md). A copy fix is not an entry |
+| Class | One of `adoption`, `token`, `component variant`, `pattern`, `breaking`, from [evolution.md](evolution.md). A copy fix is not an entry |
 | What changed | One or two sentences naming the token, component, pattern, or rule, and the file that now states it |
 | Why | The finding, the rule violation, or the decision that prompted it. "It looked better" is not a why |
 | Evidence | The note, ticket, ADR, contrast pair, screenshot path, or measurement that proves the change is right. Relative links only |
@@ -90,7 +108,7 @@ Template:
 ```markdown
 ## vN: YYYY-MM-DD
 
-- Class: token | component | pattern | breaking | adoption
+- Class: token | component variant | pattern | breaking | adoption
 - What changed: the item, the file, and the new state in one or two sentences.
 - Why: the finding, rule violation, or decision, with the owner consequence.
 - Evidence: [note](../notes/YYYY-MM-DD-topic.md), [ticket](../plan/implementation-plan.md#bit-nnn),

@@ -1,7 +1,7 @@
 # Design system evolution
 
 - Date: 2026-11-21
-- Status: Proposed for review. Documentation only; no `ui/` change.
+- Status: Accepted. Documentation only; no `ui/` change.
 - Applies to: every change to the token set, a component, a pattern, or a shared UI rule, and to
   every design retro.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

@@ -1,7 +1,7 @@
 # Patterns
 
 - Date: 2026-11-18
-- Status: Proposed for review. Documentation only; no `ui/` change.
+- Status: Accepted. Documentation only; no `ui/` change.
 - Applies to: the first-run wizard, status, camera list and detail, camera edit, a long-running
   operation, a destructive action, and a degraded or error state.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

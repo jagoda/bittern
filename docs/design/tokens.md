@@ -1,7 +1,7 @@
 # Tokens
 
 - Date: 2026-11-18
-- Status: Proposed for review. Documentation only; no `ui/` change.
+- Status: Accepted. Documentation only; no `ui/` change.
 - Applies to: `ui/static/bittern.css`, every template in `ui/templates/`, and the later kiosk
   surface.
 - Companion documents: [README.md](README.md), [components.md](components.md),
@@ -246,9 +246,9 @@ reviewer can see an off-scale value without a conversion.
 | Token | rem | px | Use |
 | --- | --- | --- | --- |
 | `--space-4` | 0.25 | 4 | Icon gap, border-adjacent inset |
-| `--space-8` | 0.5 | 8 | Label to input, sibling inline gap |
+| `--space-8` | 0.5 | 8 | Label to input, stacked fact pair, sibling inline gap |
 | `--space-12` | 0.75 | 12 | Dense row inset, field internal gap |
-| `--space-16` | 1 | 16 | Control padding, phone gutter, paragraph gap |
+| `--space-16` | 1 | 16 | Control padding, phone gutter, paragraph gap, fact column gap |
 | `--space-24` | 1.5 | 24 | Section internal gap, desktop gutter |
 | `--space-32` | 2 | 32 | Gap between sections at phone width |
 | `--space-48` | 3 | 48 | Gap between sections at desktop width |
@@ -267,6 +267,12 @@ Phone and desktop layout:
 | Columns | one | one reading column, or two for independent peers |
 | Controls | one column, full width up to `--measure-control` | one column, same maximum |
 | Type and target | unchanged | unchanged |
+
+Fact rows switch at 44rem, not at a phone or desktop width. Below 44rem the label sits above the
+value with `--space-8` between them; above 44rem the row uses two columns with `--space-16` between
+them and the label column sized to its content. The label column has no measure token because it is
+sized to the label rather than to a fixed measure; the value uses the remaining width and wraps.
+The 44rem switch is a breakpoint literal, like the other media conditions, not a spacing token.
 
 Check: Q3 and Q4 in [the professional test](professional-test.md), the 360 and 1280 screenshots,
 and a CSS grep for spacing literals. A value that is not in the table is a finding unless the same

@@ -1,7 +1,7 @@
 # Authoring and review
 
 - Date: 2026-11-21
-- Status: Proposed for review. Documentation only; no `ui/` change.
+- Status: Accepted. Documentation only; no `ui/` change.
 - Applies to: every change to `ui/templates/`, `ui/static/`, a browser-facing flow, or a
   browser-check fixture, and every UI review.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

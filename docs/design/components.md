@@ -1,7 +1,7 @@
 # Components
 
 - Date: 2026-11-18
-- Status: Proposed for review. Documentation only; no `ui/` change.
+- Status: Accepted. Documentation only; no `ui/` change.
 - Applies to: every template in `ui/templates/` and every class in `ui/static/bittern.css`.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md), [patterns.md](patterns.md),
   [professional-test.md](professional-test.md).
@@ -189,23 +189,30 @@ default, a card only for independent peers, and no nested container.
 - Purpose: show a small set of label and value pairs that the owner reads as a record.
 - Anatomy: `dl`; one `dt` per property; one `dd` per value; optional full-width row for a list or
   a status row.
-- Variants: two-column at phone and desktop; stacked only when the value is long or contains a
-  block; full-width row for a list.
+- Variants: stacked below 44rem; two columns above 44rem with a label column sized to its
+  content; full-width row for a list.
 - States: normal, missing value, unknown value, long value, non-ASCII value, error value.
 - Tokens: `--type-label`, `--type-body`, `--color-text`, `--color-text-muted`,
   `--color-border-subtle`, `--space-8`, `--space-16`, `--measure-prose`.
-- Do: keep the label and value together in a bounded pair. Use "Not recorded" or "Unknown" for a
-  missing value, not a blank. Let an address or identifier wrap anywhere.
-- Don't: stack every row at phone width when a two-column pair fits. Do not let a label and value
-  sit at opposite ends of a wide card. Do not use a fact list for comparison; that is a table.
+- Do: stack the label above the value below 44rem. Above 44rem, use two columns with the label
+  column sized to its content so the value gets the rest of the row. Keep the label and value
+  together in a bounded pair. Use "Not recorded" or "Unknown" for a missing value, not a blank.
+  Let an address or identifier wrap anywhere.
+- Don't: force a two-column pair below 44rem. Do not let a label and value sit at opposite ends of
+  a wide card. Do not use a fact list for comparison; that is a table.
 - Accessibility: `dl` semantics, one `dt` per `dd`, no layout table, visible labels, no value
   carried only by colour.
-- Check: Q4 and Q8 in [the professional test](professional-test.md); 360 and 1920 screenshots.
+- Check: Q4 and Q8 in [the professional test](professional-test.md); 360, 1280, and 1920
+  screenshots.
 
 The fact list is extended because
 [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop)
-found labels and values at opposite edges of a wide card, and the current `.facts` stacks every
-row below 38rem.
+found labels and values at opposite edges of a wide card. The v0.1 rule stacks the label above the
+value below 44rem and uses two columns above 44rem with the label column sized to its content. In
+this product the values are long by nature (paths, MAC addresses, fingerprints), and a squeezed
+two-column row split `/var/lib/bittern/media` across a word boundary, which is worse than two
+extra lines. This is a deliberate exception to two-column by default: it is the rule for every fact
+list, not a per-screen deviation.
 
 ## Status badge
 
@@ -541,7 +548,7 @@ style choice.
 | --- | --- | --- |
 | Nested cards or nested bordered containers | One container level; spacing and alignment first; nest only for an independently actionable object | Q3 and Q4; template read |
 | Duplicate label and legend | Heading names the object, label names the property, hint names the constraint | Q9; template read |
-| Label-over-value stacking where a two-column fact row fits | Two-column pair by default; stack only when the value is long or contains a block | Q4; 360 screenshot |
+| A two-column fact row below 44rem | Stack below 44rem; above it, two columns with a content-sized label column | Q4; 360 and 1280 screenshots |
 | Copy containing a file path | Owner word in primary copy; raw path in evidence or the support bundle | Q10; template read |
 | Uppercase state and required markers | Sentence case with weight and a badge shape | Q9; CSS grep |
 | More than one filled button per screen | One page-level primary action; card actions secondary or links | Q1; template read |
@@ -559,8 +566,8 @@ Current evidence for the list:
   boundaries repeat the same grouping signal.
 - The camera form has a `fieldset legend` "Camera" and a `label` "Camera name". The setup form uses
   a legend and a visually hidden label for the same field.
-- `.facts` stacks every pair below 38rem, even when the value is short and a two-column pair would
-  fit.
+- `.facts` switches to two columns at 38rem, so a fact row is squeezed between 38rem and 44rem;
+  the v0.1 rule stacks below 44rem.
 - `review.html` prints `.Plan.ConfigPath` under "Configuration file"; the status page prints a raw
   path under "Path".
 - `.state-badge` and `.field-required` use `text-transform: uppercase`.

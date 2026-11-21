@@ -1,7 +1,7 @@
 # The professional test
 
 - Date: 2026-11-18
-- Status: Proposed for review. Documentation only.
+- Status: Accepted. Documentation only.
 - Applies to: every UI change, every visual review, and every agent that touches a template or
   `ui/static/bittern.css`.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md),

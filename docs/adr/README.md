@@ -72,7 +72,7 @@ need an ADR. When in doubt, write a short one.
 | 0023 | [Camera native UI through an authenticated proxy](./0023-camera-native-ui-proxy.md) | Accepted | 2026-11-15 | Authenticated per-camera hostname proxy for camera native UIs. |
 | 0024 | [ONVIF discovery levels and field interoperability](./0024-onvif-discovery-levels.md) | Accepted | 2026-11-15 | ONVIF is optional; layered discovery always falls back to manual RTSP. |
 | 0025 | [Browser check for the responsive UI](./0025-browser-check-for-the-responsive-ui.md) | Accepted | 2026-11-17 | Opt-in Playwright browser check outside the offline make check. |
-| 0026 | [Design system and UI review](./0026-design-system-and-ui-review.md) | Proposed | 2026-11-21 | One documented design system and review protocol for every UI change. |
+| 0026 | [Design system and UI review](./0026-design-system-and-ui-review.md) | Accepted | 2026-11-18 | One documented design system and review protocol for every UI change. |
 
 ## Related documents
 

@@ -3,8 +3,8 @@
 *Every UI change follows one documented design system: tokens, a component and pattern set, a
 review protocol, and a check, with no build step and no new dependency.*
 
-- Status: Proposed
-- Date: 2026-11-21
+- Status: Accepted
+- Date: 2026-11-18
 - Deciders: maintainer
 - Related: [ADR 0012](./0012-testing-and-release-gates.md), [ADR 0019](./0019-ui-stack.md),
   [ADR 0022](./0022-community-functionality-ux-wins.md),
@@ -71,7 +71,7 @@ The constraints that bound the answer are already accepted:
   stance and the small-project failure modes are in
   [the evolution research](../research/2026-11-18-ui-design-evolution.md).
 
-The design set dated 2026-11-18 now exists as Proposed documentation: the philosophy and stances,
+The design set dated 2026-11-18 was prepared as Proposed documentation: the philosophy and stances,
 the token set with a mapping from today's properties, the component inventory with a retire list,
 seven patterns with rule IDs, and a ten-question professional test with severity and a finding
 format. It is documentation only. Nothing requires a UI change to use it, nothing records what it
@@ -160,12 +160,11 @@ screenshot retention ([OQ-28](../open-questions.md)), route coverage for later U
 release gate, no pixel-diff visual regression, no browser in the appliance image, and no change to
 the Frigate image or its config.
 
-**Status.** The design set is Proposed, and this ADR is Proposed with it. The maintainer is
-reviewing the stances and the five provisional choices in
-[tokens.md](../design/tokens.md#provisional-choices), including the move of the action hue from
-green to blue. When those are accepted, the design documents and this ADR become Accepted in the
-same change. Rejecting a stance is a normal ADR outcome: the affected document changes, and this
-ADR is revised or superseded before it is accepted.
+**Status.** The design set and this ADR are Accepted on 2026-11-18 as design system v0.1. The
+maintainer, as decider, accepted the five stances and each stated cost. The fact-row rule in
+[components.md](../design/components.md) is part of v0.1: stack the label above the value below
+44rem, and use two columns above 44rem with a label column sized to its content. The acceptance and
+its evidence are recorded in [CHANGELOG.md](../design/CHANGELOG.md).
 
 ## Consequences
 
@@ -203,7 +202,7 @@ ADR is revised or superseded before it is accepted.
   next run. The review record carries the finding, not the image.
 - **Self-review remains a risk.** One maintainer decides and often implements. The protocol names
   the risk and requires a second reader when one exists; it cannot create independence.
-- **The proposed stances can be wrong.** The action hue change, the 44 pixel target, and the
+- **The accepted stances can be wrong.** The action hue change, the 44 pixel target, and the
   removal of the fieldset border are visible, product-wide choices. If a stance is rejected after
   the implementation chunk, the rework touches every screen.
 - **Documentation has a maintenance cost.** Two more documents and a changelog join the design set,
@@ -218,9 +217,6 @@ ADR is revised or superseded before it is accepted.
 
 ### Follow-ups
 
-- Maintainer review of the stances and the five provisional choices in
-  [tokens.md](../design/tokens.md#provisional-choices), then set the design documents and this ADR
-  to Accepted in one change.
 - The token implementation chunk: map [tokens.md](../design/tokens.md) onto
   `ui/static/bittern.css`, land the retire-list fixes that belong to the same edit, and record the
   changelog entry with before and after screenshots at the four widths.
