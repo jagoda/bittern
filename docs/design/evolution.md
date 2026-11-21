@@ -12,7 +12,7 @@
 This file says how the design system changes. It is sized for one maintainer with agent help: no
 charter, no council, no separate backlog, and no maturity programme. The evidence behind the
 stance, including the small-project failure modes it avoids, is in
-[the evolution research](../research/2026-11-18-ui-design-evolution.md). Where this file and the
+[the evolution research](../research/2026-11-21-ui-design-evolution.md). Where this file and the
 research disagree, this file wins for Bittern and the research keeps the sourced comparison.
 
 The system is small on purpose: one `:root` block, one stylesheet, one component inventory, one
@@ -131,7 +131,7 @@ Deprecation is not the same as the `Retire` class in [components.md](components.
 new usage is forbidden now, and the component may still exist for a legitimate variant. Deprecation
 means a current name, class, component, or pattern is on a dated path to removal.
 
-Three paths, from [the evolution research](../research/2026-11-18-ui-design-evolution.md):
+Three paths, from [the evolution research](../research/2026-11-21-ui-design-evolution.md):
 
 | Path | When it applies here | Overlap |
 | --- | --- | --- |
@@ -264,7 +264,7 @@ What is worth copying, in one line each:
 - Track recurrence, not adoption.
 
 Related: [README.md](README.md), [review.md](review.md), [CHANGELOG.md](CHANGELOG.md),
-[the evolution research](../research/2026-11-18-ui-design-evolution.md),
+[the evolution research](../research/2026-11-21-ui-design-evolution.md),
 [findings and principles](../notes/2026-11-15-findings-and-principles-process.md),
 [engineering quality](../engineering/README.md),
 [defect classes](../engineering/defect-classes.md),

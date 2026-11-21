@@ -597,4 +597,4 @@ Current evidence for the list:
 
 Related: [README.md](README.md), [tokens.md](tokens.md), [patterns.md](patterns.md),
 [professional-test.md](professional-test.md),
-[the precedents research](../research/2026-11-18-ui-design-precedents.md).
+[the precedents research](../research/2026-11-21-ui-design-precedents.md).

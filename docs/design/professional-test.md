@@ -8,7 +8,7 @@
   [components.md](components.md), [patterns.md](patterns.md).
 
 This is the ten-question test from
-[the precedents research](../research/2026-11-18-ui-design-precedents.md), rewritten for Bittern.
+[the precedents research](../research/2026-11-21-ui-design-precedents.md), rewritten for Bittern.
 Every answer is evidence, not opinion. A "no" or an "I do not know" is a finding. The test is run by
 the implementing agent before human review, then by the reviewer on the same evidence. It does not
 replace the BIT-020 browser check; it starts after the check is green.
@@ -302,5 +302,5 @@ start with polish. The precedents research says the same: states before style.
 
 Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
 [patterns.md](patterns.md),
-[the precedents research](../research/2026-11-18-ui-design-precedents.md),
-[the foundations research](../research/2026-11-18-ui-design-foundations.md).
+[the precedents research](../research/2026-11-21-ui-design-precedents.md),
+[the foundations research](../research/2026-11-21-ui-design-foundations.md).

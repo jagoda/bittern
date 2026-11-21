@@ -16,7 +16,7 @@ Bittern is built by one maintainer with agent help, not by a design team. There 
 build step, no design tool, and no second reviewer whose taste can settle an argument. A rule that
 cannot be checked by reading a template, taking a screenshot, running a grep, or running a test is
 not a rule here. It is an opinion, and it is marked advisory or removed. The evidence for that
-stance is in [the evolution research](../research/2026-11-18-ui-design-evolution.md), especially
+stance is in [the evolution research](../research/2026-11-21-ui-design-evolution.md), especially
 its small-project failure modes.
 
 The system exists to keep the interface coherent while the product grows, not to produce a design
@@ -44,8 +44,8 @@ The reference screen is the status page. A change is not visually reviewed until
 screen has been read in colour and greyscale at 360 and 1280, and at 1920 when the page uses width.
 That is [UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review) applied
 to the design system, and it is the check behind the stances below. The visual evidence and the
-width rules are in [the foundations research](../research/2026-11-18-ui-design-foundations.md) and
-[the interaction research](../research/2026-11-18-ui-design-interaction.md).
+width rules are in [the foundations research](../research/2026-11-21-ui-design-foundations.md) and
+[the interaction research](../research/2026-11-21-ui-design-interaction.md).
 
 ## What professional means here
 
@@ -61,7 +61,7 @@ Each stance names its cost. A stance without a cost is a slogan, and a slogan ca
 The screen shows one overall state and the few facts that decide the next action. Everything else
 is a section, a disclosure, or another page. Space groups before a border does, and a border is the
 last resort for an independent object. This is the hierarchy rule from the
-[foundations research](../research/2026-11-18-ui-design-foundations.md), not a preference for
+[foundations research](../research/2026-11-21-ui-design-foundations.md), not a preference for
 white space.
 
 Cost: more scrolling and fewer facts above the fold. Some owners open a disclosure or a second
@@ -90,7 +90,7 @@ list fails this: each card has a filled `Edit` button, so no card action is prim
 Say what is happening, what changed, what did not change, and how long it may take. A partial
 success is not a success. An unknown value is not zero. A stale value is not live. A spinner with
 no sentence is not progress. This is the state contract in
-[the interaction research](../research/2026-11-18-ui-design-interaction.md), and the status
+[the interaction research](../research/2026-11-21-ui-design-interaction.md), and the status
 contract already uses it.
 
 Cost: more words and slower success messages. The owner sees "Configuration applied; camera check
@@ -135,7 +135,7 @@ Nothing appears, moves, or animates without a reason the owner can name. Motion 
 state change, a fragment update, and a progress indicator. There are no page-load fades, card
 entrances, count-ups, shimmer, hover lift, or animated `<details>`. Reduced motion removes movement
 but keeps the words and the elapsed time. This is the motion rule in the
-[foundations research](../research/2026-11-18-ui-design-foundations.md).
+[foundations research](../research/2026-11-21-ui-design-foundations.md).
 
 Cost: the product feels plainer. Some polish opportunities are deliberately removed, and a
 designer cannot add a delightful transition without a reason, a duration token, and a reduced-motion
@@ -187,7 +187,7 @@ tokens -> components -> patterns
 Check: the token mapping in [tokens.md](tokens.md), a CSS grep for hex and raw `px` outside the
 token block, Q3 in [the professional test](professional-test.md), and a template read for route
 names inside a component. The change classes and the evidence floor are in
-[the evolution research](../research/2026-11-18-ui-design-evolution.md).
+[the evolution research](../research/2026-11-21-ui-design-evolution.md).
 
 ## What this system is not
 

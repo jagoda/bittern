@@ -1,6 +1,6 @@
 # UI design precedents, amateur tells and review technique
 
-- Date: 2026-11-18. Status: research note, no product decision
+- Date: 2026-11-21. Status: research note, no product decision
 - Scope: Bittern's five screens, the signals that make an interface read as unfinished, the rules that
   make copy read as professional, and how a designer reviews a screen
 - Related: [principles](../principles.md), [UI README](../../ui/README.md),
@@ -9,7 +9,7 @@
 Bittern's five screens are the first-run network step, the nine-section status page, the camera list,
 the camera edit form, and the review and apply step. This note examines how well-regarded technical
 products handle them, then states rules a reviewer can apply without taste arguments. UI behavior was
-checked on 2026-11-18 and changes quickly; re-check before relying on a detail.
+checked on 2026-11-21 and changes quickly; re-check before relying on a detail.
 
 ## 1. Precedents
 

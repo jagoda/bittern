@@ -20,10 +20,10 @@ review protocol, and a check, with no build step and no new dependency.*
   [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress),
   [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux),
   [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop),
-  [evolution research](../research/2026-11-18-ui-design-evolution.md),
-  [foundations research](../research/2026-11-18-ui-design-foundations.md),
-  [interaction research](../research/2026-11-18-ui-design-interaction.md),
-  [precedents research](../research/2026-11-18-ui-design-precedents.md)
+  [evolution research](../research/2026-11-21-ui-design-evolution.md),
+  [foundations research](../research/2026-11-21-ui-design-foundations.md),
+  [interaction research](../research/2026-11-21-ui-design-interaction.md),
+  [precedents research](../research/2026-11-21-ui-design-precedents.md)
 
 ## Context
 
@@ -69,7 +69,7 @@ The constraints that bound the answer are already accepted:
 - **One maintainer, with agent implementation.** There is no second designer, and the agent that
   implements a pattern cannot supply the accountability for approving it. The evidence for that
   stance and the small-project failure modes are in
-  [the evolution research](../research/2026-11-18-ui-design-evolution.md).
+  [the evolution research](../research/2026-11-21-ui-design-evolution.md).
 
 The design set dated 2026-11-18 was prepared as Proposed documentation: the philosophy and stances,
 the token set with a mapping from today's properties, the component inventory with a retire list,
@@ -268,7 +268,7 @@ its evidence are recorded in [CHANGELOG.md](../design/CHANGELOG.md).
   the repository. At one stylesheet, one consumer, and no webfont, `var()` in one `:root` block does
   the work without a build. [ADR 0019](./0019-ui-stack.md) rejects the asset pipeline for the same
   reason, and a build step is exactly the "built ahead of need" failure in
-  [the evolution research](../research/2026-11-18-ui-design-evolution.md).
+  [the evolution research](../research/2026-11-21-ui-design-evolution.md).
 - **Documentation only, with no checks and no review protocol.** Keep the token and component
   documents as guidance, and let each reviewer apply them by judgement. Rejected because it is the
   version of the status quo that looks like progress:
@@ -290,11 +290,11 @@ its evidence are recorded in [CHANGELOG.md](../design/CHANGELOG.md).
   [components](../design/components.md), [patterns](../design/patterns.md),
   [professional test](../design/professional-test.md), [evolution](../design/evolution.md),
   [review](../design/review.md), [changelog](../design/CHANGELOG.md).
-- [The evolution research](../research/2026-11-18-ui-design-evolution.md): governance models,
+- [The evolution research](../research/2026-11-21-ui-design-evolution.md): governance models,
   change classes, deprecation, evidence, failure modes, and what not to copy.
-- [The foundations research](../research/2026-11-18-ui-design-foundations.md),
-  [the interaction research](../research/2026-11-18-ui-design-interaction.md), and
-  [the precedents research](../research/2026-11-18-ui-design-precedents.md).
+- [The foundations research](../research/2026-11-21-ui-design-foundations.md),
+  [the interaction research](../research/2026-11-21-ui-design-interaction.md), and
+  [the precedents research](../research/2026-11-21-ui-design-precedents.md).
 - [ADR 0019](./0019-ui-stack.md), [ADR 0022](./0022-community-functionality-ux-wins.md),
   [ADR 0025](./0025-browser-check-for-the-responsive-ui.md).
 - [UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right),

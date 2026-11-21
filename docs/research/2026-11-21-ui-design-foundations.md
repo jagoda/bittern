@@ -1,10 +1,10 @@
 # UI design foundations
 
-- Date: 2026-11-18
+- Date: 2026-11-21
 - Status: Research. No decision recorded, no code changed, `ui/` untouched.
 - Scope: visual foundations for a local-first appliance admin UI: hierarchy, type, spacing, colour,
   density, motion, and tokens without a build step.
-- Method: primary guidance read on 2026-11-18 from W3C/WAI, GOV.UK, Material 3, Apple HIG, NN/g,
+- Method: primary guidance read on 2026-11-21 from W3C/WAI, GOV.UK, Material 3, Apple HIG, NN/g,
   web.dev, MDN, USWDS, Carbon, Primer and Every Layout.
 
 ## What a professional reviewer looks for
@@ -14,7 +14,7 @@ three decisive facts without reading every row? Does every state still read with
 zoom, and at 360 CSS pixels wide? A screen that passes reads as calm. A screen that fails is usually
 dense rather than wrong, and density is a hierarchy and spacing problem, not a shortage of boxes.
 
-`ui/static/bittern.css` (1052 lines, 2026-11-18) has one spacing token, one radius token and
+`ui/static/bittern.css` (1052 lines, 2026-11-21) has one spacing token, one radius token and
 roughly 25 spacing values: styling one screen at a time without a closed scale.
 
 ## 1. Visual hierarchy

@@ -62,10 +62,10 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   single narrow column on a status page. The stylesheet had 20 colour properties, one radius, and
   many literals with no documented rule for what to use, and no review step that could say no for
   a reason.
-- Evidence: [the evolution research](../research/2026-11-18-ui-design-evolution.md),
-  [the foundations research](../research/2026-11-18-ui-design-foundations.md),
-  [the interaction research](../research/2026-11-18-ui-design-interaction.md),
-  [the precedents research](../research/2026-11-18-ui-design-precedents.md),
+- Evidence: [the evolution research](../research/2026-11-21-ui-design-evolution.md),
+  [the foundations research](../research/2026-11-21-ui-design-foundations.md),
+  [the interaction research](../research/2026-11-21-ui-design-interaction.md),
+  [the precedents research](../research/2026-11-21-ui-design-precedents.md),
   [the Level 2 hardware run](../notes/2026-11-17-level2-hardware-run.md),
   [UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right),
   [UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review),

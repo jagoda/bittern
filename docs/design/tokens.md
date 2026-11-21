@@ -14,8 +14,8 @@ table at the end makes the later implementation mechanical.
 The values are proposed. The largest visible change is the action hue, which moves from green to
 blue so it cannot be confused with the green ok state. That change is called out in
 [provisional choices](#provisional-choices). The research behind the rules is in
-[the foundations research](../research/2026-11-18-ui-design-foundations.md) and
-[the interaction research](../research/2026-11-18-ui-design-interaction.md).
+[the foundations research](../research/2026-11-21-ui-design-foundations.md) and
+[the interaction research](../research/2026-11-21-ui-design-interaction.md).
 
 ## Rules
 
@@ -212,7 +212,7 @@ is a finding under Q5.
 
 Four sizes, two weights, line heights on the 4px grid. The phone and desktop scales are the same.
 Type does not grow with the viewport; only the measure, gutter, and column count change. That is the
-S2 rule in the [foundations research](../research/2026-11-18-ui-design-foundations.md).
+S2 rule in the [foundations research](../research/2026-11-21-ui-design-foundations.md).
 
 | Role | Size / line | Weight | Use |
 | --- | --- | --- | --- |
@@ -389,7 +389,7 @@ is the implementation checklist; later code should not need a second decision.
 The old names are not kept as aliases. There is one consumer and the whole stylesheet changes in
 one implementation chunk, so a compatibility alias would add a second name without a second
 consumer. That matches the deprecation guidance in
-[the evolution research](../research/2026-11-18-ui-design-evolution.md).
+[the evolution research](../research/2026-11-21-ui-design-evolution.md).
 
 ## Off-scale values
 
@@ -422,4 +422,4 @@ not hidden defaults.
 
 Related: [README.md](README.md), [components.md](components.md), [patterns.md](patterns.md),
 [professional-test.md](professional-test.md),
-[the foundations research](../research/2026-11-18-ui-design-foundations.md).
+[the foundations research](../research/2026-11-21-ui-design-foundations.md).

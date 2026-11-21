@@ -1,6 +1,6 @@
 # Principles
 
-- Last reviewed: 2026-11-18
+- Last reviewed: 2026-11-21
 - Process: [Findings and principles process](notes/2026-11-15-findings-and-principles-process.md),
   [engineering quality](engineering/README.md)
 - Applies to: every finding and every change, as recorded in [AGENTS.md](../AGENTS.md) and the

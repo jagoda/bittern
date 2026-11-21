@@ -1,9 +1,9 @@
 # UI design system evolution and governance: research
 
-- Date: 2026-11-18. Status: research only; no `ui/` change or final process. Scope: one
+- Date: 2026-11-21. Status: research only; no `ui/` change or final process. Scope: one
   maintainer, agent implementation, no design team.
 - Method: read the project loop, principles, ADRs, and Level 2 run; fetched primary
-  governance pages on 2026-11-18. Re-check external pages before relying on a rule.
+  governance pages on 2026-11-21. Re-check external pages before relying on a rule.
 
 The system is 1,052 lines of CSS in `ui/static/bittern.css`, 14 templates, Go templates
 with HTMX, no package, no design tool, and no design team ([UI README](../../ui/README.md)).
@@ -187,7 +187,7 @@ evidence becomes a rule.
 - Material-scale research and adoption dashboards: 46 studies and 18,000 participants are not a proportionate evidence bar; component counts measure activity, not task success.
 - Federated-only governance: Curtis's later correction is direct; it does not work without central capacity, and a project with no design team should not pretend.
 
-## 9. Sources (accessed 2026-11-18 unless dated)
+## 9. Sources (accessed 2026-11-21 unless dated)
 
 - GOV.UK: [criteria](https://design-system.service.gov.uk/community/contribution-criteria), [develop](https://design-system.service.gov.uk/community/develop-a-component-or-pattern), [propose](https://design-system.service.gov.uk/community/propose-a-component-or-pattern), [community](https://design-system.service.gov.uk/community), [what's new](https://design-system.service.gov.uk/community/whats-new), [prioritisation 2022-09-07](https://designnotes.blog.gov.uk/2022/09/07/how-we-prioritise-additions-to-the-gov-uk-design-system).
 - Carbon: [contributing, updated 2026-09-01](https://www.carbondesignsystem.com/getting-started/contributing/overview), [PDLC](https://www.carbondesignsystem.com/getting-started/contributing/product-development-lifecycle), [component checklist](https://www.carbondesignsystem.com/getting-started/contributing/component-checklist), [v10 deprecation](https://medium.com/carbondesign/moving-forward-on-deprecating-carbon-components-and-carbon-components-react-4f2f0c3d8448).

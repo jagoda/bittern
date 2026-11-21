@@ -356,4 +356,4 @@ These apply to every pattern above.
 
 Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
 [professional-test.md](professional-test.md),
-[the interaction research](../research/2026-11-18-ui-design-interaction.md).
+[the interaction research](../research/2026-11-21-ui-design-interaction.md).

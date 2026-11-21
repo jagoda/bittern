@@ -1,7 +1,7 @@
 # UI design research: interaction patterns and states
 
-Dated 2026-11-18. Research only: no `ui/` change and no code diff. Recommendations are proposals, not
-accepted decisions. Sources read 2026-11-18; re-check design-system guidance before it becomes a rule.
+Dated 2026-11-21. Research only: no `ui/` change and no code diff. Recommendations are proposals, not
+accepted decisions. Sources read 2026-11-21; re-check design-system guidance before it becomes a rule.
 
 Scope: forms, progressive disclosure, wizards, states and latency, destructive actions, mobile layout,
 and tables on phones, mapped to the first-run wizard, status page, camera list, camera edit form, and
@@ -202,7 +202,7 @@ focusable or labelled, so a keyboard user cannot reach hidden columns.
 | Mobile | Targets are large enough | 44 by 44 for primary controls; 24 by 24 floor; no hover-only action |
 | Tables | Table only for comparison | Comparison table in a named, focusable scroll region; object rows become cards or key-value |
 ## Sources
-Full URLs, read 2026-11-18. Each bullet holds two entries separated by ";"; an entry can name two pages.
+Full URLs, read 2026-11-21. Each bullet holds two entries separated by ";"; an entry can name two pages.
 - NN/g form white space: https://www.nngroup.com/articles/form-design-white-space/; NN/g required fields: https://www.nngroup.com/articles/required-fields/
 - NN/g errors in forms: https://www.nngroup.com/articles/errors-forms-design-guidelines/; NN/g error messages: https://www.nngroup.com/articles/error-message-guidelines/
 - NN/g EAS framework: https://www.nngroup.com/articles/eas-framework-simplify-forms; NN/g progressive disclosure: https://www.nngroup.com/articles/progressive-disclosure/
