@@ -121,9 +121,9 @@ func validateBrowserRouteManifest(manifest []browserRouteManifestEntry, responsi
 			problems = append(problems, fmt.Sprintf("%s: flow %q is not setup, guest, or auth", line, entry.Flow))
 		}
 		switch entry.Prepare {
-		case "", "review", "started", "applied":
+		case "", "cameras", "review", "started", "applied":
 		default:
-			problems = append(problems, fmt.Sprintf("%s: prepare %q is not review, started, or applied", line, entry.Prepare))
+			problems = append(problems, fmt.Sprintf("%s: prepare %q is not cameras, review, started, or applied", line, entry.Prepare))
 		}
 	}
 	for _, entry := range uiRoutes {
@@ -167,6 +167,7 @@ func browserRouteManifestPath(entry route) string {
 		return BasePath + "/missing"
 	}
 	path := strings.ReplaceAll(entry.Pattern, "{id}", "front_door")
+	path = strings.ReplaceAll(path, "{ref}", "c1")
 	return strings.ReplaceAll(path, "{$}", "")
 }
 

@@ -228,10 +228,7 @@ async function signIn(page, adminPassword) {
   }
 }
 
-async function ensureCameraReview(page, baseURL, state) {
-  if (state.review) {
-    return;
-  }
+async function addCamera(page, baseURL, values) {
   try {
     await page.goto(`${baseURL}/ui/wizard/camera`, { waitUntil: "load" });
     // The sign-in fields sit in a closed disclosure. Open it before filling,
@@ -239,15 +236,57 @@ async function ensureCameraReview(page, baseURL, state) {
     await page
       .locator("details.advanced-settings")
       .evaluate((details) => { details.open = true; });
-    await page.fill("#camera-name", "Front door");
-    await page.fill("#camera-address", "10.77.0.20");
-    await page.fill("#camera-port", "554");
-    await page.fill("#camera-path", "/stream1");
-    await page.fill("#camera-username", "viewer");
-    await page.fill("#camera-password", "camera-password");
+    await page.fill("#camera-name", values.name);
+    await page.fill("#camera-address", values.address);
+    await page.fill("#camera-port", values.port);
+    await page.fill("#camera-path", values.path);
+    await page.fill("#camera-username", values.username);
+    await page.fill("#camera-password", values.password);
+    await page.locator("#camera-form button[type='submit']").click();
+    await page
+      .locator(".camera-card h3", { hasText: values.name })
+      .waitFor({ timeout: 15_000 });
+  } catch (error) {
+    const alert = await page.locator(".alert").innerText().catch(() => "");
+    throw new Error(
+      `the camera step did not add ${values.name}: ${error.message}${alert ? ` (${alert})` : ""}`,
+    );
+  }
+}
+
+async function ensureCameraList(page, baseURL, state) {
+  if (state.cameras) {
+    return;
+  }
+  await addCamera(page, baseURL, {
+    name: "Front door",
+    address: "10.77.0.20",
+    port: "554",
+    path: "/stream1",
+    username: "viewer",
+    password: "camera-password",
+  });
+  await addCamera(page, baseURL, {
+    name: "Driveway",
+    address: "10.77.0.21",
+    port: "8554",
+    path: "/live",
+    username: "driveway",
+    password: "camera-password-2",
+  });
+  state.cameras = true;
+}
+
+async function ensureCameraReview(page, baseURL, state) {
+  if (state.review) {
+    return;
+  }
+  await ensureCameraList(page, baseURL, state);
+  try {
+    await page.goto(`${baseURL}/ui/wizard/camera`, { waitUntil: "load" });
     await Promise.all([
       page.waitForURL("**/ui/wizard/review", { timeout: 15_000 }),
-      page.locator("#camera-form button[type='submit']").click(),
+      page.getByRole("button", { name: "Review configuration" }).click(),
     ]);
     state.review = true;
   } catch (error) {
@@ -297,7 +336,9 @@ async function ensureApplied(page, baseURL, state) {
 }
 
 async function prepareEntry(page, entry, baseURL, state) {
-  if (entry.prepare === "review") {
+  if (entry.prepare === "cameras") {
+    await ensureCameraList(page, baseURL, state);
+  } else if (entry.prepare === "review") {
     await ensureCameraReview(page, baseURL, state);
   } else if (entry.prepare === "started") {
     await startApply(page, baseURL, state);
@@ -406,7 +447,7 @@ async function main() {
       }
       await signIn(page, server.adminPassword);
 
-      const state = { review: false, started: false, applied: false };
+      const state = { cameras: false, review: false, started: false, applied: false };
       for (const entry of authEntries) {
         try {
           await prepareEntry(page, entry, server.baseURL, state);

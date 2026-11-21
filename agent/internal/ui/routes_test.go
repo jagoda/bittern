@@ -125,6 +125,7 @@ func routeRequestPath(route route) string {
 		return BasePath + "/static/htmx-2.0.11.min.js"
 	}
 	path := strings.ReplaceAll(route.Pattern, "{id}", "front_door")
+	path = strings.ReplaceAll(path, "{ref}", "c1")
 	return strings.ReplaceAll(path, "{$}", "")
 }
 
@@ -186,6 +187,22 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 		return getPage(t, client, server.URL+path)
 	case "wizard-camera-submit":
 		server, client := newTestServer(t, Options{})
+		return postPage(t, client, server.URL+path, url.Values{})
+	case "wizard-camera-settings":
+		server, client := newTestServer(t, Options{MockPreview: true})
+		getPage(t, client, server.URL+"/ui/wizard")
+		addCamera(t, client, server.URL, cameraFormValues("Front door", "10.77.0.20"))
+		return getPage(t, client, server.URL+path)
+	case "wizard-camera-settings-submit":
+		server, client := newTestServer(t, Options{MockPreview: true})
+		getPage(t, client, server.URL+"/ui/wizard")
+		addCamera(t, client, server.URL, cameraFormValues("Front door", "10.77.0.20"))
+		return postPage(t, client, server.URL+path, url.Values{})
+	case "wizard-camera-remove":
+		server, client := newTestServer(t, Options{MockPreview: true})
+		getPage(t, client, server.URL+"/ui/wizard")
+		addCamera(t, client, server.URL, cameraFormValues("Front door", "10.77.0.20"))
+		disableRedirects(client)
 		return postPage(t, client, server.URL+path, url.Values{})
 	case "camera-edit", "camera-remove", "camera-picture":
 		configPath, secretsPath := writeCameraFixture(t)

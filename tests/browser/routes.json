@@ -27,7 +27,14 @@
   {
     "route": "wizard-camera",
     "path": "/ui/wizard/camera",
-    "flow": "auth"
+    "flow": "auth",
+    "prepare": "cameras"
+  },
+  {
+    "route": "wizard-camera-settings",
+    "path": "/ui/wizard/camera/c1/settings",
+    "flow": "auth",
+    "prepare": "review"
   },
   {
     "route": "wizard-review",

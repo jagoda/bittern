@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.11 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.12 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,24 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.12: 2026-11-21
+
+- Class: pattern
+- What changed: the add-and-list pattern is now served on the camera step. The step lists the
+  pending cameras with their own values, "Not applied yet", Edit settings and Remove from list; the
+  add form and its discovery stay below the list;
+  `/ui/wizard/camera/{ref}/settings` is the per-camera settings destination; and the review lists
+  every pending camera with its own values, a Change settings link and one filled Apply action. The
+  separate add destination in v0.10 remains a target.
+- Why: cameras on one appliance often have different sign-ins, ports and paths, and a second camera
+  meant replaying setup or editing after apply.
+- Evidence: `build/ui-screenshots/wizard-camera-360x800.png`,
+  `build/ui-screenshots/wizard-camera-1280x800.png`,
+  `build/ui-screenshots/wizard-camera-settings-360x800.png`,
+  `build/ui-screenshots/wizard-review-360x800.png`,
+  `build/ui-screenshots/wizard-review-1280x800.png`, and the two-camera, remove, failed-add and
+  per-camera settings tests in `agent/internal/ui/ui_test.go`.
 
 ## v0.11: 2026-11-21
 

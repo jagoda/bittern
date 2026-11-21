@@ -12,15 +12,15 @@
 <div class="card">
   <h2>Appliance settings</h2>
   <dl class="facts">
-    <dt>Configuration file</dt>
+    <dt>Configuration</dt>
     <dd>{{if .Preview}}Preview configuration, not written to disk{{else}}{{.Plan.ConfigPath}}{{end}}</dd>
     <dt>Hostname</dt>
     <dd>{{.Plan.Hostname}}</dd>
-    <dt>House LAN (lan0)</dt>
+    <dt>House network</dt>
     <dd>{{.Plan.LANMode}}, currently {{.Plan.LANAddress}}</dd>
-    <dt>Camera network (cam0)</dt>
+    <dt>Camera network</dt>
     <dd>{{.Plan.CAM0Address}}</dd>
-    <dt>Recording storage</dt>
+    <dt>Recording drive</dt>
     <dd>{{.Plan.StoragePath}}</dd>
   </dl>
 </div>
@@ -29,34 +29,31 @@
 <div class="card">
   <h3>{{.Name}}</h3>
   <dl class="facts">
-    <dt>Identifier</dt>
-    <dd>{{.ID}}</dd>
     <dt>Address</dt>
     <dd>{{.Address}}</dd>
-    <dt>RTSP port</dt>
+    <dt>Stream port</dt>
     <dd>{{.Port}}</dd>
-    <dt>RTSP path</dt>
+    <dt>Stream path</dt>
     <dd>{{.Path}}</dd>
-    {{if .MAC}}<dt>MAC address</dt>
+    {{if .MAC}}<dt>Hardware address</dt>
     <dd>{{.MAC}}</dd>
-    <dt>DHCP reservation</dt>
-    <dd>A dhcp-host entry pins {{.Address}} to {{.MAC}} on the camera network.</dd>{{end}}
-    <dt>Credentials</dt>
-    <dd>{{if .HasCredentials}}Stored on the appliance when the configuration is applied, and never shown again{{else}}None; this is a camera without a username or password{{end}}</dd>
-    <dt>Enabled</dt>
-    <dd>{{yesno .Enabled}}</dd>
+    <dt>Address reservation</dt>
+    <dd>Bittern keeps {{.Address}} for this camera on the camera network.</dd>{{end}}
+    <dt>Sign-in</dt>
+    <dd>{{if .HasCredentials}}Saved for this camera when you apply, and never shown again{{else}}None; this camera has no username or password{{end}}</dd>
   </dl>
+  <p class="page-links"><a href="/ui/wizard/camera/{{.Ref}}/settings?from=review">Change settings</a></p>
 </div>
 {{end}}
 <div class="card">
   <h2>Apply the configuration</h2>
-  <p>Applying asks the appliance agent to validate, render, and write this configuration. The preview build stops at the apply interface and writes no files.</p>
+  <p>Bittern checks the configuration, saves it, and starts the recording service. If a check fails, nothing changes.</p>
   <p class="hint">The apply can take a minute or two while the recording service starts. The next page names the step that is running and how long it has taken. You can leave it; the apply continues on the appliance.</p>
   <form method="post" action="/ui/wizard/apply" data-busy="true" data-busy-label="Starting the apply...">
     {{template "csrf" .}}
     <div class="form-actions">
       <button type="submit">Apply configuration</button>
-      <a href="/ui/wizard/camera">Edit camera</a>
+      <a href="/ui/wizard/camera">Change cameras</a>
       <a href="/ui/wizard">Back to welcome</a>
     </div>
   </form>

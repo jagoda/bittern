@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -135,6 +136,16 @@ type cameraForm struct {
 	Password string
 }
 
+// pendingCamera is one camera added in this setup and not applied yet. Ref is
+// the session-scoped reference used in the settings and remove URLs; the
+// camera ID is the identity it keeps for the apply and across a rename. The
+// sign-in stays in memory with the camera and is never rendered.
+type pendingCamera struct {
+	Ref           string
+	Camera        config.Camera
+	CredentialURL string
+}
+
 // candidateChoice is a discovery result with the owner-facing name the camera
 // step derives for it. The discovery package stays the source of the camera
 // facts; this type only adds presentation.
@@ -150,15 +161,13 @@ type fieldError struct {
 }
 
 type cameraView struct {
-	ID             string
+	Ref            string
 	Name           string
 	Address        string
 	Port           int
 	Path           string
 	MAC            string
-	Reserved       bool
 	HasCredentials bool
-	Enabled        bool
 }
 
 func (h *handler) welcome(w http.ResponseWriter, r *http.Request) {
@@ -211,10 +220,15 @@ func (h *handler) enterStorage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) enterCamera(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.session(w, r); !ok {
+	session, ok := h.session(w, r)
+	if !ok {
 		return
 	}
-	http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
+	if len(session.cameraList()) == 0 {
+		http.Redirect(w, r, BasePath+"/wizard/camera?empty=1", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
 }
 
 func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +237,7 @@ func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	candidates, discoveryError, rateLimited := h.discover(r.Context())
-	form := formFromCamera(session.Camera)
+	form := cameraForm{Port: "554", Path: "/"}
 
 	// HTMX sends the current name field with the selected candidate. A name
 	// equal to the hidden auto-filled value belongs to Bittern, so a new
@@ -240,28 +254,45 @@ func (h *handler) showCamera(w http.ResponseWriter, r *http.Request) {
 	if hasSelection {
 		selectionNotice = choice.Name + " at " + choice.Address + " filled the camera form. Change the name if you like, then review the configuration."
 	}
-	data := pageData{
-		Title:                "Add a camera",
-		Step:                 4,
-		Preview:              h.preview,
-		Form:                 form,
-		Errors:               map[string]string{},
-		Candidates:           candidateChoices(candidates),
-		SelectionNotice:      selectionNotice,
-		NameAutoFilled:       hasSelection && nameBeforeSelection == "" && strings.TrimSpace(form.Name) == choice.Name,
-		DiscoveryError:       discoveryError,
-		DiscoveryRateLimited: rateLimited,
-		CameraAction:         BasePath + "/wizard/camera",
-		DiscoveryAction:      BasePath + "/wizard/camera/discover",
-		BackURL:              BasePath + "/wizard/storage",
-		BackLabel:            "Back to storage",
-	}
+	data := h.cameraPageData(session, form, nil, candidates, discoveryError, rateLimited)
+	data.SelectionNotice = selectionNotice
+	data.NameAutoFilled = hasSelection && nameBeforeSelection == "" && strings.TrimSpace(form.Name) == choice.Name
+	data.EmptyList = len(data.Cameras) == 0 && r.URL.Query().Get("empty") == "1"
+	data.AddAutofocus = data.EmptyList
 	if strings.EqualFold(r.Header.Get("HX-Request"), "true") {
 		data.MacOOB = hasSelection
 		h.render(w, r, http.StatusOK, "camera-identity-content", data)
 		return
 	}
+	data.Notice = session.takeNotice()
 	h.render(w, r, http.StatusOK, "camera", data)
+}
+
+// cameraPageData is the camera step with the pending list and the add form.
+// The form keeps only the values the owner typed; the list comes from the
+// session and is never rebuilt from a form field.
+func (h *handler) cameraPageData(session *wizardSession, form cameraForm, validationErrors map[string]string, candidates []discovery.Candidate, discoveryError string, rateLimited bool) pageData {
+	if validationErrors == nil {
+		validationErrors = map[string]string{}
+	}
+	return pageData{
+		Title:                "Cameras",
+		Step:                 4,
+		Preview:              h.preview,
+		Form:                 form,
+		Errors:               validationErrors,
+		ErrorList:            orderedCameraErrors(validationErrors),
+		ErrorCamera:          cameraFormLabel(form),
+		Candidates:           candidateChoices(candidates),
+		DiscoveryError:       discoveryError,
+		DiscoveryRateLimited: rateLimited,
+		Cameras:              pendingCameraViews(session.cameraList()),
+		CameraAction:         BasePath + "/wizard/camera",
+		ContinueAction:       BasePath + "/wizard/camera/continue",
+		DiscoveryAction:      BasePath + "/wizard/camera/discover",
+		BackURL:              BasePath + "/wizard/storage",
+		BackLabel:            "Back to storage",
+	}
 }
 
 // refreshDiscovery re-runs discovery after the rate-limit interval. The POST
@@ -287,7 +318,196 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	form := cameraForm{
+	form := cameraFormFromRequest(r)
+	// A discovered camera fills the address when the manual field is blank.
+	// The MAC comes from the server-side discovery result, never from the
+	// browser.
+	if strings.TrimSpace(form.Address) == "" {
+		form.Address = strings.TrimSpace(r.PostFormValue("candidate"))
+	}
+	candidate, knownMAC, hasCandidate := h.cameraCandidate(form.Address, nil)
+	camera, validationErrors := form.validate(nil, h.cam0Pool(), knownMAC)
+	if hasCandidate {
+		setOptional(&camera.Vendor, candidate.Vendor)
+		setOptional(&camera.Model, candidate.Model)
+	}
+	for field, message := range duplicateCameraErrors(session.cameraList(), "", camera) {
+		validationErrors[field] = message
+	}
+	credentialURL := ""
+	if len(validationErrors) == 0 {
+		var credentialErrors map[string]string
+		credentialURL, credentialErrors = form.credentialURL(camera)
+		for field, message := range credentialErrors {
+			validationErrors[field] = message
+		}
+	}
+	if len(validationErrors) != 0 {
+		candidates, discoveryError, rateLimited := h.discover(r.Context())
+		h.render(w, r, http.StatusUnprocessableEntity, "camera",
+			h.cameraPageData(session, form, validationErrors, candidates, discoveryError, rateLimited))
+		return
+	}
+
+	session.addCamera(camera, credentialURL)
+	session.resetApplied()
+	http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
+}
+
+// showCameraSettings renders one pending camera's own values. The reference is
+// scoped to this session; a reference the session does not hold never renders
+// another camera's settings.
+func (h *handler) showCameraSettings(w http.ResponseWriter, r *http.Request) {
+	session, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	entry, ok := h.pendingCamera(w, r, session, r.PathValue("ref"))
+	if !ok {
+		return
+	}
+	from := cameraSettingsFrom(r.URL.Query().Get("from"))
+	h.render(w, r, http.StatusOK, "camera", pageData{
+		Title:          "Camera settings",
+		Step:           4,
+		Preview:        h.preview,
+		Form:           formFromCamera(&entry.Camera),
+		Errors:         map[string]string{},
+		CameraSettings: true,
+		SettingsFrom:   from,
+		CameraAction:   BasePath + "/wizard/camera/" + entry.Ref + "/settings",
+		BackURL:        cameraSettingsBack(from),
+		BackLabel:      cameraSettingsBackLabel(from),
+	})
+}
+
+func (h *handler) submitCameraSettings(w http.ResponseWriter, r *http.Request) {
+	session, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	entry, ok := h.pendingCamera(w, r, session, r.PathValue("ref"))
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.render(w, r, http.StatusBadRequest, "error", pageData{
+			Title:    "The form could not be read",
+			Message:  "The camera settings did not arrive in a usable form.",
+			NextStep: "Return to the camera settings, check the fields, and save again.",
+		})
+		return
+	}
+
+	from := cameraSettingsFrom(r.PostFormValue("from"))
+	form := cameraFormFromRequest(r)
+	if strings.TrimSpace(form.Address) == "" {
+		form.Address = strings.TrimSpace(r.PostFormValue("candidate"))
+	}
+	candidate, knownMAC, hasCandidate := h.cameraCandidate(form.Address, &entry.Camera)
+	camera, validationErrors := form.validate(&entry.Camera, h.cam0Pool(), knownMAC)
+	if hasCandidate {
+		setOptional(&camera.Vendor, candidate.Vendor)
+		setOptional(&camera.Model, candidate.Model)
+	} else {
+		camera.Vendor = entry.Camera.Vendor
+		camera.Model = entry.Camera.Model
+	}
+	for field, message := range duplicateCameraErrors(session.cameraList(), entry.Ref, camera) {
+		validationErrors[field] = message
+	}
+
+	credentialURL := ""
+	if strings.TrimSpace(form.Username) != "" || form.Password != "" {
+		var credentialErrors map[string]string
+		credentialURL, credentialErrors = form.credentialURL(camera)
+		for field, message := range credentialErrors {
+			validationErrors[field] = message
+		}
+	} else if entry.CredentialURL != "" && len(validationErrors) == 0 {
+		if sameCameraEndpoint(&entry.Camera, &camera) {
+			// A blank sign-in keeps what was entered while the endpoint is
+			// unchanged. A rename does not move the sign-in.
+			credentialURL = entry.CredentialURL
+		} else {
+			validationErrors["password"] = "Enter the camera password again because the address or stream changed."
+		}
+	}
+
+	if len(validationErrors) != 0 {
+		h.renderCameraSettings(w, r, entry, form, validationErrors, from)
+		return
+	}
+
+	session.updateCamera(entry.Ref, camera, credentialURL)
+	session.resetApplied()
+	http.Redirect(w, r, cameraSettingsBack(from), http.StatusSeeOther)
+}
+
+func (h *handler) renderCameraSettings(w http.ResponseWriter, r *http.Request, entry pendingCamera, form cameraForm, validationErrors map[string]string, from string) {
+	h.render(w, r, http.StatusUnprocessableEntity, "camera", pageData{
+		Title:          "Camera settings",
+		Step:           4,
+		Preview:        h.preview,
+		Form:           form,
+		Errors:         validationErrors,
+		ErrorList:      orderedCameraErrors(validationErrors),
+		ErrorCamera:    cameraFormLabel(form, entry.Camera.Name),
+		CameraSettings: true,
+		SettingsFrom:   from,
+		CameraAction:   BasePath + "/wizard/camera/" + entry.Ref + "/settings",
+		BackURL:        cameraSettingsBack(from),
+		BackLabel:      cameraSettingsBackLabel(from),
+	})
+}
+
+// removePendingCamera edits only the list in this setup. Nothing is written to
+// the appliance and no confirmation is required.
+func (h *handler) removePendingCamera(w http.ResponseWriter, r *http.Request) {
+	session, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	if entry, removed := session.removeCamera(r.PathValue("ref")); removed {
+		session.resetApplied()
+		session.setNotice(entry.Camera.Name + " was removed from this setup's list. Nothing on the appliance has changed.")
+	}
+	http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
+}
+
+func (h *handler) pendingCamera(w http.ResponseWriter, r *http.Request, session *wizardSession, ref string) (pendingCamera, bool) {
+	entry, ok := session.findCamera(ref)
+	if !ok {
+		h.render(w, r, http.StatusNotFound, "error", pageData{
+			Title:     "Camera not found",
+			Message:   "That camera is not in this setup's list, so there are no settings to change. Nothing was changed.",
+			NextStep:  "Open cameras to add it, or choose a camera that is still in the list.",
+			BackURL:   BasePath + "/wizard/camera",
+			BackLabel: "Open cameras",
+		})
+		return pendingCamera{}, false
+	}
+	return entry, true
+}
+
+// cameraCandidate finds the server-side discovery result for an address. A
+// settings save keeps the existing hardware address only while the address is
+// unchanged, the same rule the managed edit uses.
+func (h *handler) cameraCandidate(address string, existing *config.Camera) (discovery.Candidate, string, bool) {
+	address = strings.TrimSpace(address)
+	if h.discovery != nil {
+		if found, ok := h.discovery.Lookup(address); ok {
+			return found, found.MAC, true
+		}
+	}
+	if existing != nil && existing.MAC != nil && existing.Address == address {
+		return discovery.Candidate{}, *existing.MAC, false
+	}
+	return discovery.Candidate{}, "", false
+}
+
+func cameraFormFromRequest(r *http.Request) cameraForm {
+	return cameraForm{
 		Name:     r.PostFormValue("name"),
 		Address:  r.PostFormValue("address"),
 		Port:     r.PostFormValue("rtsp_port"),
@@ -296,64 +516,76 @@ func (h *handler) submitCamera(w http.ResponseWriter, r *http.Request) {
 		Username: r.PostFormValue("username"),
 		Password: r.PostFormValue("password"),
 	}
-	// A discovered camera fills the address when the manual field is blank.
-	// The MAC comes from the server-side discovery result, never from the
-	// browser.
-	if strings.TrimSpace(form.Address) == "" {
-		form.Address = strings.TrimSpace(r.PostFormValue("candidate"))
-	}
-	knownMAC := ""
-	var candidate discovery.Candidate
-	hasCandidate := false
-	if h.discovery != nil {
-		if found, ok := h.discovery.Lookup(strings.TrimSpace(form.Address)); ok {
-			candidate = found
-			hasCandidate = true
-			knownMAC = found.MAC
-		}
-	}
-	camera, validationErrors := form.validate(session.Camera, h.cam0Pool(), knownMAC)
-	if hasCandidate {
-		setOptional(&camera.Vendor, candidate.Vendor)
-		setOptional(&camera.Model, candidate.Model)
-	}
-	if len(validationErrors) == 0 {
-		credentialURL, credentialErrors := form.credentialURL(camera)
-		for field, message := range credentialErrors {
-			validationErrors[field] = message
-		}
-		if len(credentialErrors) == 0 {
-			// Keeping the saved credential is allowed only while the camera
-			// endpoint is unchanged; a new address needs a new URL.
-			if credentialURL == "" && session.CredentialURL != "" && sameCameraEndpoint(session.Camera, &camera) {
-				credentialURL = session.CredentialURL
-			}
-			session.CredentialURL = credentialURL
-		}
-	}
-	if len(validationErrors) != 0 {
-		candidates, discoveryError, rateLimited := h.discover(r.Context())
-		h.render(w, r, http.StatusUnprocessableEntity, "camera", pageData{
-			Title:                "Add a camera",
-			Step:                 4,
-			Preview:              h.preview,
-			Form:                 form,
-			Errors:               validationErrors,
-			ErrorList:            orderedCameraErrors(validationErrors),
-			Candidates:           candidateChoices(candidates),
-			DiscoveryError:       discoveryError,
-			DiscoveryRateLimited: rateLimited,
-			CameraAction:         BasePath + "/wizard/camera",
-			DiscoveryAction:      BasePath + "/wizard/camera/discover",
-			BackURL:              BasePath + "/wizard/storage",
-			BackLabel:            "Back to storage",
-		})
-		return
-	}
+}
 
-	session.Camera = &camera
-	session.resetApplied()
-	http.Redirect(w, r, BasePath+"/wizard/review", http.StatusSeeOther)
+// cameraFormLabel names the camera in an error summary by the name the owner
+// typed, then the address, then the name already stored.
+func cameraFormLabel(form cameraForm, fallbacks ...string) string {
+	if name := strings.TrimSpace(form.Name); name != "" {
+		return name
+	}
+	if address := strings.TrimSpace(form.Address); address != "" {
+		return address
+	}
+	for _, fallback := range fallbacks {
+		if fallback = strings.TrimSpace(fallback); fallback != "" {
+			return fallback
+		}
+	}
+	return ""
+}
+
+// duplicateCameraErrors keeps one address, hardware address or name from
+// appearing twice in the pending list. The error names the camera that already
+// has the value.
+func duplicateCameraErrors(cameras []pendingCamera, ignoreRef string, camera config.Camera) map[string]string {
+	validationErrors := make(map[string]string)
+	name := strings.TrimSpace(camera.Name)
+	address := strings.TrimSpace(camera.Address)
+	mac := ""
+	if camera.MAC != nil {
+		mac = strings.ToLower(strings.TrimSpace(*camera.MAC))
+	}
+	for _, entry := range cameras {
+		if entry.Ref == ignoreRef {
+			continue
+		}
+		if name != "" && strings.EqualFold(strings.TrimSpace(entry.Camera.Name), name) {
+			validationErrors["name"] = "A camera named " + entry.Camera.Name + " is already in this setup. Choose another name."
+		}
+		if address != "" && entry.Camera.Address == address {
+			validationErrors["address"] = "The address " + address + " is already used by " + entry.Camera.Name + " in this setup."
+		}
+		otherMAC := ""
+		if entry.Camera.MAC != nil {
+			otherMAC = strings.ToLower(strings.TrimSpace(*entry.Camera.MAC))
+		}
+		if mac != "" && otherMAC == mac {
+			validationErrors["mac"] = "The hardware address is already used by " + entry.Camera.Name + " in this setup."
+		}
+	}
+	return validationErrors
+}
+
+func cameraSettingsFrom(value string) string {
+	if strings.EqualFold(strings.TrimSpace(value), "review") {
+		return "review"
+	}
+	return ""
+}
+
+func cameraSettingsBack(from string) string {
+	if from == "review" {
+		return BasePath + "/wizard/review"
+	}
+	return BasePath + "/wizard/camera"
+}
+
+func cameraSettingsBackLabel(from string) string {
+	if from == "review" {
+		return "Back to review"
+	}
+	return "Back to cameras"
 }
 
 func (h *handler) showReview(w http.ResponseWriter, r *http.Request) {
@@ -361,7 +593,7 @@ func (h *handler) showReview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if session.Camera == nil {
+	if len(session.cameraList()) == 0 {
 		http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
 		return
 	}
@@ -373,7 +605,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if session.Camera == nil {
+	if len(session.cameraList()) == 0 {
 		http.Redirect(w, r, BasePath+"/wizard/camera", http.StatusSeeOther)
 		return
 	}
@@ -531,33 +763,30 @@ func (h *handler) session(w http.ResponseWriter, r *http.Request) (*wizardSessio
 }
 
 func (h *handler) reviewData(r *http.Request, session *wizardSession) pageData {
-	request := h.applyRequest(r, session)
-	views := cameraViews(request.Cameras)
-	for index := range views {
-		if request.CameraCredentials[views[index].ID] != "" {
-			views[index].HasCredentials = true
-		}
-	}
+	pending := session.cameraList()
+	request := h.applyRequestFor(r, pending)
 	return pageData{
 		Title:   "Review configuration",
 		Step:    5,
 		Preview: h.preview,
 		Plan:    request,
-		Cameras: views,
+		Cameras: pendingCameraViews(pending),
 	}
 }
 
 func (h *handler) applyRequest(r *http.Request, session *wizardSession) ApplyRequest {
+	return h.applyRequestFor(r, session.cameraList())
+}
+
+func (h *handler) applyRequestFor(r *http.Request, pending []pendingCamera) ApplyRequest {
 	network := h.checks.Network(r.Context())
 	storage := h.checks.Storage(r.Context())
-	cameras := make([]config.Camera, 0, 1)
-	if session.Camera != nil {
-		cameras = append(cameras, *session.Camera)
-	}
-	credentials := make(map[string]string)
-	for _, camera := range cameras {
-		if session.Camera != nil && session.Camera.ID == camera.ID && session.CredentialURL != "" {
-			credentials[camera.ID] = session.CredentialURL
+	cameras := make([]config.Camera, 0, len(pending))
+	credentials := make(map[string]string, len(pending))
+	for _, entry := range pending {
+		cameras = append(cameras, entry.Camera)
+		if entry.CredentialURL != "" {
+			credentials[entry.Camera.ID] = entry.CredentialURL
 		}
 	}
 	return ApplyRequest{
@@ -889,36 +1118,112 @@ func orderedCameraErrors(validationErrors map[string]string) []fieldError {
 	return result
 }
 
-func cameraViews(cameras []config.Camera) []cameraView {
+func pendingCameraViews(cameras []pendingCamera) []cameraView {
 	views := make([]cameraView, 0, len(cameras))
-	for _, camera := range cameras {
+	for _, entry := range cameras {
+		camera := entry.Camera
 		mac := ""
 		if camera.MAC != nil {
 			mac = *camera.MAC
 		}
 		views = append(views, cameraView{
-			ID:             camera.ID,
+			Ref:            entry.Ref,
 			Name:           camera.Name,
 			Address:        camera.Address,
 			Port:           camera.RTSPPortValue(),
 			Path:           camera.RTSPPathValue(),
 			MAC:            mac,
-			Reserved:       mac != "",
-			HasCredentials: camera.CredentialsRef != nil && strings.TrimSpace(*camera.CredentialsRef) != "",
-			Enabled:        camera.IsEnabled(),
+			HasCredentials: entry.CredentialURL != "",
 		})
 	}
 	return views
 }
 
 type wizardSession struct {
-	mu            sync.Mutex
-	token         string
-	expires       time.Time
-	Camera        *config.Camera
-	CredentialURL string
-	Applied       bool
-	Snapshots     []SnapshotResult
+	mu         sync.Mutex
+	token      string
+	expires    time.Time
+	Cameras    []pendingCamera
+	nextCamera int
+	Notice     string
+	Applied    bool
+	Snapshots  []SnapshotResult
+}
+
+func (s *wizardSession) cameraList() []pendingCamera {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]pendingCamera(nil), s.Cameras...)
+}
+
+func (s *wizardSession) findCamera(ref string) (pendingCamera, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.Cameras {
+		if entry.Ref == ref {
+			return entry, true
+		}
+	}
+	return pendingCamera{}, false
+}
+
+// addCamera assigns the session reference and the saved identity. The identity
+// is assigned once and is never derived from the name, so a rename keeps the
+// sign-in under the same key.
+func (s *wizardSession) addCamera(camera config.Camera, credentialURL string) pendingCamera {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextCamera++
+	camera.ID = fmt.Sprintf("camera_%d", s.nextCamera)
+	entry := pendingCamera{
+		Ref:           fmt.Sprintf("c%d", s.nextCamera),
+		Camera:        camera,
+		CredentialURL: credentialURL,
+	}
+	s.Cameras = append(s.Cameras, entry)
+	return entry
+}
+
+func (s *wizardSession) updateCamera(ref string, camera config.Camera, credentialURL string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.Cameras {
+		if s.Cameras[index].Ref != ref {
+			continue
+		}
+		camera.ID = s.Cameras[index].Camera.ID
+		s.Cameras[index].Camera = camera
+		s.Cameras[index].CredentialURL = credentialURL
+		return true
+	}
+	return false
+}
+
+func (s *wizardSession) removeCamera(ref string) (pendingCamera, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index, entry := range s.Cameras {
+		if entry.Ref != ref {
+			continue
+		}
+		s.Cameras = append(s.Cameras[:index], s.Cameras[index+1:]...)
+		return entry, true
+	}
+	return pendingCamera{}, false
+}
+
+func (s *wizardSession) setNotice(notice string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Notice = notice
+}
+
+func (s *wizardSession) takeNotice() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	notice := s.Notice
+	s.Notice = ""
+	return notice
 }
 
 func (s *wizardSession) resetApplied() {

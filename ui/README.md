@@ -84,6 +84,9 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | POST | `/ui/wizard/camera/continue` | - | Yes | No |
 | POST | `/ui/wizard/camera/discover` | - | Yes | No |
 | POST | `/ui/wizard/camera` | `camera` | Yes | No |
+| GET | `/ui/wizard/camera/{ref}/settings` | `camera` | Yes | Yes |
+| POST | `/ui/wizard/camera/{ref}/settings` | `camera` | Yes | No |
+| POST | `/ui/wizard/camera/{ref}/remove` | - | Yes | No |
 | GET | `/ui/wizard/review` | `review` | Yes | Yes |
 | POST | `/ui/wizard/apply` | - | Yes | No |
 | GET | `/ui/wizard/apply` | `operation` | Yes | Yes |

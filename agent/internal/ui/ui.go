@@ -172,6 +172,13 @@ type pageData struct {
 	MacOOB                 bool
 	DiscoveryError         string
 	DiscoveryRateLimited   bool
+	Notice                 string
+	EmptyList              bool
+	AddAutofocus           bool
+	ErrorCamera            string
+	CameraSettings         bool
+	SettingsFrom           string
+	ContinueAction         string
 	Snapshots              []SnapshotResult
 	Plan                   ApplyRequest
 	Cameras                []cameraView

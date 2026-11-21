@@ -106,6 +106,20 @@ var uiRoutes = []route{
 		Auth: true, Status: http.StatusUnprocessableEntity, Handler: routeHandler((*handler).submitCamera),
 	},
 	{
+		Name: "wizard-camera-settings", Method: http.MethodGet, Pattern: "/ui/wizard/camera/{ref}/settings",
+		Template: "camera", Auth: true, Responsive: true, Status: http.StatusOK,
+		Handler: routeHandler((*handler).showCameraSettings),
+	},
+	{
+		Name: "wizard-camera-settings-submit", Method: http.MethodPost, Pattern: "/ui/wizard/camera/{ref}/settings",
+		Template: "camera", Auth: true, Status: http.StatusUnprocessableEntity,
+		Handler: routeHandler((*handler).submitCameraSettings),
+	},
+	{
+		Name: "wizard-camera-remove", Method: http.MethodPost, Pattern: "/ui/wizard/camera/{ref}/remove",
+		Auth: true, Status: http.StatusSeeOther, Handler: routeHandler((*handler).removePendingCamera),
+	},
+	{
 		Name: "wizard-review", Method: http.MethodGet, Pattern: "/ui/wizard/review", Template: "review",
 		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showReview),
 	},

@@ -142,23 +142,26 @@ mount path by [BIT-012](../plan/implementation-plan.md#bit-012-storage-selection
 
 ### The camera step
 
-Step 4 is the first destination in the flow that holds more than one object. Today it holds one
-camera in the wizard session: the step renders the search, the candidate list and one form, and its
-submit stores that camera and 303s to review. There is no list, no add destination, no per-camera
-settings destination, and no way to add a second camera before the review. The target in this
-section is owned by
-[BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
-with the form's search, probe and prefill behaviour owned by
-[BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux). The requirement that every
-camera keeps its own settings, including its own sign-in, port and path, is recorded in BIT-029 and
-in [the step's specification note](../notes/2026-11-21-multi-camera-step-spec.md).
+Step 4 is the first destination in the flow that holds more than one object. The step now holds a
+list of pending cameras in the wizard session: the list at the top with each camera's name,
+address, "Not applied yet" state, Edit settings and Remove from list, and the search, candidate
+list and add form below. Adding another camera returns to the step and changes no existing row. The
+step's filled "Review configuration" continues to the one review, which renders every camera and
+carries the list to the one apply. The per-camera settings destination is
+`/ui/wizard/camera/{ref}/settings`, and a save returns to the step or to the review it was opened
+from. This slice keeps the add form on the step; the separate add destination in the target below
+remains with [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) and
+[BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing). The
+requirement that every camera keeps its own settings, including its own sign-in, port and path, is
+recorded in BIT-029 and in
+[the step's specification note](../notes/2026-11-21-multi-camera-step-spec.md).
 
-The step has three destinations. The step itself is the list and the way to add one more; the add
-destination creates one camera; the settings destination changes one camera that is already in the
-list. Their names are "Cameras", "Add camera" and "Camera settings", and the review link that
-returns to the step is "Change cameras". The step's single filled action continues to the one
-review, which applies every camera in one transaction. `{ref}` is a reference the session holds for a
-camera in the list; the owner never types it, and it is not the camera's saved identity.
+The step has three surfaces. The step itself is the list and the add form; the settings destination
+changes one camera that is already in the list; the review renders the whole list. Their names are
+"Cameras", "Camera settings" and "Review configuration", and the review link that returns to the
+step is "Change cameras". The step's single filled action continues to the one review, which
+applies every camera in one transaction. `{ref}` is a reference the session holds for a camera in
+the list; the owner never types it, and it is not the camera's saved identity.
 
 #### The outcomes of an add
 
@@ -168,7 +171,7 @@ An add has three outcomes. Two of them create a row, and one changes nothing.
 | --- | --- | --- |
 | Added | The step, with the new row, its facts and its own actions. | One more row; every other row unchanged. |
 | Added, check failed | The step, with the row carrying the failure word, the reason and the two row actions. | One more row; the review action and the add control stay available. |
-| Not added | The add destination, at 422, with the error summary and the field errors. | Unchanged. |
+| Not added | The add form's destination, at 422, with the error summary and the field errors. | Unchanged. |
 
 A failed check in the list covers a camera that did not answer the search or the probe, including a
 manually entered camera that was never reached. A sign-in the camera refused is a validation
@@ -186,12 +189,12 @@ destination (M6).
 | One camera | Step | One row, the add control, and the filled "Review configuration". | Review, add, edit settings, remove from list | No |
 | Several cameras | Step | One row per camera in the order they were added, the add control, and the filled "Review configuration". | Review, add, edit settings, remove from list | No |
 | A camera that failed its check | Step, one row | The failure word, the reason, and the two row actions. The other rows and the review action are untouched. | Edit settings, remove from list, add another | No |
-| Search empty | Add | "Bittern found no camera on cam0", in words that do not claim the network is empty, with the manual fields and "Search again". | Enter the address by hand, search again | No |
-| Search failed | Add | An alert naming what failed: no answer on cam0, a search that ran a moment ago, or a search that could not start. The manual fields and "Search again" stay. | Enter the address by hand, search again | No |
-| Add failed validation | Add | The error summary, the field errors, every value kept except the sign-in, and a sentence saying the sign-in must be entered again. | Correct the field, add again | No |
+| Search empty | Step, add form | "Bittern found no camera on cam0", in words that do not claim the network is empty, with the manual fields and "Search again". | Enter the address by hand, search again | No |
+| Search failed | Step, add form | An alert naming what failed: no answer on cam0, a search that ran a moment ago, or a search that could not start. The manual fields and "Search again" stay. | Enter the address by hand, search again | No |
+| Add failed validation | Step, add form | The error summary, the field errors, every value kept except the sign-in, and a sentence saying the sign-in must be entered again. | Correct the field, add again | No |
 | Settings failed validation | Settings | The error summary and the field errors for that camera only, with every value kept except the sign-in and a sentence saying it must be entered again. No other camera changes. | Correct the field, save again | No |
 | The camera is not in this list | Settings | It names the camera and says it is not in this setup's list, and that nothing was changed. | Open cameras | No |
-| Session lost | Step, add, settings | A named restart state that says the pending list was cleared and that nothing was applied. | Add camera, Open status | No |
+| Session lost | Step, settings | A named restart state that says the pending list was cleared and that nothing was applied. | Add camera, Open status | No |
 
 The missing-camera state is required by the object-shaped URL. The session-lost state is
 [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)'s
@@ -201,14 +204,14 @@ message, with BIT-029 rendering the cleared list inside it. Today a new session 
 
 | Action | Current (verified or inferred) | Target |
 | --- | --- | --- |
-| Add a camera | The step is the form. `POST /ui/wizard/camera` stores one camera in the session and 303s to `/ui/wizard/review`; a validation failure re-renders the step at 422 ([wizard.go](../../agent/internal/ui/wizard.go), `submitCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | `POST /ui/wizard/camera/add` adds one camera to the list and 303s to `/ui/wizard/camera`; a validation failure is 422 on the add destination with the list unchanged. Owning ticket: BIT-029. |
+| Add a camera | `POST /ui/wizard/camera` adds one camera to the list and 303s to `/ui/wizard/camera`; a validation failure re-renders the step at 422 with the list unchanged ([wizard.go](../../agent/internal/ui/wizard.go), `submitCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | `POST /ui/wizard/camera/add` adds one camera to the list and 303s to `/ui/wizard/camera`; a validation failure is 422 on the add destination with the list unchanged. Owning ticket: BIT-029. |
 | Search on cam0 | `POST /ui/wizard/camera/discover` 303s to the step, which renders the result ([wizard.go](../../agent/internal/ui/wizard.go), `refreshDiscovery`). `verified`. | The same POST 303s to `/ui/wizard/camera/add`, which renders the result. Owning tickets: BIT-028 for the search, BIT-029 for the destination. |
 | Choose a discovered camera | A GET for the step with `selected=<address>` fills the name, address and hardware address from that candidate: with HTMX the identity section is swapped and a status line names the camera, and without HTMX the page re-renders with the same values ([wizard.go](../../agent/internal/ui/wizard.go), `showCamera`; [camera.html](../../ui/templates/camera.html), the candidate row and its fallback control). `verified`. | The same GET on `/ui/wizard/camera/add` fills only the camera being added, and the fallback control submits the same selection, so the add destination works without HTMX. Owning tickets: BIT-028 for the form, BIT-029 for the destination. |
-| Save one camera's settings | No separate destination exists. The step's submit applies to the one camera and 303s to review. `verified`. | `POST /ui/wizard/camera/{ref}/settings` saves that camera and 303s to the destination it was opened from; a failure is 422 on that destination with every other camera unchanged. Owning ticket: BIT-029, with BIT-028 for the form. |
-| Remove a camera from the pending list | No such action exists. `verified` (absent). | `POST /ui/wizard/camera/{ref}/remove` removes the pending camera and 303s to the step, with no confirmation and no appliance change. Owning ticket: BIT-029. |
-| Continue to review | `POST /ui/wizard/camera/continue` 303s to `/ui/wizard/camera`, so the route does nothing yet ([wizard.go](../../agent/internal/ui/wizard.go), `enterCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | 303 to `/ui/wizard/review` when the list has at least one camera; otherwise the step re-renders with the empty state and the add action focused. Owning ticket: BIT-029. |
-| Review, change cameras | Review's "Edit camera" links to `/ui/wizard/camera` ([review.html](../../ui/templates/review.html), the camera group). `verified`. | "Change cameras" links to the step, and each camera group's "Change settings" links to that camera's settings destination. Owning ticket: BIT-029. |
-| Settings back and save | No such destination exists. `verified` (absent). | Both return to the destination the settings was opened from: the step from a row, the review from a group. Owning ticket: BIT-029. |
+| Save one camera's settings | `POST /ui/wizard/camera/{ref}/settings` saves that camera and 303s to the step, or to the review when it was opened from there; a failure is 422 on the settings destination with every other camera unchanged ([wizard.go](../../agent/internal/ui/wizard.go), `submitCameraSettings`). `verified`. | `POST /ui/wizard/camera/{ref}/settings` saves that camera and 303s to the destination it was opened from; a failure is 422 on that destination with every other camera unchanged. Owning ticket: BIT-029, with BIT-028 for the form. |
+| Remove a camera from the pending list | `POST /ui/wizard/camera/{ref}/remove` removes the pending camera and 303s to the step with a notice, with no confirmation and no appliance change ([wizard.go](../../agent/internal/ui/wizard.go), `removePendingCamera`). `verified`. | `POST /ui/wizard/camera/{ref}/remove` removes the pending camera and 303s to the step, with no confirmation and no appliance change. Owning ticket: BIT-029. |
+| Continue to review | `POST /ui/wizard/camera/continue` 303s to `/ui/wizard/review` when the list has at least one camera, and to the step with the empty state when it does not ([wizard.go](../../agent/internal/ui/wizard.go), `enterCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | 303 to `/ui/wizard/review` when the list has at least one camera; otherwise the step re-renders with the empty state and the add action focused. Owning ticket: BIT-029. |
+| Review, change cameras | Review's "Change cameras" links to `/ui/wizard/camera`, and each camera group's "Change settings" links to `/ui/wizard/camera/{ref}/settings?from=review` ([review.html](../../ui/templates/review.html), the camera group). `verified`. | "Change cameras" links to the step, and each camera group's "Change settings" links to that camera's settings destination. Owning ticket: BIT-029. |
+| Settings back and save | Both return to the destination the settings was opened from: the step from a row, the review from a group. `verified`. | Both return to the destination the settings was opened from: the step from a row, the review from a group. Owning ticket: BIT-029. |
 
 #### Rules that follow from per-camera settings
 
@@ -216,7 +219,7 @@ message, with BIT-029 rendering the cleared list inside it. Today a new session 
 | --- | --- | --- |
 | M1 | Every camera keeps its own settings. Name, address, stream port, path, sign-in and hardware address belong to the camera being added or edited. Opening one camera's settings renders only that camera's values and changes no other camera. | Q11 and Q15; a two-camera walk; the per-camera settings test in BIT-029. |
 | M2 | One add or one save touches one camera. A failed add creates no row and changes no existing row, and the next add is available immediately. | Q15; the two-camera add test, including a failed first add. |
-| M3 | A camera that fails validation does not block adding the next one, and a camera already in the list whose check failed does not block the review or the next add. A validation failure renders on the add destination and creates no row; a check failure stays on the camera's own row with its reason and its two actions. | Q5 and Q15; the failed-add and failed-check-row tests. |
+| M3 | A camera that fails validation does not block adding the next one, and a camera already in the list whose check failed does not block the review or the next add. A validation failure renders on the destination that holds the add form and creates no row; a check failure stays on the camera's own row with its reason and its two actions. | Q5 and Q15; the failed-add and failed-check-row tests. |
 | M4 | Removing a camera from the pending list is not the destructive remove. It needs no confirmation, it changes nothing on the appliance, and it says that the sign-in typed for that camera is dropped. The label is "Remove from list", never "Remove camera". | Q9; [D6](patterns.md#destructive-action); the remove-from-list test. |
 | M5 | A saved sign-in is never rendered. A blank sign-in field keeps the saved sign-in only while the address, port and path are unchanged; a changed endpoint asks for the sign-in again and says why. | Q10; [E6](patterns.md#edit-form) and [UX-10](../principles.md#ux-10-editing-keeps-unchanged-secrets-and-never-echoes-them); the redaction and reveal tests. |
 | M6 | The review lists every camera with its own values, and its single filled action applies them all once. A failure names the camera it belongs to, and the result reports each camera's check separately. | Q1, Q10 and Q11; the review and apply test with three cameras and three sign-ins. |
@@ -226,10 +229,11 @@ the same behaviour are A1 to A9 in [the add-and-list pattern](patterns.md#add-an
 
 #### Linkability
 
-All three destinations are transient: they render from the wizard session, so a URL without that
-session is not the state it names. Two consequences are specific to this step. A reload keeps the
-list and every camera's values, because they live in the session, and the add destination re-renders
-from the route and the live search, so a reload there repeats no add. A reference the session does
+The step and the settings destination are transient, and so is the review they lead to: they render
+from the wizard session, so a URL without that session is not the state it names. Two consequences
+are specific to this step. A reload keeps the list and every camera's values, because they live in
+the session, and the step's add form re-renders from the route and the live search, so a reload
+there repeats no add. A reference the session does
 not hold renders the missing-camera state rather than another camera's settings, so a pasted URL
 never shows one camera's values under another camera's name.
 

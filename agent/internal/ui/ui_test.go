@@ -128,6 +128,43 @@ func assertContains(t *testing.T, body string, values ...string) {
 	}
 }
 
+func cameraFormValues(name, address string) url.Values {
+	return url.Values{
+		"name":      {name},
+		"address":   {address},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	}
+}
+
+func frontDoorValues() url.Values {
+	values := cameraFormValues("Front door", "10.77.0.20")
+	values.Set("username", "viewer")
+	values.Set("password", "s3cret")
+	return values
+}
+
+func addCamera(t *testing.T, client *http.Client, base string, values url.Values) string {
+	t.Helper()
+	statusCode, body := postPage(t, client, base+"/ui/wizard/camera", values)
+	if statusCode != http.StatusOK {
+		t.Fatalf("add camera status: %d\n%s", statusCode, body)
+	}
+	return body
+}
+
+func continueToReview(t *testing.T, client *http.Client, base string) string {
+	t.Helper()
+	statusCode, body := postPage(t, client, base+"/ui/wizard/camera/continue", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("continue to review status: %d\n%s", statusCode, body)
+	}
+	if !strings.Contains(body, "Review configuration") {
+		t.Fatalf("continue did not reach review: %s", body)
+	}
+	return body
+}
+
 func completeToReview(t *testing.T, client *http.Client, base string) string {
 	t.Helper()
 	statusCode, body := getPage(t, client, base+"/ui/wizard")
@@ -141,18 +178,8 @@ func completeToReview(t *testing.T, client *http.Client, base string) string {
 	if _, body = postPage(t, client, base+"/ui/wizard/storage", url.Values{}); !strings.Contains(body, "Storage check") {
 		t.Fatal("storage step did not render after network")
 	}
-	statusCode, body = postPage(t, client, base+"/ui/wizard/camera", url.Values{
-		"name":      {"Front door"},
-		"address":   {"10.77.0.20"},
-		"rtsp_port": {"554"},
-		"rtsp_path": {"/stream1"},
-		"username":  {"viewer"},
-		"password":  {"s3cret"},
-	})
-	if statusCode != http.StatusOK {
-		t.Fatalf("review status: %d\n%s", statusCode, body)
-	}
-	return body
+	addCamera(t, client, base, frontDoorValues())
+	return continueToReview(t, client, base)
 }
 
 func TestWizardCompletesWithoutJavaScript(t *testing.T) {
@@ -165,13 +192,19 @@ func TestWizardCompletesWithoutJavaScript(t *testing.T) {
 		"Nothing has been written yet",
 		"Front door",
 		"10.77.0.20",
+		"Stream port",
 		"554",
+		"Stream path",
 		"/stream1",
-		"camera_1",
 		"/etc/bittern/appliance.yaml",
-		"Stored on the appliance",
+		"Saved for this camera when you apply",
 		"never shown again",
 	)
+	for _, unwanted := range []string{"camera_1", "Identifier", "Credentials"} {
+		if strings.Contains(review, unwanted) {
+			t.Errorf("review page contains the internal term %q", unwanted)
+		}
+	}
 	if strings.Contains(review, `type="password"`) {
 		t.Fatal("review page contains a password input")
 	}
@@ -287,10 +320,13 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		`class="button secondary">Use this camera</button>`,
 		`hx-get="/ui/wizard/camera"`,
 		`hx-target="#camera-identity"`,
-		`<button type="submit">Review configuration</button>`,
+		`class="button secondary">Add camera</button>`,
 	)
+	if strings.Contains(body, "Review configuration") {
+		t.Error("the empty camera list offers a review action")
+	}
 
-	statusCode, review := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
 		"candidate": {"10.77.0.50"},
 		"name":      {"Front door"},
 		"rtsp_port": {"554"},
@@ -299,9 +335,11 @@ func TestWizardAdoptsDiscoveredCameraWithReservation(t *testing.T) {
 		"password":  {"p@ss:word/1"},
 	})
 	if statusCode != http.StatusOK {
-		t.Fatalf("review status: %d\n%s", statusCode, review)
+		t.Fatalf("camera list status: %d\n%s", statusCode, body)
 	}
-	assertContains(t, review, "Review configuration", "10.77.0.50", "aa:bb:cc:dd:ee:50", "DHCP reservation")
+	assertContains(t, body, "Front door", "10.77.0.50", "aa:bb:cc:dd:ee:50", "Review configuration")
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review, "Review configuration", "10.77.0.50", "aa:bb:cc:dd:ee:50", "Address reservation")
 	if strings.Contains(review, "p@ss:word/1") {
 		t.Fatal("review page contains the raw camera password")
 	}
@@ -375,9 +413,11 @@ func TestWizardPrefillsSelectedCameraAndKeepsSessionState(t *testing.T) {
 
 	_, body = getPage(t, client, server.URL+"/ui/wizard/camera?selected=10.77.0.51")
 	assertContains(t, body,
-		`value="Front door"`,
+		`id="camera-name" name="name" type="text" value="Camera 2"`,
 		`id="camera-address" name="address" type="text" value="10.77.0.51"`,
 		`id="camera-mac" name="camera_mac" type="text" value="aa:bb:cc:dd:ee:51"`,
+		"<h3>Front door</h3>",
+		"10.77.0.50",
 	)
 }
 
@@ -537,7 +577,7 @@ func TestWizardRefusesInPoolAddressWithoutDiscoveryEvidence(t *testing.T) {
 	}
 	assertContains(t, body, "Bittern needs its MAC")
 
-	statusCode, review := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+	statusCode, body = postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
 		"name":       {"Dynamic camera"},
 		"address":    {"10.77.0.60"},
 		"rtsp_port":  {"554"},
@@ -545,9 +585,11 @@ func TestWizardRefusesInPoolAddressWithoutDiscoveryEvidence(t *testing.T) {
 		"camera_mac": {"aa:bb:cc:dd:ee:60"},
 	})
 	if statusCode != http.StatusOK {
-		t.Fatalf("manual MAC status: %d\n%s", statusCode, review)
+		t.Fatalf("manual MAC status: %d\n%s", statusCode, body)
 	}
-	assertContains(t, review, "Review configuration", "10.77.0.60", "aa:bb:cc:dd:ee:60", "DHCP reservation")
+	assertContains(t, body, "Dynamic camera", "10.77.0.60", "aa:bb:cc:dd:ee:60")
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review, "Review configuration", "10.77.0.60", "aa:bb:cc:dd:ee:60", "Address reservation")
 }
 
 func TestWizardShowsFailedCameraCheckAfterApply(t *testing.T) {
@@ -607,15 +649,405 @@ func TestCameraValidationKeepsValuesAndExplainsFix(t *testing.T) {
 		t.Fatalf("camera error status: %d", statusCode)
 	}
 	assertContains(t, body,
-		"Check the camera details",
+		"Check the details for not-an-address",
 		"Enter a camera name",
 		"Enter an IPv4 address",
 		"Enter a port from 1 to 65535",
 		"Start the RTSP path with a slash",
 		`value="not-an-address"`,
 		`value="stream1"`,
+		"Hardware address and sign-in",
 		`class="disclosure advanced-settings">`,
 	)
+}
+
+func TestWizardAddsTwoCamerasWithTheirOwnValues(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{Applier: applier})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	addCamera(t, client, server.URL, frontDoorValues())
+	list := addCamera(t, client, server.URL, url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"8554"},
+		"rtsp_path": {"/live"},
+		"username":  {"driveway"},
+		"password":  {"driveway-secret"},
+	})
+	assertContains(t, list,
+		"<h3>Front door</h3>",
+		"<h3>Driveway</h3>",
+		"10.77.0.20",
+		"10.77.0.21",
+		"8554",
+		"/live",
+		"Edit settings",
+		"Remove from list",
+		"Review configuration",
+	)
+
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review,
+		"Front door",
+		"Driveway",
+		"10.77.0.20",
+		"10.77.0.21",
+		"8554",
+		"/live",
+		"Saved for this camera when you apply",
+		"Change settings",
+	)
+	for _, unwanted := range []string{"camera_1", "camera_2", "viewer", "s3cret", "driveway-secret"} {
+		if strings.Contains(review, unwanted) {
+			t.Errorf("review page contains an internal value %q", unwanted)
+		}
+	}
+
+	statusCode, done := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("apply status: %d\n%s", statusCode, done)
+	}
+	if len(applier.calls) != 1 {
+		t.Fatalf("apply calls: %d", len(applier.calls))
+	}
+	request := applier.calls[0]
+	if len(request.Cameras) != 2 {
+		t.Fatalf("cameras in apply request: %d", len(request.Cameras))
+	}
+	byName := make(map[string]struct {
+		address string
+		port    int
+		path    string
+	})
+	for _, camera := range request.Cameras {
+		byName[camera.Name] = struct {
+			address string
+			port    int
+			path    string
+		}{camera.Address, camera.RTSPPortValue(), camera.RTSPPathValue()}
+	}
+	if got := byName["Front door"]; got.address != "10.77.0.20" || got.port != 554 || got.path != "/stream1" {
+		t.Fatalf("Front door ended with %+v", got)
+	}
+	if got := byName["Driveway"]; got.address != "10.77.0.21" || got.port != 8554 || got.path != "/live" {
+		t.Fatalf("Driveway ended with %+v", got)
+	}
+	if got := request.CameraCredentials["camera_1"]; got != "rtsp://viewer:s3cret@10.77.0.20:554/stream1" {
+		t.Fatalf("Front door credential URL = %q", got)
+	}
+	if got := request.CameraCredentials["camera_2"]; got != "rtsp://driveway:driveway-secret@10.77.0.21:8554/live" {
+		t.Fatalf("Driveway credential URL = %q", got)
+	}
+}
+
+func TestWizardRemovesCameraFromPendingList(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{Applier: applier})
+	getPage(t, client, server.URL+"/ui/wizard")
+	addCamera(t, client, server.URL, frontDoorValues())
+	addCamera(t, client, server.URL, url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"8554"},
+		"rtsp_path": {"/live"},
+	})
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera/c1/remove", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("remove status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Front door was removed from this setup&#39;s list. Nothing on the appliance has changed.",
+		"<h3>Driveway</h3>",
+		"10.77.0.21",
+		"8554",
+		"/live",
+	)
+	if strings.Contains(body, "<h3>Front door</h3>") {
+		t.Fatal("the removed camera still has a row")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatal("removing from the list applied the configuration")
+	}
+
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review, "Driveway", "10.77.0.21", "8554", "/live")
+	if strings.Contains(review, "Front door") {
+		t.Fatal("the review still lists the removed camera")
+	}
+}
+
+func TestWizardFailedAddDoesNotBlockTheNext(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{Applier: applier})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera", url.Values{
+		"name":      {"Bad camera"},
+		"address":   {"not-an-address"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("failed add status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "Check the details for Bad camera", "Enter an IPv4 address")
+	if strings.Contains(body, "<h3>Bad camera</h3>") {
+		t.Fatal("a failed add created a row")
+	}
+
+	list := addCamera(t, client, server.URL, cameraFormValues("Driveway", "10.77.0.21"))
+	assertContains(t, list, "<h3>Driveway</h3>", "10.77.0.21", "Review configuration")
+	if strings.Contains(list, "Bad camera") {
+		t.Fatal("the failed camera reached the pending list")
+	}
+
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review, "Driveway", "10.77.0.21")
+	if strings.Contains(review, "Bad camera") {
+		t.Fatal("the failed camera reached the review")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatal("a failed add applied the configuration")
+	}
+}
+
+func TestWizardCameraSettingsChangeOnlyOneCamera(t *testing.T) {
+	server, client := newTestServer(t, Options{})
+	getPage(t, client, server.URL+"/ui/wizard")
+	addCamera(t, client, server.URL, frontDoorValues())
+	addCamera(t, client, server.URL, url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"8554"},
+		"rtsp_path": {"/live"},
+		"username":  {"driveway"},
+		"password":  {"driveway-secret"},
+	})
+
+	statusCode, body := getPage(t, client, server.URL+"/ui/wizard/camera/c1/settings")
+	if statusCode != http.StatusOK {
+		t.Fatalf("settings status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Camera settings",
+		`value="Front door"`,
+		`value="10.77.0.20"`,
+		`value="554"`,
+		`value="/stream1"`,
+		`id="camera-username" name="username" type="text" value=""`,
+		`id="camera-password" name="password" type="password"`,
+	)
+	for _, unwanted := range []string{"Driveway", "10.77.0.21", "8554", "/live"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("one camera's settings rendered another camera's value %q", unwanted)
+		}
+	}
+
+	statusCode, body = postPage(t, client, server.URL+"/ui/wizard/camera/c1/settings", url.Values{
+		"name":      {"Porch"},
+		"address":   {"10.77.0.22"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+		"username":  {"porch"},
+		"password":  {"porch-secret"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("settings save status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "<h3>Porch</h3>", "10.77.0.22", "<h3>Driveway</h3>", "10.77.0.21", "8554", "/live")
+
+	_, body = getPage(t, client, server.URL+"/ui/wizard/camera/c2/settings")
+	assertContains(t, body, `value="Driveway"`, `value="10.77.0.21"`, `value="8554"`, `value="/live"`)
+	if strings.Contains(body, "Porch") || strings.Contains(body, "10.77.0.22") {
+		t.Fatal("the untouched camera's settings changed")
+	}
+
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review, "Porch", "10.77.0.22", "Driveway", "10.77.0.21", "8554", "/live")
+}
+
+func TestWizardCameraSettingsBlankPasswordKeepsSignIn(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{Applier: applier})
+	getPage(t, client, server.URL+"/ui/wizard")
+	addCamera(t, client, server.URL, frontDoorValues())
+	addCamera(t, client, server.URL, url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"8554"},
+		"rtsp_path": {"/live"},
+		"username":  {"driveway"},
+		"password":  {"driveway-secret"},
+	})
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera/c1/settings", url.Values{
+		"name":      {"Porch"},
+		"address":   {"10.77.0.20"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("settings save status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "<h3>Porch</h3>", "<h3>Driveway</h3>")
+
+	continueToReview(t, client, server.URL)
+	statusCode, done := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("apply status: %d\n%s", statusCode, done)
+	}
+	if len(applier.calls) != 1 {
+		t.Fatalf("apply calls: %d", len(applier.calls))
+	}
+	request := applier.calls[0]
+	if got := request.CameraCredentials["camera_1"]; got != "rtsp://viewer:s3cret@10.77.0.20:554/stream1" {
+		t.Fatalf("the blank password cleared the saved sign-in: %q", got)
+	}
+	if got := request.CameraCredentials["camera_2"]; got != "rtsp://driveway:driveway-secret@10.77.0.21:8554/live" {
+		t.Fatalf("the other camera's sign-in changed: %q", got)
+	}
+}
+
+func TestWizardCameraSettingsChangedEndpointAsksForSignIn(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{Applier: applier})
+	getPage(t, client, server.URL+"/ui/wizard")
+	addCamera(t, client, server.URL, frontDoorValues())
+	addCamera(t, client, server.URL, url.Values{
+		"name":      {"Driveway"},
+		"address":   {"10.77.0.21"},
+		"rtsp_port": {"8554"},
+		"rtsp_path": {"/live"},
+		"username":  {"driveway"},
+		"password":  {"driveway-secret"},
+	})
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera/c1/settings", url.Values{
+		"name":      {"Front door"},
+		"address":   {"10.77.0.22"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("changed endpoint status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Check the details for Front door",
+		"Enter the camera password again because the address or stream changed.",
+		`value="10.77.0.22"`,
+	)
+	if strings.Contains(body, "Driveway") {
+		t.Fatal("the failed settings save rendered another camera")
+	}
+
+	_, list := getPage(t, client, server.URL+"/ui/wizard/camera")
+	assertContains(t, list, "<h3>Front door</h3>", "10.77.0.20", "<h3>Driveway</h3>", "10.77.0.21")
+	if strings.Contains(list, "10.77.0.22") {
+		t.Fatal("the failed settings save changed the pending list")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatal("a failed settings save applied the configuration")
+	}
+}
+
+func TestWizardCameraSettingsFromReviewReturnsToReview(t *testing.T) {
+	server, client := newTestServer(t, Options{})
+	getPage(t, client, server.URL+"/ui/wizard")
+	addCamera(t, client, server.URL, frontDoorValues())
+	continueToReview(t, client, server.URL)
+
+	statusCode, body := getPage(t, client, server.URL+"/ui/wizard/camera/c1/settings?from=review")
+	if statusCode != http.StatusOK {
+		t.Fatalf("settings from review status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "Back to review", `href="/ui/wizard/review"`, `name="from" value="review"`)
+
+	statusCode, body = postPage(t, client, server.URL+"/ui/wizard/camera/c1/settings", url.Values{
+		"from":      {"review"},
+		"name":      {"Front door"},
+		"address":   {"10.77.0.20"},
+		"rtsp_port": {"554"},
+		"rtsp_path": {"/stream1"},
+	})
+	if statusCode != http.StatusOK {
+		t.Fatalf("settings save from review status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "Review configuration", "Front door", "Change settings")
+}
+
+func TestWizardCameraSettingsUnknownReference(t *testing.T) {
+	server, client := newTestServer(t, Options{})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	statusCode, body := getPage(t, client, server.URL+"/ui/wizard/camera/c9/settings")
+	if statusCode != http.StatusNotFound {
+		t.Fatalf("missing camera status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Camera not found",
+		"not in this setup&#39;s list",
+		"Nothing was changed",
+		`href="/ui/wizard/camera"`,
+		"Open cameras",
+	)
+}
+
+func TestWizardManualEntryWithoutDiscovery(t *testing.T) {
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{Applier: applier})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	_, cameraPage := getPage(t, client, server.URL+"/ui/wizard/camera")
+	assertContains(t, cameraPage, "Add a camera", "Camera address")
+	if strings.Contains(cameraPage, "Cameras found on cam0") {
+		t.Fatal("the manual path rendered a discovery result")
+	}
+
+	list := addCamera(t, client, server.URL, cameraFormValues("Driveway", "10.77.0.21"))
+	assertContains(t, list, "<h3>Driveway</h3>", "10.77.0.21")
+	review := continueToReview(t, client, server.URL)
+	assertContains(t, review, "Driveway", "10.77.0.21")
+}
+
+func TestWizardContinueWithoutACameraReturnsToTheStep(t *testing.T) {
+	server, client := newTestServer(t, Options{})
+	getPage(t, client, server.URL+"/ui/wizard")
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera/continue", url.Values{})
+	if statusCode != http.StatusOK {
+		t.Fatalf("empty continue status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Add a camera before you review",
+		"No cameras in this setup yet. Add the first one below. Nothing is applied until you review.",
+		`id="camera-name" name="name" type="text" value="" maxlength="64" required="required" autocomplete="off" autofocus="autofocus"`,
+	)
+	if strings.Contains(body, "Review configuration") {
+		t.Fatal("the empty step still offered the review action")
+	}
+}
+
+func TestWizardRefusesDuplicateAddressAndName(t *testing.T) {
+	server, client := newTestServer(t, Options{})
+	getPage(t, client, server.URL+"/ui/wizard")
+	addCamera(t, client, server.URL, cameraFormValues("Front door", "10.77.0.20"))
+
+	statusCode, body := postPage(t, client, server.URL+"/ui/wizard/camera", cameraFormValues("Front door", "10.77.0.21"))
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate name status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "A camera named Front door is already in this setup. Choose another name.")
+
+	statusCode, body = postPage(t, client, server.URL+"/ui/wizard/camera", cameraFormValues("Front camera", "10.77.0.20"))
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate address status: %d\n%s", statusCode, body)
+	}
+	assertContains(t, body, "The address 10.77.0.20 is already used by Front door in this setup.")
+
+	list := addCamera(t, client, server.URL, cameraFormValues("Driveway", "10.77.0.21"))
+	assertContains(t, list, "<h3>Front door</h3>", "<h3>Driveway</h3>")
 }
 
 func TestStatusPageCoversEveryDocumentedState(t *testing.T) {
