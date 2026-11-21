@@ -672,6 +672,7 @@ func (r *runner) result(status string, cause error) Result {
 		LastCompletedStep:  r.journal.LastStep,
 		Checks:             append([]CheckResult(nil), r.journal.Checks...),
 		Health:             append([]ProbeResult(nil), r.journal.Health...),
+		LiveTouched:        r.journal.LiveTouched,
 	}
 	if cause != nil && result.Failure == "" {
 		result.Failure = cause.Error()

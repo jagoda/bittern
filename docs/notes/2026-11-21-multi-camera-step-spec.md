@@ -3,8 +3,9 @@
 - Date: 2026-11-21
 - Status: decision recorded and specified. The wizard-side slice landed on 2026-11-21: the step
   holds the pending list, the per-camera settings destination and the review lists every camera.
-  The separate add destination, the per-camera check state and the apply result remain; see
-  [the slice note](2026-11-21-multi-camera-wizard-slice.md). The destinations, states and rules are
+  The separate add destination and the per-camera check state remain; see
+  [the slice note](2026-11-21-multi-camera-wizard-slice.md). The apply result landed on 2026-11-21
+  and is recorded in [the apply-result note](2026-11-21-multi-camera-apply-result.md). The destinations, states and rules are
   owned by [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
   with the camera form's search and prefill owned by
   [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux).

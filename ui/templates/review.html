@@ -28,6 +28,11 @@
 {{range .Cameras}}
 <div class="card">
   <h3>{{.Name}}</h3>
+  {{$error := index $.CameraErrors .Ref}}{{if $error}}
+  <div class="alert" role="alert">
+    <p>The settings for this camera were not applied, and nothing on the appliance has changed. {{$error}}</p>
+  </div>
+  {{end}}
   <dl class="facts">
     <dt>Address</dt>
     <dd>{{.Address}}</dd>

@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.13 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.14 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,29 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.14: 2026-11-21
+
+- Class: pattern
+- What changed: the result of the one multi-camera apply now names every camera and its own picture
+  check on the `/ui/wizard/result` page, with a "Picture received", "No picture yet", "Not applied"
+  or "Unknown" state per camera. A committed apply that left a camera without a picture says so in
+  the lede and keeps the configuration applied; a restored apply says nothing changed for any
+  camera. A camera the appliance refuses at apply names itself in the result's alert and is shown
+  on its own review card until that camera is corrected. The add-and-list pattern's rule A3 covers
+  that apply-time refusal, and the older success page names cameras instead of their saved
+  identifiers.
+- Why: with several cameras, "Configuration applied" beside a dead camera read as success, and a
+  validation failure at apply time could not be traced to the camera that caused it. Each camera's
+  sign-in also had to stay out of the result, the operation record and the status document, and a
+  restored transaction must not leave a credential for a configuration that never committed.
+- Evidence: `build/ui-screenshots/wizard-result-360x800.png`,
+  `build/ui-screenshots/wizard-result-1280x800.png`,
+  `build/ui-screenshots/wizard-review-360x800.png`, the two-camera apply tests in
+  `agent/internal/ui/multicam_test.go`, and
+  [the apply-result note](../notes/2026-11-21-multi-camera-apply-result.md). The
+  committed-with-a-failing-camera and refused-camera states were read from rendered pages at 360
+  and 1280 because the preview apply always succeeds.
 
 ## v0.13: 2026-11-21
 

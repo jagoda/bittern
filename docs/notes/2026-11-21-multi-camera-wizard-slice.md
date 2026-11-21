@@ -47,7 +47,9 @@
 - Apply is unchanged. The review passes the list and the per-camera credentials, but the result page
   still reports one combined outcome; naming each camera's check separately is the next chunk, with
   the partial-result state in [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer).
-  Add-from-listing and the managed inventory remain BIT-029.
+  Add-from-listing and the managed inventory remain BIT-029. The per-camera result, the apply-time
+  refusal and the secrets restore landed on 2026-11-21 in
+  [the apply-result note](2026-11-21-multi-camera-apply-result.md).
 
 ## Review record
 

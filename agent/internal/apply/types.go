@@ -259,6 +259,11 @@ type Journal struct {
 
 // Result is what a caller needs to report the transaction without reading the
 // journal. It never contains a secret value.
+//
+// LiveTouched reports whether any step that changes the live system ran before
+// the transaction stopped. A caller that wrote a file alongside the transaction
+// uses it to tell a failure that changed nothing from one that may have left
+// the new configuration partly live.
 type Result struct {
 	Generation         int           `json:"generation"`
 	PreviousGeneration int           `json:"previous_generation"`
@@ -270,6 +275,7 @@ type Result struct {
 	Checks             []CheckResult `json:"checks,omitempty"`
 	Health             []ProbeResult `json:"health,omitempty"`
 	LastCompletedStep  string        `json:"last_completed_step,omitempty"`
+	LiveTouched        bool          `json:"live_touched,omitempty"`
 }
 
 // State is the read-only summary a future status API can consume.

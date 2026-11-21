@@ -37,10 +37,13 @@ const (
 	SnapshotFailureNotJPEG   SnapshotFailure = "non-jpeg"
 )
 
-// SnapshotResult is the visible camera check after apply. Err is a short,
-// non-secret explanation; the wizard shows it on the done page.
+// SnapshotResult is the visible camera check after apply. CameraName is the
+// owner-facing name, so a result can name a camera without using its saved
+// identifier. Err is a short, non-secret explanation; the wizard shows it on
+// the result page.
 type SnapshotResult struct {
 	CameraID    string
+	CameraName  string
 	ContentType string
 	Bytes       int
 	CheckedAt   time.Time

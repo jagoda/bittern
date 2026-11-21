@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/secrets"
 )
 
@@ -370,4 +371,70 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// credentialURLValues returns the complete RTSP URLs of a setup, one per
+// camera. They are the values a rendered file may carry only in the camera env
+// file.
+func credentialURLValues(cameraURLs map[string]string) []string {
+	values := make([]string, 0, len(cameraURLs))
+	for _, raw := range cameraURLs {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			values = append(values, trimmed)
+		}
+	}
+	return values
+}
+
+// credentialValues returns every value that must never appear in a log line,
+// an error, an operation record or a status document: each camera's complete
+// RTSP URL and the username and password inside it. The password is registered
+// in its decoded form as well, because a message that echoes the decoded value
+// leaks the same sign-in.
+func credentialValues(cameraURLs map[string]string) []string {
+	values := make([]string, 0, len(cameraURLs)*3)
+	for _, raw := range cameraURLs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		values = append(values, raw)
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.User == nil {
+			continue
+		}
+		if username := parsed.User.Username(); username != "" {
+			values = append(values, username)
+		}
+		if password, ok := parsed.User.Password(); ok && password != "" {
+			values = append(values, password)
+		}
+	}
+	return values
+}
+
+// credentialRedactedError keeps the wrapped error's identity while replacing
+// its message with the redacted form, so errors.As still classifies a failure
+// whose text quoted a sign-in.
+type credentialRedactedError struct {
+	message string
+	cause   error
+}
+
+func (e credentialRedactedError) Error() string { return e.message }
+
+func (e credentialRedactedError) Unwrap() error { return e.cause }
+
+// redactCameraCredentials removes every supplied credential value from an
+// error's message. An unchanged message keeps the original error so callers can
+// still compare it directly.
+func redactCameraCredentials(err error, values []string) error {
+	if err == nil || len(values) == 0 {
+		return err
+	}
+	message := redact.New(values...).String(err.Error())
+	if message == err.Error() {
+		return err
+	}
+	return credentialRedactedError{message: message, cause: err}
 }

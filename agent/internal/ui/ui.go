@@ -182,6 +182,7 @@ type pageData struct {
 	Snapshots              []SnapshotResult
 	Plan                   ApplyRequest
 	Cameras                []cameraView
+	CameraErrors           map[string]string
 	CameraList             status.CamerasSection
 	Pictures               map[string]*cameraPicture
 	Flash                  string

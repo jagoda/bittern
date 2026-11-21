@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/render"
 )
 
@@ -49,12 +50,48 @@ type Operation struct {
 	RollbackFailedStep     string `json:"rollback_failed_step,omitempty"`
 	RollbackFailedStepName string `json:"rollback_failed_step_name,omitempty"`
 	Failure                string `json:"failure,omitempty"`
+	FailureDetail          string `json:"failure_detail,omitempty"`
 	FailureKind            string `json:"failure_kind,omitempty"`
 	FailureCause           string `json:"failure_cause,omitempty"`
 	Interrupted            bool   `json:"interrupted,omitempty"`
 
 	Result    *apply.Result    `json:"result,omitempty"`
 	Snapshots []SnapshotResult `json:"snapshots,omitempty"`
+
+	// Cameras is the list the apply was started with, so the result can name
+	// every camera whether or not the transaction committed. It carries the
+	// owner-facing name and address only, never a credential or a stream URL.
+	Cameras []OperationCamera `json:"cameras,omitempty"`
+}
+
+// OperationCamera is one camera in the apply operation record. Picture is the
+// post-apply picture check: "received", "missing", or empty when the apply
+// never reached it. The reason for a missing picture stays in the snapshot
+// record, which is only rendered in technical details.
+type OperationCamera struct {
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name"`
+	Address string `json:"address,omitempty"`
+	Picture string `json:"picture,omitempty"`
+}
+
+// Picture check outcomes recorded on an operation camera.
+const (
+	operationPictureReceived = "received"
+	operationPictureMissing  = "missing"
+)
+
+// operationCameras describes the cameras an apply was started with.
+func operationCameras(cameras []config.Camera) []OperationCamera {
+	entries := make([]OperationCamera, 0, len(cameras))
+	for _, camera := range cameras {
+		entries = append(entries, OperationCamera{
+			ID:      camera.ID,
+			Name:    camera.Name,
+			Address: camera.Address,
+		})
+	}
+	return entries
 }
 
 // OperationView is the template-facing form of an operation. Elapsed and the
@@ -69,30 +106,46 @@ type OperationView struct {
 	StateLabel string
 	StateClass string
 
-	CurrentStep        string
-	CurrentLabel       string
-	StepsCompleted     int
-	StepsTotal         int
-	StepsRemaining     int
-	ServiceStart       bool
-	ImageStep          bool
-	ImageReference     string
-	ImageDigest        string
-	Busy               bool
-	StartedAt          string
-	FinishedAt         string
-	Elapsed            string
-	Failure            string
-	FailureKind        string
-	FailureCause       string
-	Interrupted        bool
-	FailingStep        string
-	FailingStepLabel   string
-	RollbackFailed     string
-	RollbackFailedStep string
-	Generation         int
-	Previous           int
-	Snapshots          []SnapshotResult
+	CurrentStep           string
+	CurrentLabel          string
+	StepsCompleted        int
+	StepsTotal            int
+	StepsRemaining        int
+	ServiceStart          bool
+	ImageStep             bool
+	ImageReference        string
+	ImageDigest           string
+	Busy                  bool
+	StartedAt             string
+	FinishedAt            string
+	Elapsed               string
+	Failure               string
+	FailureDetail         string
+	FailureKind           string
+	FailureCause          string
+	Interrupted           bool
+	FailingStep           string
+	FailingStepLabel      string
+	RollbackFailed        string
+	RollbackFailedStep    string
+	Generation            int
+	Previous              int
+	Snapshots             []SnapshotResult
+	Cameras               []OperationCameraView
+	CamerasWithoutPicture int
+	// CamerasUnchanged is true when every camera's stored configuration is
+	// known to be the one it had before this apply: the transaction rolled
+	// back, or it never wrote anything because the setup was refused.
+	CamerasUnchanged bool
+}
+
+// OperationCameraView is one camera's row in the result. The words are
+// template-facing booleans so the sentence stays in the template.
+type OperationCameraView struct {
+	Name            string
+	Address         string
+	PictureReceived bool
+	PictureMissing  bool
 }
 
 type operationManager struct {
@@ -141,8 +194,9 @@ func newOperationManager(root string, now func() time.Time) *operationManager {
 }
 
 // start claims the one operation slot. It returns started=false when another
-// operation is still running. It never queues a second transaction.
-func (m *operationManager) start(kind string) (*Operation, bool, error) {
+// operation is still running. It never queues a second transaction. The camera
+// list is recorded so the result can name every camera the apply covered.
+func (m *operationManager) start(kind string, cameras []OperationCamera) (*Operation, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.current != nil && m.current.State == operationStateRunning {
@@ -156,6 +210,7 @@ func (m *operationManager) start(kind string) (*Operation, bool, error) {
 		CurrentStepLabel: "Preparing the configuration",
 		StartedAt:        stamp,
 		UpdatedAt:        stamp,
+		Cameras:          append([]OperationCamera(nil), cameras...),
 	}
 	if err := writeOperation(m.root, record); err != nil {
 		return nil, false, err
@@ -217,6 +272,7 @@ func (m *operationManager) finish(result apply.Result, runErr error, snapshots [
 	next.FinishedAt = next.UpdatedAt
 	next.Result = &result
 	next.Snapshots = append([]SnapshotResult(nil), snapshots...)
+	recordPictureChecks(&next, snapshots)
 	next.Failure = result.Failure
 	next.FailureKind = ""
 	next.FailureCause = ""
@@ -224,6 +280,13 @@ func (m *operationManager) finish(result apply.Result, runErr error, snapshots [
 	if errors.As(runErr, &imageError) {
 		next.FailureKind = "recording-image"
 		next.FailureCause = imageError.Cause
+	}
+	if validation, ok := setupValidationFailure(runErr); ok && validation.hasCameras() {
+		// Primary copy names the camera the setup was refused for, and the
+		// validator's own text stays in technical details.
+		next.FailureKind = "camera-settings"
+		next.Failure = validation.ownerMessage()
+		next.FailureDetail = validation.detail()
 	}
 	if next.Failure == "" && runErr != nil {
 		next.Failure = runErr.Error()
@@ -376,24 +439,27 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 		return OperationView{}
 	}
 	view := OperationView{
-		Present:            true,
-		Running:            record.State == operationStateRunning,
-		Kind:               record.Kind,
-		State:              record.State,
-		CurrentStep:        record.CurrentStep,
-		CurrentLabel:       record.CurrentStepLabel,
-		StepsCompleted:     record.StepsCompleted,
-		StepsTotal:         record.StepsTotal,
-		Busy:               busy,
-		Failure:            record.Failure,
-		FailureKind:        record.FailureKind,
-		FailureCause:       record.FailureCause,
-		Interrupted:        record.Interrupted,
-		FailingStep:        record.FailingStep,
-		FailingStepLabel:   record.FailingStepLabel,
-		RollbackFailed:     record.RollbackFailedStepName,
-		RollbackFailedStep: record.RollbackFailedStep,
-		Snapshots:          append([]SnapshotResult(nil), record.Snapshots...),
+		Present:               true,
+		Running:               record.State == operationStateRunning,
+		Kind:                  record.Kind,
+		State:                 record.State,
+		CurrentStep:           record.CurrentStep,
+		CurrentLabel:          record.CurrentStepLabel,
+		StepsCompleted:        record.StepsCompleted,
+		StepsTotal:            record.StepsTotal,
+		Busy:                  busy,
+		Failure:               record.Failure,
+		FailureDetail:         record.FailureDetail,
+		FailureKind:           record.FailureKind,
+		FailureCause:          record.FailureCause,
+		Interrupted:           record.Interrupted,
+		FailingStep:           record.FailingStep,
+		FailingStepLabel:      record.FailingStepLabel,
+		RollbackFailed:        record.RollbackFailedStepName,
+		RollbackFailedStep:    record.RollbackFailedStep,
+		Snapshots:             append([]SnapshotResult(nil), record.Snapshots...),
+		Cameras:               operationCameraViews(record.Cameras),
+		CamerasWithoutPicture: camerasWithoutPicture(record.Cameras),
 	}
 	if view.CurrentLabel == "" && view.Running {
 		view.CurrentLabel = "Preparing the configuration"
@@ -414,6 +480,13 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 		if digest, err := render.FrigateImageDigest(); err == nil {
 			view.ImageDigest = digest
 		}
+	}
+	switch {
+	case record.State == operationStateRolledBack:
+		view.CamerasUnchanged = true
+	case record.State == operationStateFailed && record.FailureKind == "camera-settings":
+		// The setup was refused before the transaction wrote anything.
+		view.CamerasUnchanged = true
 	}
 	if record.Result != nil {
 		view.Generation = record.Result.Generation
@@ -447,7 +520,7 @@ func operationView(record *Operation, now time.Time, busy bool) OperationView {
 // HasTechnicalDetails reports whether the result has anything for the one
 // "Technical details" disclosure. Primary copy never carries these values.
 func (v OperationView) HasTechnicalDetails() bool {
-	if v.Failure != "" || v.FailureCause != "" || v.FailingStep != "" || v.RollbackFailedStep != "" ||
+	if v.Failure != "" || v.FailureDetail != "" || v.FailureCause != "" || v.FailingStep != "" || v.RollbackFailedStep != "" ||
 		v.Generation != 0 || v.Previous != 0 {
 		return true
 	}
@@ -457,6 +530,50 @@ func (v OperationView) HasTechnicalDetails() bool {
 		}
 	}
 	return false
+}
+
+// recordPictureChecks copies the post-apply picture check onto the camera it
+// belongs to. A camera without a snapshot keeps an empty Picture, which the
+// result reads as not tested.
+func recordPictureChecks(record *Operation, snapshots []SnapshotResult) {
+	for index := range record.Cameras {
+		for _, snapshot := range snapshots {
+			if snapshot.CameraID == "" || snapshot.CameraID != record.Cameras[index].ID {
+				continue
+			}
+			if snapshot.Succeeded() {
+				record.Cameras[index].Picture = operationPictureReceived
+				continue
+			}
+			record.Cameras[index].Picture = operationPictureMissing
+		}
+	}
+}
+
+func operationCameraViews(cameras []OperationCamera) []OperationCameraView {
+	views := make([]OperationCameraView, 0, len(cameras))
+	for _, camera := range cameras {
+		views = append(views, OperationCameraView{
+			Name:            camera.Name,
+			Address:         camera.Address,
+			PictureReceived: camera.Picture == operationPictureReceived,
+			PictureMissing:  camera.Picture == operationPictureMissing,
+		})
+	}
+	return views
+}
+
+// camerasWithoutPicture counts the cameras the post-apply check found without a
+// picture. The configuration is committed, so the result says which cameras are
+// not recording instead of hiding one behind a passing summary.
+func camerasWithoutPicture(cameras []OperationCamera) int {
+	missing := 0
+	for _, camera := range cameras {
+		if camera.Picture == operationPictureMissing {
+			missing++
+		}
+	}
+	return missing
 }
 
 func operationStateLabel(state string) (string, string) {

@@ -21,9 +21,11 @@ The UI is served behind `bitternd --ui`. Without `--ui-mock` its applier persist
 persisted operation under the state root and redirects to `/ui/wizard/apply`; the operation page
 polls a fragment with HTMX, shows the current step, elapsed time, completed and remaining steps, and
 survives a reload or a closed browser. A second start is refused while one runs. On completion the
-operation leads to `/ui/wizard/result`, which reports success with the camera check, or names the
-failing step, the restored generation, and the next action after a failure or rollback. `--ui-mock`
-keeps the stub and writes nothing. The camera step discovers cameras on `cam0` with layered,
+operation leads to `/ui/wizard/result`, which names every camera and its own picture check, or names
+the failing step, the restored generation, the state of every camera, and the next action after a
+failure or rollback. A camera the appliance refuses at apply time is named there and again on its
+own card on the review, so one camera's settings are never summed up as a whole-configuration
+failure. `--ui-mock` keeps the stub and writes nothing. The camera step discovers cameras on `cam0` with layered,
 best-effort evidence:
 the dnsmasq lease and ARP table, ONVIF WS-Discovery, an unauthenticated ONVIF device-information
 attempt, and an RTSP `OPTIONS` probe. ONVIF is an optimization, not a requirement. Discovery is
@@ -122,12 +124,16 @@ interface: `AgentApplier` writes the validated config and calls the apply transa
 returns `apply is not implemented`, and tests use a fake. `AgentApplier` also implements
 `OperationApplier`, which observes the transaction steps without changing them. The operation
 record is `<state-root>/operation.json` at mode 0600 and contains the step key and label, counts,
-start and finish times, and the redacted result; it never contains a camera URL or secret.
+start and finish times, the camera names and addresses, and the redacted result; it never contains a
+camera URL, a username or a password.
 
-The camera form collects a username and password. The wizard builds the complete RTSP URL with
-percent-encoded credentials, keeps the password out of every rendered page, and passes the URL to the
-applier in memory. `AgentApplier` writes it atomically to `secrets.yaml` at mode 0600 under a
-server-generated `cameras.<id>.rtsp_url` key, then writes `appliance.yaml` with only that key name.
+The camera form collects a username and password for each camera. The wizard builds the complete RTSP
+URL with percent-encoded credentials, keeps the password out of every rendered page, and passes one
+URL per camera to the applier in memory. `AgentApplier` writes each URL atomically to `secrets.yaml`
+at mode 0600 under that camera's own `cameras.<id>.rtsp_url` key, then writes `appliance.yaml` with
+only the key names. The transaction renders the camera env file from those keys and refuses a
+duplicate environment name. A run that does not commit restores `secrets.yaml` as it was, so a
+sign-in never outlives the configuration that references it.
 The credential key is not a browser field. Leaving both fields blank keeps the saved credential when
 the camera address, port and path are unchanged, or records a no-auth camera. A camera that names a
 key which is missing fails before the config is written. No password is ever returned to the
@@ -154,8 +160,10 @@ If the selected address is inside the `cam0` dynamic pool, the wizard uses the M
 discovery result (never from the form) and writes a reservation. The renderer emits the Bittern-owned
 `/etc/dnsmasq.d/bittern-reservation.conf`, and the cleanup script recognises its name and generated
 header. A manual reservation in another file is left alone and fails the clean-state check.
-After apply, the result page asks the recording service for the camera's latest JPEG through the
-loopback API and shows success or a specific failure.
+After apply, the result page asks the recording service for each camera's latest JPEG through the
+loopback API and shows the picture, or the failure, on that camera's own row. It never rolls back a
+committed apply for a missing picture; it says the configuration stays applied and that the camera is
+not recording.
 
 `/ui/cameras` is the managed list. It reads the status document's `cameras` section, which combines
 `appliance.yaml` with the non-secret `<state-root>/camera-health.json` written by adoption, an edit,

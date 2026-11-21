@@ -747,6 +747,64 @@ func TestSecretInConfigDoesNotAppearInStatusOrLog(t *testing.T) {
 		t.Fatalf("log output did not record a redaction:\n%s", logOutput.String())
 	}
 }
+
+// TestStatusDocumentCarriesNoCameraCredentials builds the status document from
+// a two-camera configuration and the daemon's redactor, which learns every
+// value in secrets.yaml. Neither camera's username, password or RTSP URL may
+// reach the document.
+func TestStatusDocumentCarriesNoCameraCredentials(t *testing.T) {
+	valid, err := os.ReadFile("testdata/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondCamera := []byte("  - id: driveway\n    name: Driveway\n    address: 10.77.0.21\n    rtsp_port: 8554\n    rtsp_path: /live\n    credentials_ref: cameras.driveway\n")
+	document := bytes.Replace(valid, []byte("    credentials_ref: cameras.front_door\n"), append([]byte("    credentials_ref: cameras.front_door\n"), secondCamera...), 1)
+	path := filepath.Join(t.TempDir(), "appliance.yaml")
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The daemon builds its redactor from every scalar in secrets.yaml, which
+	// is where the wizard writes each camera's complete RTSP URL.
+	secretsDocument := []byte(`schema_version: 1
+admin_password: keep-me
+cameras:
+  front_door:
+    rtsp_url: rtsp://viewer:s3cret-pass-one@10.77.0.20:554/stream1
+  driveway:
+    rtsp_url: rtsp://installer:s3cret-pass-two@10.77.0.21:8554/live
+`)
+	redactor := redact.New(redact.ValuesFromYAML(secretsDocument)...)
+
+	probes := healthyProbes(t)
+	probes.Config = ConfigProbeFunc(func(string) ConfigObservation {
+		cfg, validationErrors := config.Parse(document)
+		if len(validationErrors) != 0 {
+			t.Fatalf("two-camera fixture is invalid: %v", validationErrors)
+		}
+		return ConfigObservation{Present: true, Config: cfg}
+	})
+	documentStatus, err := json.Marshal(New(path, Options{
+		Probes:   probes,
+		Redactor: redactor,
+		Now:      func() time.Time { return fixedNow },
+	}).Build(context.Background()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, credential := range []string{
+		"viewer", "s3cret-pass-one", "rtsp://viewer:s3cret-pass-one@10.77.0.20:554/stream1",
+		"installer", "s3cret-pass-two", "rtsp://installer:s3cret-pass-two@10.77.0.21:8554/live",
+	} {
+		if bytes.Contains(documentStatus, []byte(credential)) {
+			t.Fatalf("camera credential %q appeared in the status document:\n%s", credential, documentStatus)
+		}
+	}
+	if !bytes.Contains(documentStatus, []byte("Front door")) || !bytes.Contains(documentStatus, []byte("Driveway")) {
+		t.Fatalf("the status document lost a camera name:\n%s", documentStatus)
+	}
+}
+
 func TestRenderReportsApplyInProgress(t *testing.T) {
 	tests := []struct {
 		name  string

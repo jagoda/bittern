@@ -295,6 +295,7 @@ func (h *handler) recordSnapshot(ctx context.Context, camera config.Camera) Snap
 		result.Err = err.Error()
 	}
 	result.CameraID = camera.ID
+	result.CameraName = camera.Name
 	if !result.Succeeded() && result.Failure == SnapshotFailureNone {
 		result.Failure = classifySnapshotFailure(result.Err)
 	}

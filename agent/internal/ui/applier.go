@@ -43,6 +43,14 @@ func (a AgentApplier) ApplyWithProgress(ctx context.Context, request ApplyReques
 }
 
 func (a AgentApplier) apply(ctx context.Context, request ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
+	result, err := a.applySetup(ctx, request, progress)
+	// Every camera's sign-in must stay out of an error that reaches a log or a
+	// result page. The transaction already redacts with the values it reads;
+	// this covers the failures that happen before it reads them.
+	return result, redactCameraCredentials(err, credentialValues(request.CameraCredentials))
+}
+
+func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return apply.Result{}, err
@@ -93,10 +101,14 @@ func (a AgentApplier) apply(ctx context.Context, request ApplyRequest, progress 
 
 	validated, validationErrors := config.Parse(data)
 	if len(validationErrors) > 0 || validated == nil {
-		return apply.Result{}, fmt.Errorf("ui: the setup changes are not valid: %s", summarizeConfigErrors(validationErrors))
+		return apply.Result{}, newSetupValidationError(request.Cameras, validationErrors)
 	}
 
 	secretsPath := secretsPathFor(request.ConfigPath, firstNonEmpty(request.SecretsPath, a.SecretsPath))
+	secrets, err := snapshotSecretsFile(secretsPath)
+	if err != nil {
+		return apply.Result{}, err
+	}
 	if err := ensureCameraSecrets(validated, secretsPath, request.CameraCredentials); err != nil {
 		return apply.Result{}, err
 	}
@@ -107,20 +119,44 @@ func (a AgentApplier) apply(ctx context.Context, request ApplyRequest, progress 
 	data = append([]byte("# Bittern appliance configuration written by the setup wizard.\n"+
 		"# Rendered files are generated from this document; do not edit them directly.\n\n"), data...)
 
-	if err := writeConfigFile(request.ConfigPath, data); err != nil {
-		return apply.Result{}, fmt.Errorf("ui: write appliance.yaml: %w", err)
+	if writeErr := writeConfigFile(request.ConfigPath, data); writeErr != nil {
+		if restoreErr := secrets.restore(); restoreErr != nil {
+			return apply.Result{}, fmt.Errorf("ui: write appliance.yaml: %w; the camera sign-ins were not restored: %v", writeErr, restoreErr)
+		}
+		return apply.Result{}, fmt.Errorf("ui: write appliance.yaml: %w", writeErr)
 	}
 
 	applyFn := a.applyFn
 	if applyFn == nil {
 		applyFn = apply.Apply
 	}
+	credentials := credentialValues(request.CameraCredentials)
 	options := apply.Options{
-		Logger:      logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New())},
+		Logger: logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New(credentials...))},
+		// A camera URL belongs in the generated env file and nowhere else, so
+		// the transaction refuses any other rendered file that carries one.
+		Secrets:     credentialURLValues(request.CameraCredentials),
 		SecretsPath: secretsPath,
-		Progress:    progress,
+		// The username and password inside a URL must not reach a log line or
+		// an error, even before the transaction reads the secret document.
+		LogValues: credentials,
+		Progress:  progress,
 	}
-	return applyFn(validated, options)
+	result, runErr := applyFn(validated, options)
+	if !keepCameraSecrets(result, runErr) {
+		// The sign-in belongs inside the transaction. The transaction's steps
+		// are unchanged, so a run that did not commit restores the document it
+		// found instead of leaving a credential for a configuration that never
+		// became live.
+		if restoreErr := secrets.restore(); restoreErr != nil {
+			if runErr == nil {
+				runErr = restoreErr
+			} else {
+				runErr = fmt.Errorf("%w; the camera sign-ins were not restored: %v", runErr, restoreErr)
+			}
+		}
+	}
+	return result, runErr
 }
 
 func summarizeConfigErrors(validationErrors []config.Error) string {

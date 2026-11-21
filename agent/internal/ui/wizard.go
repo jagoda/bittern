@@ -18,6 +18,7 @@ import (
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/discovery"
+	"bittern.invalid/agent/internal/redact"
 )
 
 const (
@@ -611,7 +612,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	request := h.applyRequest(r, session)
-	_, started, err := h.operations.start(operationKindApply)
+	_, started, err := h.operations.start(operationKindApply, operationCameras(request.Cameras))
 	if err != nil {
 		h.render(w, r, http.StatusInternalServerError, "error", pageData{
 			Title:    "The apply could not start",
@@ -642,6 +643,7 @@ func (h *handler) apply(w http.ResponseWriter, r *http.Request) {
 // request context: closing the browser must not cancel the appliance change.
 func (h *handler) runApplyOperation(request ApplyRequest, session *wizardSession) {
 	ctx := context.Background()
+	redactor := redact.New(credentialValues(request.CameraCredentials)...)
 	var (
 		result apply.Result
 		err    error
@@ -651,14 +653,26 @@ func (h *handler) runApplyOperation(request ApplyRequest, session *wizardSession
 	} else {
 		err = h.applier.Apply(ctx, request)
 	}
-	if err != nil && result.Failure == "" {
-		result.Failure = operationFailureMessage(err)
+	if err != nil {
+		if validation, ok := setupValidationFailure(err); ok {
+			// The review page shows each rejected camera against its own card.
+			session.setApplyFailures(validation.failuresByCamera())
+		}
+		if result.Failure == "" {
+			result.Failure = operationFailureMessage(err)
+		}
 	}
+	// A failure that quotes a camera stream is stored redacted, because the
+	// operation record is rendered after the session is gone.
+	result.Failure = redactor.String(result.Failure)
 
 	var snapshots []SnapshotResult
 	if err == nil && (result.Status == "" || result.Status == apply.StatusApplied) {
 		h.operations.note("Checking the camera picture")
 		snapshots = h.snapshotResults(ctx, request.Cameras)
+		for index := range snapshots {
+			snapshots[index].Err = redactor.String(snapshots[index].Err)
+		}
 		session.markApplied(snapshots)
 	}
 	h.operations.finish(result, err, snapshots)
@@ -766,11 +780,12 @@ func (h *handler) reviewData(r *http.Request, session *wizardSession) pageData {
 	pending := session.cameraList()
 	request := h.applyRequestFor(r, pending)
 	return pageData{
-		Title:   "Review configuration",
-		Step:    5,
-		Preview: h.preview,
-		Plan:    request,
-		Cameras: pendingCameraViews(pending),
+		Title:        "Review configuration",
+		Step:         5,
+		Preview:      h.preview,
+		Plan:         request,
+		Cameras:      pendingCameraViews(pending),
+		CameraErrors: session.applyFailures(),
 	}
 }
 
@@ -1140,14 +1155,15 @@ func pendingCameraViews(cameras []pendingCamera) []cameraView {
 }
 
 type wizardSession struct {
-	mu         sync.Mutex
-	token      string
-	expires    time.Time
-	Cameras    []pendingCamera
-	nextCamera int
-	Notice     string
-	Applied    bool
-	Snapshots  []SnapshotResult
+	mu            sync.Mutex
+	token         string
+	expires       time.Time
+	Cameras       []pendingCamera
+	nextCamera    int
+	Notice        string
+	Applied       bool
+	Snapshots     []SnapshotResult
+	ApplyFailures map[string]string
 }
 
 func (s *wizardSession) cameraList() []pendingCamera {
@@ -1231,6 +1247,7 @@ func (s *wizardSession) resetApplied() {
 	defer s.mu.Unlock()
 	s.Applied = false
 	s.Snapshots = nil
+	s.ApplyFailures = nil
 }
 
 func (s *wizardSession) markApplied(snapshots []SnapshotResult) {
@@ -1238,6 +1255,38 @@ func (s *wizardSession) markApplied(snapshots []SnapshotResult) {
 	defer s.mu.Unlock()
 	s.Applied = true
 	s.Snapshots = append([]SnapshotResult(nil), snapshots...)
+	s.ApplyFailures = nil
+}
+
+// setApplyFailures records an apply-time validation failure against the camera
+// it belongs to, keyed by the session reference the review renders.
+func (s *wizardSession) setApplyFailures(byCameraID map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(byCameraID) == 0 {
+		s.ApplyFailures = nil
+		return
+	}
+	failures := make(map[string]string, len(byCameraID))
+	for _, entry := range s.Cameras {
+		if message := byCameraID[entry.Camera.ID]; message != "" {
+			failures[entry.Ref] = message
+		}
+	}
+	s.ApplyFailures = failures
+}
+
+func (s *wizardSession) applyFailures() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ApplyFailures) == 0 {
+		return nil
+	}
+	failures := make(map[string]string, len(s.ApplyFailures))
+	for ref, message := range s.ApplyFailures {
+		failures[ref] = message
+	}
+	return failures
 }
 
 func (s *wizardSession) appliedResult() (bool, []SnapshotResult) {

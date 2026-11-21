@@ -1,3 +1,31 @@
+{{define "operation-cameras"}}
+{{if .Operation.Cameras}}
+<div class="card">
+  <h2>Cameras</h2>
+  {{if eq .Operation.State "succeeded"}}
+  {{else if .Operation.CamerasUnchanged}}
+  <p>The configuration was not applied, so nothing was changed for any camera below.</p>
+  {{else}}
+  <p>The apply did not finish, so Bittern does not report these cameras as changed.</p>
+  {{end}}
+  <dl class="facts">
+    {{range .Operation.Cameras}}
+    <dt>{{.Name}}</dt>
+    <dd>
+      {{if .Address}}{{.Address}}. {{end}}
+      {{if .PictureReceived}}<span class="state-badge state-ok">Picture received</span> The appliance received a picture from this camera.
+      {{else if .PictureMissing}}<span class="state-badge state-degraded">No picture yet</span> Check that the camera is switched on, connected to the camera network, and that its sign-in is correct. Then test the picture again.
+      {{else if eq $.Operation.State "succeeded"}}<span class="state-badge state-unknown">Not tested</span> Bittern did not test this camera's picture.
+      {{else if $.Operation.CamerasUnchanged}}<span class="state-badge state-unknown">Not applied</span>
+      {{else}}<span class="state-badge state-unknown">Unknown</span> Open status to see what the appliance is running.
+      {{end}}
+    </dd>
+    {{end}}
+  </dl>
+</div>
+{{end}}
+{{end}}
+
 {{define "operation-result"}}{{template "head" .}}
 {{template "wizard-progress" .}}
 {{if not .Operation.Present}}
@@ -9,7 +37,11 @@
 </div>
 {{else if eq .Operation.State "succeeded"}}
 <h1>Configuration applied</h1>
+{{if .Operation.CamerasWithoutPicture}}
+<p class="lede">Bittern saved the configuration and started the recording service. {{if eq .Operation.CamerasWithoutPicture 1}}One camera has{{else}}{{.Operation.CamerasWithoutPicture}} cameras have{{end}} not sent a picture yet, so {{if eq .Operation.CamerasWithoutPicture 1}}it is{{else}}they are{{end}} not recording. The configuration stays applied, and the cameras below say which.</p>
+{{else}}
 <p class="lede">Bittern saved the configuration and started the recording service. The checks passed.</p>
+{{end}}
 {{template "preview-notice" .}}
 <div class="card">
   <h2>Apply result</h2>
@@ -26,6 +58,7 @@
     <dd>{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps done</dd>{{end}}
   </dl>
 </div>
+{{template "operation-cameras" .}}
 {{if .Operation.HasTechnicalDetails}}
 <details class="disclosure">
   <summary>Technical details</summary>
@@ -34,25 +67,10 @@
     <dd>{{.Operation.Previous}}</dd>{{end}}
     {{if .Operation.Generation}}<dt>Saved configuration</dt>
     <dd>{{.Operation.Generation}}</dd>{{end}}
-    {{range .Operation.Snapshots}}{{if .Err}}<dt>Camera check ({{.CameraID}})</dt>
+    {{range .Operation.Snapshots}}{{if .Err}}<dt>Camera check ({{.CameraName}})</dt>
     <dd>{{.Err}}</dd>{{end}}{{end}}
   </dl>
 </details>
-{{end}}
-{{if .Operation.Snapshots}}
-<div class="card">
-  <h2>Camera check</h2>
-  {{range .Operation.Snapshots}}
-  {{if .Succeeded}}
-  <p>The appliance received a picture from the camera.</p>
-  {{else}}
-  <div class="alert" role="alert">
-    <h3>The camera has not sent a picture yet</h3>
-    <p>Check that the camera is switched on, connected to the camera network, and that its sign-in is correct. Then test the picture again.</p>
-  </div>
-  {{end}}
-  {{end}}
-</div>
 {{end}}
 <div class="card">
   <h2>What happens next</h2>
@@ -64,7 +82,7 @@
 </div>
 {{else}}
 <h1>{{if eq .Operation.State "rolled-back"}}Previous configuration restored{{else}}Configuration not applied{{end}}</h1>
-<p class="lede">{{if eq .Operation.State "rolled-back"}}The new configuration was not applied. Bittern restored the previous configuration, so the appliance is still running the settings it had before.{{else}}The new configuration was not applied. No completed restore is recorded, so open status to see what the appliance is running.{{end}}</p>
+<p class="lede">{{if eq .Operation.State "rolled-back"}}The new configuration was not applied. Bittern restored the previous configuration, so the appliance is still running the settings it had before.{{else if .Operation.CamerasUnchanged}}Bittern did not apply the configuration because it refused one camera's settings. Nothing on the appliance has changed.{{else}}The new configuration was not applied. No completed restore is recorded, so open status to see what the appliance is running.{{end}}</p>
 {{template "preview-notice" .}}
 <div class="alert" role="alert">
   {{if .Operation.RollbackFailed}}
@@ -73,6 +91,10 @@
   {{else if eq .Operation.FailureKind "recording-image"}}
   <h2>The new configuration was not applied</h2>
   <p>{{.Operation.Failure}}</p>
+  {{else if eq .Operation.FailureKind "camera-settings"}}
+  <h2>The new configuration was not applied</h2>
+  <p>{{.Operation.Failure}}</p>
+  <p>Correct this camera on the review page, then apply again. Nothing on the appliance has changed.</p>
   {{else}}
   <h2>The new configuration was not applied</h2>
   <p>Open status to see what needs attention, then return to review and apply again.</p>
@@ -99,11 +121,13 @@
     <dd>{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps</dd>{{end}}
   </dl>
 </div>
+{{template "operation-cameras" .}}
 {{if .Operation.HasTechnicalDetails}}
 <details class="disclosure">
   <summary>Technical details</summary>
   <dl class="facts">
-    {{if .Operation.Failure}}<dt>Reported error</dt>
+    {{if .Operation.FailureDetail}}<dt>Reported error</dt>
+    <dd>{{.Operation.FailureDetail}}</dd>{{else if .Operation.Failure}}<dt>Reported error</dt>
     <dd>{{.Operation.Failure}}</dd>{{end}}
     {{if .Operation.FailureCause}}<dt>Download error</dt>
     <dd>{{.Operation.FailureCause}}</dd>{{end}}
@@ -115,7 +139,7 @@
     <dd>{{.Operation.Previous}}</dd>{{end}}
     {{if .Operation.Generation}}<dt>Saved configuration</dt>
     <dd>{{.Operation.Generation}}</dd>{{end}}
-    {{range .Operation.Snapshots}}{{if .Err}}<dt>Camera check ({{.CameraID}})</dt>
+    {{range .Operation.Snapshots}}{{if .Err}}<dt>Camera check ({{.CameraName}})</dt>
     <dd>{{.Err}}</dd>{{end}}{{end}}
   </dl>
 </details>
@@ -126,6 +150,8 @@
   <p>Bittern could not fully restore the previous configuration. Some of the new settings may still be on the appliance.</p>
   {{else if eq .Operation.State "rolled-back"}}
   <p>Bittern restored the previous configuration. The settings the appliance had before this apply are running again.</p>
+  {{else if .Operation.CamerasUnchanged}}
+  <p>Bittern did not write this configuration, so the appliance is still running the settings it had before.</p>
   {{else}}
   <p>No completed restore is recorded for this apply. Open status to see what the appliance is running.</p>
   {{end}}

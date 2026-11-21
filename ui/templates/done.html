@@ -5,17 +5,17 @@
 {{template "preview-notice" .}}
 {{if .Snapshots}}
 <div class="card">
-  <h2>Camera check</h2>
-  {{range .Snapshots}}
-  {{if .Succeeded}}
-  <p>Frigate returned a picture from {{.CameraID}} ({{.ContentType}}, {{.Bytes}} bytes).</p>
-  {{else}}
-  <div class="alert" role="alert">
-    <h3>{{.CameraID}} has not delivered a picture yet</h3>
-    <p>{{.Err}}. The configuration is applied; check the camera power, the network link, and the RTSP path, then run setup again.</p>
-  </div>
-  {{end}}
-  {{end}}
+  <h2>Cameras</h2>
+  <dl class="facts">
+    {{range .Snapshots}}
+    <dt>{{.CameraName}}</dt>
+    <dd>
+      {{if .Succeeded}}<span class="state-badge state-ok">Picture received</span> The recording service returned a picture from this camera ({{.ContentType}}, {{.Bytes}} bytes).
+      {{else}}<span class="state-badge state-degraded">No picture yet</span> Check that the camera is switched on, connected to the camera network, and that its sign-in is correct. The configuration is applied; run setup again to test the picture.
+      {{end}}
+    </dd>
+    {{end}}
+  </dl>
 </div>
 {{end}}
 <div class="card">
