@@ -195,9 +195,8 @@ that the sticky or fixed header does not cover the focused control at 360 and 12
 No control is hidden behind a header or footer. A scrollable table can receive focus and has a
 name. `outline: none` appears only on a non-interactive skip target.
 
-**Fail example.** [`ui/templates/status_panel.html`](../../ui/templates/status_panel.html) puts
-tables in `.table-wrap`, which scrolls horizontally but has no `tabindex`, `role="region"`, or
-accessible name. A keyboard user cannot reach the hidden columns. Fix: make the wrapper a named,
+**Fail example.** A `.table-wrap` scrolls horizontally but has no `tabindex`, `role="region"`, or
+accessible name, so a keyboard user cannot reach the hidden columns. Fix: make the wrapper a named,
 focusable region, as the interaction research requires.
 
 **Record.** `Q6: fail`, the tab sequence, the element that cannot be reached, and a focus

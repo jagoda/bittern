@@ -118,6 +118,7 @@ Check: Q3 in [the professional test](professional-test.md), the mapping table be
   --measure-prose: 65ch;
   --measure-hint: 60ch;
   --measure-control: 32rem;
+  --measure-table: 32rem;
 
   /* Radius and border. */
   --radius-control: 0.25rem;
@@ -235,7 +236,10 @@ Rules:
   below 16px, and the owner cannot undo that.
 - Labels are visible, sentence case, and tied with `for` and `id`. A placeholder is never the label.
 - Prose is at most `--measure-prose` (65ch). Hints are at most `--measure-hint` (60ch). Controls
-  are at most `--measure-control` (32rem). Identifiers wrap instead of widening the page.
+  are at most `--measure-control` (32rem). Identifiers wrap instead of widening the page. A table
+  that compares three or more columns is at least `--measure-table` (32rem) wide and scrolls inside
+  `.table-wrap`; its cells keep ordinary words whole, and only a `.break-token` cell may break a
+  path, UUID, or digest.
 - A region uses at most three type roles and two loud elements. A fourth heading level means the
   region should be split.
 
@@ -270,6 +274,7 @@ Phone and desktop layout:
 | Page maximum | full width minus gutter | `--layout-page-max`, 68rem |
 | Columns | one | one reading column, or two for independent peers |
 | Controls | one column, full width up to `--measure-control` | one column, same maximum |
+| Tables | three or more columns scroll inside `.table-wrap` at `--measure-table` | width follows the card |
 | Type and target | unchanged | unchanged |
 
 Fact rows switch at 44rem, not at a phone or desktop width. Below 44rem the label sits above the

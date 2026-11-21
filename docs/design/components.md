@@ -409,9 +409,10 @@ fields and the current camera disclosure contains required fields.
 - Variants: comparison table; error table; render-check table; interface table.
 - States: normal, empty, many rows, long cell, narrow width, horizontal scroll, keyboard focus.
 - Tokens: `--type-body`, `--type-meta`, `--color-surface`, `--color-border-subtle`,
-  `--color-text`, `--space-8`, `--space-12`, `--border-width`, `--focus-ring`.
+  `--color-text`, `--space-8`, `--space-12`, `--border-width`, `--measure-table`, `--focus-ring`.
 - Do: use a table only for comparison. Put it in a named, focusable scroll region with a visible
-  header. Keep the caption or an `aria-labelledby` name.
+  header. Keep the caption or an `aria-labelledby` name. Keep ordinary words whole; mark a cell
+  whose value is a path, UUID, or digest with `.break-token` so only that value may break.
 - Don't: use a table for layout. Do not restyle a table with `display: block` or `flex`. Do not let
   the page scroll sideways because the table cannot.
 - Accessibility: `<caption>` or an accessible name, `th scope`, `role="region"` with
@@ -419,8 +420,10 @@ fields and the current camera disclosure contains required fields.
 - Check: Q4, Q6, and Q8 in [the professional test](professional-test.md); keyboard pass and 360
   screenshot.
 
-The table is extended because `.table-wrap` scrolls but is not focusable or named, so a keyboard
-user cannot reach hidden columns.
+The table is extended because `.table-wrap` first shipped scrolling but without focus or a name,
+so a keyboard user could not reach hidden columns. `status_panel.html` and `network.html` now render
+the wrapper as a region named by its caption, and the stylesheet keeps ordinary words whole while
+`.break-token` cells break only an unbreakable value.
 
 ## Inline alert and notice
 

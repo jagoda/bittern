@@ -28,9 +28,9 @@
     <dd>{{if .Status.Sections.Config.Valid}}No problems found{{else}}Problems found{{end}}</dd>
   </dl>
   {{if .Status.Sections.Config.Errors}}
-  <div class="table-wrap">
-    <table>
-      <caption>Configuration problems</caption>
+  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="status-config-problems">
+    <table class="table-wide">
+      <caption id="status-config-problems">Configuration problems</caption>
       <thead>
         <tr>
           <th scope="col">Setting</th>
@@ -41,7 +41,7 @@
       <tbody>
         {{range .Status.Sections.Config.Errors}}
         <tr>
-          <td>{{.Path}}</td>
+          <td class="break-token">{{.Path}}</td>
           <td>{{.Rule}}</td>
           <td>{{.Message}}</td>
         </tr>
@@ -70,9 +70,9 @@
     <dd>{{ptrTime .Status.Sections.Render.LastRender}}</dd>
   </dl>
   {{if .Status.Sections.Render.Validation}}
-  <div class="table-wrap">
-    <table class="render-checks">
-      <caption>Configuration file checks</caption>
+  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="status-render-checks">
+    <table class="render-checks table-wide">
+      <caption id="status-render-checks">Configuration file checks</caption>
       <thead>
         <tr>
           <th scope="col">Check</th>
@@ -157,9 +157,9 @@
     <span class="state-badge state-{{.Status.Sections.Network.State}}">{{sectionLabel .Status.Sections.Network.State}}</span>
   </div>
   {{if ne .Status.Sections.Network.State "unknown"}}
-  <div class="table-wrap">
+  <div class="table-wrap" role="region" tabindex="0" aria-labelledby="status-network-connections">
     <table>
-      <caption>Network connections</caption>
+      <caption id="status-network-connections">Network connections</caption>
       <thead>
         <tr>
           <th scope="col">Connection</th>
@@ -168,11 +168,11 @@
       </thead>
       <tbody>
         <tr>
-          <th scope="row">House network<br />{{ptrString .Status.Sections.Network.LAN0.Address}}</th>
+          <th scope="row">House network<br /><span class="break-token">{{ptrString .Status.Sections.Network.LAN0.Address}}</span></th>
           <td>{{cableLabel .Status.Sections.Network.LAN0}}</td>
         </tr>
         <tr>
-          <th scope="row">Camera network<br />{{ptrString .Status.Sections.Network.CAM0.Address}}</th>
+          <th scope="row">Camera network<br /><span class="break-token">{{ptrString .Status.Sections.Network.CAM0.Address}}</span></th>
           <td>{{cableLabel .Status.Sections.Network.CAM0}}</td>
         </tr>
       </tbody>

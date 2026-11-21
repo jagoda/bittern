@@ -256,6 +256,13 @@ type parsedForm struct {
 	csrf   bool
 }
 
+type parsedDiv struct {
+	class      string
+	role       string
+	tabindex   string
+	labelledBy string
+}
+
 func checkPageMarkup(t *testing.T, name, body string) {
 	t.Helper()
 	cleaned := body
@@ -267,7 +274,9 @@ func checkPageMarkup(t *testing.T, name, body string) {
 	decoder := xml.NewDecoder(strings.NewReader(cleaned))
 	h1Count := 0
 	viewport := false
-	var divClasses []string
+	var divs []parsedDiv
+	ids := make(map[string]bool)
+	var tableLabels []string
 	var forms []parsedForm
 	for {
 		token, err := decoder.Token()
@@ -283,6 +292,9 @@ func checkPageMarkup(t *testing.T, name, body string) {
 			for _, attribute := range value.Attr {
 				attributes[attribute.Name.Local] = attribute.Value
 			}
+			if id := attributes["id"]; id != "" {
+				ids[id] = true
+			}
 			switch value.Name.Local {
 			case "h1":
 				h1Count++
@@ -292,14 +304,31 @@ func checkPageMarkup(t *testing.T, name, body string) {
 					viewport = true
 				}
 			case "div":
-				divClasses = append(divClasses, attributes["class"])
+				divs = append(divs, parsedDiv{
+					class:      attributes["class"],
+					role:       attributes["role"],
+					tabindex:   attributes["tabindex"],
+					labelledBy: attributes["aria-labelledby"],
+				})
 			case "table":
 				wrapped := false
-				for _, class := range divClasses {
-					if hasClass(class, "table-wrap") {
-						wrapped = true
-						break
+				for index := len(divs) - 1; index >= 0; index-- {
+					if !hasClass(divs[index].class, "table-wrap") {
+						continue
 					}
+					wrapped = true
+					if divs[index].role != "region" {
+						t.Errorf("%s: table scroll region has role %q, want region", name, divs[index].role)
+					}
+					if divs[index].tabindex != "0" {
+						t.Errorf("%s: table scroll region has tabindex %q, want 0", name, divs[index].tabindex)
+					}
+					if divs[index].labelledBy == "" {
+						t.Errorf("%s: table scroll region has no accessible name", name)
+					} else {
+						tableLabels = append(tableLabels, divs[index].labelledBy)
+					}
+					break
 				}
 				if !wrapped {
 					t.Errorf("%s: table is not inside .table-wrap", name)
@@ -314,8 +343,8 @@ func checkPageMarkup(t *testing.T, name, body string) {
 		case xml.EndElement:
 			switch value.Name.Local {
 			case "div":
-				if len(divClasses) != 0 {
-					divClasses = divClasses[:len(divClasses)-1]
+				if len(divs) != 0 {
+					divs = divs[:len(divs)-1]
 				}
 			case "form":
 				if len(forms) != 0 {
@@ -336,6 +365,11 @@ func checkPageMarkup(t *testing.T, name, body string) {
 	}
 	if !viewport {
 		t.Errorf("%s: viewport meta is missing", name)
+	}
+	for _, label := range tableLabels {
+		if !ids[label] {
+			t.Errorf("%s: table scroll region is labelled by %q, which is not an element id", name, label)
+		}
 	}
 	if len(forms) != 0 {
 		t.Errorf("%s: form did not close", name)

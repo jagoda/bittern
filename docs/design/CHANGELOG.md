@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.14 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.15 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,40 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.15: 2026-11-21
+
+- Class: token
+- What changed: added `--measure-table: 32rem` to `ui/static/bittern.css`, [tokens.md](tokens.md),
+  and the phone and desktop layout table. It is the minimum inline size for a table that compares
+  three or more columns; two-column tables keep their fluid width.
+- Why: at 360 the three-column status tables compressed to a few characters per column, which forced
+  `overflow-wrap: anywhere` to break ordinary words mid-syllable. A table floor lets the existing
+  scroll wrapper carry the width instead.
+- Evidence: [the table legibility note](../notes/2026-11-21-table-legibility.md),
+  `build/ui-screenshots/status-ready-360x800.png`, and
+  `build/ui-screenshots/status-failed-360x800.png`, where the 512 pixel table sits in a 294 pixel
+  wrapper and the page still measures 360.
+
+- Class: component
+- What changed: [components.md](components.md#table-and-table-wrapper) records the focusable table
+  region and the word rule. `status_panel.html` and `network.html` now render `.table-wrap` with
+  `role="region"`, `tabindex="0"`, and `aria-labelledby` pointing at its caption. `th` and `td`
+  keep `overflow-wrap: normal`; `.break-token` marks a cell whose whole value is an unbreakable
+  path or address; and `.table-wide` applies the new measure. The phone media query's two overflow
+  overrides are removed, and the `.table-wrap` row leaves the design debt in
+  [evolution.md](evolution.md).
+- Why: a keyboard user could not reach the columns the wrapper scrolled out of view, and ordinary
+  words broke mid-syllable instead of letting the wrapper scroll.
+- Evidence: [the table legibility note](../notes/2026-11-21-table-legibility.md) records the before
+  and after heights and the keyboard focus check;
+  `build/ui-screenshots/status-ready-360x800.png`,
+  `build/ui-screenshots/status-failed-360x800.png`,
+  `build/ui-screenshots/wizard-network-360x800.png`,
+  `build/ui-screenshots/wizard-review-360x800.png`, and
+  `build/ui-screenshots/cameras-360x800.png` were read at 360 by 800; the browser check passes
+  with 0 failures and 0 warnings at all four widths, and the routes test asserts every table
+  wrapper is a named, focusable region.
 
 ## v0.14: 2026-11-21
 

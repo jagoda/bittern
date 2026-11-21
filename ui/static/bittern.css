@@ -73,6 +73,8 @@
   --measure-prose: 65ch;
   --measure-hint: 60ch;
   --measure-control: 32rem;
+  /* The floor for a table that compares three or more columns. */
+  --measure-table: 32rem;
 
   /* Radius and border. */
   --radius-control: 0.25rem;
@@ -413,6 +415,10 @@ table {
   background: var(--color-surface);
 }
 
+.table-wrap table.table-wide {
+  min-inline-size: var(--measure-table);
+}
+
 caption {
   text-align: left;
   font-weight: var(--font-weight-strong);
@@ -425,6 +431,11 @@ td {
   border: var(--border-width) solid var(--color-border-subtle);
   text-align: left;
   vertical-align: top;
+  /* Ordinary words stay whole; only a cell marked as a token may break. */
+  overflow-wrap: normal;
+}
+
+.break-token {
   overflow-wrap: anywhere;
 }
 
@@ -919,14 +930,6 @@ button:disabled {
   .table-wrap th,
   .table-wrap td {
     padding: var(--space-8);
-  }
-
-  .table-wrap th {
-    overflow-wrap: normal;
-  }
-
-  .render-checks td:first-child {
-    overflow-wrap: normal;
   }
 }
 
