@@ -189,7 +189,6 @@ trigger usually means a drive-by restyle or a class change smuggled into a ticke
 | The control border is 1.72:1 on white | One border token served decoration and control boundaries | maintainer | The token implementation chunk |
 | The stepper hides every step except the current one at phone width and builds "Step N" in CSS | Earlier phone layout predates the stepper pattern | frontend, BIT-033 | The next wizard change |
 | Every fieldset has a border | Browser default plus a border rule that was never scoped | frontend | The field component work, or a second nested-container finding |
-| Screenshots are gitignored and gone after the run | Retention is undecided in [OQ-28](../open-questions.md) | maintainer | OQ-28 is answered, or a review needs a screenshot from an earlier run |
 
 A row leaves the table when the fix lands with its evidence, or when the no-action reason is
 recorded in the note. Do not delete a row because the trigger has not fired.

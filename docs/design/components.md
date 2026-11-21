@@ -55,18 +55,21 @@ pattern in [patterns.md](patterns.md), not a component here.
 - Purpose: give every screen the same origin, navigation, and main region.
 - Anatomy, in order: skip link; header; brand link; main navigation; optional sign-out; main
   region; footer.
+- Target: every navigation link is at least 44 by 44 CSS pixels from `--touch-target`, from its own
+  padding or its row, at every width. The brand link and the sign-out action are navigation targets
+  too. The skip link is a control and meets the 24 by 24 floor from `--touch-target-min`.
 - Variants: authenticated navigation with sign-out; unauthenticated login and setup; a page with
   no navigation action.
 - States: current page, focus, narrow width with the navigation on its own row, long translation.
 - Tokens: `--color-surface`, `--color-border-subtle`, `--color-text`, `--color-link`,
-  `--space-8`, `--space-16`, `--type-body`, `--touch-target`.
+  `--space-8`, `--space-16`, `--type-body`, `--touch-target`, `--touch-target-min`.
 - Do: keep one header and one main landmark. Keep the brand as a link to `/ui/`. Let the
   navigation wrap below the brand at phone width.
 - Don't: add a second navigation row, a breadcrumb, or a page-specific header. Do not hide the
   navigation behind a hover menu.
 - Accessibility: one `<header>`, one `<nav aria-label="Main">`, one `<main id="main">`, skip link
-  first in the tab order, visible focus on every link, no current-page marker carried by colour
-  alone.
+  first in the tab order, visible focus on every link, each navigation link at least 44 by 44, no
+  current-page marker carried by colour alone.
 - Check: Q6 and Q8 in [the professional test](professional-test.md); 360 and 1280 screenshots.
 
 ## Skip link and main target
@@ -266,6 +269,9 @@ target keeps the word and adds a state glyph or border; the word is already sent
 - Class: extend.
 - Purpose: trigger the one action the owner came to do, or a secondary safe action.
 - Anatomy: label; optional leading spinner in the busy state; no icon-only button in v1.
+- Target: at least 44 by 44 CSS pixels from `--touch-target`, because a button is an action-row
+  target. Pad the button so the box measures 44 even when the label is smaller. Hit area counts,
+  visual size does not.
 - Variants: primary, secondary, quiet, destructive.
 - States: default, hover, focus, active, busy, disabled, destructive, full width at phone.
 - Tokens: `--type-button`, `--color-action`, `--color-action-hover`, `--color-on-action`,
@@ -278,9 +284,8 @@ target keeps the word and adds a state glyph or border; the word is already sent
 - Don't: use "OK", "Submit", "Yes", or "Continue" when the next screen does something specific. Do
   not use a filled primary button for a destructive action. Do not disable submit without an
   explanation.
-- Accessibility: 44 by 44 minimum for a primary control, visible focus, accessible name contains
-  the visible label, busy state keeps the width and announces the change, destructive state is not
-  colour alone.
+- Accessibility: visible focus, accessible name contains the visible label, busy state keeps the
+  width and announces the change, destructive state is not colour alone.
 - Check: Q1, Q8, and Q9 in [the professional test](professional-test.md); template read and 360
   screenshot.
 
@@ -296,20 +301,25 @@ one filled action per decision.
 - Class: extend.
 - Purpose: navigate without submitting, or move to a secondary task.
 - Anatomy: text; underline; optional inline padding for the hit area.
+- Target: at least 44 by 44 CSS pixels from `--touch-target` for a navigation link or an action link
+  in a row. A link inside a sentence may stay smaller than 44, with a 24 by 24 floor from
+  `--touch-target-min`; WCAG 2.2 AA SC 2.5.8 exempts inline text, and this system still applies
+  24. Hit area counts, so a 27 to 32 pixel inline text box clears 24 without extra padding; a
+  standalone link never takes the inline exception.
 - Variants: inline prose link, navigation link, quiet action link, quiet destructive link, page
   link.
 - States: default, hover, visited if the browser supplies it, focus, current page, destructive.
 - Tokens: `--color-link`, `--color-failed-text`, `--type-body`, `--space-4`, `--space-8`,
-  `--focus-ring`.
+  `--touch-target`, `--touch-target-min`, `--focus-ring`.
 - Do: use link text that names the destination. Keep the underline. Keep inline links in the
   sentence flow. Use the quiet destructive link for a destructive action that stays on the current
   surface, and keep it at body weight so it stays lighter than a button.
 - Don't: use a link for an action that changes state. Do not use "click here", "more", or a bare
   URL. Do not use the muted text colour for a destructive link; beside a quiet action it reads as
   disabled. Do not rely on colour alone; the underline is the second signal.
-- Accessibility: visible focus, 24 by 24 minimum where the link is a control, inline prose links
-  may be smaller, accessible name matches the visible text, and the destructive state keeps the
-  underline and focus ring so it is not colour alone.
+- Accessibility: visible focus, every link meets its role's target from the Target line, accessible
+  name matches the visible text, and the destructive state keeps the underline and focus ring so it
+  is not colour alone.
 - Check: Q5, Q6, Q8, and Q9 in [the professional test](professional-test.md); keyboard pass and
   the 360 and 1920 screenshots.
 
@@ -357,7 +367,7 @@ disclosure and puts required stream fields in an "Advanced settings" group whose
   `--color-border-subtle`, `--radius-surface`, `--space-8`, `--space-12`, `--space-16`,
   `--touch-target`, `--focus-ring`.
 - Do: name the content in the summary. Open the disclosure when an error is inside it. Keep the
-  summary target at least 44 high.
+  summary target at least 44 by 44 CSS pixels (`--touch-target`); it is a whole-row target.
 - Don't: hide a required field, an error, a consequence, a cost, a privacy warning, the operation
   state, or the only primary action. Do not call it "Advanced" with no noun list. Do not animate
   the open state.
@@ -500,18 +510,22 @@ disclosure with a fact list, and because the list has no page-level primary acti
 - Class: extend.
 - Purpose: let the owner choose a discovered camera without expanding every piece of evidence.
 - Anatomy: list; row; radio; address; seen state; metadata line; evidence disclosure; action.
+- Target: the whole row is the target at 44 by 44 CSS pixels or more from `--touch-target`, because
+  the row is the label for its radio. The radio itself may stay 24 by 24 from `--touch-target-min`;
+  its box is not the target and does not have to grow. Hit area counts, visual size does not.
 - Variants: online, seen, auth needed, unreachable, unsupported, one candidate, many candidates.
 - States: selected, unselected, focus-within, discovered from a previous run, rate-limited,
   no candidates.
 - Tokens: `--color-surface`, `--color-border-control`, `--color-action`,
   `--color-notice-surface`, `--radius-control`, `--space-8`, `--space-12`, `--touch-target`,
-  `--type-body`, `--type-meta`, `--color-text-muted`, `--focus-ring`.
+  `--touch-target-min`, `--type-body`, `--type-meta`, `--color-text-muted`, `--focus-ring`.
 - Do: keep one compact row per candidate. Put evidence behind a disclosure. Keep manual entry
   visible when discovery fails.
 - Don't: expand a full evidence card for every candidate. Do not put the form and primary action
   below the whole candidate list without a selected-camera summary.
-- Accessibility: the whole row is a label for the radio, the radio has a 24 by 24 target, the
-  evidence summary names the address, focus-within is visible, the selection is not colour-only.
+- Accessibility: the whole row is a label for the radio and carries the 44 by 44 target; the radio
+  keeps its 24 by 24 box, the evidence summary names the address, focus-within is visible, the
+  selection is not colour-only.
 - Check: Q1, Q5, and Q6 in [the professional test](professional-test.md); 360 screenshot and
   keyboard pass.
 
@@ -605,6 +619,7 @@ Current evidence for the list:
 | CSS grep | Off-scale spacing, an unapproved shadow, or a transition the token set does not own | Q3 |
 | `make design-check` | No colour literal, raw `px` or `rem`, uppercase transform, or `!important` | Q3 |
 | 360 and 1280 screenshot | Wrapping, hierarchy, density, target size | Q2 and Q4 |
+| Browser check warning list | Every control meets its role's target; a warning below 44 is expected for a control whose floor is 24, such as an inline link or a 24 by 24 field, and is a failure only when the control's role requires 44 | Q8 |
 | 1920 screenshot | Wide-page use, fact pair, line length | Q4 |
 | Greyscale screenshot | State is not colour-only | Q5 |
 | Keyboard pass | Focus, order, disclosure, table scroll | Q6 |

@@ -33,7 +33,7 @@ facts decide most of the design rules before any aesthetic argument starts.
 | Product fact | Design consequence |
 | --- | --- |
 | An appliance, not a dashboard | The interface answers "is it working, and what do I do next?" before it shows metrics. A read-only screen can have no filled button at all. |
-| Set up once from a phone | The first-run flow is thumb-first, one column at 360 to 390 CSS pixels, with 44 by 44 targets for primary controls. |
+| Set up once from a phone | The first-run flow is thumb-first, one column at 360 to 390 CSS pixels, with 44 by 44 targets in navigation, action rows, and whole-row targets. |
 | Rarely touched | The status and camera screens must be legible after months away. Labels stay visible, state is written in words, and no knowledge from the last visit is assumed. |
 | LAN only, no cloud | There is no online fallback, no remote telemetry, and no hosted design service. If the browser cannot reach the appliance, the product cannot render a helpful offline page. |
 | No webfont, no build step | Type uses the system UI stack, values live in one `:root`, and `var()` does the work. There is no Sass, Tailwind, Storybook, or generated CSS. |
@@ -42,10 +42,12 @@ facts decide most of the design rules before any aesthetic argument starts.
 | Kiosk later | The kiosk reuses these templates and tokens through a different display context. It is not a second UI ([OQ-25](../open-questions.md)). |
 
 The reference screen is the status page. A change is not visually reviewed until every changed
-screen has been read in colour and greyscale at 360 and 1280, and at 1920 when the page uses width.
-That is [UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review) applied
-to the design system, and it is the check behind the stances below. The visual evidence and the
-width rules are in [the foundations research](../research/2026-11-21-ui-design-foundations.md) and
+screen has been read in colour at 360, 390, 1280, and 1920, and again in greyscale at 360 and 1280
+when the change touches a state colour, a badge, or a boundary. That is
+[UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review) applied
+to the design system, and it is the check behind the stances below. The width budgets are in
+[review.md](review.md#widths); the visual evidence and the research behind the values are in
+[the foundations research](../research/2026-11-21-ui-design-foundations.md) and
 [the interaction research](../research/2026-11-21-ui-design-interaction.md).
 
 ## What professional means here
@@ -104,17 +106,20 @@ Check: Q5 and Q7 in [the professional test](professional-test.md), the state mat
 
 ### Thumb-first
 
-Primary controls and whole-row actions are 44 by 44 CSS pixels. The hard floor is 24 by 24 while
-[OQ-26](../open-questions.md) is open. The layout is designed at 320 to 360 CSS pixels first, then
-checked at 360, 390, 1280, and 1920. No action depends on hover. The primary action sits in normal
-flow near the bottom of the form, not in a sticky bar over the focused field.
+Navigation, action rows, and whole-row targets are 44 by 44 CSS pixels. Every other interactive
+control has a 24 by 24 hard floor, including a link inside a sentence, which WCAG 2.2 AA SC 2.5.8
+exempts and this system still holds to 24. Hit area counts, visual size does not. 360 CSS pixels is
+the supported minimum and a floor that must pass; 360 and 390 are both acceptance widths, and the
+check measures 360 by 800, 390 by 844, 1280 by 800, and 1920 by 1080 ([review.md](review.md#widths)).
+The layout is designed at 320 to 360 CSS pixels first. No action depends on hover. The primary
+action sits in normal flow near the bottom of the form, not in a sticky bar over the focused field.
 
 Cost: taller rows and longer pages on every width, including desktop. A dense comparison table
 becomes a labelled scroll region or a card list, so it loses some at-a-glance comparison.
 
 Check: Q4 and Q8 in [the professional test](professional-test.md), the BIT-020 browser check, and
-the screenshots at 360, 390, 1280, and 1920. The target-size warning list is the evidence for
-[OQ-26](../open-questions.md).
+the screenshots at 360, 390, 1280, and 1920. The warning list at the old 24 floor is the evidence
+that led to the by-role rule, and it is now read by role.
 
 ### State is never carried by colour alone
 

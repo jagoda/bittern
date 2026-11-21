@@ -88,10 +88,11 @@ order makes that explicit.
    fixture, and read the sentence, the next action, and the absence of a false success. This is Q5
    and Q7.
 4. **Widths.** Read the four images again for the review, not only during authoring: 360 and 390
-   for wrapping, target size, and line length; 1280 for layout and section grouping; 1920 for use
-   of width, fact pairs, and reading measure. Confirm no page-level horizontal scroll, no clipped
-   text, no control outside the viewport, and a table that scrolls inside its own named region.
-   This is Q4 and Q8.
+   for wrapping, target size, and line length (360 is the supported minimum and a floor that must
+   pass, and both phone widths are acceptance widths); 1280 for layout and section grouping; 1920
+   for use of width, fact pairs, and reading measure. Confirm no page-level horizontal scroll, no
+   clipped text, no control outside the viewport, and a table that scrolls inside its own named
+   region. This is Q4 and Q8.
 5. **Keyboard.** Tab from the skip link to the last control at 360 and 1280. Check focus
    visibility, order, disclosure summaries, the table scroll region, the primary action, and that
    a sticky header or footer never covers the focused control. This is Q6.
@@ -203,8 +204,9 @@ allowed only after the screenshots were read at all four widths and the states w
 
 A passing `make ui-browser-check` proves geometry at four fixed viewports: no page-level
 horizontal scroll, every visible control can be scrolled into the viewport and focused, no control
-is covered at its centre, and no control is below 24 by 24 CSS pixels. It is a floor, not a
-sign-off.
+is covered at its centre, and every control meets its role's target: 44 by 44 CSS pixels for
+navigation, action rows, and whole-row targets, and 24 by 24 everywhere else, including a link
+inside a sentence. It is a floor, not a sign-off.
 [UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right) records
 why: the check reported 0 failures at 360 and 390 while the maintainer saw poor wrapping and
 sizing on a phone.
@@ -230,6 +232,51 @@ So the pass condition for a UI change is both:
 
 A green check with unread screenshots is a failed review, not a passed one. A check failure with a
 recorded severity, the owner consequence, and a ticket or a fix is a reviewable change.
+
+## Widths
+
+360 CSS pixels is the supported minimum and a floor that must pass. Both 360 and 390 are
+acceptance widths: a screen is accepted only when it holds at both, so a green run at 390 does not
+cover 360 and a green run at 360 does not cover 390.
+
+The check measures four viewports, and every one is an acceptance width:
+
+| Name | CSS pixels | Role |
+| --- | --- | --- |
+| phone-narrow | 360 by 800 | The supported minimum and a floor that must pass; also an acceptance width |
+| phone | 390 by 844 | A phone acceptance width |
+| desktop | 1280 by 800 | A desktop acceptance width |
+| desktop-wide | 1920 by 1080 | A desktop acceptance width |
+
+The phone pair exists because the layout breaks at 38rem, 44rem, and 60rem, so neither 360 nor 390
+is a midpoint sample and one width does not prove the other. The desktop pair exists because a wide
+screen has to use its width, not only avoid overflow. A width below 360 is not supported and is not
+measured.
+
+## Screenshots
+
+The per-run images are working artifacts. `make ui-browser-check` writes one full-page image per
+screen and width to the gitignored `build/ui-screenshots/`, named
+`<screen>-<width>x<height>.png`, plus an `-expanded` copy for each screen with a closed disclosure.
+At the current manifest that is 68 default images from 17 screens and 13 routes at four widths,
+before the expanded copies ([tests/browser/README.md](../../tests/browser/README.md)). They stay
+uncommitted, they go away with the build directory, and a change does not add a binary to the
+repository for them.
+
+The durable record is a curated set, attached to the gate result or the release, not committed per
+change:
+
+- A gate result, such as a hardware run or a phase gate, carries the set for the screens and states
+  the gate read, at the four widths, in colour, plus the greyscale and `-expanded` copies the
+  review used.
+- A release attaches the set that shows the released screens and states to the release record.
+
+The curated set is what a later reader opens; the per-run directory is what the author reads before
+human review. A review record names the images it read, so the curated set can be found from the
+change.
+
+Retention: the curated set stays with its gate result or release for the life of the record, and
+the per-run images are disposable and are not restored.
 
 ## When to stop
 

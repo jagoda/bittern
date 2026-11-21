@@ -1,16 +1,20 @@
 # Open questions
 
-This is the register of decisions Bittern has not made. An open question is not a decision: nothing in
-this file authorises an implementation choice. Agents must not silently pick an answer, infer one from a
-ticket, or write code that hard-codes one option while the question is open. If work needs an answer,
-stop and ask, or write the ADR that settles it.
+This is the register of decisions Bittern has not made, plus the record of the few decisions answered
+in place in a design document. An open question is not a decision: nothing in this file authorises
+an implementation choice. An answered row is a decision with a date, a link to the document that
+states it, and its evidence; it authorises only what that document states. Agents must not silently
+pick an answer, infer one from a ticket, or write code that hard-codes one option while the question
+is open. If work needs an answer, stop and ask, or write the ADR that settles it.
 
 How to use it:
 
 - Every question has a stable ID, OQ-01 onward, and IDs are never reused. Reference the ID in
   commits, tickets and ADRs.
 - Answer by writing an ADR. Then delete the row from the table and record it under "Resolved
-  questions" with a link to the ADR.
+  questions" with a link to the ADR. A token or component decision that
+  [the design-system change classes](design/evolution.md#change-classes) record in a design document
+  needs no ADR; keep its row and put the answer in the last cell.
 - Update the "Next step / owner" cell as work happens, so the next agent knows where the thread is.
 - Keep questions small enough to answer. If an entry has become two decisions, split it and assign a
   new ID; do not recycle old IDs.
@@ -34,11 +38,12 @@ Blocking status, stated honestly:
   recording media) was resolved on 2026-11-14 by schema version 2, which makes an empty
   `storage.recording.drives` list the explicit unconfigured state.
 - Hardware-in-loop testing and the BOM are blocked by OQ-09. QEMU work can proceed without it.
-- OQ-26 (touch-target floor) and OQ-27 (360 or 390) do not block BIT-020: its browser check starts
-  on the provisional defaults recorded in [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md).
-  OQ-28 (screenshot retention) must be answered before any screenshot is committed. OQ-29 (route
-  coverage) has a provisional working rule since 2026-11-17: each UI ticket adds its routes to the
-  manifest in the same change, and the drift test fails a missing route.
+- OQ-26 (touch-target floor), OQ-27 (360 or 390) and OQ-28 (screenshot retention) were answered on
+  2026-11-21 and are no longer blocking. The decisions are in their register rows below and in
+  [tokens.md](design/tokens.md#target-size), [review.md](design/review.md#widths) and
+  [review.md](design/review.md#screenshots). OQ-29 (route coverage) has a provisional working rule
+  since 2026-11-17: each UI ticket adds its routes to the manifest in the same change, and the drift
+  test fails a missing route.
 - OQ-30 (bulk camera add) does not block BIT-029: the sequential add-from-listing path is the
   interim path, and the question decides whether a batch flow is needed for the four-camera MVP.
 - OQ-31 (boot on a missing recording drive) was answered on 2026-11-21 by
@@ -81,9 +86,9 @@ Blocking status, stated honestly:
 | OQ-22 | Does `bitternd` own relays, alarm inputs, and audio, and how do Frigate events reach them? | **Not blocking.** Device I/O needs one privileged boundary; wiring Frigate directly to GPIO or relays would bypass the renderer and the trust model. Hardware choice depends on OQ-09. | `bitternd` owns device I/O; a separate privileged helper; direct Frigate integrations or MQTT. | Decide with OQ-09 and write an ADR; see [extension points](notes/2026-11-14-extension-points.md); owner: runtime. |
 | OQ-23 | How does live video reach the browser? | **Not blocking for the first-boot milestone**, which uses a snapshot. Live view decides whether 8555 is exposed on `lan0`, whether go2rtc needs authentication, and how much video is proxied through `bitternd`. 8555 stays closed on `lan0` until this is answered, matching the current renderer. | Direct WebRTC on 8555 with go2rtc authentication; WebRTC or HLS proxied through `bitternd`; snapshots only in v1. | Resolve with the ADR in [BIT-023](plan/implementation-plan.md#bit-023-live-view); Tailscale plus the loopback Frigate UI is the interim verification path. See [media surfaces note](notes/2026-11-14-media-surfaces.md) and [NVR note](notes/2026-11-15-nvr-tailscale-interim-path.md); owner: frontend. |
 | OQ-25 | Should the appliance offer a local kiosk UI on an attached display? | **Deferred, not decided; not blocking.** The idea is a local full-screen view beside the network UI, but it adds a second session and auth path and depends on live view, a display choice and a recovery design. Current thinking: reuse the existing Go template and HTMX UI through a loopback TLS endpoint, with a kiosk principal, a local credential or PIN, and an explicit admin unlock, not a UI fork. | No local session in v1; a kiosk session reusing `bittern-ui`; a separate kiosk UI. | Deferred until after the v1 hardware gate; answer OQ-23, choose the display and write an ADR before implementation. See [kiosk mode note](notes/2026-11-15-kiosk-mode.md); owner: frontend. |
-| OQ-26 | What is the minimum touch-target size for the Bittern UI? | BIT-020 says only "touch-friendly", so the browser check cannot pass or fail a control and the same layout work may be done twice. WCAG 2.2 AA SC 2.5.8 sets 24 by 24 CSS pixels as the minimum; Apple and Material guidance use 44 pt and 48 dp; a 44 pixel floor changes row heights and control spacing on every page. | 24 by 24 CSS pixels, the WCAG 2.2 AA floor; 44 by 44 CSS pixels, common practice and stricter for touch; 24 as the hard floor with 44 for primary actions; no numeric floor, review only. | [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally fails below 24 by 24 and warns below 44 by 44. The current screens were measured on 2026-11-21; see the measurement note below. Decide the floor and update the check constant; owner: frontend. |
-| OQ-27 | Is the responsive scope 360 or 390 CSS pixels wide? | BIT-020's scope says the layout works from a 360 CSS pixel phone, its acceptance and the UX-8 principle measure at 390 by 844, and the [UI README](../ui/README.md) says 360 to 390. A check at 390 alone can pass a layout that breaks at 360, so a green run at one width does not prove the stated scope. The browser check now measures both widths; the acceptance width remains undecided. | Check 390 only, matching acceptance; check 360 only, matching scope; check both widths; keep 360 as the design floor and 390 as the acceptance width. | [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally measures 390 by 844. Since 2026-11-17 the check also measures 360 by 800 and passes both widths; see the measurement note below. Decide whether 360 is the design floor and 390 the acceptance width, or 360 becomes the acceptance width; owner: frontend. |
-| OQ-28 | Are browser-check screenshots committed, gitignored build artifacts, or only linked? | BIT-020 requires a screenshot per screen and says the screenshots are checked in with the browser test or linked from the UI README. A binary per route and width on every change is repository weight and review noise; an artifact that is not kept cannot be compared later, and a link can rot. | Commit them under `tests/browser/screenshots/`; keep them as gitignored artifacts under `build/`; commit none and link a per-run artifact directory; commit a curated set per release. | BIT-020 landed on 2026-11-17 and writes gitignored `build/ui-screenshots/`; see the current-state note below. Decide the retention policy. No screenshot is committed while this is open; owner: maintainer. |
+| OQ-26 | What is the minimum touch-target size for the Bittern UI? | BIT-020 says only "touch-friendly", so the browser check cannot pass or fail a control and the same layout work may be done twice. WCAG 2.2 AA SC 2.5.8 sets 24 by 24 CSS pixels as the minimum; Apple and Material guidance use 44 pt and 48 dp; a 44 pixel floor changes row heights and control spacing on every page. | 24 by 24 CSS pixels, the WCAG 2.2 AA floor; 44 by 44 CSS pixels, common practice and stricter for touch; 24 as the hard floor with 44 for primary actions; no numeric floor, review only. | **Answered 2026-11-21, by role.** 44 by 44 CSS pixels for navigation, action rows and any whole-row target; 24 by 24 as the hard floor for every other interactive control, including a link inside a sentence, which WCAG 2.2 AA SC 2.5.8 exempts and this system still holds to 24. Hit area counts, visual size does not. [tokens.md](design/tokens.md#target-size) states the rule with `--touch-target` and `--touch-target-min`, and [components.md](design/components.md) states it per component. Evidence: the warning set at the provisional 24 floor on 2026-11-21, where every warning was a target below 44 and the flagged links were single-line text links at 27 to 32 high while the candidate radio was 24 by 24; the count is in the evidence note below rather than in this cell. History: [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally failed below 24 and warned below 44, and the screens were measured on 2026-11-21. Owner: frontend. |
+| OQ-27 | Is the responsive scope 360 or 390 CSS pixels wide? | BIT-020's scope says the layout works from a 360 CSS pixel phone, its acceptance and the UX-8 principle measure at 390 by 844, and the [UI README](../ui/README.md) says 360 to 390. A check at 390 alone can pass a layout that breaks at 360, so a green run at one width does not prove the stated scope. The browser check measured both widths; the acceptance width was the open part. | Check 390 only, matching acceptance; check 360 only, matching scope; check both widths; keep 360 as the design floor and 390 as the acceptance width. | **Answered 2026-11-21.** 360 CSS pixels is the supported minimum and a floor that must pass. Both 360 and 390 are acceptance widths; the check measures 360 by 800, 390 by 844, 1280 by 800 and 1920 by 1080. [review.md](design/review.md#widths) states the four widths and their roles, and [patterns.md](design/patterns.md#cross-pattern-rules) carries the per-screen rule. Evidence: the 2026-11-17 run checked 51 screens at three widths and found 5 failures at 360, all on the status action row, fixed in `ui/static/bittern.css`; the re-run passed 51 screens at 360, 390 and 1280 with 0 failures, and the four-width run measured 68 route-width screens. 360 sits below every layout breakpoint (38rem, 44rem, 60rem), so neither phone width is a midpoint sample. History: [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally measured 390 only, and 360 was added on 2026-11-17. Owner: frontend. |
+| OQ-28 | Are browser-check screenshots committed, gitignored build artifacts, or only linked? | BIT-020 requires a screenshot per screen and says the screenshots are checked in with the browser test or linked from the UI README. A binary per route and width on every change is repository weight and review noise; an artifact that is not kept cannot be compared later, and a link can rot. | Commit them under `tests/browser/screenshots/`; keep them as gitignored artifacts under `build/`; commit none and link a per-run artifact directory; commit a curated set per release. | **Answered 2026-11-21.** Per-run images stay gitignored working artifacts under `build/ui-screenshots/`, and a curated set is attached to each gate result or release, not committed per change. [review.md](design/review.md#screenshots) states the retention rule and where the curated set goes. Evidence: a per-run set is 68 default full-page images (17 screens from 13 routes at four widths) plus an `-expanded` copy for each screen with a closed disclosure, and `/build/` already covers the directory; [tests/browser/README.md](../tests/browser/README.md) records how the images are written. History: BIT-020 landed on 2026-11-17 and wrote the gitignored directory, which was the de facto option, and no screenshot has been committed. Owner: maintainer. |
 | OQ-29 | How do later UI tickets extend the browser check route list? | Updates, logs, support, reset and live view do not exist yet, so the check cannot cover them, and BIT-022, BIT-023, BIT-024, BIT-025, BIT-030 and BIT-031 all cite the BIT-020 checks. Without a rule each ticket either adds routes ad hoc or silently stays uncovered. | Every UI ticket adds its routes to the manifest in the same change; a separate coverage ticket per surface; the check derives routes from the UI README route table; no extension until the surface exists. | Answered provisionally on 2026-11-17: every UI ticket adds its routes to the [browser-check manifest](../tests/browser/routes.json) in the same change, and the manifest drift test fails a missing route instead of letting it stay unnoticed. This is a working rule, not a review decision, so it stays provisional; owner: frontend. |
 | OQ-30 | Is bulk camera add in scope for v1, and if so what is the batch flow? | The [Level 2 hardware run](notes/2026-11-17-level2-hardware-run.md) reported that the one-camera-at-a-time flow will not support adding many cameras at once. The MVP asks for four cameras in under 30 minutes, and a batch flow changes discovery, credential collection, reservation writing, review, apply atomicity and failure handling. | Sequential add from the listing ([BIT-029](plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)); select several discovered cameras and adopt them in one batch; import a list of addresses and credentials; defer bulk add until measured evidence shows sequential add misses the budget. | Measure the sequential add time after BIT-029, then decide against the four-camera MVP budget; owner: frontend. |
 | OQ-32 | Which destination replaces `Setup` in the header after the first run completes? | `Setup` stays in the header after setup completes and is the only route to change configuration. [ADR 0027](adr/0027-flow-layer-above-patterns.md) says a completed flow is absent from the header (N5), and a rename with no settings surface would relabel the first-run wizard instead of replacing it. | Keep the entry and rename it `Settings` when a settings surface exists; hide it until a settings surface exists; leave it as it is and record the intent. | Leave the header unchanged for now and let [BIT-036](plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer) own the rename and the settings surface; see the note below. Owner: frontend. |
@@ -97,29 +102,34 @@ this question when the device is tested, with its services, profiles, authentica
 and the evidence for it. No credential, serial number, MAC address, or site identifier is recorded.
 Until that row exists the model is a candidate, not a supported camera.
 
-**OQ-26 measurement.** On 2026-11-21 the browser-check warning list was read for this
-question. The warning list is all text links 27 to 32 CSS pixels high; the candidate radio is 24 by
-24 and passes the floor. The check reports 0 failures at the provisional 24 by 24 floor. This is a
-measurement of the current screens against the provisional constants, not a decision between 24,
-44, 24 with 44 for primary actions, or no numeric floor.
+**OQ-26 evidence.** On 2026-11-21 the browser-check warning list was read for this question. The
+warning list is all text links 27 to 32 CSS pixels high; the candidate radio is 24 by 24 and passes
+the floor. The check reports 0 failures at the provisional 24 by 24 floor. That set is the evidence
+for the by-role answer: the flagged links are the inline and row links the rule distinguishes, so an
+inline link stays at 24 while a navigation or action target moves to 44. The count is not a
+constant: the 2026-11-21 design-conformance audit recorded 216 warnings and the review register
+records 228 for the 2026-11-17 width commit, so this note cites the dated set rather than a current
+figure.
 
-**OQ-27 measurement.** On 2026-11-17 the browser check added 360 by 800 to its existing 390 by 844
+**OQ-27 evidence.** On 2026-11-17 the browser check added 360 by 800 to its existing 390 by 844
 and 1280 by 800 viewports. At two widths it had passed 34 route-width screens with 0 failures and
 114 warnings, 57 per width. At three widths the first run checked 51 screens and found 5 failures at
 360, all on the status routes: the three action links wrapped inside one inline link box, so the
 centre of "Back to setup" landed in the gap between its two line boxes and was reported as covered
 by the parent paragraph. `ui/static/bittern.css` now lays that row out as a wrapping flex row, and
 `ui/templates/status.html` gives the row its class. The re-run passed 51 screens with 0 failures and
-171 warnings, 57 per width; the 44 pixel warning set did not grow. This proves the current layout at
-360 and at 390, but it does not decide whether 360 is the design floor while 390 stays the
-acceptance width, or whether 360 becomes the acceptance width. The layout breakpoints are 38rem,
-44rem and 60rem, so neither width is a midpoint sample; both widths are measured and the acceptance
-width remains open.
+171 warnings, 57 per width; the 44 pixel warning set did not grow. That run is the evidence for the
+answer: 360 passes, so it is the supported minimum and not a design-only floor, and both phone
+widths are acceptance widths. The layout breakpoints are 38rem, 44rem and 60rem, so neither width
+is a midpoint sample; the four-width run now measures 68 route-width screens and both phone widths
+must pass. [review.md](design/review.md#widths) records the budgets.
 
-**OQ-28 current state.** As of 2026-11-21, BIT-020 has landed and `make ui-browser-check` writes one
-screenshot per route and width to gitignored `build/ui-screenshots/`, with no screenshot committed.
-That is the de facto gitignored-artifact option, not a recorded decision; the retention question
-stays open.
+**OQ-28 evidence.** As of 2026-11-21, BIT-020 has landed and `make ui-browser-check` writes one
+full-page screenshot per route and width to gitignored `build/ui-screenshots/`, with no screenshot
+committed. A run is 68 default images from 17 screens and 13 routes at four widths, plus an
+`-expanded` copy for each screen with a closed disclosure. That set is the per-run working artifact
+the answer keeps out of git; the curated set for a gate result or release is the durable record.
+[review.md](design/review.md#screenshots) states the retention rule.
 
 **OQ-32 navigation destination after first run.** `Setup` stays in the header after the first run
 completes and is the only route to change configuration
@@ -221,7 +231,9 @@ runbook's blanket no-`nofail` rule and the reading of ADR 0014's "must be mounte
 [ADR 0028](adr/0028-missing-recording-drive-and-boot.md) records that decision; this note keeps the
 history of the question.
 
-Do not leave a resolved question in the register above. Keeping both copies guarantees they diverge.
+Do not leave a resolved question in both places. A question resolved by an ADR moves here; a row
+answered in place under the design-system change classes stays in the register with its answer and
+is not copied here. Keeping both copies guarantees they diverge.
 
 ## How to answer a question
 
@@ -232,6 +244,9 @@ Do not leave a resolved question in the register above. Keeping both copies guar
 3. Write the ADR in `docs/adr/`, using the next free number. State the decision, the alternatives, the
    consequences and what would make us revisit it.
 4. Move the row: delete it from the register above and add a line with the ADR link and the date.
+   When [the design-system change classes](design/evolution.md#change-classes) record the decision in
+   a design document instead, keep the row and put the answer, the date and the evidence in its last
+   cell.
 5. Update anything that referenced the ID: tickets in this repository, the implementation plan, and
    README or architecture text that hedged on the answer.
 

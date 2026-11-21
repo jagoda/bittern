@@ -136,7 +136,7 @@ Check: Q3 in [the professional test](professional-test.md), the mapping table be
   --delay-progress: 250ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
-  /* Touch targets. Provisional until OQ-26 is answered. */
+  /* Touch targets by role. See "Target size" below. */
   --touch-target: 44px;
   --touch-target-min: 24px;
 }
@@ -279,6 +279,39 @@ The 44rem switch is a breakpoint literal, like the other media conditions, not a
 Check: Q3 and Q4 in [the professional test](professional-test.md), the 360 and 1280 screenshots,
 and a CSS grep for spacing literals. A value that is not in the table is a finding unless the same
 change adds a token with a reason and a check.
+
+## Target size
+
+The target rule is by role, not one global floor. The role decides the requirement, and the hit
+area is what counts: a control passes when its interactive box measures the requirement, even when
+the glyph, border, or visible face inside that box is smaller. A control that sits in two roles
+takes the larger requirement.
+
+| Role | Minimum | Token |
+| --- | --- | --- |
+| A navigation item, an action row, or a whole-row target | 44 by 44 CSS pixels | `--touch-target` |
+| Every other interactive control | 24 by 24 CSS pixels | `--touch-target-min` |
+| A link inside a sentence | 24 by 24 CSS pixels; the WCAG 2.2 AA SC 2.5.8 inline-text exception is why it stays below 44 | `--touch-target-min` |
+
+- Navigation: the header entries, a page link row, and any link set that behaves like navigation.
+  A 32 pixel text line in a 44 pixel row passes because the row is the target; a 32 pixel navigation
+  link with no row around it does not.
+- Action rows: the row that holds a screen's actions, and every button and action link in it. A
+  button's padding is part of its hit area, so a 44 pixel box may hold a 24 pixel label.
+- Whole-row targets: a row whose label or link makes the whole row interactive, such as a candidate
+  row that selects its radio. The row is the target. The radio inside it may stay 24 by 24.
+- Inline links: a link inside a sentence is the one link role allowed below 44, and it is never
+  below 24. WCAG 2.2 AA SC 2.5.8 exempts inline text from its target-size requirement; this system
+  still applies 24 by 24 to that link. A link that sits alone in a row is an action or a navigation
+  item, not inline text.
+
+Hit area counts, visual size does not. A control with no padding and a 24 pixel glyph is a 24 pixel
+control, and a control with 10 pixels of padding around the same glyph is a 44 pixel control. 44 is
+required for navigation, action rows and whole-row targets and is not a preference for a larger
+tap; 24 is the hard floor everywhere else and the absolute minimum.
+
+Check: Q8 in [the professional test](professional-test.md), the browser check's warning list read
+by role, and a measured hit box rather than a screenshot of the label.
 
 ## Radius, border, and focus
 

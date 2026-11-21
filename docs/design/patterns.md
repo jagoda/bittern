@@ -343,7 +343,8 @@ These apply to every pattern above.
 | No secret is rendered, logged, or placed in a URL. | Q10 and the security tests in [SEC-1](../principles.md#sec-1-a-secret-has-one-storage-location-and-a-redaction-test). |
 | The same noun is used across the flow: camera, setup, status, configuration, apply. | Q9 and a string search. |
 | A result persists after a redirect or a reload. | Q5 and the reload test. |
-| The page works at 360, 390, 1280, and 1920, with no page-level horizontal scroll. | Q4 and the BIT-020 browser check. |
+| The page works at all four acceptance widths: 360, the supported minimum, and 390, 1280, and 1920, with no page-level horizontal scroll. | Q4 and the BIT-020 browser check. |
+| Every interactive control meets its role's target: 44 by 44 for navigation, action rows, and whole-row targets, and 24 by 24 elsewhere, including a link inside a sentence. | Q8 and the browser check warning list read by role. |
 | The page works with JavaScript disabled. | Q5 and the no-JavaScript test. |
 
 ## What the patterns do not decide
@@ -355,9 +356,6 @@ These apply to every pattern above.
   owns the visual pass, and the answer is a layout choice, not a new pattern.
 - Whether the camera flow uses master-detail or a stepwise selection.
   [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux) owns it.
-- The touch-target floor and the acceptance width. [OQ-26](../open-questions.md) and
-  [OQ-27](../open-questions.md) are open; the patterns use the provisional 44 with a 24 floor and
-  measure both 360 and 390.
 
 Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
 [professional-test.md](professional-test.md),

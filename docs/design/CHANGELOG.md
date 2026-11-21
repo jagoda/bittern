@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.6 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.7 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,29 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.7: 2026-11-21
+
+- Class: token
+- What changed: answered [OQ-26](../open-questions.md), [OQ-27](../open-questions.md) and
+  [OQ-28](../open-questions.md) and recorded the three budgets.
+  [tokens.md](tokens.md#target-size) now states the target rule by role: 44 by 44 CSS pixels for
+  navigation, action rows and whole-row targets (`--touch-target`), and a 24 by 24 hard floor for
+  every other control (`--touch-target-min`), including a link inside a sentence, which the WCAG 2.2
+  AA SC 2.5.8 inline-text exception keeps below 44. [review.md](review.md#widths) states that 360
+  CSS pixels is the supported minimum and a floor that must pass, that 360 and 390 are both
+  acceptance widths, and that the check measures 360 by 800, 390 by 844, 1280 by 800 and 1920 by
+  1080.
+  [review.md](review.md#screenshots) keeps per-run images as gitignored working artifacts and
+  attaches a curated set to each gate result or release.
+- Why: the three questions had measurements but no decision, so a warning had no rule to be read
+  against, the same layout work could be done twice at phone width, and a screenshot from an earlier
+  run could not be found. The by-role rule also stops the 24 floor from being read as the target for
+  a navigation item or a whole-row action.
+- Evidence: the OQ-26 warning set at the provisional 24 floor (2026-11-21), the OQ-27 run that fixed
+  the 360 status row and passed 51 screens at three widths, the four measured viewports, and the 68
+  default images a four-width run writes before the expanded copies. The
+  [register rows](../open-questions.md#register) carry the full evidence.
 
 ## v0.6: 2026-11-21
 

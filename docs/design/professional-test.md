@@ -76,7 +76,7 @@ Q4: pass | fail | n/a, wrap, overflow, line length, fact rows
 Q5: pass | fail | n/a, states checked and what each said
 Q6: pass | fail | n/a, tab order and focus evidence
 Q7: pass | fail | n/a, error strings and focus result
-Q8: pass | fail | n/a, visible label, accessible name, target sizes
+Q8: pass | fail | n/a, visible label, accessible name, role and target sizes
 Q9: pass | fail | n/a, strings and CSS transforms
 Q10: pass | fail | n/a, paths, identifiers, status codes, service names
 Q11: pass | fail | n/a, entry paths and what the destination needs
@@ -145,7 +145,7 @@ add a token deliberately in the same change.
 **Record.** `Q3: fail`, the off-scale values with CSS line numbers, and the token that replaces
 each one.
 
-## Q4: at 360 and 1280, what wraps, truncates, or runs past 90 characters per line?
+## Q4: at 360, 390, 1280, and 1920, what wraps, truncates, or runs past 90 characters per line?
 
 **Look at.** Full-page screenshots at 360, 390, 1280, and 1920. Check the page for horizontal
 scroll, clipped text, a control outside the viewport, a table that scrolls the page instead of its
@@ -223,25 +223,30 @@ the same message at the field.
 
 **Record.** `Q7: fail`, the field, the summary string, the field string, and whether focus moved.
 
-## Q8: does every label match the accessible name, and is every target at least 24 by 24?
+## Q8: does every label match the accessible name, and does every target meet its role's minimum?
 
 **Look at.** The DOM and the rendered page. For every input, compare the visible label, the
-accessible name, and the placeholder. Measure the hit area of every link, button, summary, radio,
-and select at 360. Check the skip link and the header. Inline links inside a sentence are the one
-allowed exception below 44, but not below 24.
+accessible name, and the placeholder. Then measure the hit area of every link, button, summary,
+radio, and select at 360, and sort each control by role: navigation, an action row, a whole-row
+target, or everything else. Check the skip link and the header. A link inside a sentence is the
+only link role that may stay below 44, at a 24 by 24 hard floor; a standalone link is a navigation
+or action target. WCAG 2.2 AA SC 2.5.8 exempts inline text, and this system keeps the floor anyway.
 
 **Pass.** Every input has a visible label above it. The accessible name contains the visible label.
-The placeholder is only a format example. Primary controls and whole-row actions are 44 by 44. The
-hard floor is 24 by 24. Icon-only controls have a name.
+The placeholder is only a format example. Navigation links, action rows, and whole-row targets
+measure at least 44 by 44 CSS pixels (`--touch-target`). Every other interactive control measures
+at least 24 by 24 (`--touch-target-min`), including a link inside a sentence. No control is below
+24 by 24. Hit area counts, visual size does not. Icon-only controls have a name.
 
 **Fail example.** [`ui/templates/setup.html`](../../ui/templates/setup.html) uses `visually-hidden`
 labels for the setup token and the administrator password. The accessible name exists, but a
 sighted owner sees only a hint and no persistent field name. Fix: show a visible label and keep the
-hint for the format. Record the header link widths from the BIT-020 warning list as the open
-[OQ-26](../open-questions.md) evidence, not as a pass.
+hint for the format. A second example is a header navigation link whose text line is 32 pixels high
+with no 44 pixel row around it: it is a navigation target, so it fails Q8 even though the text is
+legible. Fix: give the link the row's 44 pixel height and padding.
 
-**Record.** `Q8: fail`, the field, the visible label, the accessible name, and the measured target
-size. Use `n/a` for a screen with no inputs.
+**Record.** `Q8: fail`, the field, the visible label, the accessible name, the role, the measured
+hit area, and the token the role requires. Use `n/a` for a screen with no inputs.
 
 ## Q9: read aloud: sentence case, verbs on buttons, one noun per object across screens?
 
