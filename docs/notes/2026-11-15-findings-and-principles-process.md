@@ -3,7 +3,9 @@
 - Date: 2026-11-15
 - Status: active process for every finding from a run, review, incident, report, or research task
 - Applies to: UX, bug, feature, research, hardware, security, and ops findings
-- Related: [principles](../principles.md), [hardware ledger](2026-11-15-gk41-hardware-run.md),
+- Related: [principles](../principles.md), [engineering quality](../engineering/README.md),
+  [defect classes](../engineering/defect-classes.md), [field parity](../engineering/field-parity.md),
+  [hardware ledger](2026-11-15-gk41-hardware-run.md),
   [camera wizard UX findings](2026-11-15-camera-wizard-ux-findings.md),
   [open questions](../open-questions.md), [research](../research/frigate-assessment.md),
   [ADR index](../adr/README.md), [dated notes](.), [AGENTS.md](../../AGENTS.md),
@@ -37,12 +39,17 @@ operations work.
    same defect appears in two or more notes, tickets, surfaces, runs, or incidents. A single severe
    finding can become a principle when the review shows the rule applies beyond that instance. The
    pattern is distilled into [principles](../principles.md), not left in a ticket comment or a run
-   note.
+   note, and its mechanism is recorded in the [defect-class
+   register](../engineering/defect-classes.md) with the enforcement that should catch the next
+   instance. A repeated class triggers an audit, not another instance fix
+   ([EN-4](../principles.md#en-4-the-second-occurrence-of-a-defect-class-triggers-an-audit-of-the-class-not-another-instance-fix)).
 5. **Record the principle.** Each principle states the rule, the evidence that produced it, a do and
    don't example, and the check or test that prevents regression. It is dated and linked to the
    findings note, ticket, open question, ADR, research note, or incident. Update an existing principle
    instead of adding a near duplicate. The sections are UX, engineering, operations, security, and
-   research.
+   research. A regression test names the environment it starts from in the [field-parity
+   table](../engineering/field-parity.md), so a green test on a favourable baseline is not mistaken
+   for evidence ([EN-3](../principles.md#en-3-a-regression-test-starts-from-the-state-that-failed-in-the-field-and-says-so)).
 6. **Review with the maintainer.** Review the principles with the maintainer after a hardware run,
    feature delivery, or incident, not on a calendar. Confirm that each principle still has evidence
    and an enforcement check, merge duplicates, and mark a replaced principle as superseded with a
@@ -101,6 +108,9 @@ other sections carry the test, matrix, script, or dated-source check that fits t
 | [Research docs](../research/frigate-assessment.md) | Dated external facts, with the options and language studies beside it |
 | [ADRs](../adr/README.md) | Accepted and proposed decisions, including supersession |
 | [Dated notes](.) | Run, review, research, and incident evidence |
+| [Engineering quality](../engineering/README.md) | The class register, field-parity table, and how a rule becomes a check |
+| [Defect classes](../engineering/defect-classes.md) | One row per defect class, with its enforcement and status |
+| [Field parity](../engineering/field-parity.md) | What each environment provides before a test starts |
 
 ## Boundaries
 

@@ -136,6 +136,18 @@ so package installation and camera startup happen once. `run.py reset` does the 
 The appliance's serial console is written to `build/qemu/logs/appliance-serial.log`; QEMU's own output
 is in `build/qemu/logs/*-qemu.log`.
 
+## Baseline declaration
+
+Every scenario that is evidence for an install, apply, or reboot path starts from a declared row
+in the [field-parity table](../../docs/engineering/field-parity.md), and the preconditions below
+are that declaration. The firstboot, stock-name and adoption scenarios start from the QEMU firstboot
+baseline row; the clean-network scenario starts from the QEMU clean-network row. The bare `test` and
+`firewall` scenarios are harness smoke tests, not install-path evidence. The install-path scenarios
+remove `docker-cli` and `systemd-resolved`, disable every baseline unit while leaving it running,
+and run the post-apply reboot without any harness enable or start, so the test does not inherit or
+create the state it asserts ([EN-3](../../docs/principles.md#en-3-a-regression-test-starts-from-the-state-that-failed-in-the-field-and-says-so)).
+A change to these preconditions updates the row in the same change.
+
 ## First-boot scenario
 
 `run.py firstboot` proves the M2 path on the existing two guests. It restores the baseline, builds

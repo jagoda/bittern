@@ -36,7 +36,10 @@ update tests, and hardware tests are not implemented yet.
 
 Schema inputs and expected outcomes are in [tests/schema/cases.json](schema/cases.json), and the
 reference validator is [tests/checks/validate_config.py](checks/validate_config.py). Its contract is
-in [schema/validation.md](../schema/validation.md). The QEMU harness is documented in
+in [schema/validation.md](../schema/validation.md). The unit-enablement check in
+[checks/unit_enablement.py](checks/unit_enablement.py) compares the units `install.sh` enables or
+starts and apply renders with the units the QEMU harness asserts enabled after a reboot; it runs in
+`make check` and fails naming the missing unit. The QEMU harness is documented in
 [qemu/README.md](qemu/README.md) and the Frigate fixture in
 [fixtures/frigate/README.md](fixtures/frigate/README.md). The cleanup test in
 [cleanup/test_cleanup.py](cleanup/test_cleanup.py) runs `packaging/cleanup.sh` against a temporary root

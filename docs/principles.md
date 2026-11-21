@@ -1,7 +1,8 @@
 # Principles
 
 - Last reviewed: 2026-11-18
-- Process: [Findings and principles process](notes/2026-11-15-findings-and-principles-process.md)
+- Process: [Findings and principles process](notes/2026-11-15-findings-and-principles-process.md),
+  [engineering quality](engineering/README.md)
 - Applies to: every finding and every change, as recorded in [AGENTS.md](../AGENTS.md) and the
   [UI README](../ui/README.md)
 
@@ -33,6 +34,8 @@ tracker.
 | UX-13 | Read every changed screen's full-page screenshots before human review | Level 2 hardware run, BIT-033 |
 | EN-1 | A bug fix carries the regression test that reproduces it | GK41 bug ledger, ADR 0012 |
 | EN-2 | Tests assert structure and values, not user-facing copy, because copy is expected to change | QEMU adoption fixture note, BIT-035 |
+| EN-3 | A regression test starts from the state that failed in the field, and says so | Reboot failures, field parity |
+| EN-4 | The second occurrence of a defect class triggers an audit of the class | Network path notes, reboot failures |
 | OP-1 | A repeated manual bridge becomes an idempotent script | GK41 manual bridges, BIT-016 |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
 | RES-1 | External facts are dated and sourced before they are relied on | Frigate assessment, AGENTS rule |
@@ -380,6 +383,56 @@ does not apply gets a one-line reason in the review.
   acceptance requires a copy-only template edit to leave the adoption and firstboot scenarios green
   without a harness edit. The review rejects a new UI assertion that matches rendered prose when a
   stable element is available.
+
+### EN-3 A regression test starts from the state that failed in the field, and says so
+
+- Date: 2026-11-18
+- Rule: A regression test for a field failure starts from the environment that produced the failure, or
+  from a baseline at least as hostile on the axis that matters, and declares that baseline. A test
+  that starts with the unit enabled, the package installed, the image cached, the storage mounted,
+  or a harness step that creates the failing state is not evidence for the field case. If the test
+  cannot reproduce the baseline yet, it says so and names the ticket that will close the gap.
+- Evidence: [the networkd note](notes/2026-11-18-networkd-disabled-after-reboot.md) records a QEMU
+  assertion satisfied by a harness `systemctl enable` and a QEMU image with the unit already
+  enabled, while the field was a fresh Debian install with networkd disabled. [the Frigate
+  note](notes/2026-11-18-frigate-not-after-reboot.md) records a scenario that never rebooted after
+  the apply and restarted the unit instead, and a baseline that had `docker-cli` from package
+  recommendations while the GK41 had no `/usr/bin/docker`. The [field-parity
+  table](engineering/field-parity.md) records what each environment provides before a test starts.
+- Do: Disable the unit before install, remove the package the installer must install, reboot after
+  the apply with no enable or start, and assert the unit is enabled and active after that boot.
+- Don't: Enable the unit in the test setup, assert the state the harness created, restart a unit
+  instead of rebooting, or warm a cache the field does not have.
+- Check: [field parity](engineering/field-parity.md) is the baseline reference, and every
+  install-path scenario names the row it starts from. `disable_baseline_enablement`, `strip_baseline_packages` and the
+  post-apply `reboot_after_apply` in [tests/qemu/run.py](../tests/qemu/run.py) are the worked check.
+  Review rejects a scenario whose declared baseline is more favourable than the field case without a
+  named reason and ticket.
+
+### EN-4 The second occurrence of a defect class triggers an audit of the class, not another instance fix
+
+- Date: 2026-11-18
+- Rule: When the same mechanism appears in a second note, ticket, run, or surface, stop and audit the
+  class: name the mechanism, list every instance, check whether each fix changed the mechanism, and
+  add the check or rule that catches the next one. Do not close the second instance with another
+  local fix and no class record.
+- Evidence: The network path produced seven notes and fixes in one day, and then
+  `systemd-networkd` and `bittern-frigate` failed the Level 2 reboot after a green QEMU suite ([GK41
+  hardware run](notes/2026-11-15-gk41-hardware-run.md), [install network
+  bootstrap](notes/2026-11-15-install-network-bootstrap.md), [networkd
+  note](notes/2026-11-18-networkd-disabled-after-reboot.md), [Frigate
+  note](notes/2026-11-18-frigate-not-after-reboot.md)). The [defect-class
+  register](engineering/defect-classes.md) is the audit artifact.
+- Do: Add the new instance to the class row, audit the shared mechanism, and add the check that
+  fails on the next one. The unit-enablement class now has
+  [unit_enablement.py](../tests/checks/unit_enablement.py) in `make check`.
+- Don't: Fix the second unit with another `systemctl enable` in another script, or add a third
+  one-off test without asking whether the baseline or the owner is the defect.
+- Check: [defect classes](engineering/defect-classes.md) has one row per class with its status and
+  enforcement; a row that stays `open` or `mitigated` is visible at the next review. The
+  start-without-enable class is checked by
+  [unit_enablement.py](../tests/checks/unit_enablement.py) in `make check` and by the QEMU
+  post-apply reboot assertion.
 
 ## Operations
 

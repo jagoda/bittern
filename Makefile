@@ -17,7 +17,7 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check bundle-check cleanup-test qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check bundle-check cleanup-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -29,6 +29,7 @@ help:
 		'  make style-check Check Markdown style rules' \
 		'  make bundle-check Check the pinned Frigate fixture manifest' \
 		'  make cleanup-test Test packaging/cleanup.sh against a temporary root' \
+		'  make unit-enablement-check  Check units enabled by the payload against the QEMU reboot assertions' \
 		'  make qemu-test   Boot the two-NIC QEMU harness and run its tests' \
 		'  make qemu-firstboot  Run first boot, the TLS wizard and one camera in QEMU' \
 		'  make qemu-firstboot-stock  Run first boot from stock NIC names in QEMU' \
@@ -72,6 +73,7 @@ check:
 	$(PYTHON) tests/checks/style_check.py || status=1; \
 	$(PYTHON) tests/fixtures/frigate/check.py || status=1; \
 	$(PYTHON) tests/cleanup/test_cleanup.py || status=1; \
+	$(PYTHON) tests/checks/unit_enablement.py || status=1; \
 	$(SUBMAKE) test || status=1; \
 	exit $$status
 
@@ -80,6 +82,9 @@ bundle-check:
 
 cleanup-test:
 	@$(PYTHON) tests/cleanup/test_cleanup.py
+
+unit-enablement-check:
+	@$(PYTHON) tests/checks/unit_enablement.py
 
 qemu-test:
 	@$(PYTHON) tests/qemu/run.py test
