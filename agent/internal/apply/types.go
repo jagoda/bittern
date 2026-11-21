@@ -152,6 +152,15 @@ type UnitState interface {
 	UnitActive(unit string) (bool, error)
 }
 
+// AddressWaiter is the optional interface-readiness query used between unit
+// restarts. The plan restarts systemd-networkd first and asks this gate to wait
+// for the camera address before it restarts a unit that binds cam0. A System
+// that does not implement it is treated as ready, like UnitState; the health
+// gate after the restarts still probes the same address.
+type AddressWaiter interface {
+	WaitForAddress(name string, timeout time.Duration) error
+}
+
 // Target maps a rendered file to its live path and owning unit.
 type Target struct {
 	Source      string // slash-separated path inside the generation

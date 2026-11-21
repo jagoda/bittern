@@ -417,9 +417,13 @@ install reach the wizard without console input. **Scope.**
   retry and journal retention. See [the apply udev note](../notes/2026-11-15-apply-udev-trigger.md)
   and the one-boot guidance in [the GK41 POC runbook](../runbooks/gk41-poc.md).
 - Apply restarts every changed unit when it is active and starts it when it is not, including
-  dnsmasq, chrony, nftables, networkd and Frigate on the first generation. The health gate checks the
-  DHCP listener on `cam0`, chrony with the rendered config, and the firewall table. See
-  [the apply unit lifecycle note](../notes/2026-11-15-apply-unit-restart.md).
+  nftables, dnsmasq, chrony, networkd and Frigate on the first generation. `systemd-networkd` is
+  restarted first because it loads the rendered `.network` files; a bounded `wait:cam0-address`
+  step then holds the transaction until the rendered camera address exists, and only then are the
+  units that bind `cam0` (dnsmasq, chrony) restarted. The health gate checks the DHCP listener on
+  `cam0`, chrony with the rendered config, and the firewall table. See
+  [the apply unit lifecycle note](../notes/2026-11-15-apply-unit-restart.md) and
+  [the dnsmasq first-boot note](../notes/2026-11-21-dnsmasq-firstboot-failure.md).
 - Unit enablement has two lifecycle owners, and each verifies `systemctl is-enabled` and names the
   reboot consequence on failure. `packaging/install.sh` enables every unit it installs in one
   `enable_units` step: docker, nftables, networkd, resolved, dnsmasq, chrony, bittern-first-boot and
@@ -1123,8 +1127,13 @@ every run state what changed and what it rolled back.
 - `seed_resolv_conf`: preserve the previous `/etc/resolv.conf` before replacing it and restore it on
   failure. A later `install_files` or `enable_units` failure must not leave the seeded file or the
   resolved stub without a named rollback.
-- dnsmasq: ship a `port=0` drop-in at install or defer `dnsmasq.service` enablement to first boot, so
-  it cannot win port 53 beside `systemd-resolved` after the reboot. Add a QEMU reboot assertion.
+- dnsmasq: the first-boot transaction race is fixed in
+  [the dnsmasq first-boot note](../notes/2026-11-21-dnsmasq-firstboot-failure.md): networkd is
+  restarted first, the transaction waits for the rendered `cam0` address before restarting dnsmasq,
+  and a rolled-back first apply retries once. What remains of this bullet is the boot-time port 53
+  ownership: ship a `port=0` drop-in at install, or defer `dnsmasq.service` enablement to first boot,
+  so the distribution copy cannot compete with `systemd-resolved` before the rendered config exists.
+  Add a QEMU reboot assertion.
 - Docker: remove or restore the new `/etc/docker/daemon.json` when a later step fails. Do not back up
   a different pre-existing file; the script already refuses that.
 - Dry run: bring the candidate links up before reading carrier, or read carrier only after the same

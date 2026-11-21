@@ -445,8 +445,10 @@ and seeds DNS from the lease or default gateway. It stops before apt if any of t
 that already has an address, default route, and working DNS logs that and skips the DHCP step. Keep
 the camera NIC unplugged until first boot so two live links cannot make the choice ambiguous. The
 installer stops a package-started dnsmasq before it starts the resolver, so port 53 is not held by
-the stock DHCP server while first boot prepares the rendered `port=0` config. First boot starts
-dnsmasq again.
+the stock DHCP server while first boot prepares the rendered `port=0` config. First boot restarts
+`systemd-networkd` first, waits for the rendered `cam0` address, and then restarts dnsmasq, so the
+DHCP server never starts before the interface it serves exists. See
+[first boot rolled back at restart:dnsmasq.service](../notes/2026-11-21-dnsmasq-firstboot-failure.md).
 
 Check the installed policy and unit enablement:
 

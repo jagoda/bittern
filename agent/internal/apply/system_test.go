@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -117,5 +118,32 @@ func TestProbeAddressStillFailsWithoutLease(t *testing.T) {
 	result := system.ProbeHealth(Probe{Name: "lan0-address", Kind: ProbeAddress, Target: "lan0"})
 	if result.Status != ProbeFailed || result.Reason != "no address" {
 		t.Fatalf("address probe = %+v, want a bounded failure", result)
+	}
+}
+
+func TestWaitForAddressNamesTheMissingConfiguration(t *testing.T) {
+	system := &ExecSystem{
+		AddressProbeTimeout:  20 * time.Millisecond,
+		AddressProbeInterval: 5 * time.Millisecond,
+		addressLookup: func(string) ([]net.Addr, error) {
+			return nil, fmt.Errorf("no address")
+		},
+	}
+	err := system.WaitForAddress("cam0", 20*time.Millisecond)
+	if err == nil {
+		t.Fatal("a missing cam0 address was reported as ready")
+	}
+	for _, want := range []string{
+		"cam0",
+		"no IPv4 address",
+		"10-cam0.network",
+		"ConfigureWithoutCarrier=yes",
+		"networkctl status cam0",
+		"journalctl -u systemd-networkd",
+		"rerun the apply",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("wait error does not name %q:\n%s", want, err)
+		}
 	}
 }

@@ -33,6 +33,17 @@ const (
 
 	statusComplete        = "complete"
 	statusAlreadyComplete = "already-complete"
+
+	// firstBootApplyAttempts bounds the first apply retry. A rolled-back apply
+	// has already restored the previous generation, so the same transaction can
+	// run again from the same live state. A transient unit or interface
+	// readiness failure on first boot therefore does not leave the appliance at
+	// generation zero waiting for a person.
+	firstBootApplyAttempts = 2
+
+	// defaultApplyRetryDelay leaves the failed unit and udev job time to settle
+	// before the retry reads the live state again.
+	defaultApplyRetryDelay = 5 * time.Second
 )
 
 // Options configures first boot. Tests inject Detect, System, Now, Random and
@@ -48,6 +59,10 @@ type Options struct {
 	Logger     apply.Logger
 	LANAddress func() (string, error)
 	Health     []apply.Probe
+
+	// ApplyRetryDelay is the pause before a retry of an apply that rolled back.
+	// Zero uses the production default; tests set a short duration.
+	ApplyRetryDelay time.Duration
 
 	// BeforeApplyStep is a test seam for power-loss coverage. It does not
 	// change production behaviour when nil.
@@ -229,7 +244,7 @@ func Run(options Options) (result Result, err error) {
 		LogValues:   logValues,
 		BeforeStep:  options.BeforeApplyStep,
 	}
-	applyResult, applyErr := apply.Apply(cfg, applyOptions)
+	applyResult, applyErr := applyFirstBoot(cfg, applyOptions, logger, options.ApplyRetryDelay)
 	if applyErr != nil {
 		return Result{
 			Status:                 applyResult.Status,
@@ -302,6 +317,35 @@ func Run(options Options) (result Result, err error) {
 		CompletedAt:            marker.CompletedAt,
 		Apply:                  applyResult,
 	}, nil
+}
+
+// applyFirstBoot runs the first apply and retries once when the transaction
+// rolled back. A rollback restores the previous generation and archives its
+// evidence before Apply returns, so the retry is a fresh transaction from the
+// same live state and cannot resume a half-applied one. A failure before the
+// first live step (render, generation or a validation check) is deterministic
+// and is not retried; a power loss is not retried either, because its journal
+// must be resumed rather than replaced.
+func applyFirstBoot(cfg *config.Config, options apply.Options, logger apply.Logger, delay time.Duration) (apply.Result, error) {
+	if delay == 0 {
+		delay = defaultApplyRetryDelay
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	result, err := apply.Apply(cfg, options)
+	for attempt := 2; err != nil && attempt <= firstBootApplyAttempts; attempt++ {
+		if result.Status != apply.StatusRolledBack || errors.Is(err, apply.ErrPowerLoss) {
+			break
+		}
+		logger.Printf(
+			"firstboot: apply attempt %d failed at %s and rolled back; retrying in %s: %v",
+			attempt-1, result.FailingStep, delay, err,
+		)
+		time.Sleep(delay)
+		result, err = apply.Apply(cfg, options)
+	}
+	return result, err
 }
 
 func normalizeOptions(options Options) Options {

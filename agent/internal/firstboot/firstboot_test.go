@@ -25,11 +25,13 @@ import (
 var updateGolden = flag.Bool("update", false, "regenerate first-boot expected trees")
 
 type fakeSystem struct {
-	files         map[string][]byte
-	calls         []string
-	probes        map[string]apply.ProbeResult
-	failNextProbe int
-	waitErr       error
+	files          map[string][]byte
+	calls          []string
+	probes         map[string]apply.ProbeResult
+	failNextProbe  int
+	waitErr        error
+	waitAddressErr error
+	waitAddresses  []string
 }
 
 func newFakeSystem() *fakeSystem {
@@ -99,6 +101,12 @@ func (f *fakeSystem) WaitForInterfaces(names []string, timeout time.Duration) er
 	return nil
 }
 
+func (f *fakeSystem) WaitForAddress(name string, timeout time.Duration) error {
+	f.calls = append(f.calls, "wait-address:"+name)
+	f.waitAddresses = append(f.waitAddresses, name)
+	return f.waitAddressErr
+}
+
 func (f *fakeSystem) RunCheck(check apply.Check) apply.CheckResult {
 	return apply.CheckResult{Name: check.Name, Kind: check.Kind, Status: apply.CheckPassed}
 }
@@ -144,6 +152,9 @@ func testOptions(t *testing.T, system apply.System, inventory hardware.Inventory
 		},
 		LANAddress: func() (string, error) { return "192.168.1.44", nil },
 		Health:     []apply.Probe{{Name: "injected", Kind: "test"}},
+		// A retry of a rolled-back apply is part of first boot; the tests must
+		// not pay the production pause for it.
+		ApplyRetryDelay: time.Millisecond,
 	}
 	return options, roots, &detections
 }
@@ -529,24 +540,43 @@ func TestFirstBootAmbiguousRolesWriteBothMatches(t *testing.T) {
 	}
 }
 
-func readRetainedRollbackJournal(t *testing.T, stateRoot string) *apply.Journal {
+// retainedRollbackJournals returns every archived rollback journal. A retried
+// first apply keeps one per attempt, so a test asserts on the journal of the
+// attempt it cares about.
+func retainedRollbackJournals(t *testing.T, stateRoot string) []*apply.Journal {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(stateRoot, "apply", "rollback-*.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 1 {
-		t.Fatalf("rollback journals = %v, want exactly one under %s/apply", paths, stateRoot)
+	if len(paths) == 0 {
+		t.Fatalf("no rollback journal under %s/apply", stateRoot)
 	}
-	data, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatal(err)
+	journals := make([]*apply.Journal, 0, len(paths))
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var journal apply.Journal
+		if err := json.Unmarshal(data, &journal); err != nil {
+			t.Fatal(err)
+		}
+		journals = append(journals, &journal)
 	}
-	var journal apply.Journal
-	if err := json.Unmarshal(data, &journal); err != nil {
-		t.Fatal(err)
+	return journals
+}
+
+func latestRetainedRollbackJournal(t *testing.T, stateRoot string) *apply.Journal {
+	t.Helper()
+	journals := retainedRollbackJournals(t, stateRoot)
+	latest := journals[0]
+	for _, journal := range journals[1:] {
+		if journal.Generation > latest.Generation {
+			latest = journal
+		}
 	}
-	return &journal
+	return latest
 }
 
 func TestFirstBootRollbackToGenerationZeroSkipsInterfaceHealth(t *testing.T) {
@@ -576,7 +606,7 @@ func TestFirstBootRollbackToGenerationZeroSkipsInterfaceHealth(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(roots.state, "journal.json")); !os.IsNotExist(err) {
 		t.Fatalf("rollback journal was not cleared: %v", err)
 	}
-	if archived := readRetainedRollbackJournal(t, roots.state); archived.Phase != "rollback" {
+	if archived := latestRetainedRollbackJournal(t, roots.state); archived.Phase != "rollback" {
 		t.Fatalf("rollback journal was not retained: %+v", archived)
 	}
 	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
@@ -588,8 +618,10 @@ func TestFirstBootRollbackToGenerationZeroSkipsInterfaceHealth(t *testing.T) {
 			healthCalls++
 		}
 	}
-	if healthCalls != 1 {
-		t.Fatalf("rollback ran the absent-interface probe: health calls = %d, want only the forward failure", healthCalls)
+	// Two forward attempts (the second is the automatic retry), each followed
+	// by a rollback that must not run the absent-interface probe.
+	if healthCalls != 2 {
+		t.Fatalf("rollback ran the absent-interface probe: health calls = %d, want two forward failures", healthCalls)
 	}
 
 	delete(system.probes, "lan0-link")
@@ -652,7 +684,9 @@ func TestFirstBootResumesAfterPowerLoss(t *testing.T) {
 func TestFirstBootRollsBackAndReruns(t *testing.T) {
 	system := newFakeSystem()
 	options, roots, _ := testOptions(t, system, confidentInventory())
-	system.failNextProbe = 1
+	// Two injected failures: one for the first attempt and one for the
+	// automatic retry, so the run still ends rolled back.
+	system.failNextProbe = 2
 	first, err := Run(options)
 	if err == nil {
 		t.Fatal("health failure was reported as success")
@@ -663,7 +697,7 @@ func TestFirstBootRollsBackAndReruns(t *testing.T) {
 	if len(system.files) != 0 {
 		t.Fatalf("rolled-back first apply left live files: %v", system.files)
 	}
-	if archived := readRetainedRollbackJournal(t, roots.state); archived.Phase != "rollback" {
+	if archived := latestRetainedRollbackJournal(t, roots.state); archived.Phase != "rollback" {
 		t.Fatalf("rollback journal was not retained: %+v", archived)
 	}
 	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); !os.IsNotExist(err) {
@@ -685,6 +719,74 @@ func TestFirstBootRollsBackAndReruns(t *testing.T) {
 	}
 	if !bytes.Equal(secretsBefore, mustRead(t, filepath.Join(roots.config, "secrets.yaml"))) {
 		t.Fatal("secrets changed across rollback rerun")
+	}
+}
+
+func TestFirstBootRetriesARolledBackApplyWithoutAManualStep(t *testing.T) {
+	system := newFakeSystem()
+	options, roots, _ := testOptions(t, system, confidentInventory())
+	var log bytes.Buffer
+	options.Logger = &bufferLogger{buffer: &log}
+	// The first attempt fails a health probe and rolls back. The retry must run
+	// from the restored previous generation without an operator action.
+	system.failNextProbe = 1
+	result, err := Run(options)
+	if err != nil {
+		t.Fatalf("the retry did not recover a rolled-back first apply: %v", err)
+	}
+	if result.Status != statusComplete {
+		t.Fatalf("status = %q, want complete", result.Status)
+	}
+	if result.Generation != 2 {
+		t.Fatalf("generation = %d, want 2 after one rolled-back attempt", result.Generation)
+	}
+	if result.Apply.Status != apply.StatusApplied {
+		t.Fatalf("apply status = %q, want applied", result.Apply.Status)
+	}
+	journals := retainedRollbackJournals(t, roots.state)
+	if len(journals) != 1 {
+		t.Fatalf("retained rollback journals = %d, want one for the failed attempt", len(journals))
+	}
+	if journals[0].FailedStep != "health:injected" {
+		t.Fatalf("retained failing step = %q, want health:injected", journals[0].FailedStep)
+	}
+	if _, err := os.Stat(filepath.Join(roots.state, "first-boot.json")); err != nil {
+		t.Fatalf("marker missing after the retry: %v", err)
+	}
+	if !strings.Contains(log.String(), "retrying") {
+		t.Fatalf("the retry was not logged:\n%s", log.String())
+	}
+}
+
+func TestFirstBootWaitsForCam0BeforeRestartingCam0Units(t *testing.T) {
+	system := newFakeSystem()
+	options, _, _ := testOptions(t, system, confidentInventory())
+	if _, err := Run(options); err != nil {
+		t.Fatal(err)
+	}
+	index := func(key string) int {
+		for i, call := range system.calls {
+			if call == key {
+				return i
+			}
+		}
+		return -1
+	}
+	networkd := index("restart:systemd-networkd.service")
+	wait := index("wait-address:cam0")
+	dnsmasq := index("restart:dnsmasq.service")
+	chrony := index("restart:chrony.service")
+	if networkd == -1 || wait == -1 || dnsmasq == -1 || chrony == -1 {
+		t.Fatalf("missing restart, wait or cam0 unit call: %v", system.calls)
+	}
+	if !(networkd < wait && wait < dnsmasq && wait < chrony) {
+		t.Fatalf(
+			"networkd:%d wait:%d dnsmasq:%d chrony:%d; want networkd, wait, then the cam0 units: %v",
+			networkd, wait, dnsmasq, chrony, system.calls,
+		)
+	}
+	if len(system.waitAddresses) != 1 || system.waitAddresses[0] != "cam0" {
+		t.Fatalf("waited for %v, want one wait for cam0", system.waitAddresses)
 	}
 }
 

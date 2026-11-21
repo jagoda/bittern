@@ -143,7 +143,8 @@ is in `build/qemu/logs/*-qemu.log`.
 Every scenario that is evidence for an install, apply, or reboot path starts from a declared row
 in the [field-parity table](../../docs/engineering/field-parity.md), and the preconditions below
 are that declaration. The firstboot, stock-name and adoption scenarios start from the QEMU firstboot
-baseline row; the clean-network scenario starts from the QEMU clean-network row. The bare `test` and
+baseline row; the clean-network scenario starts from the QEMU clean-network row; the late-camera
+scenario starts from its own row in the same table. The bare `test` and
 `firewall` scenarios are harness smoke tests, not install-path evidence. The install-path scenarios
 remove `docker-cli` and `systemd-resolved`, disable every baseline unit while leaving it running,
 and run the post-apply reboot without any harness enable or start, so the test does not inherit or
@@ -157,7 +158,7 @@ A change to these preconditions updates the row in the same change.
 and removes `systemd-resolved` so the guest starts without a resolver, as a stock Debian 13 install
 can. It keeps the DHCP-provided DNS in a harness-only static `/etc/resolv.conf` for the installer's
 apt run, then runs the packaged `install.sh` exactly as written. The test payload includes
-`cleanup.sh` because the installer now verifies it in `SHA256SUMS`. The installer restores
+`cleanup.sh` and `storage-setup.sh` because the installer verifies both in `SHA256SUMS`. The installer restores
 `docker-cli` and `systemd-resolved` under `--no-install-recommends`, and the scenario checks that
 `/usr/bin/docker` and Debian's `/usr/bin/docker-compose` report versions and that `/etc/resolv.conf`
 points at the systemd-resolved stub. It asserts the installer wrote the Docker daemon policy that
@@ -222,6 +223,22 @@ DNS still resolves through the local DHCP resolver with external DNS blocked. Ev
 `clean-network-before.txt`, `clean-install-journal.txt` on failure, `installer-output.txt`,
 `clean-network-firstboot.txt`, `clean-network-generated.txt`, `units-after-reboot.txt`, and
 `clean-network-after.txt`.
+
+`run.py firstboot --late-camera` is the regression for the 2026-11-21 field failure where first
+boot rolled back at `restart:dnsmasq.service` because the apply restarted dnsmasq before
+`systemd-networkd` had created and configured `cam0`. It uses the stock-name preconditions so the
+camera interface does not exist until the apply writes the rendered `.link`, takes the camera link
+down, and reboots after install instead of starting `bittern-first-boot.service` by hand. The
+enabled oneshot therefore runs from the boot transaction beside the enabled `dnsmasq.service`, as it
+does on an appliance. The scenario asserts generation 1 and the marker, `dnsmasq` active with a UDP
+67 listener and no port 53 listener, `systemd-resolved` holding `127.0.0.53:53`, `cam0` with
+`10.77.0.1/24`, no retained `rollback-*.json`, and the first-boot journal order
+`restart:systemd-networkd.service`, `wait:cam0-address`, `restart:dnsmasq.service`. Evidence is in
+`late-camera-first-boot.txt` in the scenario log. See
+[first boot rolled back at restart:dnsmasq.service](../../docs/notes/2026-11-21-dnsmasq-firstboot-failure.md).
+A payload without the networkd-first order and the address gate fails this scenario even when the
+older firstboot scenario still passes, because that scenario starts the oneshot after the guest has
+finished booting.
 
 ## Adoption scenario
 

@@ -1765,6 +1765,7 @@ def build_installer_payload(bittern: Path, bitternd: Path) -> Path:
         "bitternd.service": ROOT / "agent" / "packaging" / "bitternd.service",
         "install.sh": ROOT / "packaging" / "install.sh",
         "cleanup.sh": ROOT / "packaging" / "cleanup.sh",
+        "storage-setup.sh": ROOT / "packaging" / "storage-setup.sh",
         "README.md": ROOT / "packaging" / "README-payload.md",
     }
     checksums = []
@@ -1772,7 +1773,9 @@ def build_installer_payload(bittern: Path, bitternd: Path) -> Path:
         destination = stage / name
         shutil.copy2(source, destination)
         destination.chmod(
-            0o755 if name in ("bittern", "bitternd", "install.sh", "cleanup.sh") else 0o644
+            0o755
+            if name in ("bittern", "bitternd", "install.sh", "cleanup.sh", "storage-setup.sh")
+            else 0o644
         )
         checksums.append(f"{hashlib.sha256(destination.read_bytes()).hexdigest()}  {name}\n")
     (stage / "SHA256SUMS").write_text("".join(checksums), encoding="utf-8")
@@ -4156,6 +4159,248 @@ cd {shlex.quote(self.installer_path)}
         )
 
 
+class LateCameraScenario(StockNameScenario):
+    """First boot from the boot transaction while cam0 does not exist yet.
+
+    The stock-name baseline gives both NICs their udev names, so cam0 does not
+    exist until the first apply writes the rendered .link and triggers udev.
+    This scenario reboots after install and lets the enabled
+    bittern-first-boot.service run from the boot transaction, as it does on an
+    appliance, instead of starting the oneshot by hand on a fully booted
+    system. The camera link stays down, the field state for an install with the
+    camera NIC unplugged.
+
+    The assertion that matters is the dependency order: the apply must restart
+    systemd-networkd, wait for the rendered cam0 address, and only then restart
+    dnsmasq. The boot transaction also starts dnsmasq with the distribution
+    configuration, which fails beside systemd-resolved's port 53; Debian 13's
+    dnsmasq unit additionally requires network-online.target. The apply's
+    restart must not join either failure before networkd has applied the
+    generated .network file.
+    """
+
+    def __init__(
+        self,
+        appliance: Vm,
+        camera: Vm,
+        config: dict[str, Any],
+        accelerator: str,
+    ) -> None:
+        super().__init__(
+            appliance,
+            camera,
+            config,
+            accelerator,
+            scenario_name="firstboot-late-camera",
+        )
+
+    def run(self) -> int:
+        self.run_phase("guests", self.ensure_guests)
+        self.run_phase("stock-names", self.rename_to_stock_names)
+        self.run_phase("install", self.install_components)
+        self.run_phase("boot-first-boot", self.run_first_boot_from_boot)
+        self.run_phase("first-boot-result", self.assert_first_boot_from_boot)
+        self.run_phase("logs", self.assert_logs_clean)
+        self.write_summary("pass", "")
+        self.note(f"late-camera firstboot scenario passed; logs: {self.log_dir}")
+        return 0
+
+    def run_first_boot_from_boot(self) -> str:
+        self.appliance.ssh(f"sudo -n test ! -e {FIRSTBOOT_MARKER}")
+        enabled = self.appliance.ssh(
+            "systemctl is-enabled dnsmasq.service systemd-networkd.service "
+            "systemd-resolved.service bittern-first-boot.service",
+            timeout=30,
+            check=False,
+        )
+        if enabled.returncode != 0 or enabled.stdout.split() != ["enabled"] * 4:
+            raise HarnessError(
+                "the installer did not enable the units the boot transaction needs:\n"
+                f"$ systemctl is-enabled dnsmasq systemd-networkd systemd-resolved bittern-first-boot\n"
+                f"{enabled.stdout}{enabled.stderr}"
+            )
+        # A field install has the camera NIC unplugged, so cam0 has no carrier.
+        try:
+            self.appliance.set_link("bittern-cam0", False)
+        except HarnessError as exc:
+            raise HarnessError(
+                "cannot take the camera link down for the late-camera case; guest "
+                f"was not started with the harness device id ({exc})"
+            ) from exc
+        time.sleep(2)
+        carrier = self.appliance.ssh(
+            f"cat /sys/class/net/{self.camera_iface}/carrier", timeout=30
+        ).stdout.strip()
+        if carrier != "0":
+            raise HarnessError(
+                f"{self.camera_iface} carrier is {carrier!r} before the reboot, expected 0"
+            )
+        # The point of this scenario: the camera interface does not exist yet.
+        # The rendered .link rename during the apply is what creates it.
+        exists = self.appliance.ssh(
+            "test -e /sys/class/net/cam0", timeout=30, check=False
+        )
+        if exists.returncode == 0:
+            raise HarnessError(
+                "cam0 already exists before the first apply (the NIC is "
+                f"{self.camera_iface}); the late-rename case is not exercised"
+            )
+        # The baseline's cloud-init netplan .link files would rename the NICs
+        # back to lan0/cam0 at udev time, before the apply. Remove them so the
+        # stock names hold at boot and only the rendered .link files create the
+        # logical names, which is the field path.
+        self.appliance.ssh(
+            "sudo -n rm -f /etc/systemd/network/*.link /run/systemd/network/*.link",
+            timeout=30,
+        )
+        # Do not start dnsmasq, networkd or the oneshot: the reboot is the only
+        # trigger. A harness start would hide the boot-transaction ordering.
+        self.appliance.ssh("sudo -n systemctl reboot", timeout=30, check=False)
+        time.sleep(5)
+        self.wait_for_ssh(self.appliance, self.limits["boot"])
+        return (
+            f"rebooted with cam0 absent (the camera NIC is {self.cam_stock}) and "
+            "every appliance unit enabled; first boot runs from the boot transaction"
+        )
+
+    def assert_first_boot_from_boot(self) -> str:
+        deadline = time.monotonic() + self.limits["test_suite"]
+        state = ""
+        current = ""
+        while time.monotonic() < deadline:
+            result = self.appliance.ssh(
+                "systemctl is-active bittern-first-boot.service; "
+                "cat /var/lib/bittern/current 2>/dev/null || true",
+                timeout=30,
+                check=False,
+            )
+            lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+            state = lines[0] if lines else ""
+            current = lines[1] if len(lines) > 1 else ""
+            if current or state == "failed":
+                break
+            time.sleep(5)
+        evidence = self.appliance.ssh(
+            "echo '=== first boot ==='; "
+            "sudo -n journalctl -b --no-pager -o cat -u bittern-first-boot.service | tail -200; "
+            "echo '=== dnsmasq ==='; "
+            "sudo -n journalctl -b --no-pager -o cat -u dnsmasq.service | tail -80; "
+            "echo '=== current ==='; sudo -n cat /var/lib/bittern/current 2>&1; "
+            "echo '=== rollback journals ==='; "
+            "sudo -n sh -c 'ls -l /var/lib/bittern/apply 2>/dev/null || true'; "
+            "echo '=== dnsmasq unit ==='; "
+            "systemctl is-enabled dnsmasq.service; systemctl is-active dnsmasq.service; "
+            "echo '=== networkd unit ==='; "
+            "systemctl is-enabled systemd-networkd.service; systemctl is-active systemd-networkd.service; "
+            "echo '=== cam0 ==='; cat /sys/class/net/cam0/carrier; ip -4 -o addr show dev cam0; "
+            "echo '=== listeners ==='; sudo -n ss -lunp 2>/dev/null | grep -E ':(53|67)\\b' || true",
+            timeout=120,
+        )
+        output = evidence.stdout + evidence.stderr
+        (self.log_dir / "late-camera-first-boot.txt").write_text(
+            self.redact(output), encoding="utf-8"
+        )
+        self.capture("late-camera-first-boot.txt", output)
+        if current != "1":
+            raise HarnessError(
+                "first boot did not commit generation 1 with cam0 absent at apply "
+                f"time (unit state {state!r}, current {current!r}):\n{output}"
+            )
+        if "restart:dnsmasq.service failed" in output:
+            raise HarnessError(
+                "the apply restarted dnsmasq before cam0 existed:\n" + output
+            )
+        if "interface cam0 does not currently exist" in output:
+            raise HarnessError(
+                "dnsmasq started before cam0 existed; the apply restarted it "
+                "without waiting for the rendered address:\n" + output
+            )
+        journal = self.appliance.ssh(
+            "sudo -n journalctl -b --no-pager -o cat "
+            "-u bittern-first-boot.service",
+            timeout=60,
+        ).stdout
+        positions = {}
+        for key in (
+            "apply: apply restart:systemd-networkd.service",
+            "apply: apply wait:cam0-address",
+            "apply: apply restart:dnsmasq.service",
+        ):
+            positions[key] = journal.find(key)
+        missing = [key for key, index in positions.items() if index < 0]
+        if missing:
+            raise HarnessError(
+                "the first apply did not run the cam0 dependency order "
+                f"({', '.join(missing)}):\n{journal[-4000:]}"
+            )
+        if not (
+            positions["apply: apply restart:systemd-networkd.service"]
+            < positions["apply: apply wait:cam0-address"]
+            < positions["apply: apply restart:dnsmasq.service"]
+        ):
+            raise HarnessError(
+                "the first apply restarted dnsmasq before networkd and the cam0 "
+                f"address wait:\n{journal[-4000:]}"
+            )
+        self.appliance.ssh(
+            "sudo -n test -s /var/lib/bittern/first-boot.json", timeout=30
+        )
+        rollbacks = self.appliance.ssh(
+            "sudo -n sh -c 'ls /var/lib/bittern/apply/rollback-*.json 2>/dev/null | wc -l'",
+            timeout=30,
+        ).stdout.strip()
+        if rollbacks != "0":
+            raise HarnessError(
+                f"first boot retained {rollbacks} rollback journal(s), so an apply "
+                f"attempt rolled back:\n{output}"
+            )
+        # The field case: the camera network is not plugged in. The rendered
+        # .network sets ConfigureWithoutCarrier=yes, so the static address must
+        # exist while carrier is 0 and the address wait must not time out.
+        carrierless = self.appliance.ssh(
+            "cat /sys/class/net/cam0/carrier; ip -4 -o addr show dev cam0",
+            timeout=30,
+        ).stdout
+        lines = [line for line in carrierless.splitlines() if line.strip()]
+        if not lines or lines[0].strip() != "0":
+            raise HarnessError(
+                "cam0 carrier is not 0 after first boot, so the carrierless case "
+                f"is not exercised:\n{carrierless}"
+            )
+        if "10.77.0.1/24" not in carrierless:
+            raise HarnessError(
+                "cam0 has no rendered address while carrier is 0; the rendered "
+                ".network did not apply ConfigureWithoutCarrier=yes, so the "
+                f"address wait can time out on an unplugged camera network:\n{carrierless}"
+            )
+        listeners = self.appliance.ssh(
+            "sudo -n ss -lunp 2>/dev/null | grep ':53' || true", timeout=30
+        ).stdout
+        if "dnsmasq" in listeners:
+            raise HarnessError(
+                "dnsmasq holds a port 53 listener; the rendered port=0 config "
+                f"was not loaded:\n{listeners}"
+            )
+        if "127.0.0.53" not in listeners:
+            raise HarnessError(
+                f"systemd-resolved does not hold the stub listener:\n{listeners}"
+            )
+        dhcp = self.appliance.ssh(
+            "sudo -n ss -lunp 2>/dev/null | grep ':67' || true", timeout=30
+        ).stdout
+        if "dnsmasq" not in dhcp:
+            raise HarnessError(
+                f"dnsmasq has no DHCP listener on port 67 after first boot:\n{dhcp}"
+            )
+        return (
+            "first boot committed generation 1 from the boot transaction with cam0 "
+            "absent at apply time: networkd restarted, cam0 has 10.77.0.1/24 with "
+            "carrier 0 (ConfigureWithoutCarrier=yes), dnsmasq is active with a port "
+            "67 listener and no port 53 listener, systemd-resolved holds "
+            "127.0.0.53:53, and no rollback journal was retained"
+        )
+
+
 CAMERA_DISCOVERY_RESPONDER = r'''#!/usr/bin/env python3
 """Minimal ONVIF WS-Discovery responder for the QEMU camera fixture."""
 
@@ -4931,6 +5176,7 @@ def firstboot(args: argparse.Namespace) -> int:
             camera,
             stock_names=getattr(args, "stock_names", False),
             clean_network=getattr(args, "clean_network", False),
+            late_camera=getattr(args, "late_camera", False),
         )
 
 
@@ -4941,10 +5187,15 @@ def run_firstboot_scenario(
     *,
     stock_names: bool = False,
     clean_network: bool = False,
+    late_camera: bool = False,
 ) -> int:
     accelerator, reason = choose_accelerator(config)
     log(f"accelerator: {accelerator} ({reason})")
-    if clean_network:
+    if late_camera:
+        scenario: FirstbootScenario = LateCameraScenario(
+            appliance, camera, config, accelerator
+        )
+    elif clean_network:
         scenario: FirstbootScenario = CleanNetworkScenario(
             appliance, camera, config, accelerator
         )
@@ -5383,6 +5634,15 @@ def main() -> int:
         help=(
             "start from stock NIC names with no .network or .link files, an empty "
             "/etc/resolv.conf, and external DNS black-holed"
+        ),
+    )
+    firstboot_parser.add_argument(
+        "--late-camera",
+        action="store_true",
+        help=(
+            "reboot after install and run first boot from the boot transaction with "
+            "cam0 absent until the apply renames it; assert generation 1 and no port "
+            "53 listener"
         ),
     )
     firstboot_parser.set_defaults(function=firstboot)

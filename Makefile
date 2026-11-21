@@ -17,7 +17,7 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -36,6 +36,7 @@ help:
 		'  make qemu-firstboot  Run first boot, the TLS wizard and one camera in QEMU' \
 		'  make qemu-firstboot-stock  Run first boot from stock NIC names in QEMU' \
 		'  make qemu-firstboot-clean  Run install and first boot from no network or DNS in QEMU' \
+		'  make qemu-firstboot-late-camera  Reboot with cam0 absent and assert first boot commits' \
 		'  make qemu-adoption  Adopt a DHCP camera through discovery in QEMU' \
 		'  make qemu-stop   Stop the QEMU guests, including ones with missing pidfiles' \
 		'  make test        Run the Go tests offline (go test ./...)' \
@@ -107,6 +108,9 @@ qemu-firstboot-stock:
 
 qemu-firstboot-clean:
 	@$(PYTHON) tests/qemu/run.py firstboot --clean-network
+
+qemu-firstboot-late-camera:
+	@$(PYTHON) tests/qemu/run.py firstboot --late-camera
 
 qemu-adoption:
 	@$(PYTHON) tests/qemu/run.py adoption

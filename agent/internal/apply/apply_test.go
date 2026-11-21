@@ -50,6 +50,12 @@ type fakeSystem struct {
 	waitErr       error
 	waitErrNames  string
 	waitTimeout   time.Duration
+
+	waitAddressErr     error
+	waitAddressName    string
+	waitAddressTimeout time.Duration
+
+	failUnits map[string]error
 }
 
 func newFakeSystem() *fakeSystem {
@@ -92,12 +98,18 @@ func (f *fakeSystem) DisableUnit(unit string) error {
 
 func (f *fakeSystem) StartUnit(unit string) error {
 	f.calls = append(f.calls, "start:"+unit)
+	if err := f.failUnits[unit]; err != nil {
+		return err
+	}
 	f.active[unit] = true
 	return nil
 }
 
 func (f *fakeSystem) RestartUnit(unit string) error {
 	f.calls = append(f.calls, "restart:"+unit)
+	if err := f.failUnits[unit]; err != nil {
+		return err
+	}
 	f.active[unit] = true
 	return nil
 }
@@ -135,6 +147,13 @@ func (f *fakeSystem) WaitForInterfaces(names []string, timeout time.Duration) er
 		return f.waitErr
 	}
 	return nil
+}
+
+func (f *fakeSystem) WaitForAddress(name string, timeout time.Duration) error {
+	f.calls = append(f.calls, "wait-address:"+name)
+	f.waitAddressName = name
+	f.waitAddressTimeout = timeout
+	return f.waitAddressErr
 }
 
 func (f *fakeSystem) RunCheck(check Check) CheckResult {
@@ -773,6 +792,143 @@ func TestFirstApplyStartsInactiveServices(t *testing.T) {
 	}
 }
 
+func TestFirstApplyRestartsNetworkdBeforeCam0UnitsAndWaits(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+	networkd := callIndex(system.calls, "restart:systemd-networkd.service")
+	wait := callIndex(system.calls, "wait-address:cam0")
+	dnsmasq := callIndex(system.calls, "start:dnsmasq.service")
+	chrony := callIndex(system.calls, "start:chrony.service")
+	if networkd == -1 || wait == -1 || dnsmasq == -1 || chrony == -1 {
+		t.Fatalf("missing restart, wait or cam0 unit call: %v", system.calls)
+	}
+	if !(networkd < wait && wait < dnsmasq && wait < chrony) {
+		t.Fatalf(
+			"networkd:%d wait:%d dnsmasq:%d chrony:%d; networkd must restart, then wait for cam0, then restart the cam0 units: %v",
+			networkd, wait, dnsmasq, chrony, system.calls,
+		)
+	}
+	if system.waitAddressName != "cam0" {
+		t.Fatalf("waited for %q, want cam0", system.waitAddressName)
+	}
+	if system.waitAddressTimeout != 60*time.Second {
+		t.Fatalf("address wait timeout = %s, want 60s", system.waitAddressTimeout)
+	}
+}
+
+func TestApplyWaitForCam0AddressFailureRollsBack(t *testing.T) {
+	system := newFakeSystem()
+	system.waitAddressErr = errors.New(
+		"cam0 has no IPv4 address after 1m0s (interface has no IPv4 address); " +
+			"systemd-networkd has not applied the rendered network configuration",
+	)
+	options := testOptions(t, system)
+	result, err := Apply(testConfig(t, "10.77.0.1/24"), options)
+	if err == nil {
+		t.Fatal("a missing cam0 address was reported as success")
+	}
+	if result.Status != StatusRolledBack || result.FailingStep != "wait:cam0-address" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if !strings.Contains(result.Failure, "systemd-networkd has not applied") {
+		t.Fatalf("failure does not name the missing networkd step: %q", result.Failure)
+	}
+	if contains(system.calls, "start:dnsmasq.service") || contains(system.calls, "restart:dnsmasq.service") {
+		t.Fatalf("dnsmasq was restarted before cam0 existed: %v", system.calls)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("failed wait left live files: %v", system.files)
+	}
+	current, readErr := readCurrentGeneration(options.StateRoot)
+	if readErr != nil || current != 0 {
+		t.Fatalf("current generation = %d, err = %v, want 0", current, readErr)
+	}
+}
+
+func TestFrigateStartFailureRollsBackInsteadOfCommitting(t *testing.T) {
+	// A rendered unit that cannot start must fail the transaction: a committed
+	// generation must not coexist with a required unit this apply could not
+	// bring up. The health probe would also fail, but the start error is the
+	// first evidence and must not be swallowed.
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	system.failUnits = map[string]error{
+		"bittern-frigate.service": errors.New(
+			"Job for bittern-frigate.service failed because the control process exited with error code",
+		),
+	}
+	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", "rtsp://viewer:first@10.77.0.20:554/stream1"))
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+	result, err := Apply(cfg, options)
+	if err == nil {
+		t.Fatal("a failed Frigate start was reported as a committed generation")
+	}
+	if result.Status != StatusRolledBack || result.FailingStep != "restart:bittern-frigate.service" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	current, readErr := readCurrentGeneration(options.StateRoot)
+	if readErr != nil || current != 0 {
+		t.Fatalf("current generation = %d, err = %v, want 0 after a failed start", current, readErr)
+	}
+	if contains(system.calls, "health:frigate-api") {
+		t.Fatalf("a start failure reached the health gate: %v", system.calls)
+	}
+	if !contains(system.calls, "disable:bittern-frigate.service") {
+		t.Fatalf("rollback did not disable the unit it could not start: %v", system.calls)
+	}
+	if len(system.files) != 0 {
+		t.Fatalf("failed start left live files: %v", system.files)
+	}
+}
+
+func TestRollbackRestartsNetworkdBeforeCam0UnitsAndWaits(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	applySucceeds(t, testConfig(t, "10.77.0.1/24"), options)
+
+	system.calls = nil
+	system.failNextProbe = 1
+	var keys []string
+	options.BeforeStep = func(step Step) error {
+		keys = append(keys, step.Key)
+		return nil
+	}
+	second := testConfig(t, "10.77.0.1/24")
+	second.Network.CAM0.Address = "10.77.0.2/24"
+	second.Network.CAM0.DHCP.PoolStart = "10.77.0.60"
+	result, err := Apply(second, options)
+	if err == nil {
+		t.Fatal("health failure was reported as success")
+	}
+	if result.Status != StatusRolledBack {
+		t.Fatalf("status = %q, want rolled back: %+v", result.Status, result)
+	}
+
+	index := func(key string) int {
+		for i, value := range keys {
+			if value == key {
+				return i
+			}
+		}
+		return -1
+	}
+	networkd := index("rollback:restart:systemd-networkd.service")
+	wait := index("rollback:wait:cam0-address")
+	dnsmasq := index("rollback:restart:dnsmasq.service")
+	chrony := index("rollback:restart:chrony.service")
+	if networkd == -1 || wait == -1 || dnsmasq == -1 || chrony == -1 {
+		t.Fatalf("missing rollback step in %v", keys)
+	}
+	if !(networkd < wait && wait < dnsmasq && wait < chrony) {
+		t.Fatalf(
+			"rollback networkd:%d wait:%d dnsmasq:%d chrony:%d; want networkd, wait, then the cam0 units: %v",
+			networkd, wait, dnsmasq, chrony, keys,
+		)
+	}
+}
+
 func TestApplyRestartsOnlyChangedUnits(t *testing.T) {
 	system := newFakeSystem()
 	options := testOptions(t, system)
@@ -785,6 +941,9 @@ func TestApplyRestartsOnlyChangedUnits(t *testing.T) {
 	units := system.unitCalls()
 	if len(units) != 1 || units[0] != "restart:systemd-networkd.service" {
 		t.Fatalf("changed lan0 subnet restarted units %v, want only systemd-networkd", units)
+	}
+	if contains(system.calls, "wait-address:cam0") {
+		t.Fatalf("a transaction without a cam0 unit waited for cam0: %v", system.calls)
 	}
 }
 

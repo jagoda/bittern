@@ -33,10 +33,14 @@ systemd whether the unit is active:
   changed config behind a no-op start.
 
 The rule covers nftables, dnsmasq, chrony, networkd and the Frigate unit. The dependency order is
-unchanged: nftables, dnsmasq, chrony, networkd, Frigate. The udev reload, trigger and wait still run
-after the live writes and before the unit steps. `systemctl daemon-reload` still runs before units
-when a unit file or its config changed. Rollback uses the same restart step for the restored
-generation.
+networkd, nftables, dnsmasq, chrony, Frigate: networkd loads the rendered `.network` files, and the
+units that bind `cam0` follow. Since 2026-11-21 a bounded `wait:<interface>-address` step sits
+between networkd and dnsmasq/chrony, because Debian 13's dnsmasq unit requires
+`network-online.target` and chrony cannot bind the `cam0` address before networkd has applied it. See
+[first boot rolled back at restart:dnsmasq.service](2026-11-21-dnsmasq-firstboot-failure.md). The udev
+reload, trigger and wait still run after the live writes and before the unit steps. `systemctl
+daemon-reload` still runs before units when a unit file or its config changed. Rollback uses the same
+restart step and the same address gate for the restored generation.
 
 `UnitActive` is an optional `System` method. The production `ExecSystem` implements it with
 `systemctl is-active --quiet`. Test systems that do not implement it keep the safe restart fallback.

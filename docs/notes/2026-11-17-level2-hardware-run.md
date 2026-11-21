@@ -121,6 +121,8 @@ cause and the cause is read from the current code and tickets; it is not a prove
 | 7 | Camera discovery completed but took long enough to need a progress indicator. | "Camera discovery took a long time"; "tolerable but too long without a progress indicator." | Known: discovery runs synchronously before the camera page renders and [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) has not landed. See [wizard.go](../../agent/internal/ui/wizard.go). | Existing [BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress). |
 | 8 | The maintainer set a new product rule for visible progress after the long waits. | "any operation longer than about 250ms needs a visual progress indicator." | Known: no threshold rule existed. [UX-6](../principles.md#ux-6-slow-work-shows-resumable-progress-one-operation-at-a-time) covers slow work but does not set a visible-indicator threshold. | Principle [UX-11](../principles.md#ux-11-show-a-visual-progress-indicator-after-250ms). |
 | 9 | After the apply, the next reboot left Frigate down: `bittern-frigate.service` disabled and inactive, no containers, status Degraded with `dial tcp 127.0.0.1:5000: connect: connection refused`. | The status page reported "Frigate API is unreachable"; the appliance showed `systemctl is-enabled bittern-frigate` as `disabled` and `docker ps -a` listed no containers. | Known: apply started or restarted the rendered unit but never enabled it. The unit's `ExecStop=... compose down` removed the container on clean shutdown, so the rendered `restart: unless-stopped` policy had nothing to restore. See [Frigate not after reboot](2026-11-18-frigate-not-after-reboot.md). | Existing [BIT-011](../plan/implementation-plan.md#bit-011-apply-pipeline-and-first-boot-provisioning) follow-up; fixed by the enablement change. |
+| 10 | On 2026-11-21, first boot failed at `restart:dnsmasq.service`, rolled back to generation 0, and left no `/var/lib/bittern/current`. A manual retry after connecting the camera NIC committed generation 2. | "The log shows restart:dnsmasq.service failed and rolling back to generation 0." | Verified: `apply` restarted dnsmasq and chrony before `systemd-networkd`, and Debian 13's dnsmasq unit requires `network-online.target`. The precondition "no unit that binds cam0 before networkd has applied its address" was violated. See [the dnsmasq first-boot note](2026-11-21-dnsmasq-firstboot-failure.md). | Fixed in this change: networkd is restarted first, a `wait:cam0-address` gate precedes the cam0 units, the unit command timeout matches systemd's, and a rolled-back first apply retries once. |
+| 11 | After the retry, generation 2 committed while `bittern-frigate` was inactive and `docker ps` showed no containers. | "bittern-frigate is inactive and docker ps shows no containers at all." | Verified: generation 2 is the first-boot generation and has no camera, so `render.frigateFiles` renders no Frigate unit and no container is expected. The mount gate and the health step never ran because the unit was not in the generation. The appliance is not configured, not degraded. | Documented in [the dnsmasq first-boot note](2026-11-21-dnsmasq-firstboot-failure.md). The runbook must not read Frigate as failed before a camera apply, and the status must show storage degraded and Frigate `configured: false`. |
 
 ### Finding detail where it matters
 
@@ -228,6 +230,26 @@ unchanged, and this note does not answer OQ-26, OQ-27 or OQ-28.
 7. **[BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing),
    then answer [OQ-30](../open-questions.md).** Rationale: sequential add may meet the four-camera
    budget, and the bulk-add decision should use measured time rather than assumed need.
+
+## Third field failure: first boot rollback (2026-11-21)
+
+A later run on a fresh Debian 13 install with the current payload failed first boot before setup
+completed:
+
+```text
+apply: restart:dnsmasq.service failed
+apply: restart:dnsmasq.service failed, rolling back to generation 0
+```
+
+There was no `/var/lib/bittern/current`, so the first apply never committed. `dnsmasq` was enabled
+and inactive, its journal showed `warning: interface cam0 does not currently exist`, and the apply
+had restarted it before `systemd-networkd` loaded the rendered `.network` files. A manual retry after
+connecting the camera NIC committed generation 2.
+
+This is another first-boot failure on this run series and another enablement-and-ordering class
+defect, not a hardware fault. The cause, the fix, the new QEMU scenario and the parity gap are in
+[first boot rolled back at restart:dnsmasq.service](2026-11-21-dnsmasq-firstboot-failure.md). It is
+not a pass: the run needed a manual retry, which the no-manual-step check rejects.
 
 ## What this does not prove
 

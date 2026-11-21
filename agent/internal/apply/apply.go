@@ -32,10 +32,16 @@ const (
 	stepDisable      = "disable"
 	stepStart        = "start"
 	stepRestart      = "restart"
+	stepWait         = "wait"
 	stepHealth       = "health"
 	stepCommit       = "commit"
 	stepRollbackEnd  = "rollback-commit"
 )
+
+// cam0Interface is the rendered camera-side interface. The dnsmasq template
+// fixes interface=cam0, and the chrony template binds the cam0 address, so both
+// units need cam0 configured before their start means anything.
+const cam0Interface = "cam0"
 
 // DefaultHealthProbes are the base health checks that apply runs when the
 // caller does not supply its own. Frigate is added dynamically only when the
@@ -387,6 +393,8 @@ func (r *runner) executeStep(step Step) error {
 		return r.options.System.StartUnit(step.Unit)
 	case stepRestart:
 		return r.restartOrStart(step.Unit)
+	case stepWait:
+		return r.waitForInterface(step)
 	case stepHealth:
 		// A rollback to generation zero has no previous interfaces to probe.
 		// Old journals can still contain these steps, so skip them as well as
@@ -441,6 +449,24 @@ func (r *runner) restartOrStart(unit string) error {
 		}
 	}
 	return r.options.System.RestartUnit(unit)
+}
+
+// waitForInterface holds the transaction until an interface that a later unit
+// binds is configured. The production System answers with the bounded address
+// probe the health gate already uses. A System that cannot answer the question
+// is treated as ready, like UnitState; the health gate still checks the same
+// facts after the restarts.
+func (r *runner) waitForInterface(step Step) error {
+	waiter, ok := r.options.System.(AddressWaiter)
+	if !ok {
+		return nil
+	}
+	timeout := time.Duration(step.TimeoutSeconds) * time.Second
+	if err := waiter.WaitForAddress(step.Probe.Target, timeout); err != nil {
+		r.logf("apply: %s not ready: %v", step.Probe.Target, err)
+		return err
+	}
+	return nil
 }
 
 func (r *runner) applyFailure(step Step, cause error) (Result, error) {
@@ -829,13 +855,11 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		}
 	}
 	sortUnits(units)
-	for _, unit := range units {
-		// A changed config is never applied with a plain start. The restart
-		// step asks the System whether the unit is active, then restarts it or
-		// starts an inactive one. This covers a unit that the installer already
-		// started before the first apply, including dnsmasq and chrony.
-		steps = append(steps, Step{Key: "restart:" + unit, Kind: stepRestart, Unit: unit})
-	}
+	// A changed config is never applied with a plain start. The restart step
+	// asks the System whether the unit is active, then restarts it or starts an
+	// inactive one. This covers a unit that the installer already started
+	// before the first apply, including dnsmasq and chrony.
+	steps = appendUnitRestarts(steps, "", units)
 
 	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service")) {
 		steps = append(steps, Step{Key: "health:" + probe.Name, Kind: stepHealth, Probe: probe})
@@ -943,9 +967,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 		units = append(units, unit)
 	}
 	sortUnits(units)
-	for _, unit := range units {
-		steps = append(steps, Step{Key: "rollback:restart:" + unit, Kind: stepRestart, Unit: unit})
-	}
+	steps = appendUnitRestarts(steps, "rollback:", units)
 
 	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"]) {
 		if previousGeneration == 0 {
@@ -1000,16 +1022,86 @@ func healthProbes(health []Probe, frigate bool) []Probe {
 	return append(probes, FrigateHealthProbe())
 }
 
+// cam0BoundUnit reports whether a unit reads cam0 while it starts. dnsmasq
+// binds its DHCP socket on interface=cam0 and chrony binds the cam0 address.
+// A unit that does not read cam0 does not need the address gate.
+func cam0BoundUnit(unit string) bool {
+	switch unit {
+	case "dnsmasq.service", "chrony.service":
+		return true
+	}
+	return false
+}
+
+// appendUnitRestarts appends the restart steps in dependency order.
+//
+// systemd-networkd is restarted first because it is the only unit that loads
+// the rendered .network files and gives cam0 its address. A unit that binds
+// cam0 is restarted only after that address exists: Debian 13's
+// dnsmasq.service is ordered After=network-online.target and
+// Requires=network-online.target, so a dnsmasq start issued before networkd has
+// applied the new configuration waits for a target the same transaction has not
+// reached yet. chrony fails outright when it cannot bind the cam0 address.
+//
+// The wait reuses the address probe the health gate already runs, so it is a
+// bounded wait with the same evidence rather than a second mechanism. It is
+// inserted only when a cam0-bound unit is being restarted, so a transaction
+// that changes only the firewall or the Frigate config does not pay for it.
+func appendUnitRestarts(steps []Step, prefix string, units []string) []Step {
+	var networkd, early, late []string
+	waitsForCam0 := false
+	for _, unit := range units {
+		switch {
+		case unit == "systemd-networkd.service":
+			networkd = append(networkd, unit)
+		case cam0BoundUnit(unit) || unit == "bittern-frigate.service":
+			late = append(late, unit)
+			if cam0BoundUnit(unit) {
+				waitsForCam0 = true
+			}
+		default:
+			// Nothing else reads cam0, so the firewall and any unknown unit
+			// restart before the address wait instead of paying for it.
+			early = append(early, unit)
+		}
+	}
+	restart := func(unit string) {
+		steps = append(steps, Step{Key: prefix + "restart:" + unit, Kind: stepRestart, Unit: unit})
+	}
+	for _, unit := range networkd {
+		restart(unit)
+	}
+	for _, unit := range early {
+		restart(unit)
+	}
+	if waitsForCam0 {
+		steps = append(steps, Step{
+			Key:  prefix + "wait:" + cam0Interface + "-address",
+			Kind: stepWait,
+			Probe: Probe{
+				Name:   cam0Interface + "-address",
+				Kind:   ProbeAddress,
+				Target: cam0Interface,
+			},
+			TimeoutSeconds: int(addressProbeTimeout / time.Second),
+		})
+	}
+	for _, unit := range late {
+		restart(unit)
+	}
+	return steps
+}
+
 func sortUnits(units []string) {
 	rank := func(unit string) int {
 		switch unit {
-		case "nftables.service":
-			return 10
-		case "dnsmasq.service":
-			return 20
-		case "chrony.service":
-			return 30
 		case "systemd-networkd.service":
+			return 10
+		case "nftables.service":
+			return 20
+		case "dnsmasq.service":
+			return 30
+		case "chrony.service":
 			return 40
 		case "bittern-frigate.service":
 			return 50

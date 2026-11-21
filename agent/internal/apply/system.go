@@ -19,6 +19,14 @@ import (
 const (
 	addressProbeTimeout  = 60 * time.Second
 	addressProbeInterval = time.Second
+
+	// unitCommandTimeout is the floor for a systemctl start, stop, restart or
+	// enable. systemd gives a unit its own TimeoutStartSec before it fails the
+	// job; a client that gives up sooner records a failure the service manager
+	// has not reached, and the rollback then stops a unit that was still
+	// starting. The client therefore waits at least as long as systemd's
+	// default unit timeout.
+	unitCommandTimeout = 90 * time.Second
 )
 
 // ExecSystem is the production System implementation. It is the only place
@@ -294,6 +302,9 @@ func (s *ExecSystem) WaitForInterfaces(names []string, timeout time.Duration) er
 
 func (s *ExecSystem) unitCommand(action, unit string) error {
 	timeout := s.timeout()
+	if timeout < unitCommandTimeout {
+		timeout = unitCommandTimeout
+	}
 	if unit == "bittern-frigate.service" {
 		// The unit pulls the pinned image and runs docker compose up. A cold
 		// first start can take several minutes; the unit's own TimeoutStartSec
@@ -635,29 +646,71 @@ func (s *ExecSystem) probeAddress(probe Probe) ProbeResult {
 	if timeout <= 0 {
 		timeout = addressProbeTimeout
 	}
-	interval := s.AddressProbeInterval
-	if interval <= 0 {
-		interval = addressProbeInterval
+	ok, reason := s.waitForIPv4(probe.Target, timeout, s.addressProbeInterval())
+	if ok {
+		result.Status = ProbePassed
+		return result
 	}
+	result.Status = ProbeFailed
+	result.Reason = reason
+	return result
+}
+
+// WaitForAddress blocks until the named interface has an IPv4 address. The
+// plan uses it between restarting systemd-networkd and restarting a unit that
+// binds that interface, so a dependency the unit declares (Debian 13's
+// dnsmasq requires network-online.target) or a bind that needs the address
+// (chrony) cannot fail on a configuration the same transaction has not loaded
+// yet. It returns a specific error instead of leaving the caller to infer the
+// missing precondition from a unit's start failure.
+func (s *ExecSystem) WaitForAddress(name string, timeout time.Duration) error {
+	if s.Offline {
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = addressProbeTimeout
+	}
+	ok, reason := s.waitForIPv4(name, timeout, s.addressProbeInterval())
+	if ok {
+		return nil
+	}
+	// Name the missing fact and the next action. The rendered .network file
+	// sets ConfigureWithoutCarrier=yes, so an unplugged camera network is not
+	// the cause and the operator must look at networkd rather than the cabling.
+	return fmt.Errorf(
+		"%s has no IPv4 address after %s (%s); systemd-networkd has not applied the rendered 10-%s.network. "+
+			"The rendered file sets ConfigureWithoutCarrier=yes, so a disconnected camera network is not the cause. "+
+			"Check \"networkctl status %s\" and \"journalctl -u systemd-networkd\", then rerun the apply",
+		name, timeout, reason, name, name,
+	)
+}
+
+func (s *ExecSystem) addressProbeInterval() time.Duration {
+	if s.AddressProbeInterval > 0 {
+		return s.AddressProbeInterval
+	}
+	return addressProbeInterval
+}
+
+// waitForIPv4 polls the interface until it has an IPv4 address or the deadline
+// passes. It returns the last reason so the caller can name what was missing.
+func (s *ExecSystem) waitForIPv4(name string, timeout, interval time.Duration) (bool, string) {
 	deadline := time.Now().Add(timeout)
 	lastReason := "interface has no IPv4 address"
 	for {
-		addresses, err := s.interfaceAddresses(probe.Target)
+		addresses, err := s.interfaceAddresses(name)
 		if err != nil {
 			lastReason = err.Error()
 		} else {
 			for _, address := range addresses {
 				if strings.Contains(address.String(), ".") {
-					result.Status = ProbePassed
-					return result
+					return true, ""
 				}
 			}
 			lastReason = "interface has no IPv4 address"
 		}
 		if time.Now().After(deadline) {
-			result.Status = ProbeFailed
-			result.Reason = lastReason
-			return result
+			return false, lastReason
 		}
 		time.Sleep(interval)
 	}
