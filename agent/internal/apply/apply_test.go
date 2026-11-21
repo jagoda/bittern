@@ -58,7 +58,11 @@ type fakeSystem struct {
 
 	failUnits map[string]error
 
-	recordingImage string
+	ensureRecordingImage func(reference, digest string, timeout time.Duration) (string, error)
+	ensureCalls          int
+	ensureReference      string
+	ensureDigest         string
+	ensureTimeout        time.Duration
 }
 
 func newFakeSystem() *fakeSystem {
@@ -69,8 +73,10 @@ func newFakeSystem() *fakeSystem {
 		probes: make(map[string]ProbeResult),
 		// A normal boot already has networkd active; its changed config must
 		// restart it rather than issue a no-op start.
-		active:         map[string]bool{"systemd-networkd.service": true},
-		recordingImage: frigateimage.StateReady,
+		active: map[string]bool{"systemd-networkd.service": true},
+		ensureRecordingImage: func(string, string, time.Duration) (string, error) {
+			return frigateimage.StateReady, nil
+		},
 	}
 }
 
@@ -128,8 +134,15 @@ func (f *fakeSystem) UnitActive(unit string) (bool, error) {
 	return f.active[unit], nil
 }
 
-func (f *fakeSystem) RecordingImageState(string) (string, error) {
-	return f.recordingImage, nil
+func (f *fakeSystem) EnsureRecordingImage(reference, digest string, timeout time.Duration) (string, error) {
+	f.ensureCalls++
+	f.ensureReference = reference
+	f.ensureDigest = digest
+	f.ensureTimeout = timeout
+	if f.ensureRecordingImage != nil {
+		return f.ensureRecordingImage(reference, digest, timeout)
+	}
+	return frigateimage.StateReady, nil
 }
 
 func (f *fakeSystem) DaemonReload() error {
@@ -1495,6 +1508,15 @@ func (l *bufferLogger) Printf(format string, args ...any) {
 	fmt.Fprintf(l.buffer, format, args...)
 }
 
+func indexOf(values []string, want string) int {
+	for index, value := range values {
+		if value == want {
+			return index
+		}
+	}
+	return -1
+}
+
 func contains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
@@ -1504,52 +1526,174 @@ func contains(values []string, want string) bool {
 	return false
 }
 
-func TestApplyRefusesWhenRecordingImageIsUnavailable(t *testing.T) {
-	for _, state := range []string{
-		frigateimage.StateAbsent,
-		frigateimage.StateDownloading,
-		frigateimage.StateFailed,
-	} {
-		t.Run(state, func(t *testing.T) {
-			system := newFakeSystem()
-			system.recordingImage = state
-			options := testOptions(t, system)
-			cameras := `  - id: front_door
+func cameraConfigForImageStep(t *testing.T) *config.Config {
+	t.Helper()
+	cameras := `  - id: front_door
     name: Front door
     address: 10.77.0.20
     rtsp_port: 554
     rtsp_path: /stream1
 `
-			cfg := testCameraConfig(t, "10.77.0.1/24", cameras)
+	return testCameraConfig(t, "10.77.0.1/24", cameras)
+}
 
-			result, err := Apply(cfg, options)
+func TestApplyWaitsForTheRecordingImageDownload(t *testing.T) {
+	system := newFakeSystem()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	system.ensureRecordingImage = func(string, string, time.Duration) (string, error) {
+		close(started)
+		<-release
+		return frigateimage.StateReady, nil
+	}
+	options := testOptions(t, system)
+	var steps []string
+	options.Progress = func(progress StepProgress) {
+		steps = append(steps, progress.Step.Key)
+	}
+
+	type outcome struct {
+		result Result
+		err    error
+	}
+	cfg := cameraConfigForImageStep(t)
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := Apply(cfg, options)
+		done <- outcome{result: result, err: err}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the image step did not start")
+	}
+	select {
+	case got := <-done:
+		t.Fatalf("apply finished while the image step was still waiting: %+v %v", got.result, got.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if system.ensureCalls != 1 {
+		t.Fatalf("image ensure calls = %d, want 1", system.ensureCalls)
+	}
+	close(release)
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("apply failed after the image became ready: %v", got.err)
+	}
+	if got.result.Status != StatusApplied {
+		t.Fatalf("apply status = %q, want applied", got.result.Status)
+	}
+	imageIndex := indexOf(steps, "image")
+	if imageIndex < 0 {
+		t.Fatalf("the image step did not report progress: %v", steps)
+	}
+	if imageIndex == 0 || steps[0] != "generation" {
+		t.Fatalf("image step order = %v, want generation before image", steps)
+	}
+	for index, key := range steps {
+		if strings.HasPrefix(key, "write:") && index < imageIndex {
+			t.Fatalf("a live write ran before the image step: %v", steps)
+		}
+	}
+	if system.ensureTimeout <= 0 || system.ensureTimeout < time.Minute {
+		t.Fatalf("image step timeout = %v, want a multi-minute budget", system.ensureTimeout)
+	}
+	if system.ensureReference == "" || system.ensureDigest == "" {
+		t.Fatalf("image step did not pass the pinned reference and digest: %+v", system)
+	}
+}
+
+func TestApplyStartsTheImageDownloadWhenNoneIsRunning(t *testing.T) {
+	system := newFakeSystem()
+	started := false
+	system.ensureRecordingImage = func(string, string, time.Duration) (string, error) {
+		// No background prewarm record exists in this test: the step owns the
+		// download and only returns after it has made the image ready.
+		started = true
+		return frigateimage.StateReady, nil
+	}
+	options := testOptions(t, system)
+
+	result, err := Apply(cameraConfigForImageStep(t), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusApplied {
+		t.Fatalf("apply status = %q, want applied", result.Status)
+	}
+	if !started || system.ensureCalls != 1 {
+		t.Fatalf("image step did not start the download: started=%v calls=%d", started, system.ensureCalls)
+	}
+}
+
+func TestApplyFailsAtTheImageStepWhenTheDownloadFails(t *testing.T) {
+	for _, state := range []string{frigateimage.StateFailed, frigateimage.StateDownloading} {
+		t.Run(state, func(t *testing.T) {
+			system := newFakeSystem()
+			system.ensureRecordingImage = func(string, string, time.Duration) (string, error) {
+				return state, errors.New("dial tcp: network is unreachable")
+			}
+			options := testOptions(t, system)
+
+			result, err := Apply(cameraConfigForImageStep(t), options)
+			if err == nil {
+				t.Fatal("apply succeeded although the image download failed")
+			}
 			if !errors.Is(err, ErrRecordingImageUnavailable) {
 				t.Fatalf("apply error = %v, want ErrRecordingImageUnavailable", err)
 			}
-			for _, want := range []string{
-				"The recording software",
-				"nothing was changed",
-				"apply again",
-			} {
-				if !strings.Contains(err.Error(), want) {
-					t.Fatalf("refusal does not contain %q: %v", want, err)
-				}
+			if result.Status != StatusFailed || result.FailingStep != "image" {
+				t.Fatalf("result = %+v, want failed at the image step", result)
 			}
-			if len(system.calls) != 0 {
-				t.Fatalf("refused apply touched the system: %v", system.calls)
+			var imageError *RecordingImageError
+			if !errors.As(err, &imageError) {
+				t.Fatalf("apply error is not a RecordingImageError: %v", err)
 			}
-			if result.Status != "" {
-				t.Fatalf("refused apply reported status %q", result.Status)
+			if !strings.Contains(imageError.Cause, "network is unreachable") {
+				t.Fatalf("technical cause = %q", imageError.Cause)
 			}
-			for _, path := range []string{
-				filepath.Join(options.StateRoot, "journal.json"),
-				filepath.Join(options.StateRoot, "generations"),
-				filepath.Join(options.StateRoot, "current"),
-			} {
-				if _, statErr := os.Stat(path); statErr == nil {
-					t.Fatalf("refused apply wrote %s", path)
-				}
+			if strings.Contains(err.Error(), "network is unreachable") {
+				t.Fatalf("raw cause leaked into primary copy: %v", err)
+			}
+			if state == frigateimage.StateDownloading {
+				assertContainsText(t, err.Error(), "did not finish downloading", "Check the appliance's internet connection")
+			} else {
+				assertContainsText(t, err.Error(), "could not be downloaded", "Connect the appliance to the internet")
+			}
+			assertContainsText(t, err.Error(), "Nothing on the appliance was changed")
+			if len(system.files) != 0 {
+				t.Fatalf("failed image step wrote live files: %v", system.files)
 			}
 		})
+	}
+}
+
+func TestApplyWithoutACameraHasNoImageStep(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	var steps []string
+	options.Progress = func(progress StepProgress) {
+		steps = append(steps, progress.Step.Key)
+	}
+
+	if _, err := Apply(testConfig(t, "10.77.0.1/24"), options); err != nil {
+		t.Fatal(err)
+	}
+	if system.ensureCalls != 0 {
+		t.Fatalf("apply without a camera called the image step %d times", system.ensureCalls)
+	}
+	if indexOf(steps, "image") >= 0 {
+		t.Fatalf("apply without a camera planned the image step: %v", steps)
+	}
+}
+
+func assertContainsText(t *testing.T, text string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text does not contain %q: %s", want, text)
+		}
 	}
 }

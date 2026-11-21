@@ -17,15 +17,23 @@
   <progress class="operation-progress" value="{{.Operation.StepsCompleted}}" max="{{.Operation.StepsTotal}}" aria-label="Steps completed">{{.Operation.StepsCompleted}} of {{.Operation.StepsTotal}} steps completed</progress>
   {{end}}
   <p><strong>{{.Operation.CurrentLabel}}</strong></p>
-  {{if .Operation.ServiceStart}}
+  {{if .Operation.ImageStep}}
+  <div class="notice">
+    <p>Bittern is waiting for the recording software. The download can take several minutes on a slow connection. You can leave this page; the appliance keeps working.</p>
+  </div>
+  {{else if .Operation.ServiceStart}}
   <div class="notice">
     <p>Starting the recording service can take a few minutes, especially the first time. You can leave this page; the appliance keeps working.</p>
   </div>
+  {{end}}
+  {{if or .Operation.ImageStep .Operation.ServiceStart}}
   <details class="disclosure">
     <summary>Technical details</summary>
     <dl class="facts">
       {{if .Operation.ImageReference}}<dt>Recording software</dt>
       <dd>{{.Operation.ImageReference}}</dd>{{end}}
+      {{if .Operation.ImageDigest}}<dt>Recording software digest</dt>
+      <dd><code>{{.Operation.ImageDigest}}</code></dd>{{end}}
       {{if .Operation.CurrentStep}}<dt>Current step</dt>
       <dd>{{.Operation.CurrentStep}}</dd>{{end}}
     </dl>

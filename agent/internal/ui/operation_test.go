@@ -236,21 +236,31 @@ func TestFailedApplyResultNamesTheFailingStep(t *testing.T) {
 	}
 }
 
-type refusingOperationApplier struct{}
+type failedImageApplier struct{}
 
-func (refusingOperationApplier) Apply(ctx context.Context, request ApplyRequest) error {
-	_, err := refusingOperationApplier{}.ApplyWithProgress(ctx, request, nil)
+func (failedImageApplier) Apply(ctx context.Context, request ApplyRequest) error {
+	_, err := failedImageApplier{}.ApplyWithProgress(ctx, request, nil)
 	return err
 }
 
-func (refusingOperationApplier) ApplyWithProgress(context.Context, ApplyRequest, func(apply.StepProgress)) (apply.Result, error) {
-	return apply.Result{}, &apply.RecordingImageError{State: frigateimage.StateAbsent}
+func (failedImageApplier) ApplyWithProgress(_ context.Context, _ ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
+	if progress != nil {
+		progress(apply.StepProgress{
+			Phase:     "apply",
+			Index:     1,
+			Total:     4,
+			Completed: 1,
+			Step:      apply.Step{Key: "image", Kind: "image"},
+		})
+	}
+	return apply.Result{Status: apply.StatusFailed, FailingStep: "image"},
+		&apply.RecordingImageError{State: frigateimage.StateFailed, Cause: "dial tcp: network is unreachable"}
 }
 
-func TestRefusedApplyNamesTheRecordingSoftware(t *testing.T) {
+func TestFailedImageStepNamesTheRecordingSoftwareAndTheCause(t *testing.T) {
 	stateRoot := t.TempDir()
 	server, client := newTestServer(t, Options{
-		Applier:   refusingOperationApplier{},
+		Applier:   failedImageApplier{},
 		StateRoot: stateRoot,
 	})
 	completeToReview(t, client, server.URL)
@@ -261,13 +271,16 @@ func TestRefusedApplyNamesTheRecordingSoftware(t *testing.T) {
 	}
 	assertContains(t, body,
 		"The new configuration was not applied",
-		"The recording software is not on the appliance, so nothing was changed.",
-		"Bittern downloads it in the background when the appliance has an internet connection",
-		"apply again after the download finishes",
+		"The recording software could not be downloaded. Nothing on the appliance was changed. Connect the appliance to the internet, then apply again.",
+		"Stopped at",
+		"Waiting for the recording software",
+		"Technical details",
+		"Download error",
+		"dial tcp: network is unreachable",
 	)
 	for _, unwanted := range []string{"ghcr.io", "Frigate", "container image", "systemctl", "bittern-image-prewarm"} {
 		if strings.Contains(body, unwanted) {
-			t.Errorf("refusal primary copy contains %q", unwanted)
+			t.Errorf("failed image result contains %q", unwanted)
 		}
 	}
 
@@ -281,11 +294,92 @@ func TestRefusedApplyNamesTheRecordingSoftware(t *testing.T) {
 	if record.FailureKind != "recording-image" {
 		t.Fatalf("failure kind = %q, want recording-image", record.FailureKind)
 	}
+	if record.FailureCause != "dial tcp: network is unreachable" {
+		t.Fatalf("failure cause = %q", record.FailureCause)
+	}
+}
+
+type imageWaitApplier struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newImageWaitApplier() *imageWaitApplier {
+	return &imageWaitApplier{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (a *imageWaitApplier) Apply(ctx context.Context, request ApplyRequest) error {
+	_, err := a.ApplyWithProgress(ctx, request, nil)
+	return err
+}
+
+func (a *imageWaitApplier) ApplyWithProgress(_ context.Context, _ ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
+	if progress != nil {
+		progress(apply.StepProgress{
+			Phase:     "apply",
+			Index:     1,
+			Total:     4,
+			Completed: 1,
+			Step:      apply.Step{Key: "image", Kind: "image"},
+		})
+	}
+	a.once.Do(func() { close(a.started) })
+	<-a.release
+	return apply.Result{Status: apply.StatusApplied, Generation: 2}, nil
+}
+
+func TestOperationPageShowsTheImageStepWhileItWaits(t *testing.T) {
+	applier := newImageWaitApplier()
+	stateRoot := t.TempDir()
+	server, client := newTestServer(t, Options{
+		Applier:   applier,
+		StateRoot: stateRoot,
+	})
+	completeToReview(t, client, server.URL)
+	disableRedirects(client)
+
+	response, err := client.PostForm(server.URL+"/ui/wizard/apply", url.Values{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	select {
+	case <-applier.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the image step did not start")
+	}
+	_, body := getPage(t, client, server.URL+"/ui/wizard/apply")
+	assertContains(t, body,
+		"Waiting for the recording software",
+		"Bittern is waiting for the recording software.",
+		"The download can take several minutes on a slow connection.",
+		"1 of 4 steps done; 3 remaining",
+		"Time taken",
+		"Technical details",
+		"Recording software digest",
+	)
+	summary := strings.Index(body, "<summary>Technical details</summary>")
+	if summary < 0 {
+		t.Fatal("the operation page has no technical details disclosure")
+	}
+	if strings.Contains(body[:summary], "ghcr.io") {
+		t.Fatal("the operation page put the image reference in primary copy")
+	}
+	if !strings.Contains(body[summary:], "ghcr.io") {
+		t.Fatal("the operation page technical details do not carry the image reference")
+	}
+
+	close(applier.release)
+	waitForTerminalOperation(t, stateRoot)
+	_, result := getPage(t, client, server.URL+"/ui/wizard/result")
+	assertContains(t, result, "Configuration applied", "Succeeded")
 }
 
 func TestApplyStepLabelsUseOwnerTerms(t *testing.T) {
 	steps := []apply.Step{
 		{Kind: "generation"},
+		{Kind: "image"},
 		{Kind: "check", Check: apply.Check{Kind: apply.CheckFrigate}},
 		{Kind: "check", Check: apply.Check{Kind: apply.CheckDnsmasq}},
 		{Kind: "check", Check: apply.Check{Kind: apply.CheckChrony}},

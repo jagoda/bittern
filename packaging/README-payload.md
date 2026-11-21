@@ -64,9 +64,10 @@ and verifies it before starting the stack.
 The prewarm unit runs after Docker and the network are up and after first boot has written the
 network configuration. It downloads the pinned image from the embedded defaults in the background,
 overlapping with the setup wizard. A failed download does not fail first boot: the status page
-reports it and the first camera apply refuses with an owner-facing message instead of starting a
-multi-GB registry download inside the apply. The installer never carries the tag or digest; the
-unit asks the installed `bittern` binary for the pinned reference.
+reports it, and the apply prepares the image in a named step before any live write. The step waits
+for a running background download, starts one when none is running, and fails at that step with the
+cause and the next action. The installer never carries the tag or digest; the unit asks the
+installed `bittern` binary for the pinned reference.
 
 If a Debian unit has no `[Install]` section, the installer adds a
 `/etc/systemd/system/nftables.service.d/10-bittern-enable.conf` drop-in with

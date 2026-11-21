@@ -679,7 +679,7 @@ unit_reboot_consequence() {
             printf '%s' "First boot would not run on the next boot, so setup would not complete."
             ;;
         bittern-image-prewarm.service)
-            printf '%s' "The recording software would not download in the background, so the first camera apply would refuse until it is present."
+            printf '%s' "The recording software would not download in the background, so the first camera apply would have to start and wait for the download."
             ;;
         bitternd.service)
             printf '%s' "The status API and UI would not start after reboot."
@@ -962,8 +962,8 @@ docs/runbooks/gk41-poc.md.
 RECORDING SOFTWARE
 After the reboot, Bittern downloads the pinned recording software in the
 background while you work through setup. The status page reports whether it is
-downloading, ready, or failed. If the download has not finished, the first
-camera apply refuses instead of starting a long registry download.
+downloading, ready, or failed. If the download has not finished, the apply waits
+for it; if no download is running, the apply starts one in a named step.
 
 TEMPORARY SSH
 The rendered firewall has no SSH accept rule. Use the console, or add a live

@@ -57,14 +57,18 @@ func NewExecSystem() *ExecSystem {
 	return &ExecSystem{}
 }
 
-// RecordingImageState reports the local copy of the pinned recording-software
-// image. Offline provisioning skips live system state, like unit management.
-func (s *ExecSystem) RecordingImageState(reference string) (string, error) {
+// EnsureRecordingImage waits for a running prewarm download or starts one when
+// the image is absent, as the operation's image step. Offline provisioning
+// skips live system state, like unit management.
+func (s *ExecSystem) EnsureRecordingImage(reference, digest string, timeout time.Duration) (string, error) {
 	if s.Offline {
 		return frigateimage.StateReady, nil
 	}
-	status := frigateimage.Local(context.Background(), frigateimage.Options{Reference: reference})
-	return status.State, nil
+	status, err := frigateimage.Ensure(context.Background(), frigateimage.Options{
+		Reference: reference,
+		Digest:    digest,
+	}, timeout)
+	return status.State, err
 }
 
 func (s *ExecSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {

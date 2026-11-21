@@ -43,6 +43,11 @@ const SchemaVersion = 1
 // of pretending a dead download is still running.
 const DownloadTimeout = 30 * time.Minute
 
+// DefaultEnsurePollInterval is how often Ensure checks a running background
+// download. It is a read of the state file and the local Docker image database,
+// not a registry request.
+const DefaultEnsurePollInterval = 5 * time.Second
+
 // lastErrorLimit bounds the docker output kept in the state file and the
 // status document. The journal keeps the rest.
 const lastErrorLimit = 2000
@@ -69,13 +74,14 @@ type Status struct {
 // Options configures a read or a prewarm. Zero values use the production
 // defaults. Tests inject Docker, Command, Now and StatePath.
 type Options struct {
-	Reference string
-	Digest    string
-	StatePath string
-	Docker    string
-	Now       func() time.Time
-	Command   Command
-	Logger    Logger
+	Reference    string
+	Digest       string
+	StatePath    string
+	Docker       string
+	Now          func() time.Time
+	Command      Command
+	Logger       Logger
+	PollInterval time.Duration
 }
 
 func (o Options) normalized() Options {
@@ -87,6 +93,9 @@ func (o Options) normalized() Options {
 	}
 	if o.Command == nil {
 		o.Command = execCommand
+	}
+	if o.PollInterval <= 0 {
+		o.PollInterval = DefaultEnsurePollInterval
 	}
 	return o
 }
@@ -306,6 +315,69 @@ func Prewarm(ctx context.Context, options Options) (Status, error) {
 	}
 	options.logf("recording software: ready (%s)", options.Reference)
 	return status, nil
+}
+
+// Ensure makes the pinned image ready. When a background download is recorded,
+// it waits for that download instead of starting a second one. When no download
+// is running and the image is absent, it starts a download itself. It returns
+// the final state and the cause of a failure. The timeout is the whole budget,
+// including a download Ensure starts.
+func Ensure(ctx context.Context, options Options, timeout time.Duration) (Status, error) {
+	options = options.normalized()
+	if timeout <= 0 {
+		timeout = DownloadTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		status := Local(ctx, options)
+		switch status.State {
+		case StateReady:
+			return status, nil
+		case StateDownloading:
+			if !time.Now().Before(deadline) {
+				return status, fmt.Errorf("the recording software did not finish downloading in time")
+			}
+			wait := options.PollInterval
+			if remaining := time.Until(deadline); wait > remaining {
+				wait = remaining
+			}
+			if err := waitContext(ctx, wait); err != nil {
+				return status, err
+			}
+		default:
+			// No download is running: the image is absent, a previous attempt
+			// failed, or the record went stale. Start one now, bounded by the
+			// time left in this step.
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				status.State = StateFailed
+				status.LastError = "the recording software did not finish downloading in time"
+				return status, errors.New(status.LastError)
+			}
+			pullCtx, cancel := context.WithTimeout(ctx, remaining)
+			status, err := Prewarm(pullCtx, options)
+			cancel()
+			if err != nil {
+				// The background unit may have completed the same pull while
+				// this attempt was failing. The local image is authoritative.
+				if current := Local(ctx, options); current.State == StateReady {
+					return current, nil
+				}
+			}
+			return status, err
+		}
+	}
+}
+
+func waitContext(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // Present reports whether the pinned reference is in the local image

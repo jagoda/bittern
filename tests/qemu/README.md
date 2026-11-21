@@ -179,7 +179,9 @@ list, including docker, networkd and resolved. The `image-prewarm` phase then wa
 `bittern-image-prewarm.service` to finish, requires `ActiveState=active` with `Result=success`,
 inspects the pinned reference from `tests/fixtures/frigate/manifest.json` in Docker's local image
 database, and checks that `/var/lib/bittern/image-prewarm.json` records `ready` with the pinned
-digest. The camera apply later uses `pull_policy: missing`, so it does not pull the image again. `resolver-after-reboot.txt` records that
+digest. The camera apply later uses `pull_policy: missing` and runs its own image step; the step is
+already ready in this scenario, but a run that applied while the background download was still
+running would wait at that step and then complete instead of refusing. `resolver-after-reboot.txt` records that
 `/etc/resolv.conf` is non-empty and resolves to the systemd-resolved stub, `resolvectl status` names
 the DHCP-provided DNS, and `getent hosts deb.debian.org` resolves. `units-after-reboot.txt` records
 the unit evidence. The scenario also asserts that `inet bittern` is loaded.

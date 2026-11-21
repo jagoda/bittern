@@ -46,8 +46,8 @@ var version = "dev"
 
 // mockApplyApplier lets the browser check finish the wizard's apply page in the
 // preview build. It writes nothing; the real applier is never selected with
-// --ui-mock. The short pause and the synthetic Frigate step let the browser
-// check see the operation page before it lands on the result.
+// --ui-mock. The short pause and the synthetic image step let the browser check
+// see the waiting-for-the-recording-software state before the result page.
 type mockApplyApplier struct{}
 
 const mockApplyDelay = 2 * time.Second
@@ -58,9 +58,9 @@ func (a mockApplyApplier) Apply(ctx context.Context, request bitternui.ApplyRequ
 }
 
 func (mockApplyApplier) ApplyWithProgress(ctx context.Context, _ bitternui.ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
-	step := apply.Step{Key: "restart:bittern-frigate.service", Kind: "restart", Unit: "bittern-frigate.service"}
+	step := apply.Step{Key: "image", Kind: "image"}
 	if progress != nil {
-		progress(apply.StepProgress{Phase: "apply", Index: 5, Total: 9, Completed: 5, Step: step})
+		progress(apply.StepProgress{Phase: "apply", Index: 1, Total: 9, Completed: 1, Step: step})
 	}
 	select {
 	case <-time.After(mockApplyDelay):

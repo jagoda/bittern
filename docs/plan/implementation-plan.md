@@ -505,11 +505,11 @@ direct evidence that this ticket has not removed the cold-pull path. See
 - The POC installer pre-pulls the image after it installs Docker. The product image uses a first-boot
   prewarm unit that runs in the background once `lan0` is up, so it does not hold the wizard. A dry
   run prints the planned pull. A pull failure warns and does not fail the install or first boot.
-- A camera apply never performs the image pull, including the first one. It checks that the local
-  image matches the pinned digest. When present, `bittern-frigate.service` starts immediately. When
-  absent or still pulling, the apply refuses before any live write and names the prewarm command or
-  the offline load path. A visible-progress wait is acceptable only as a separate reported step,
-  never as a silent long apply.
+- A camera apply never performs a quiet image pull, including the first one. The image is prepared
+  as a named, visible operation step before any live write. The step waits for the background
+  prewarm download when one is running, starts a download itself when none is, and fails at that
+  step with the cause and the next action. `bittern-frigate.service` starts from the local image.
+  The offline load path remains the air-gapped alternative.
 - Offline path: an image archive on the USB payload, or included in the image, is loaded with
   `docker load` and verified against the pinned digest before the image is marked present. A missing,
   truncated, or wrong-digest archive is refused with a clear message and leaves no live change. This
@@ -527,18 +527,23 @@ direct evidence that this ticket has not removed the cold-pull path. See
 - A wrong-digest archive is refused, is not tagged as the pinned reference, and leaves no live
   change.
 - With the image present, a first camera apply starts the Frigate unit in seconds and makes no
-  registry request; the test fails if the apply performs a pull or waits on the network.
-- With the image absent, the first camera apply refuses before writing a live generation and names
-  the prewarm or offline load action.
+  registry request.
+- With a background download running, the image step waits and reports the wait as a step, and the
+  apply completes without a manual retry.
+- With the image absent and no download running, the image step starts the download and the apply
+  completes after it.
+- With the download failing or timing out, the apply fails at the image step, names the cause and
+  the next action, and leaves the live configuration unchanged.
 - Status and UI tests cover `present`, `pulling`, and `missing` with the pinned digest.
 **Progress (2026-11-21).** The POC path prewarms the image. `install.sh` installs and enables
 `bittern-image-prewarm.service`, which runs `bittern image prewarm` after Docker, the network, and
 first boot. The command reads the pinned reference from the embedded defaults and records
 `downloading`, `ready`, or `failed` in `/var/lib/bittern/image-prewarm.json`. The rendered compose
 sets `pull_policy: missing`, the status `frigate.image` section reports the four states with the
-pinned digest, and a camera apply refuses before any live write when the image is not ready. The
-QEMU first-boot scenario asserts the unit succeeded and the pinned image is present locally. Hardware
-and the offline archive path are not verified. Still open from this ticket: the offline `docker load`
+pinned digest, and a camera apply prepares the image in a named step before any live write. The
+step waits for the background download or starts one, and fails at that step with the cause and the
+next action. The QEMU first-boot scenario asserts the unit succeeded and the pinned image is present
+locally. Hardware and the offline archive path are not verified. Still open from this ticket: the offline `docker load`
 path, the payload and OS image metadata that carry the reference at build time, and the dry-run
 planned pull.
 

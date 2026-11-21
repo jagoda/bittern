@@ -26,9 +26,10 @@ const SchemaVersion = 1
 // step. The journal is left in place so a rerun can resume.
 var ErrPowerLoss = errors.New("simulated power loss")
 
-// ErrRecordingImageUnavailable is returned when a transaction would start the
-// recording service but the pinned image is not present locally. Nothing is
-// written and the owner is told what to do next.
+// ErrRecordingImageUnavailable classifies a failure of the operation's image
+// step. The step waits for a background download and starts one when none is
+// running; it fails only when the recording service cannot start without the
+// image. The apply never refuses before the step runs.
 var ErrRecordingImageUnavailable = errors.New("the recording software is not available")
 
 // Check kinds understood by the production System.
@@ -157,13 +158,13 @@ type UnitState interface {
 	UnitActive(unit string) (bool, error)
 }
 
-// RecordingImage is the optional local-image query used before a transaction
-// that starts the recording service. A System that implements it refuses the
-// apply when the pinned image is not present, before any live write. A System
-// that does not implement it is treated as ready: offline provisioning and
-// unit tests never start the service.
+// RecordingImage is the optional image operation used by the image step. It
+// waits for a running background download, starts one when the image is absent,
+// and returns the final state and the cause of a failure. A System that does
+// not implement it is treated as ready: offline provisioning and unit tests do
+// not run a download.
 type RecordingImage interface {
-	RecordingImageState(reference string) (string, error)
+	EnsureRecordingImage(reference, digest string, timeout time.Duration) (string, error)
 }
 
 // AddressWaiter is the optional interface-readiness query used between unit

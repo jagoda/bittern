@@ -21,6 +21,7 @@ const (
 	phaseRollback = "rollback"
 
 	stepGeneration   = "generation"
+	stepImage        = "image"
 	stepCheck        = "check"
 	stepWrite        = "write"
 	stepRemove       = "remove"
@@ -203,14 +204,6 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 	if err != nil {
 		return Result{}, err
 	}
-	// Refuse before the generation, journal, or any live file is written. The
-	// prewarm unit downloads the pinned image; starting the service from an
-	// absent image would turn the apply into a multi-GB registry wait, fail
-	// halfway, and roll back.
-	if err := requireRecordingImage(options, manifest); err != nil {
-		return Result{}, err
-	}
-
 	manifest.Status = "staging"
 	if err := writeManifest(options.StateRoot, manifest); err != nil {
 		return Result{}, err
@@ -343,6 +336,8 @@ func (r *runner) executeStep(step Step) error {
 		}
 		r.manifest.Status = "staging"
 		return writeManifest(r.options.StateRoot, r.manifest)
+	case stepImage:
+		return r.ensureRecordingImage(step)
 	case stepCheck:
 		result := r.options.System.RunCheck(step.Check)
 		result = normalizeCheckResult(step.Check, result)
@@ -582,55 +577,67 @@ func (r *runner) buildRollbackPlan() ([]Step, error) {
 	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.options.Health)
 }
 
-// requireRecordingImage checks the pinned image when the transaction starts the
-// recording service. It returns an owner-facing message that names the missing
-// software, that nothing changed, and the next action. The pinned reference is
-// deliberately absent from the message; the status section carries the digest
-// for technical details.
-func requireRecordingImage(options Options, manifest *Manifest) error {
-	if !manifestHasUnit(manifest, "bittern-frigate.service") {
-		return nil
-	}
-	presence, ok := options.System.(RecordingImage)
+// recordingImageTimeout bounds the image step. It covers waiting for the
+// background download and, when none is running, starting one. A multi-GB pull
+// on a slow link is the case this budget exists for.
+const recordingImageTimeout = 60 * time.Minute
+
+// ensureRecordingImage is the operation's image step. A running background
+// download is waited for; an absent image starts a download. The step refuses
+// to continue only when the recording service genuinely cannot start without
+// the image: the download failed or did not finish in time. That failure is
+// reported at the step, after the transaction is prepared but before any live
+// file changes, so the owner sees the cause and the next action in one
+// operation instead of a retry loop.
+func (r *runner) ensureRecordingImage(step Step) error {
+	ensurer, ok := r.options.System.(RecordingImage)
 	if !ok {
+		// Offline provisioning and test systems do not run a download. The
+		// service start still fails loudly if the image is absent.
 		return nil
 	}
 	reference, err := render.FrigateImageReference()
 	if err != nil {
 		return fmt.Errorf("apply: read the pinned recording-software image: %w", err)
 	}
-	state, err := presence.RecordingImageState(reference)
+	digest, err := render.FrigateImageDigest()
 	if err != nil {
-		return fmt.Errorf("apply: read the local recording-software image: %w", err)
+		return fmt.Errorf("apply: read the pinned recording-software digest: %w", err)
 	}
-	if state == frigateimage.StateReady {
+	timeout := time.Duration(step.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = recordingImageTimeout
+	}
+	state, err := ensurer.EnsureRecordingImage(reference, digest, timeout)
+	if err == nil {
 		return nil
 	}
-	return &RecordingImageError{State: state}
+	// The cause stays out of the primary alert and in the operation's
+	// technical details and the log.
+	r.logf("apply: recording software download failed (%s): %v", state, err)
+	return &RecordingImageError{State: state, Cause: err.Error()}
 }
 
-// RecordingImageError is the refusal for a transaction that needs the
-// recording software but does not have it locally. Its message is the
-// owner-facing copy, so the operation page can show it in the alert without a
-// second translation. It carries no image reference or digest.
+// RecordingImageError is the one refusal the image step keeps: the recording
+// service cannot start from an image that is not present, and the download
+// that would make it present did not succeed. Its Error method is the
+// owner-facing copy; Cause is the technical reason for the operation's
+// technical details. It carries no image reference or digest.
 type RecordingImageError struct {
 	State string
+	Cause string
 }
 
-func (e *RecordingImageError) Error() string { return recordingImageRefusal(e.State) }
+func (e *RecordingImageError) Error() string { return recordingImageFailure(e.State) }
 
-// Is lets callers classify the refusal with errors.Is on the sentinel.
+// Is lets callers classify the step failure with errors.Is on the sentinel.
 func (e *RecordingImageError) Is(target error) bool { return target == ErrRecordingImageUnavailable }
 
-func recordingImageRefusal(state string) string {
-	switch state {
-	case frigateimage.StateDownloading:
-		return "The recording software is still downloading, so nothing was changed. Wait for the download to finish, then apply again."
-	case frigateimage.StateFailed:
-		return "The recording software could not be downloaded, so nothing was changed. Connect the appliance to the internet and restart it, then apply again after the download finishes."
-	default:
-		return "The recording software is not on the appliance, so nothing was changed. Bittern downloads it in the background when the appliance has an internet connection; connect it, then apply again after the download finishes."
+func recordingImageFailure(state string) string {
+	if state == frigateimage.StateDownloading {
+		return "The recording software did not finish downloading. Nothing on the appliance was changed. Check the appliance's internet connection, then apply again."
 	}
+	return "The recording software could not be downloaded. Nothing on the appliance was changed. Connect the appliance to the internet, then apply again."
 }
 
 func (r *runner) recordCheck(result CheckResult) {
@@ -791,6 +798,17 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	}
 
 	steps := []Step{{Key: "generation", Kind: stepGeneration}}
+	if manifestHasUnit(manifest, "bittern-frigate.service") {
+		// The image is prepared after the generation is staged and before the
+		// recording service config check runs: the check itself uses the image.
+		// Waiting for a background download here is part of the operation, not
+		// a precondition that refuses the apply.
+		steps = append(steps, Step{
+			Key:            "image",
+			Kind:           stepImage,
+			TimeoutSeconds: int(recordingImageTimeout / time.Second),
+		})
+	}
 
 	checkSeen := make(map[string]bool)
 	for _, target := range targets {

@@ -1,7 +1,7 @@
 # Recording software image prewarm
 
 - Date: 2026-11-21
-- Scope: first-boot image prewarm, compose pull policy, status image state, apply refusal.
+- Scope: first-boot image prewarm, compose pull policy, status image state, apply image step.
 - Ticket: [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path)
 
 ## What changed
@@ -17,9 +17,9 @@ The rendered compose sets `pull_policy: missing`, so starting the service uses t
 status contract adds `sections.frigate.image` with `state` (`absent`, `downloading`, `ready`,
 `failed`), the pinned `digest`, and `last_error`. Docker's local image database is authoritative for
 `ready`; the state file explains a running or failed download. The status page calls it "the
-recording software" and keeps the digest in Technical details. A camera apply refuses before the
-generation, journal, or live write when the image is not ready and gives the owner the next action
-in owner terms.
+recording software" and keeps the digest in Technical details. A camera apply prepares the image as
+a named operation step before any live write: it waits for a running background download, starts one
+when none is running, and fails at that step with the cause and the next action in owner terms.
 
 ## Findings recorded
 
@@ -30,8 +30,22 @@ in owner terms.
   whole `bittern` binary to resolve it. The product image metadata and the payload manifest that
   carry the reference at build time remain open in BIT-013.
 - An image that is absent locally and whose registry connection is down reports `absent` or
-  `failed` from the recorded prewarm, so the apply refusal names the next action without claiming a
+  `failed` from the recorded prewarm, so the image step names the next action without claiming a
   registry check that did not run.
+
+## Field feedback (2026-11-21)
+
+The maintainer's first hardware apply reached the wizard before the background download finished.
+The apply failed immediately with "The recording software is still downloading, so nothing was
+changed. Wait for the download to finish, then apply again." The prewarm was working as intended;
+the refusal was not. It turned an optimisation into a precondition and made the owner wait and
+retry by hand.
+
+The refusal was removed. Readiness is now an operation step named "Waiting for the recording
+software", counted in the progress bar and elapsed time. A running background download is waited
+for; when none is running the step starts the download. Only a failed or timed-out download stops
+the operation, at that step, with the cause in technical details and the next action in the alert.
+The first-boot unit and its ordering are unchanged, so prewarm still starts as early as possible.
 
 ## Unfinished
 
@@ -53,5 +67,6 @@ in owner terms.
 Clear the leftover chronyd between the baseline restore and the pre-first-boot fixture (or run on a
 host where the snapshot restore does not leave the process behind), then run `make qemu-firstboot`.
 Confirm the `image-prewarm` phase passes, the post-reboot status reports `frigate.image.state:
-ready`, and the camera apply makes no registry request. Then record the hardware timing in the
-Level 2 runbook.
+ready`, and the camera apply makes no registry request. Also record an apply that reaches the image
+step while the background download is still running, and confirm it waits and completes instead of
+asking for a retry. Then record the hardware timing in the Level 2 runbook.

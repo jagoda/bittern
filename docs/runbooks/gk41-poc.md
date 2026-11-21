@@ -277,8 +277,9 @@ sudo docker image inspect --format '{{.Id}}' \
 - [ ] The unit reports `ActiveState=active` and `Result=success`, `bittern image status` prints
       `recording software: ready`, and the inspect command prints an image ID. A cold download can
       take minutes; the status page reports `downloading` while it runs. If it fails, the status
-      page reports `failed` and the apply refuses with an owner-facing message. Do not run a manual
-      `docker pull` as the normal path: the unit runs again at the next boot.
+      page reports `failed`, and the apply's image step starts a new download or fails at that step
+      with the cause and next action. Do not run a manual `docker pull` as the normal path: the unit
+      runs again at the next boot.
 
 - [ ] Record the digest from `bittern image status` in the run evidence. The offline archive path
       remains open in [BIT-013](../plan/implementation-plan.md#bit-013-frigate-image-prewarm-and-offline-image-path);

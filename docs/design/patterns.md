@@ -299,9 +299,9 @@ failure. A second start is refused with a plain message.
 **Components.** Page shell, title block and lede, busy button, status badge, fact list, inline
 alert, disclosure, button, link, page links.
 
-**States.** Not started, queued, running, waiting on image pull, validating, writing, restarting,
-health checking, succeeded, succeeded but health failed, failed, rolled back, busy second start,
-reconnected, stale view.
+**States.** Not started, queued, running, waiting for the recording software, validating, writing,
+restarting, health checking, succeeded, succeeded but health failed, failed, rolled back, busy
+second start, reconnected, stale view.
 
 **Rules.**
 

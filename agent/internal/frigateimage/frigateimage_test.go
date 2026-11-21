@@ -228,3 +228,183 @@ func TestReadStatusRejectsAnUnknownSchema(t *testing.T) {
 		t.Fatal("an unknown image state schema was accepted")
 	}
 }
+
+func TestEnsureWaitsForABackgroundDownload(t *testing.T) {
+	options := testOptions(t)
+	options.PollInterval = time.Millisecond
+	if err := writeStatus(options.StatePath, Status{
+		State:     StateDownloading,
+		Reference: testReference,
+		UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var pulls int
+	inspects := 0
+	options.Command = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "pull" {
+			pulls++
+			return nil, errors.New("Ensure must wait for the background download")
+		}
+		inspects++
+		if inspects >= 3 {
+			return []byte("sha256:local\n"), nil
+		}
+		return []byte("Error response from daemon: No such image"), errors.New("exit status 1")
+	}
+
+	status, err := Ensure(context.Background(), options, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != StateReady {
+		t.Fatalf("state = %q, want ready", status.State)
+	}
+	if pulls != 0 {
+		t.Fatalf("Ensure started %d downloads while a background download was recorded", pulls)
+	}
+	if inspects < 3 {
+		t.Fatalf("Ensure made %d observations, want to poll until ready", inspects)
+	}
+}
+
+func TestEnsureStartsADownloadWhenNoneIsRunning(t *testing.T) {
+	options := testOptions(t)
+	options.PollInterval = time.Millisecond
+	pulled := false
+	var pulls int
+	options.Command = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "pull" {
+			pulls++
+			pulled = true
+			return []byte("pulled"), nil
+		}
+		if pulled {
+			return []byte("sha256:local\n"), nil
+		}
+		return []byte("Error response from daemon: No such image"), errors.New("exit status 1")
+	}
+
+	status, err := Ensure(context.Background(), options, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != StateReady {
+		t.Fatalf("state = %q, want ready (%s)", status.State, status.LastError)
+	}
+	if pulls != 1 {
+		t.Fatalf("pull calls = %d, want 1", pulls)
+	}
+}
+
+func TestEnsureRetriesAfterAFailedBackgroundDownload(t *testing.T) {
+	options := testOptions(t)
+	options.PollInterval = time.Millisecond
+	if err := writeStatus(options.StatePath, Status{
+		State:     StateFailed,
+		LastError: "network is unreachable",
+		UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pulled := false
+	options.Command = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "pull" {
+			pulled = true
+			return []byte("pulled"), nil
+		}
+		if pulled {
+			return []byte("sha256:local\n"), nil
+		}
+		return []byte("Error response from daemon: No such image"), errors.New("exit status 1")
+	}
+
+	status, err := Ensure(context.Background(), options, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != StateReady || !pulled {
+		t.Fatalf("state = %q, pulled = %v; a failed background download must be retried", status.State, pulled)
+	}
+}
+
+func TestEnsureSucceedsWhenTheBackgroundDownloadFinishesDuringAFailedAttempt(t *testing.T) {
+	options := testOptions(t)
+	options.PollInterval = time.Millisecond
+	if err := writeStatus(options.StatePath, Status{
+		State:     StateFailed,
+		LastError: "network is unreachable",
+		UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inspects := 0
+	options.Command = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "pull" {
+			return []byte("Error response from daemon: network is unreachable"), errors.New("exit status 1")
+		}
+		inspects++
+		if inspects >= 2 {
+			// The background unit completed the pull between this attempt's
+			// start and its failure.
+			return []byte("sha256:local\n"), nil
+		}
+		return []byte("Error response from daemon: No such image"), errors.New("exit status 1")
+	}
+
+	status, err := Ensure(context.Background(), options, time.Second)
+	if err != nil {
+		t.Fatalf("Ensure failed although the image became ready: %v", err)
+	}
+	if status.State != StateReady {
+		t.Fatalf("state = %q, want ready", status.State)
+	}
+}
+
+func TestEnsureReportsADownloadFailure(t *testing.T) {
+	options := testOptions(t)
+	options.PollInterval = time.Millisecond
+	options.Command = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "pull" {
+			return []byte("Error response from daemon: network is unreachable"), errors.New("exit status 1")
+		}
+		return []byte("Error response from daemon: No such image"), errors.New("exit status 1")
+	}
+
+	status, err := Ensure(context.Background(), options, time.Second)
+	if err == nil {
+		t.Fatal("a failed download was reported as success")
+	}
+	if status.State != StateFailed {
+		t.Fatalf("state = %q, want failed", status.State)
+	}
+	if !strings.Contains(err.Error(), "network is unreachable") {
+		t.Fatalf("error does not carry the cause: %v", err)
+	}
+}
+
+func TestEnsureTimesOutOnASlowBackgroundDownload(t *testing.T) {
+	options := testOptions(t)
+	options.PollInterval = 2 * time.Millisecond
+	if err := writeStatus(options.StatePath, Status{
+		State:     StateDownloading,
+		Reference: testReference,
+		UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	options.Command = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("Error response from daemon: No such image"), errors.New("exit status 1")
+	}
+
+	status, err := Ensure(context.Background(), options, 20*time.Millisecond)
+	if err == nil {
+		t.Fatal("a download that exceeded the step timeout was reported as success")
+	}
+	if status.State != StateDownloading {
+		t.Fatalf("state = %q, want downloading", status.State)
+	}
+	if !strings.Contains(err.Error(), "did not finish downloading in time") {
+		t.Fatalf("error does not name the timeout: %v", err)
+	}
+}

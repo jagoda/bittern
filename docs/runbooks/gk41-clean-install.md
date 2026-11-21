@@ -179,10 +179,11 @@ status page carries the same state. The image state is independent of the camera
 or failed download is visible before the first camera exists.
 
 A failed download is a Level 2 finding when the management network and registry are reachable,
-because it is then the appliance's failure, not the site's. The apply refuses before any live write
-and names the next action, so a refusal is never a silent cold pull inside the apply. The offline
-archive path and the dry-run planned pull remain open in BIT-013; an air-gapped Level 2 run needs a
-recorded exception until they land.
+because it is then the appliance's failure, not the site's. The apply prepares the image as a named
+step before any live write: it waits for a running background download, starts one when none is
+running, and fails at that step with the cause and next action. The offline archive path and the
+dry-run planned pull remain open in BIT-013; an air-gapped Level 2 run needs a recorded exception
+until they land.
 
 ### Apply progress and the Frigate support login
 
@@ -812,7 +813,7 @@ Common ways Level 1 can pass while Level 2 fails:
 | --- | --- | --- |
 | Package state | Docker, dnsmasq, chrony, and nftables are already installed | `install.sh` must install them from stock Debian, including `systemd-resolved` |
 | Resolver | A previous run may already have systemd-resolved and a working `/etc/resolv.conf` | A minimal Debian install may have no resolver and an empty `/etc/resolv.conf`; `install-network-bootstrap` seeds DNS from the management DHCP lease before apt, installs systemd-resolved, and lets it take the DHCP DNS before the reboot. There is no operator resolver step |
-| Docker image | The pinned Frigate image may be cached | `install.sh` enables the prewarm unit; first boot downloads the pinned image in the background and the apply refuses until it is ready. The offline path is still open in BIT-013 |
+| Docker image | The pinned Frigate image may be cached | `install.sh` enables the prewarm unit; first boot downloads the pinned image in the background. The apply's image step waits for that download or starts one, then completes. The offline path is still open in BIT-013 |
 | dnsmasq include | The previous run may have prepared `/etc/dnsmasq.conf` | The installer must create or append the include |
 | Network backend | systemd-networkd and the NIC `.link` handling may already be enabled | A minimal Debian install may use ifupdown or NetworkManager, or have no `.network` file at all; `install-network-bootstrap` detects the NIC roles and bootstraps DHCP through networkd before apt, and first boot makes networkd own the links. There is no operator network step |
 | Interface names | Prior `.link` files were removed but the kernel and udev state are warm | `install-network-bootstrap` detects the roles by carrier before first boot; the first-boot rename from the stock names must still complete |

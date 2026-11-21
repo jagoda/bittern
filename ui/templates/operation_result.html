@@ -105,6 +105,8 @@
   <dl class="facts">
     {{if .Operation.Failure}}<dt>Reported error</dt>
     <dd>{{.Operation.Failure}}</dd>{{end}}
+    {{if .Operation.FailureCause}}<dt>Download error</dt>
+    <dd>{{.Operation.FailureCause}}</dd>{{end}}
     {{if .Operation.FailingStep}}<dt>Step</dt>
     <dd>{{.Operation.FailingStep}}</dd>{{end}}
     {{if .Operation.RollbackFailedStep}}<dt>Restore step</dt>
