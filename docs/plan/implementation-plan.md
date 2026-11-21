@@ -1025,6 +1025,159 @@ list, and the shared error page are the common surfaces.
 - `make check` and `make ui-browser-check` pass.
 **Depends on.** BIT-007, BIT-014, BIT-028, BIT-029. **Size.** M.
 
+### BIT-037 Harden the recording-drive stopgap
+**Status.** New from the
+[2026-11-21 review register](../notes/2026-11-21-review-register.md#proposed-tickets) on 2026-11-21.
+Owns the remainder of R10 and R11. The blocker rows are already closed by the
+[storage-safety fixes](../notes/2026-11-21-storage-safety-fixes.md): R07, R08, R09, R52 and R53,
+plus the ST-5 format-interruption half of R10 and the ST-6 fstab-normalisation half of R11. This is
+the POC bridge, not the BIT-012 product path. Unqueued; this change does not reorder the near-term
+queue.
+**Goal.** Make the POC recording-drive setup stop cleanly when it is interrupted, and refuse to keep
+an fstab line for a mounted media path whose live options do not match it.
+**Scope.**
+- A HUP, INT or TERM currently runs `cleanup` and then resumes the run. Exit non-zero after cleanup
+  with a message that names the interrupted step and whether the device was formatted or the fstab
+  was changed.
+- `select_current_mount` accepts an already-mounted `/var/lib/bittern/media` without reading
+  `findmnt -o OPTIONS`. Compare the live options with the fstab line and report or refuse a mismatch
+  instead of reporting the mount as configured.
+- Keep the existing lock, root guard, device re-check, format marker, fstab normalisation,
+  durability and UUID checks; do not weaken them.
+- Do not change the mount options and do not add `nofail`. The boot hazard is OQ-31.
+**Acceptance.**
+- A signal during selection, format or mount exits non-zero and does not continue to the next step.
+  A temporary file is removed; a format marker stays when the format did not finish, so the next run
+  still refuses to reuse the device.
+- A mounted media path with different live options is reported or refused, not silently kept.
+- `python3 tests/storage/test_storage_setup.py` covers both cases and passes.
+**Depends on.** None; the stopgap script and its test suite exist. **Size.** S.
+
+### BIT-038 Make the offline and QEMU gates fail closed
+**Status.** New from the
+[2026-11-21 review register](../notes/2026-11-21-review-register.md#proposed-tickets) on 2026-11-21.
+Owns R17, R18, R60, R61, R66 and the test half of R67. The existing
+`strip_baseline_packages` step already removes `docker-cli` and `systemd-resolved`; the rest of R17
+is open. Unqueued; this change does not reorder the near-term queue.
+**Goal.** Make `make check` and the QEMU pre-gate prove the installer and renderer from a field-like
+baseline instead of inheriting packages, services, directories and an unvalidated fixture.
+**Scope.**
+- QEMU baseline: strip every package the installer claims (`docker.io`, `docker-compose`, `chrony`,
+  `dnsmasq`, `nftables`, and `curl` or `iproute2` only where the harness itself needs them, with the
+  exception declared in [field parity](../engineering/field-parity.md)). Stop Docker before the
+  install and remove the pre-created `/var/lib/bittern/media` directory.
+- Add a second QEMU disk, leave it unmounted, and assert that the installer's storage step mounts the
+  media path from that disk, not from the root disk. Leave wizard selection and the mergerfs pool to
+  BIT-012.
+- Renderer hooks: name every skipped `nft`, `dnsmasq` or `chronyd` validation, make the release gate
+  fail when one is missing, and refuse an unvalidated pass. A developer-only opt-out must print the
+  skip and be rejected by the release gate.
+- Fixture and goldens: compare the QEMU Frigate fixture with renderer output or make the harness
+  consume the rendered config, and render the status goldens through the UI test instead of checking
+  a second hand-written copy.
+- Test quality: replace exact attribute-order and exact CSS-declaration assertions with structural
+  checks, and make a failure name the page and show the diff. Leave the copy coupling to BIT-035.
+- `unit_enablement.py`: read templates, unit files, drop-ins and every `systemctl start`, not only
+  `enable_units()`, literal destinations and one unit per line. Record the QEMU user-mode DHCP,
+  simulated stock names and ONVIF, and the browser-check mock daemon as declared limits in field
+  parity, then update the baseline and the limits that remain declared.
+**Acceptance.**
+- A run with the stripped baseline installs every claimed package and fails when one is missing.
+- The second-disk run proves the media mount source is not the root device, and the no-disk run still
+  completes with a named storage warning.
+- `make check` names every skipped validator and cannot report a green release gate without all
+  three; the QEMU pre-gate does not leave Docker running or inherit the media directory.
+- The fixture and status goldens fail when the rendered output changes.
+- `make check` and the QEMU firstboot, adoption and clean-network scenarios pass.
+**Depends on.** BIT-004 (landed), BIT-005 (landed), BIT-011. **Size.** M.
+
+### BIT-039 Make install.sh fail closed and name its state
+**Status.** New from the
+[2026-11-21 review register](../notes/2026-11-21-review-register.md#proposed-tickets) on 2026-11-21.
+Owns R02, R14, R15, R54 and R55. `prepare_storage` now names exit codes 2, 3 and 4;
+R02 remains because exit 1 (verification failure) and 126 (not executable) still fall into the
+generic warning that says the install continues. This is the POC installer, not the BIT-011 apply
+transaction. Unqueued; this change does not reorder the
+near-term queue.
+**Goal.** Make `install.sh` stop on a storage or resolver failure it cannot recover from, and make
+every run state what changed and what it rolled back.
+**Scope.**
+- `prepare_storage`: treat exit 1 (verification failure) and 126 (not executable) as install
+  failures. Keep 2, 3 and 4 as explicit non-recording warnings. The pass line names mounted and
+  verified storage or the exact degraded state.
+- `seed_resolv_conf`: preserve the previous `/etc/resolv.conf` before replacing it and restore it on
+  failure. A later `install_files` or `enable_units` failure must not leave the seeded file or the
+  resolved stub without a named rollback.
+- dnsmasq: ship a `port=0` drop-in at install or defer `dnsmasq.service` enablement to first boot, so
+  it cannot win port 53 beside `systemd-resolved` after the reboot. Add a QEMU reboot assertion.
+- Docker: remove or restore the new `/etc/docker/daemon.json` when a later step fails. Do not back up
+  a different pre-existing file; the script already refuses that.
+- Dry run: bring the candidate links up before reading carrier, or read carrier only after the same
+  link-up sequence, so it does not report a false no-carrier stop. Print the storage plan: selected
+  device, mount, fstab line and the non-destructive action, not just the script name.
+**Acceptance.**
+- A storage verification failure or a missing executable ends the install non-zero and names the
+  failed state.
+- A failed install leaves the previous resolver state and no new Docker policy behind.
+- A QEMU reboot with dnsmasq enabled and first boot pending does not leave dnsmasq on port 53 beside
+  the resolver.
+- The dry run and the real run make the same storage decision and the same no-carrier decision.
+**Depends on.** BIT-011 (landed). **Size.** M.
+
+### BIT-040 Confine test-root scripts and prove file ownership
+**Status.** New from the
+[2026-11-21 review register](../notes/2026-11-21-review-register.md#proposed-tickets) on 2026-11-21.
+Owns R12 (cleanup half) and R13. The storage `--fstab` half of R12 is closed by the
+[storage-safety fixes](../notes/2026-11-21-storage-safety-fixes.md) ST-8, and the cleanup `apt-get`
+path is already gated by `BITTERN_CLEANUP_FAKE_APT`; cleanup `--root` still calls the real
+`systemctl`, `docker` and `nft`. BIT-016 stays done; this ticket closes two findings in the script
+it delivered. Unqueued; this change does not reorder the near-term queue.
+**Goal.** Make `cleanup.sh` in `--root` mode act only on the test root, and make `--purge-network`
+remove a regular file only when the generated header proves ownership.
+**Scope.**
+- Gate `systemctl`, `docker` and `nft` on `ROOT=/`. In `--root` mode, read unit enablement and
+  container state from the test root or skip the check with a named message; never call the host
+  manager.
+- Require the generated header for a regular network file even when its name is in the known list. A
+  symlink may keep the known-name rule where its target stays under `--root`.
+- Apply the same ownership rule in the plan collector and in `remove_network_file`, so the preview and
+  the removal agree.
+- Keep the existing `--fstab` confinement in `storage-setup.sh` and its tests.
+**Acceptance.**
+- A `--root` run on a host with active Docker, nftables or systemd units changes nothing outside the
+  test root.
+- A regular file named like a Bittern network file without the header is left in place by
+  `--purge-network`; a generated file is removed.
+- The cleanup test suite covers the root-mode host commands and the unowned regular file.
+**Depends on.** None; the cleanup script and its tests exist. **Size.** S.
+
+### BIT-041 Plan and ticket truth pass
+**Status.** New from the
+[2026-11-21 review register](../notes/2026-11-21-review-register.md#proposed-tickets) on 2026-11-21.
+Owns R46 (remainder) and R49. The 2026-11-21 docs-truth commit `01d7368` already
+closed R01, R04, R19, R47, R50 and R51, plus the design-document status-line half of R46; this ticket
+does not redo them. Unqueued; this change does not reorder the near-term queue.
+**Goal.** Close the remaining plan and ticket bookkeeping: record who owns the review-derived
+unqueued tickets, make their status match the tree, and correct design evidence that still lists
+defects the UI no longer has.
+**Scope.**
+- BIT-033 to BIT-036: record the queue state and the default maintainer owner, or name the role that
+  owns each. Change BIT-033's leading "New from" line so it does not read as new after the token,
+  fact-row and camera-surface work landed. Do not move the near-term queue.
+- Design docs: correct the components retire list and the patterns evidence where they still list
+  fixed defects, including the duplicate label and legend entry (the setup label is visually hidden
+  and the camera legend groups different fields), the bordered disclosure fieldset, the filled Edit
+  on camera cards, the 38rem fact-row switch, and the required port and path inside the advanced
+  disclosure.
+- Do not re-open the closed rows or rewrite the findings they came from.
+**Acceptance.**
+- Every 2026-11-21 review ticket states its queue and owner status, and no ticket reads as new when
+  its first slice has landed.
+- The design evidence matches the current templates and stylesheet, and the duplicate label and
+  legend entry is removed or corrected.
+- `make link-check style-check` and `make check` pass.
+**Depends on.** None. **Size.** S.
+
 ### BIT-022 Tailscale remote access and Frigate UI support path
 **Goal.** Make Tailscale remote access an owner-managed, audited feature of the Bittern UI, and use a
 tailnet-only `tailscale serve` endpoint for the loopback Frigate UI as the interim review, event and

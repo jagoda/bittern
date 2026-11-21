@@ -41,6 +41,9 @@ Blocking status, stated honestly:
   manifest in the same change, and the drift test fails a missing route.
 - OQ-30 (bulk camera add) does not block BIT-029: the sequential add-from-listing path is the
   interim path, and the question decides whether a batch flow is needed for the four-camera MVP.
+- OQ-31 (boot on a missing recording drive) does not block the Level 2 rerun, which keeps the drive
+  connected. It must be answered before BIT-012 renders the product mount units, because the mount
+  options and the Frigate start gate depend on it.
 - Nothing blocks the P0 and P1 documentation, schema and skeleton work in
   [the implementation plan](plan/implementation-plan.md). OQ-19 (recording-drive redundancy),
   OQ-20 (upstream time sources), OQ-21 (audio capture), OQ-22 (device I/O boundary) and OQ-23
@@ -73,11 +76,12 @@ Blocking status, stated honestly:
 | OQ-22 | Does `bitternd` own relays, alarm inputs, and audio, and how do Frigate events reach them? | **Not blocking.** Device I/O needs one privileged boundary; wiring Frigate directly to GPIO or relays would bypass the renderer and the trust model. Hardware choice depends on OQ-09. | `bitternd` owns device I/O; a separate privileged helper; direct Frigate integrations or MQTT. | Decide with OQ-09 and write an ADR; see [extension points](notes/2026-11-14-extension-points.md); owner: runtime. |
 | OQ-23 | How does live video reach the browser? | **Not blocking for the first-boot milestone**, which uses a snapshot. Live view decides whether 8555 is exposed on `lan0`, whether go2rtc needs authentication, and how much video is proxied through `bitternd`. 8555 stays closed on `lan0` until this is answered, matching the current renderer. | Direct WebRTC on 8555 with go2rtc authentication; WebRTC or HLS proxied through `bitternd`; snapshots only in v1. | Resolve with the ADR in [BIT-023](plan/implementation-plan.md#bit-023-live-view); Tailscale plus the loopback Frigate UI is the interim verification path. See [media surfaces note](notes/2026-11-14-media-surfaces.md) and [NVR note](notes/2026-11-15-nvr-tailscale-interim-path.md); owner: frontend. |
 | OQ-25 | Should the appliance offer a local kiosk UI on an attached display? | **Deferred, not decided; not blocking.** The idea is a local full-screen view beside the network UI, but it adds a second session and auth path and depends on live view, a display choice and a recovery design. Current thinking: reuse the existing Go template and HTMX UI through a loopback TLS endpoint, with a kiosk principal, a local credential or PIN, and an explicit admin unlock, not a UI fork. | No local session in v1; a kiosk session reusing `bittern-ui`; a separate kiosk UI. | Deferred until after the v1 hardware gate; answer OQ-23, choose the display and write an ADR before implementation. See [kiosk mode note](notes/2026-11-15-kiosk-mode.md); owner: frontend. |
-| OQ-26 | What is the minimum touch-target size for the Bittern UI? | BIT-020 says only "touch-friendly", so the browser check cannot pass or fail a control and the same layout work may be done twice. WCAG 2.2 AA SC 2.5.8 sets 24 by 24 CSS pixels as the minimum; Apple and Material guidance use 44 pt and 48 dp; a 44 pixel floor changes row heights and control spacing on every page. | 24 by 24 CSS pixels, the WCAG 2.2 AA floor; 44 by 44 CSS pixels, common practice and stricter for touch; 24 as the hard floor with 44 for primary actions; no numeric floor, review only. | [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally fails below 24 by 24 and warns below 44 by 44. Measure the current screens from that warning list, then decide the floor and update the check constant; owner: frontend. |
+| OQ-26 | What is the minimum touch-target size for the Bittern UI? | BIT-020 says only "touch-friendly", so the browser check cannot pass or fail a control and the same layout work may be done twice. WCAG 2.2 AA SC 2.5.8 sets 24 by 24 CSS pixels as the minimum; Apple and Material guidance use 44 pt and 48 dp; a 44 pixel floor changes row heights and control spacing on every page. | 24 by 24 CSS pixels, the WCAG 2.2 AA floor; 44 by 44 CSS pixels, common practice and stricter for touch; 24 as the hard floor with 44 for primary actions; no numeric floor, review only. | [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally fails below 24 by 24 and warns below 44 by 44. The current screens were measured on 2026-11-21; see the measurement note below. Decide the floor and update the check constant; owner: frontend. |
 | OQ-27 | Is the responsive scope 360 or 390 CSS pixels wide? | BIT-020's scope says the layout works from a 360 CSS pixel phone, its acceptance and the UX-8 principle measure at 390 by 844, and the [UI README](../ui/README.md) says 360 to 390. A check at 390 alone can pass a layout that breaks at 360, so a green run at one width does not prove the stated scope. The browser check now measures both widths; the acceptance width remains undecided. | Check 390 only, matching acceptance; check 360 only, matching scope; check both widths; keep 360 as the design floor and 390 as the acceptance width. | [ADR 0025](adr/0025-browser-check-for-the-responsive-ui.md) provisionally measures 390 by 844. Since 2026-11-17 the check also measures 360 by 800 and passes both widths; see the measurement note below. Decide whether 360 is the design floor and 390 the acceptance width, or 360 becomes the acceptance width; owner: frontend. |
-| OQ-28 | Are browser-check screenshots committed, gitignored build artifacts, or only linked? | BIT-020 requires a screenshot per screen and says the screenshots are checked in with the browser test or linked from the UI README. A binary per route and width on every change is repository weight and review noise; an artifact that is not kept cannot be compared later, and a link can rot. | Commit them under `tests/browser/screenshots/`; keep them as gitignored artifacts under `build/`; commit none and link a per-run artifact directory; commit a curated set per release. | Decide before BIT-020 lands, so the output directory and `.gitignore` need no rewrite. No screenshot is committed while this is open; owner: maintainer. |
+| OQ-28 | Are browser-check screenshots committed, gitignored build artifacts, or only linked? | BIT-020 requires a screenshot per screen and says the screenshots are checked in with the browser test or linked from the UI README. A binary per route and width on every change is repository weight and review noise; an artifact that is not kept cannot be compared later, and a link can rot. | Commit them under `tests/browser/screenshots/`; keep them as gitignored artifacts under `build/`; commit none and link a per-run artifact directory; commit a curated set per release. | BIT-020 landed on 2026-11-17 and writes gitignored `build/ui-screenshots/`; see the current-state note below. Decide the retention policy. No screenshot is committed while this is open; owner: maintainer. |
 | OQ-29 | How do later UI tickets extend the browser check route list? | Updates, logs, support, reset and live view do not exist yet, so the check cannot cover them, and BIT-022, BIT-023, BIT-024, BIT-025, BIT-030 and BIT-031 all cite the BIT-020 checks. Without a rule each ticket either adds routes ad hoc or silently stays uncovered. | Every UI ticket adds its routes to the manifest in the same change; a separate coverage ticket per surface; the check derives routes from the UI README route table; no extension until the surface exists. | Answered provisionally on 2026-11-17: every UI ticket adds its routes to the [browser-check manifest](../tests/browser/routes.json) in the same change, and the manifest drift test fails a missing route instead of letting it stay unnoticed. This is a working rule, not a review decision, so it stays provisional; owner: frontend. |
 | OQ-30 | Is bulk camera add in scope for v1, and if so what is the batch flow? | The [Level 2 hardware run](notes/2026-11-17-level2-hardware-run.md) reported that the one-camera-at-a-time flow will not support adding many cameras at once. The MVP asks for four cameras in under 30 minutes, and a batch flow changes discovery, credential collection, reservation writing, review, apply atomicity and failure handling. | Sequential add from the listing ([BIT-029](plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing)); select several discovered cameras and adopt them in one batch; import a list of addresses and credentials; defer bulk add until measured evidence shows sequential add misses the budget. | Measure the sequential add time after BIT-029, then decide against the four-camera MVP budget; owner: frontend. |
+| OQ-31 | May a missing recording drive block boot? | ADR 0014 requires the drive to be mounted at boot and calls a missing drive a hard failure, with Frigate not starting and the UI reporting the fault. `storage-setup.sh` writes an fstab line without `nofail`, so an unplugged or failed enclosure fails `local-fs.target` and a headless appliance needs a console. The question is whether the whole boot blocks or only storage and Frigate degrade. | Keep the hard fstab failure; a systemd mount unit with `nofail` plus an explicit degraded storage state and a Frigate start gate; a mount that falls back to the OS disk (rejected in the note below). | Measure the boot and Frigate behaviour on the GK41 with the enclosure unplugged, then write an ADR that settles the mount unit, the start gate and the status state; owner: image/runtime. |
 
 **OQ-10 reference device.** The reference device for
 [BIT-027](plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability) is
@@ -86,6 +90,12 @@ snapshot, events, and field quirks. Its model and firmware are added to the test
 this question when the device is tested, with its services, profiles, authentication, and each quirk
 and the evidence for it. No credential, serial number, MAC address, or site identifier is recorded.
 Until that row exists the model is a candidate, not a supported camera.
+
+**OQ-26 measurement.** On 2026-11-21 the browser-check warning list was read for this
+question. The warning list is all text links 27 to 32 CSS pixels high; the candidate radio is 24 by
+24 and passes the floor. The check reports 0 failures at the provisional 24 by 24 floor. This is a
+measurement of the current screens against the provisional constants, not a decision between 24,
+44, 24 with 44 for primary actions, or no numeric floor.
 
 **OQ-27 measurement.** On 2026-11-17 the browser check added 360 by 800 to its existing 390 by 844
 and 1280 by 800 viewports. At two widths it had passed 34 route-width screens with 0 failures and
@@ -96,7 +106,39 @@ by the parent paragraph. `ui/static/bittern.css` now lays that row out as a wrap
 `ui/templates/status.html` gives the row its class. The re-run passed 51 screens with 0 failures and
 171 warnings, 57 per width; the 44 pixel warning set did not grow. This proves the current layout at
 360 and at 390, but it does not decide whether 360 is the design floor while 390 stays the
-acceptance width, or whether 360 becomes the acceptance width.
+acceptance width, or whether 360 becomes the acceptance width. The layout breakpoints are 38rem,
+44rem and 60rem, so neither width is a midpoint sample; both widths are measured and the acceptance
+width remains open.
+
+**OQ-28 current state.** As of 2026-11-21, BIT-020 has landed and `make ui-browser-check` writes one
+screenshot per route and width to gitignored `build/ui-screenshots/`, with no screenshot committed.
+That is the de facto gitignored-artifact option, not a recorded decision; the retention question
+stays open.
+
+**OQ-31 boot hazard.** Current behaviour: `packaging/storage-setup.sh` writes
+`UUID=<uuid> /var/lib/bittern/media ext4 defaults,noatime 0 2`, with no `nofail`, and the
+[POC runbook](runbooks/gk41-poc.md#prepare-the-recording-drive) forbids `nofail`. When the drive was
+present at install and is missing at the next boot, `local-fs.target` fails; on a headless appliance
+the expected result is emergency mode with no UI. That boot behaviour is inferred from the fstab
+line on 2026-11-21, not measured on the GK41. `install.sh` continues with a warning when no eligible
+drive is found, so an install with no drive writes no fstab line and still boots.
+
+Consequences: the owner loses the UI and the status page at the moment storage fails, so a cable,
+enclosure or power fault becomes a console visit. Frigate cannot start without media, which is
+correct, and recordings must not fall back to `/`, because filling the OS drive breaks updates and
+the appliance ([ADR 0014](adr/0014-dedicated-recording-drive.md),
+[ADR 0018](adr/0018-recording-capacity-pool.md)).
+
+Options: keep the hard fstab failure and accept emergency mode; use a systemd mount unit with
+`nofail`, an explicit degraded storage state and a Frigate start gate such as `RequiresMountsFor` or
+a mount-source check, so boot continues but recording does not start on the OS disk; or fall back to
+a mount on the OS disk. The fallback is rejected because it violates ADR 0014's separation and
+silently fills the OS drive, and it hides the fault.
+
+Recommended: the mount unit with `nofail`, the degraded storage state and the Frigate start gate,
+after measuring the boot and gate behaviour on the GK41. That option changes the runbook's blanket
+no-`nofail` rule and the reading of ADR 0014's "must be mounted at boot", so it needs an ADR; this
+note does not decide it.
 
 ## Dependencies between questions
 

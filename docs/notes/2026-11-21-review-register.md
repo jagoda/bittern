@@ -1,7 +1,8 @@
 # Review register: four audits, verified and ranked
 
 - Date: 2026-11-21
-- Status: consolidated register; verification only, no fix applied, no plan, ticket, or code edit
+- Status: consolidated register; findings and rankings unchanged. Follow-up on 2026-11-21 creates
+  BIT-037 to BIT-041 from the proposed list and records OQ-31 from the decisions to frame.
 - Scope: the four 2026-11-21 review notes and the flow-layer inventory, checked against the tree at
   `3cd197f`; the audits themselves were read at `b1d4c4e`
 - Related: [document truth](2026-11-21-review-docs-truth.md),
@@ -174,35 +175,49 @@ cites that line.
 
 ## Proposed tickets
 
-- **N1, Harden the recording-drive stopgap.** Scope: a lock, a fail-closed root guard, a
-  device-identity re-check before `mkfs`, an interrupt-safe format, fstab normalisation and
-  durability, and a UUID freshness check. Owns R07, R08, R09, R10, R11, R52 and R53. This is the
-  stopgap script, not the BIT-012 product path; the band-2 rows are the pre-rerun subset.
-- **N2, Make the offline and QEMU gates fail closed.** Scope: strip every package the installer
-  claims, add a second disk and assert the media mount source, stop Docker before install, make
-  skipped renderer hooks visible or fatal, and make the fixture and status goldens test the rendered
-  output. Owns R17, R18, R60, R61, R66 and the test half of R67.
-- **N3, Make `install.sh` fail closed and name its state.** Scope: distinguish storage exit codes,
-  back up and restore the resolver, ship a `port=0` drop-in or defer dnsmasq enablement, remove the
-  new Docker policy on failure, and make the dry run print the storage plan. Owns R02, R14, R15, R54
-  and R55.
-- **N4, Confine `--root` scripts and prove file ownership.** Scope: gate `systemctl`, `docker`,
-  `nft` and `apt-get` on `ROOT=/`, require `--fstab` to resolve under `--root`, and require the
-  generated header for a regular network file. Owns R12 and R13.
-- **N5, Plan and ticket truth pass.** Scope: the plan current state and queue history, ticket
-  status lines, the unqueued tickets, the session briefs and prompts, the changelog order, the
-  design-doc status lines, and the undated pins. Owns R01, R04, R19, R46, R47, R49, R50 and R51.
+These became [BIT-037](../plan/implementation-plan.md#bit-037-harden-the-recording-drive-stopgap)
+to [BIT-041](../plan/implementation-plan.md#bit-041-plan-and-ticket-truth-pass) on 2026-11-21. The row
+IDs below are the register's; the tickets hold the scope.
+
+- **N1, Harden the recording-drive stopgap.** Now
+  [BIT-037](../plan/implementation-plan.md#bit-037-harden-the-recording-drive-stopgap). Scope: the
+  ST-11 interrupt exit and the ST-12 live-options check. The storage-safety commit already closed
+  R07, R08, R09, R52 and R53 and the format and normalisation halves of R10 and R11. This is the
+  stopgap script, not the BIT-012 product path.
+- **N2, Make the offline and QEMU gates fail closed.** Now
+  [BIT-038](../plan/implementation-plan.md#bit-038-make-the-offline-and-qemu-gates-fail-closed).
+  Scope: strip every package the installer claims, add a second disk and assert the media mount
+  source, stop Docker before install, make skipped renderer hooks visible or fatal, and make the
+  fixture and status goldens test the rendered output. Owns R17, R18, R60, R61, R66 and the test half
+  of R67. The existing package strip already removes `docker-cli` and `systemd-resolved`.
+- **N3, Make `install.sh` fail closed and name its state.** Now
+  [BIT-039](../plan/implementation-plan.md#bit-039-make-installsh-fail-closed-and-name-its-state).
+  Scope: distinguish storage exit codes, back up and restore the resolver, ship a `port=0` drop-in or
+  defer dnsmasq enablement, remove the new Docker policy on failure, and make the dry run print the
+  storage plan. Owns R02, R14, R15, R54 and R55.
+- **N4, Confine `--root` scripts and prove file ownership.** Now
+  [BIT-040](../plan/implementation-plan.md#bit-040-confine-test-root-scripts-and-prove-file-ownership).
+  Scope: gate `systemctl`, `docker` and `nft` on `ROOT=/`, require the generated header for a regular
+  network file, and keep the existing `--fstab` confinement and `apt-get` guard. Owns R12 (cleanup
+  half) and R13.
+- **N5, Plan and ticket truth pass.** Now
+  [BIT-041](../plan/implementation-plan.md#bit-041-plan-and-ticket-truth-pass). Scope: the unqueued
+  tickets and their owners, and the design evidence the docs-truth commit did not correct. That
+  commit closed R01, R04, R19, R47, R50 and R51 and the status-line half of R46; this ticket owns R46
+  (remainder) and R49.
 
 ## Decisions to frame
 
-These are open questions for the maintainer, not decisions taken here. No open-question or ADR file
-is edited in this change.
+These are open questions for the maintainer, not decisions taken here. The boot hazard is now OQ-31;
+no ADR is written in this change.
 
-**ST-9, the boot hazard.** Options: keep the current line and accept emergency mode; add `nofail`
-and gate Frigate on the media mount; add `nofail` alone; replace the fstab line with a required
-mount unit. Recommended: `nofail` plus a Frigate start gate and a status storage-present check, so
-an absent enclosure degrades and recordings never fall back to `/`; record the reversal of the
-runbook's blanket no-`nofail` rule in a new ADR.
+**ST-9, the boot hazard
+([OQ-31](../open-questions.md#oq-31-may-a-missing-recording-drive-block-boot)).** Options: keep the
+current line and accept emergency mode; use a systemd mount unit with `nofail` and an explicit
+degraded storage state, with Frigate gated on the media mount; or mount on the OS disk (rejected,
+because it silently fills the OS drive and breaks updates). Recommended: `nofail` plus a Frigate
+start gate and a status storage-present check, so an absent enclosure degrades and recordings never
+fall back to `/`; record the reversal of the runbook's blanket no-`nofail` rule in a new ADR.
 
 **OQ-26, the touch-target floor.** Options: 24 by 24, 44 by 44, 24 as the hard floor with 44 for
 primary actions, or no numeric floor. The measurements now exist: the warning list is all text links
