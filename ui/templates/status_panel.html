@@ -137,7 +137,7 @@
   <dl class="facts">
     <dt>Media path</dt>
     <dd>{{.Status.Sections.Storage.Path}}</dd>
-    <dt>Path present</dt>
+    <dt>Drive present</dt>
     <dd>{{yesno .Status.Sections.Storage.Present}}</dd>
     <dt>Free space</dt>
     <dd>{{bytesPtr .Status.Sections.Storage.FreeBytes}}</dd>
@@ -148,6 +148,15 @@
     <dt>Missing members</dt>
     <dd>{{if .Status.Sections.Storage.MissingMembers}}{{join .Status.Sections.Storage.MissingMembers ", "}}{{else}}None{{end}}</dd>
   </dl>
+  {{if eq .Status.Sections.Storage.DetailState "not-attached"}}
+  <p>The recording drive is not attached. The UI, network, and camera management still work; recording is stopped. Connect the drive and reboot, then check storage again.</p>
+  {{else if eq .Status.Sections.Storage.DetailState "not-mounted"}}
+  <p>The recording drive is attached but {{.Status.Sections.Storage.Path}} is not mounted. The UI, network, and camera management still work; recording is stopped. Check the fstab line and the mount, then rerun <code>storage-setup.sh</code>.</p>
+  {{else if eq .Status.Sections.Storage.DetailState "write-test-failed"}}
+  <p>The recording media is mounted but failed its write test. The UI, network, and camera management still work; recording fails until the drive is repaired or replaced.</p>
+  {{else if eq .Status.Sections.Storage.DetailState "ready"}}
+  <p>The recording drive is mounted and passed its write test.</p>
+  {{end}}
   {{end}}
 </section>
 

@@ -58,33 +58,49 @@ func storageCheck(document status.Document) StorageCheck {
 		Free:    storageAmount(section.FreeBytes, "Unavailable"),
 		Reserve: storageAmount(section.ReserveBytes, "Unknown"),
 	}
-	if section.State != status.SectionOK && section.State != status.SectionDegraded {
+	if section.State == status.SectionUnknown {
 		check.Detail = unavailableDetail("storage", section.State, document.Reason)
 		return check
 	}
 
 	details := make([]string, 0, 4)
-	if section.Present {
-		details = append(details, "The recording drive is present with "+check.Free+" free and a "+check.Reserve+" reserve.")
-	} else {
-		details = append(details, "The recording drive at "+check.Path+" is missing.")
+	switch section.DetailState {
+	case status.StorageDetailNotAttached:
+		details = append(details, "The recording drive is not attached"+storageMissingMembersClause(section)+". The UI, network, and camera management still work; recording is stopped. Connect the drive and reboot, then check storage again.")
+	case status.StorageDetailNotMounted:
+		details = append(details, "The recording drive is attached but "+check.Path+" is not mounted. The UI, network, and camera management still work; recording is stopped. Check the fstab line and the mount, then rerun storage-setup.sh.")
+	case status.StorageDetailWriteTestFailed:
+		details = append(details, "The recording media is mounted but failed its write test. The UI, network, and camera management still work; recording fails until the drive is repaired or replaced.")
+	case status.StorageDetailReady:
+		details = append(details, "The recording drive is mounted with "+check.Free+" free and a "+check.Reserve+" reserve.")
+	default:
+		details = append(details, "The recording-storage detail state is unavailable.")
 	}
 	if section.MemberCount != nil {
 		details = append(details, memberCountDetail(*section.MemberCount))
 	}
-	if len(section.MissingMembers) > 0 {
+	if len(section.MissingMembers) > 0 && section.DetailState == status.StorageDetailReady {
 		details = append(details, "Missing pool members: "+strings.Join(section.MissingMembers, ", ")+".")
 	} else if section.MemberCount != nil {
 		details = append(details, "No pool members are missing.")
 	}
-	if section.State == status.SectionDegraded {
-		details = append([]string{"The storage check is degraded."}, details...)
+	if section.State != status.SectionOK {
+		if section.State == status.SectionDegraded {
+			details = append([]string{"The storage check is degraded."}, details...)
+		}
 		if reason := strings.TrimSpace(document.Reason); reason != "" {
 			details = append(details, "Status reason: "+strings.TrimSuffix(reason, ".")+".")
 		}
 	}
 	check.Detail = strings.Join(details, " ")
 	return check
+}
+
+func storageMissingMembersClause(section status.StorageSection) string {
+	if len(section.MissingMembers) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(section.MissingMembers, ", ")
 }
 
 func interfaceAddress(section status.InterfaceSection) string {

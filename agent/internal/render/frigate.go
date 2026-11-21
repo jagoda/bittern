@@ -674,13 +674,19 @@ func frigateUnit(cfg *config.Config) string {
 	if media == "" {
 		media = frigateDefaultMedia
 	}
+	// The media mount is a hard start gate, not a path-exists condition.
+	// systemd creates the mount point directory when a nofail mount fails, so
+	// ConditionPathExists=/var/lib/bittern/media would pass on the OS disk and
+	// Frigate would record into the root filesystem. RequiresMountsFor orders
+	// the unit after the mount, and the ExecStartPre assertion refuses to
+	// start unless the path is actually a mount point.
 	return fmt.Sprintf(`[Unit]
 Description=Bittern Frigate NVR
 Documentation=file:///usr/share/doc/bittern/README.md
 Requires=docker.service
+RequiresMountsFor=%s
 After=docker.service network-online.target
 Wants=network-online.target
-ConditionPathExists=%s
 ConditionPathExists=%s
 ConditionPathExists=%s
 
@@ -688,6 +694,7 @@ ConditionPathExists=%s
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/var/lib/bittern/compose
+ExecStartPre=/usr/bin/mountpoint -q %s
 ExecStart=/usr/bin/docker-compose --file %s up --detach --remove-orphans
 ExecStop=/usr/bin/docker-compose --file %s down --remove-orphans
 TimeoutStartSec=600
@@ -695,7 +702,7 @@ TimeoutStopSec=180
 
 [Install]
 WantedBy=multi-user.target
-`, frigateLiveConfig, frigateLiveCompose, media, frigateLiveCompose, frigateLiveCompose)
+`, media, frigateLiveConfig, frigateLiveCompose, media, frigateLiveCompose, frigateLiveCompose)
 }
 
 func marshalGenerated(schemaVersion int, value any) ([]byte, error) {

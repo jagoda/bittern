@@ -22,7 +22,18 @@ func TestGoldenStatusDocuments(t *testing.T) {
 		return FrigateObservation{LastError: "dial tcp 127.0.0.1:5000: connect: connection refused"}
 	})
 	degraded.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
-		return StorageObservation{LastError: "stat /var/lib/bittern/media: no such file or directory"}
+		return StorageObservation{
+			Mounted:        true,
+			Present:        true,
+			FreeBytes:      uint64Pointer(1 << 30),
+			MemberCount:    intPointer(1),
+			MissingMembers: []string{},
+		}
+	})
+
+	mountMissing := healthyProbes(t)
+	mountMissing.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+		return StorageObservation{MissingMembers: []string{"UUID=bootable-media-0000"}}
 	})
 
 	notConfigured := healthyProbes(t)
@@ -39,6 +50,7 @@ func TestGoldenStatusDocuments(t *testing.T) {
 	}{
 		{name: "healthy", probes: healthy, golden: "testdata/golden/healthy.json"},
 		{name: "degraded", probes: degraded, golden: "testdata/golden/degraded.json"},
+		{name: "storage-missing", probes: mountMissing, golden: "testdata/golden/storage-missing.json"},
 		{name: "not-configured", probes: notConfigured, golden: "testdata/golden/not-configured.json"},
 	}
 

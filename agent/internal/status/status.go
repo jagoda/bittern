@@ -132,13 +132,32 @@ type FrigateSection struct {
 	LastError   string       `json:"last_error"`
 }
 
-// StorageSection reports the recording media path. MemberCount counts the
-// recording targets known to schema version 1; pool member enumeration arrives
-// with the ADR 0018 schema change.
+// The documented storage detail states from ADR 0028. DetailState is empty
+// only when the probe cannot read the mount table, in which case the section
+// severity is degraded and reason names the probe error. The section severity
+// stays ok, degraded, failed, or unknown; the three failure details are
+// degraded because the appliance is still reachable and the owner can act.
+// The values are plain strings so a template can compare them directly.
+const (
+	StorageDetailReady           = "ready"
+	StorageDetailNotAttached     = "not-attached"
+	StorageDetailNotMounted      = "not-mounted"
+	StorageDetailWriteTestFailed = "write-test-failed"
+)
+
+// StorageSection reports the recording media path. Present is evidence that a
+// recording device for the path is attached, not that the directory exists;
+// the directory exists on the OS disk when a nofail mount fails, and treating
+// it as present is the fallback this contract prevents. DetailState is the
+// state: ready, not-attached, not-mounted, or write-test-failed. FreeBytes is
+// set only for a mounted path. MemberCount counts the recording targets known
+// to schema version 1; pool member enumeration arrives with the ADR 0018
+// schema change.
 type StorageSection struct {
 	State          SectionState `json:"state"`
 	Path           string       `json:"path"`
 	Present        bool         `json:"present"`
+	DetailState    string       `json:"detail_state"`
 	FreeBytes      *uint64      `json:"free_bytes"`
 	ReserveBytes   *uint64      `json:"reserve_bytes"`
 	MemberCount    *int         `json:"member_count"`

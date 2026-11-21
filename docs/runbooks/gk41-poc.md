@@ -161,8 +161,18 @@ explicit approval when a person runs it. `--device` still runs every safety chec
 applies only to the exact path that was named: when the filesystem is on a partition, name the
 partition (`--device /dev/sdb1`). Naming the whole disk is refused with the partition commands,
 because formatting it would destroy a path the operator never approved. Do not use `mkfs`
-by hand unless the manual fallback below is required. Do not use `nofail`: a missing recording drive
-is a hard failure, not a silent fallback to the OS drive.
+by hand unless the manual fallback below is required.
+
+The fstab line carries `nofail` and `x-systemd.device-timeout=30s`. A missing recording drive does
+not block boot: an unplugged or dead enclosure leaves `/var/lib/bittern/media` as a directory on the
+OS disk, the appliance boots, and the UI still answers so the owner can see the fault. Recordings
+never fall back to the OS disk: the rendered `bittern-frigate.service` has
+`RequiresMountsFor=/var/lib/bittern/media` and an `ExecStartPre` that fails unless the path is a
+mount point, and the status storage detail state reports the drive as not attached, attached but
+not mounted, or failing its write test. `storage-setup.sh` replaces an older line without these options
+on its next run, so an installed appliance migrates without editing `/etc/fstab` by hand. The reason
+for the old no-`nofail` rule still holds: a silent fallback to the OS disk fills the root filesystem
+and breaks updates. The boot safety now comes from the mount assertion, not from failing the boot.
 
 ### Manual fallback
 
@@ -180,7 +190,7 @@ sudo install -d -m 0755 /var/lib/bittern/media
 sudo mount "$DISK" /var/lib/bittern/media
 sudo chmod 0755 /var/lib/bittern/media
 UUID=$(sudo blkid -s UUID -o value "$DISK")
-printf '%s\n' "UUID=$UUID /var/lib/bittern/media ext4 defaults,noatime 0 2"
+printf '%s\n' "UUID=$UUID /var/lib/bittern/media ext4 defaults,noatime,nofail,x-systemd.device-timeout=30s 0 2"
 sudoedit /etc/fstab
 sudo mount -a
 findmnt -T /var/lib/bittern/media
@@ -189,6 +199,8 @@ findmnt -n -o SOURCE /var/lib/bittern/media
 ```
 
 - [ ] Confirm the media source is the recording device and not the root source.
+- [ ] Confirm the media line carries the boot-safety options:
+      `grep -F 'nofail,x-systemd.device-timeout=30s' /etc/fstab` matches the media line.
 - [ ] Pool mount units and mergerfs are product work
       ([BIT-012](../plan/implementation-plan.md#bit-012-storage-selection-and-preparation)). This
       single fstab mount and `storage-setup.sh` are the POC workaround only. BIT-012 replaces the
@@ -679,6 +691,36 @@ sudo cat /var/lib/bittern/current
 sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool
 systemctl status bittern-frigate.service --no-pager
 ```
+
+### Missing recording drive
+
+The Frigate unit requires the media mount, so a missing drive must stop recording without blocking
+boot and without falling back to the OS disk. Test it once after the first successful apply.
+
+- [ ] Power off, remove the recording enclosure, and power on. The appliance boots, the UI answers,
+      and `findmnt -T /var/lib/bittern/media` has no output.
+- [ ] Confirm Frigate did not start and the status reports degraded storage:
+
+```sh
+systemctl is-active bittern-frigate.service
+sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+s = d["sections"]["storage"]
+assert s["state"] == "degraded", s
+assert s["detail_state"] == "not-attached", s
+assert s["present"] is False, s
+assert s["free_bytes"] is None, s
+assert "is not attached" in d["reason"], d["reason"]
+print("storage-degraded-no-fallback")
+'
+```
+
+- [ ] Confirm nothing was recorded into the OS disk: `sudo ls -la /var/lib/bittern/media` lists no
+      camera recordings or database, and `du -sh /var/lib/bittern/media` stays small. Stop here if
+      either check shows Frigate data; the mount assertion failed and the run is a failure.
+- [ ] Reconnect the drive and reboot. Storage returns to `ok` with `detail_state: ready`, and
+      Frigate starts without a manual enable or start.
 
 ## Coral and VAAPI
 

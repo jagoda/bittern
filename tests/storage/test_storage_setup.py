@@ -714,7 +714,10 @@ class StorageSetupTest(unittest.TestCase):
         return lines
 
     def expected_fstab(self, uuid: str) -> str:
-        return f"UUID={uuid} {self.media} ext4 defaults,noatime 0 2"
+        return (
+            f"UUID={uuid} {self.media} ext4 "
+            f"defaults,noatime,nofail,x-systemd.device-timeout=30s 0 2"
+        )
 
     def assert_untouched(self) -> None:
         self.assertFalse(self.fstab.exists(), "fstab was written")
@@ -798,6 +801,36 @@ class StorageSetupTest(unittest.TestCase):
         self.assertIn("already configured", result.stdout)
         self.assertIn("recording storage verified", result.stdout)
         self.assertEqual(before, self.snapshot())
+        log = self.command_log()
+        self.assertNotIn("mount ", log)
+        self.assertNotIn("mkfs.ext4", log)
+
+    def test_existing_line_without_boot_safety_options_is_migrated(self) -> None:
+        """An installed appliance gains nofail and the timeout on the next run."""
+        self.whole_disk_fixture()
+        self.media.mkdir(parents=True)
+        self.media.chmod(0o755)
+        old_line = f"UUID={MEDIA_UUID} {self.media} ext4 defaults,noatime 0 2"
+        self.fstab.write_text(old_line + "\n", encoding="utf-8")
+        (self.root / "fake" / "mounts").write_text(
+            f"/dev/sdb\t{self.media.resolve()}\text4\n", encoding="utf-8"
+        )
+
+        before = self.snapshot()
+        planned = self.run_storage("--dry-run")
+        self.assertEqual(planned.returncode, 0, planned.stdout + planned.stderr)
+        self.assertIn(old_line, planned.stdout)
+        self.assertIn(self.expected_fstab(MEDIA_UUID), planned.stdout)
+        self.assertIn("dry run complete: no changes", planned.stdout)
+        self.assertEqual(before, self.snapshot(), "dry run changed the tree")
+
+        migrated = self.run_storage()
+        self.assertEqual(migrated.returncode, 0, migrated.stdout + migrated.stderr)
+        self.assertEqual(
+            self.fstab_media_lines(),
+            [self.expected_fstab(MEDIA_UUID).split()],
+        )
+        self.assertNotIn(old_line, self.fstab.read_text(encoding="utf-8"))
         log = self.command_log()
         self.assertNotIn("mount ", log)
         self.assertNotIn("mkfs.ext4", log)

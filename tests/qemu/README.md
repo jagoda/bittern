@@ -51,7 +51,9 @@ sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils openssh-client
 
 The camera guest installs `ffmpeg` with cloud-init. The appliance guest installs `docker.io`,
 `docker-cli`, `docker-compose`, `nftables`, `dnsmasq`, `chrony`, and `curl`, and prepares
-`/var/lib/bittern/media`. Debian 13 splits the Docker CLI (`/usr/bin/docker`) into `docker-cli`,
+`/var/lib/bittern/media`. Since 2026-11-21 the Frigate unit starts only when that path is a mount
+point, so the directory alone no longer satisfies the camera apply; the mounted second recording
+disk belongs to BIT-038. Debian 13 splits the Docker CLI (`/usr/bin/docker`) into `docker-cli`,
 which `docker.io` only recommends. Those installs happen inside the guests on first boot and need
 outbound access through QEMU user networking. The host does not need Docker. The `firstboot`
 scenario also needs a Go toolchain on the host to build the two static binaries and `zbarimg` from

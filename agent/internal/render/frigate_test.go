@@ -3,6 +3,7 @@ package render
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -213,15 +214,67 @@ func TestFrigateUnitStartsAndStopsCompose(t *testing.T) {
 	for _, want := range []string{
 		"Type=oneshot",
 		"RemainAfterExit=yes",
+		"RequiresMountsFor=/var/lib/bittern/media",
+		"ExecStartPre=/usr/bin/mountpoint -q /var/lib/bittern/media",
 		"ExecStart=/usr/bin/docker-compose --file " + frigateLiveCompose + " up --detach",
 		"ExecStop=/usr/bin/docker-compose --file " + frigateLiveCompose + " down",
 		"ConditionPathExists=" + frigateLiveConfig,
 		"ConditionPathExists=" + frigateLiveCompose,
-		"ConditionPathExists=/var/lib/bittern/media",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit file lacks %q:\n%s", want, unit)
 		}
+	}
+	// A path-exists condition passes on the plain directory systemd creates
+	// when a nofail mount fails, which is the OS-disk fallback this unit must
+	// refuse. The media gate is the mount, never the directory.
+	for _, forbidden := range []string{
+		"ConditionPathExists=/var/lib/bittern/media",
+	} {
+		if strings.Contains(unit, forbidden) {
+			t.Errorf("unit file still gates media on %q:\n%s", forbidden, unit)
+		}
+	}
+}
+
+func TestFrigateUnitUsesConfiguredMountPoint(t *testing.T) {
+	cfg, validationErrors := config.Load(filepath.Join(repoRoot(t), "schema/examples/poc-gk41.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("fixture did not validate: %v", validationErrors)
+	}
+	mountPoint := "/srv/bittern-recordings"
+	cfg.Storage.Recording.MountPoint = &mountPoint
+	files, err := Render(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := fileNamed(t, files, "systemd/bittern-frigate.service")
+	for _, want := range []string{
+		"RequiresMountsFor=" + mountPoint,
+		"ExecStartPre=/usr/bin/mountpoint -q " + mountPoint,
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit file lacks %q for the configured mount point:\n%s", want, unit)
+		}
+	}
+	if strings.Contains(unit, "/var/lib/bittern/media") {
+		t.Errorf("unit file still names the default media path:\n%s", unit)
+	}
+}
+
+func TestFrigateUnitMountAssertionDistinguishesMountFromDirectory(t *testing.T) {
+	const mountpoint = "/usr/bin/mountpoint"
+	if _, err := os.Stat(mountpoint); err != nil {
+		t.Skipf("%s is not installed; the unit's gate fails closed without it", mountpoint)
+	}
+	directory := t.TempDir()
+	if err := exec.Command(mountpoint, "-q", directory).Run(); err == nil {
+		t.Fatalf("%s is a plain directory on the OS disk but the start gate accepted it", directory)
+	}
+	// /proc is a real mount point on every supported kernel, so the same
+	// assertion passes for a mounted path.
+	if err := exec.Command(mountpoint, "-q", "/proc").Run(); err != nil {
+		t.Fatalf("the start gate rejected /proc, which is a mount point: %v", err)
 	}
 }
 

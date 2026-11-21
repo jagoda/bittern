@@ -60,6 +60,7 @@ func healthyProbes(t *testing.T) Probes {
 		}),
 		Storage: StorageProbeFunc(func(context.Context, string) StorageObservation {
 			return StorageObservation{
+				Mounted:        true,
 				Present:        true,
 				FreeBytes:      uint64Pointer(1 << 40),
 				MemberCount:    intPointer(1),
@@ -317,12 +318,85 @@ func TestFaultsMapToDocumentedStates(t *testing.T) {
 			wantStorage: SectionOK,
 		},
 		{
-			name: "media path missing",
+			name: "storage probe failure",
 			path: "/etc/bittern/appliance.yaml",
 			probes: func(t *testing.T) Probes {
 				probes := healthyProbes(t)
 				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
-					return StorageObservation{LastError: "no such file or directory"}
+					return StorageObservation{LastError: "read mount table: permission denied"}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionDegraded,
+		},
+		{
+			name: "recording drive not attached",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+					return StorageObservation{
+						MissingMembers: []string{"UUID=recordings-0000"},
+					}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionDegraded,
+		},
+		{
+			name: "recording drive attached but not mounted",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+					return StorageObservation{Present: true}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionDegraded,
+		},
+		{
+			name: "recording drive not attached or configured",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+					return StorageObservation{}
+				})
+				return probes
+			},
+			wantState:   StateDegraded,
+			wantConfig:  SectionOK,
+			wantRender:  SectionOK,
+			wantFrigate: SectionOK,
+			wantStorage: SectionDegraded,
+		},
+		{
+			name: "mounted media fails its write test",
+			path: "/etc/bittern/appliance.yaml",
+			probes: func(t *testing.T) Probes {
+				probes := healthyProbes(t)
+				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+					return StorageObservation{
+						Mounted:        true,
+						Present:        true,
+						FreeBytes:      uint64Pointer(1 << 40),
+						MemberCount:    intPointer(1),
+						MissingMembers: []string{},
+						WriteError:     "read-only file system",
+					}
 				})
 				return probes
 			},
@@ -339,6 +413,7 @@ func TestFaultsMapToDocumentedStates(t *testing.T) {
 				probes := healthyProbes(t)
 				probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
 					return StorageObservation{
+						Mounted:        true,
 						Present:        true,
 						FreeBytes:      uint64Pointer(1 << 40),
 						MemberCount:    intPointer(1),
@@ -376,6 +451,96 @@ func TestFaultsMapToDocumentedStates(t *testing.T) {
 			}
 			if document.Reason == "" {
 				t.Error("status reason is empty")
+			}
+		})
+	}
+}
+
+func TestStorageStatesAreDistinct(t *testing.T) {
+	tests := []struct {
+		name        string
+		observation StorageObservation
+		wantDetail  string
+		wantPresent bool
+		wantMissing int
+		wantReason  string
+	}{
+		{
+			name: "drive not attached",
+			// FreeBytes models a probe that measured the OS directory. The
+			// builder must drop it; it is not recording capacity.
+			observation: StorageObservation{
+				FreeBytes:      uint64Pointer(1 << 40),
+				MissingMembers: []string{"UUID=recordings-0000"},
+			},
+			wantDetail:  StorageDetailNotAttached,
+			wantMissing: 1,
+			wantReason:  "is not attached",
+		},
+		{
+			name:        "drive attached but not mounted",
+			observation: StorageObservation{Present: true, FreeBytes: uint64Pointer(1 << 40)},
+			wantDetail:  StorageDetailNotMounted,
+			wantPresent: true,
+			wantReason:  "attached but",
+		},
+		{
+			name: "mounted but failing its write test",
+			observation: StorageObservation{
+				Mounted:    true,
+				Present:    true,
+				FreeBytes:  uint64Pointer(1 << 40),
+				WriteError: "read-only file system",
+			},
+			wantDetail:  StorageDetailWriteTestFailed,
+			wantPresent: true,
+			wantReason:  "failed its write test",
+		},
+		{
+			name: "mounted and writable",
+			observation: StorageObservation{
+				Mounted:        true,
+				Present:        true,
+				FreeBytes:      uint64Pointer(1 << 40),
+				MissingMembers: []string{},
+			},
+			wantDetail:  StorageDetailReady,
+			wantPresent: true,
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			probes := healthyProbes(t)
+			probes.Storage = StorageProbeFunc(func(context.Context, string) StorageObservation {
+				return testCase.observation
+			})
+			document := newTestBuilder(t, probes).Build(context.Background())
+			storage := document.Sections.Storage
+			if storage.DetailState != testCase.wantDetail {
+				t.Fatalf("detail state = %q, want %q", storage.DetailState, testCase.wantDetail)
+			}
+			wantOverall := StateDegraded
+			if testCase.wantDetail == StorageDetailReady {
+				wantOverall = StateReady
+			}
+			if document.State != wantOverall {
+				t.Fatalf("overall state = %s, want %s (%s)", document.State, wantOverall, document.Reason)
+			}
+			if storage.Present != testCase.wantPresent {
+				t.Fatalf("present = %t, want %t", storage.Present, testCase.wantPresent)
+			}
+			if storage.State != SectionDegraded && storage.State != SectionOK {
+				t.Fatalf("storage state = %s, want ok or degraded", storage.State)
+			}
+			if len(storage.MissingMembers) != testCase.wantMissing {
+				t.Fatalf("missing members = %v, want %d", storage.MissingMembers, testCase.wantMissing)
+			}
+			if testCase.wantReason != "" && !strings.Contains(document.Reason, testCase.wantReason) {
+				t.Fatalf("reason %q does not name %q", document.Reason, testCase.wantReason)
+			}
+			if storage.DetailState != StorageDetailReady &&
+				storage.DetailState != StorageDetailWriteTestFailed && storage.FreeBytes != nil {
+				t.Fatalf("unmounted media reported free space: %d", *storage.FreeBytes)
 			}
 		})
 	}

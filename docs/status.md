@@ -23,7 +23,7 @@ configured check passed.
 | --- | --- | --- |
 | `booting` | The daemon has not completed its first authoritative build | Startup, before probes settle |
 | `ready` | Configuration and render are valid and every configured runtime check passed | Healthy appliance |
-| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable when a camera is configured, media path missing, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
+| `degraded` | Configuration is usable but at least one runtime check is unavailable or unhealthy | Frigate unreachable when a camera is configured, recording drive not attached, attached but not mounted, or failing its write test, pool member missing, free space below reserve, interface missing, carrier down, no IPv4 address |
 | `updating` | An update transaction owns the appliance state | BIT-009 transaction in progress |
 | `failed` | The configuration or render is not trustworthy | Config missing, invalid config, render error, render validation failure |
 
@@ -87,7 +87,7 @@ only when the probe fails.
 | `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
 | `frigate` | `configured`, `reachable`, `version`, `camera_count`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers |
 | `cameras` | `items[]` with `id`, `name`, `address`, `mac`, `vendor`, `model`, `enabled`, `stream`, `snapshot`, `recording`, `last_seen`, `detail`, `snapshot_at`, `snapshot_bytes` | The list comes from `appliance.yaml` and the camera health cache, not a live camera call. `snapshot` and `stream` are `unknown` until the wizard or an explicit test has run; `last_seen` is null until a check records it; `recording` follows the Frigate section |
-| `storage` | `path`, `present`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `free_bytes` is null when the path cannot be measured; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
+| `storage` | `path`, `present`, `detail_state`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `present` is evidence that a recording drive for the path is attached, not that the directory exists; `detail_state` is `ready`, `not-attached`, `not-mounted`, or `write-test-failed`, and is empty only when the section is `unknown` or the probe cannot read the mount table; `free_bytes` is null unless the path is mounted, so the OS filesystem is never measured as recording storage; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `current_slot`, `generation` | Both are null until BIT-009 implements the update transaction and a current-generation record |
 | `reset` | `level`, `completed_at` | Both are null until BIT-010 implements a reset record |
@@ -131,6 +131,33 @@ the product media path `/var/lib/bittern/media` when none is set. Pool member
 enumeration and per-member health wait for the mount and mergerfs work required
 by [ADR 0018](adr/0018-recording-capacity-pool.md). No status field path changed
 for schema version 2.
+
+The storage section carries the explicit detail state from
+[ADR 0028](adr/0028-missing-recording-drive-and-boot.md). Boot does not depend
+on the drive: the media fstab line carries `nofail` and an
+`x-systemd.device-timeout`, so a missing enclosure leaves the media directory on
+the OS filesystem and the appliance still boots and serves the UI.
+
+| Detail state | Evidence | Meaning |
+| --- | --- | --- |
+| `not-attached` | `present: false`, `free_bytes: null`, `missing_members` may name the expected device | No eligible recording device is present. The media path may exist as a directory. Connect the drive and reboot, or rerun `storage-setup.sh` |
+| `not-mounted` | `present: true`, `free_bytes: null` | A recording device is present, but the media path is not a mount point. Check the fstab line and the mount |
+| `write-test-failed` | `present: true`, `free_bytes` measured | The media path is a mount point, but the probe file cannot be written, synced, or removed |
+| `ready` | `present: true`, `free_bytes` measured, `state: ok` | The media path is a mount point and the write test passes |
+
+The three failure details set the section to `degraded`, because the appliance is
+still reachable and the owner can act; the overall state is `degraded` and the
+Frigate section names the stopped service. `detail_state` is empty only when the
+probe cannot read the mount table; the section is then `degraded` and `reason`
+names the probe error. The attached case comes from the block inventory, never
+from the media path: a plain directory on the OS disk is `not-attached` or
+`not-mounted`, never `ready`, and its free space is never recorded capacity. The
+write test creates and removes one small file and caches a pass for five
+minutes, so a status poll does not keep the recording disk busy; a failure is
+reported on the next build. The UI gives each detail state its own sentence and
+next action. `detail_state` is additive to status schema 1: no existing field
+path or value changed for a healthy appliance, and a reader must tolerate the
+new field as it must tolerate any unknown field.
 
 ## API
 

@@ -80,20 +80,118 @@ func TestHTTPFrigateProbeUnreachable(t *testing.T) {
 }
 
 func TestFileStorageProbe(t *testing.T) {
-	present := FileStorageProbe{}.Probe(context.Background(), t.TempDir())
-	if !present.Present || present.FreeBytes == nil || present.MemberCount == nil {
-		t.Fatalf("existing directory was not observed: %+v", present)
+	root := t.TempDir()
+	media := filepath.Join(root, "media")
+	if err := os.Mkdir(media, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if *present.MemberCount != 1 {
-		t.Fatalf("member count: %d", *present.MemberCount)
+	emptyFstab := filepath.Join(root, "fstab")
+	if err := os.WriteFile(emptyFstab, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mountInfo := filepath.Join(root, "mountinfo")
+	if err := os.WriteFile(mountInfo, []byte("1 0 0:1 / "+media+" rw - ext4 /dev/sdb1 rw\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
-	missing := FileStorageProbe{}.Probe(context.Background(), t.TempDir()+"/absent")
-	if missing.Present {
-		t.Fatalf("missing path was reported present: %+v", missing)
+	directory := filepath.Join(root, "plain")
+	if err := os.Mkdir(directory, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if missing.LastError == "" {
-		t.Fatal("missing path did not record an error")
+
+	probe := &FileStorageProbe{MountInfoPath: mountInfo, FstabPath: emptyFstab, DevRoot: filepath.Join(root, "dev")}
+	mounted := probe.Probe(context.Background(), media)
+	if !mounted.Mounted || !mounted.Present || mounted.FreeBytes == nil || mounted.MemberCount == nil {
+		t.Fatalf("mounted media was not observed: %+v", mounted)
+	}
+	if *mounted.MemberCount != 1 {
+		t.Fatalf("member count: %d", *mounted.MemberCount)
+	}
+	if mounted.WriteError != "" || mounted.LastError != "" {
+		t.Fatalf("mounted media reported an error: %+v", mounted)
+	}
+
+	plain := probe.Probe(context.Background(), directory)
+	if plain.Mounted || plain.Present {
+		t.Fatalf("a plain directory on the OS disk was reported as media: %+v", plain)
+	}
+	if plain.FreeBytes != nil {
+		t.Fatalf("an unmounted path reported OS-disk free space: %+v", plain)
+	}
+
+	missing := probe.Probe(context.Background(), filepath.Join(root, "absent"))
+	if missing.Mounted || missing.Present {
+		t.Fatalf("missing path was reported as media: %+v", missing)
+	}
+}
+
+func TestFileStorageProbeReportsAttachedDriveWithoutMount(t *testing.T) {
+	root := t.TempDir()
+	media := filepath.Join(root, "media")
+	if err := os.Mkdir(media, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fstab := filepath.Join(root, "fstab")
+	if err := os.WriteFile(fstab, []byte("UUID=media-uuid "+media+" ext4 defaults,noatime,nofail,x-systemd.device-timeout=30s 0 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mountInfo := filepath.Join(root, "mountinfo")
+	if err := os.WriteFile(mountInfo, []byte("1 0 0:1 / / rw - ext4 /dev/sda2 rw\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	devRoot := filepath.Join(root, "dev")
+	byUUID := filepath.Join(devRoot, "disk", "by-uuid")
+	if err := os.MkdirAll(byUUID, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(byUUID, "media-uuid"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	probe := &FileStorageProbe{MountInfoPath: mountInfo, FstabPath: fstab, DevRoot: devRoot}
+	attached := probe.Probe(context.Background(), media)
+	if attached.Mounted {
+		t.Fatalf("media path is not a mount point: %+v", attached)
+	}
+	if !attached.Present {
+		t.Fatalf("attached drive was not reported present: %+v", attached)
+	}
+	if len(attached.MissingMembers) != 0 {
+		t.Fatalf("attached drive was reported missing: %+v", attached)
+	}
+	if attached.FreeBytes != nil {
+		t.Fatalf("unmounted media reported free space: %+v", attached)
+	}
+
+	if err := os.Remove(filepath.Join(byUUID, "media-uuid")); err != nil {
+		t.Fatal(err)
+	}
+	detached := probe.Probe(context.Background(), media)
+	if detached.Present {
+		t.Fatalf("detached drive was reported present: %+v", detached)
+	}
+	if len(detached.MissingMembers) != 1 || detached.MissingMembers[0] != "UUID=media-uuid" {
+		t.Fatalf("detached drive was not named as missing: %+v", detached)
+	}
+}
+
+func TestFileStorageProbeReportsFailedWriteTest(t *testing.T) {
+	if _, err := os.Stat("/proc/self/mountinfo"); err != nil {
+		t.Skip("the live mount table is not available")
+	}
+	// procfs is mounted but does not accept a new file, even for root. It is
+	// the deterministic stand-in for a recording filesystem that has gone
+	// read-only or started failing writes.
+	probe := &FileStorageProbe{MountInfoPath: "/proc/self/mountinfo", FstabPath: filepath.Join(t.TempDir(), "fstab"), DevRoot: filepath.Join(t.TempDir(), "dev")}
+	observation := probe.Probe(context.Background(), "/proc")
+	if !observation.Mounted || !observation.Present {
+		t.Fatalf("mounted path was not observed: %+v", observation)
+	}
+	if observation.WriteError == "" {
+		t.Fatalf("a filesystem that rejects the probe file reported no write error: %+v", observation)
+	}
+	if observation.LastError != "" {
+		t.Fatalf("the probe failed before the write test: %+v", observation)
 	}
 }
 

@@ -8,7 +8,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,11 +69,17 @@ type FrigateProbeFunc func(context.Context) FrigateObservation
 func (f FrigateProbeFunc) Probe(ctx context.Context) FrigateObservation { return f(ctx) }
 
 // StorageObservation is one read-only observation of the recording path.
+// Mounted and Present are independent facts: the directory can exist on the
+// OS disk while no recording drive is attached, and a drive can be attached
+// while the path is not a mount point. FreeBytes is reported only for a
+// mounted path, so the OS filesystem is never measured as recording storage.
 type StorageObservation struct {
+	Mounted        bool
 	Present        bool
 	FreeBytes      *uint64
 	MemberCount    *int
 	MissingMembers []string
+	WriteError     string
 	LastError      string
 }
 
@@ -228,7 +237,7 @@ func DefaultProbes() Probes {
 		Config:   FileConfigProbe{},
 		Render:   RenderProbeFunc(render.Render),
 		Frigate:  NewHTTPFrigateProbe(DefaultFrigateURL, 2*time.Second),
-		Storage:  FileStorageProbe{},
+		Storage:  &FileStorageProbe{},
 		Network:  SystemNetworkProbe{},
 		Updates:  UnavailableUpdateProbe{},
 		Reset:    UnavailableResetProbe{},
@@ -326,37 +335,268 @@ func (p *HTTPFrigateProbe) get(ctx context.Context, path string, limit int64) ([
 	return body, nil
 }
 
-// FileStorageProbe reads the path and its filesystem statistics.
-type FileStorageProbe struct{}
+// The recording media contract used by the POC storage setup and by the
+// rendered Frigate unit. The status probe reads the same facts the unit's
+// start gate asserts, so a path that is not a mount point is never reported
+// as healthy recording storage.
+const (
+	defaultMountInfoPath = "/proc/self/mountinfo"
+	defaultFstabPath     = "/etc/fstab"
+	defaultDevRoot       = "/dev"
+	storageMediaLabel    = "bittern-media"
 
-// Probe reports a missing path as absent rather than returning an error that
-// aborts the whole status build.
-func (FileStorageProbe) Probe(ctx context.Context, path string) StorageObservation {
+	// A successful write test is cached for this long. bitternd serves the
+	// status document on every poll and the UI refreshes it every 15 seconds;
+	// an untimed test would create a file on the recording disk on every poll
+	// and keep a USB enclosure from ever spinning down. A failed test is not
+	// cached, so a drive that goes read-only is reported on the next build.
+	storageWriteTestInterval = 5 * time.Minute
+)
+
+// FileStorageProbe observes the recording path, the mount table, and the
+// fstab line that is expected to mount the path. All fields are optional; the
+// zero value reads the live root filesystem. A test can point the probe at a
+// temporary tree.
+type FileStorageProbe struct {
+	MountInfoPath string
+	FstabPath     string
+	DevRoot       string
+
+	mu              sync.Mutex
+	writeTestPassed map[string]time.Time
+}
+
+// Probe reports attachment, mount state, free space, and a bounded write
+// test. A missing path, an unmounted directory on the OS disk, and a mounted
+// filesystem are different observations; the caller maps them to the
+// documented storage states.
+func (p *FileStorageProbe) Probe(ctx context.Context, path string) StorageObservation {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return StorageObservation{LastError: err.Error()}
 		}
 	}
-	info, err := os.Stat(path)
+	mounted, err := mountPointAt(p.mountInfoPath(), path)
 	if err != nil {
 		return StorageObservation{LastError: err.Error()}
 	}
-	if !info.IsDir() {
-		return StorageObservation{Present: true, LastError: fmt.Sprintf("%s is not a directory", path)}
+	observation := StorageObservation{Mounted: mounted}
+	if mounted {
+		// A mounted media path proves a recording device is attached. Do not
+		// stat the directory just to prove it exists: on a failed mount it is
+		// the OS disk, and that is the fallback this contract must never
+		// report as ready.
+		observation.Present = true
+		observation.MissingMembers = []string{}
+		info, err := os.Stat(path)
+		if err != nil {
+			observation.LastError = err.Error()
+			return observation
+		}
+		if !info.IsDir() {
+			observation.LastError = fmt.Sprintf("%s is not a directory", path)
+			return observation
+		}
+		var stats syscall.Statfs_t
+		if err := syscall.Statfs(path, &stats); err != nil {
+			observation.LastError = err.Error()
+			return observation
+		}
+		free := uint64(stats.Bavail) * uint64(stats.Bsize)
+		members := 1
+		observation.FreeBytes = &free
+		observation.MemberCount = &members
+		if err := p.writeTest(path); err != nil {
+			observation.WriteError = err.Error()
+		}
+		return observation
 	}
 
-	var stats syscall.Statfs_t
-	if err := syscall.Statfs(path, &stats); err != nil {
-		return StorageObservation{Present: true, LastError: err.Error()}
+	// Not mounted. The expected device comes from the fstab line for the path,
+	// because that is the appliance's own statement of which drive belongs
+	// there. Without a line, the POC media label is the only evidence.
+	observation.MissingMembers = []string{}
+	device := fstabDeviceForPath(p.fstabPath(), path)
+	if device != "" {
+		if deviceAttached(p.devRoot(), device) {
+			observation.Present = true
+		} else {
+			observation.MissingMembers = []string{device}
+		}
+		return observation
 	}
-	free := uint64(stats.Bavail) * uint64(stats.Bsize)
-	members := 1
-	return StorageObservation{
-		Present:        true,
-		FreeBytes:      &free,
-		MemberCount:    &members,
-		MissingMembers: []string{},
+	if deviceAttached(p.devRoot(), "LABEL="+storageMediaLabel) {
+		observation.Present = true
 	}
+	return observation
+}
+
+func (p *FileStorageProbe) mountInfoPath() string {
+	if p.MountInfoPath != "" {
+		return p.MountInfoPath
+	}
+	return defaultMountInfoPath
+}
+
+func (p *FileStorageProbe) fstabPath() string {
+	if p.FstabPath != "" {
+		return p.FstabPath
+	}
+	return defaultFstabPath
+}
+
+func (p *FileStorageProbe) devRoot() string {
+	if p.DevRoot != "" {
+		return p.DevRoot
+	}
+	return defaultDevRoot
+}
+
+// writeTest proves the mounted filesystem is writable. A pass is cached so a
+// status poll does not keep the recording disk busy; a failure is not cached.
+func (p *FileStorageProbe) writeTest(path string) error {
+	now := time.Now()
+	p.mu.Lock()
+	if passed, ok := p.writeTestPassed[path]; ok && now.Sub(passed) < storageWriteTestInterval {
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Unlock()
+
+	err := writeProbeFile(path)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.writeTestPassed == nil {
+		p.writeTestPassed = make(map[string]time.Time)
+	}
+	if err != nil {
+		delete(p.writeTestPassed, path)
+		return err
+	}
+	p.writeTestPassed[path] = now
+	return nil
+}
+
+func writeProbeFile(path string) error {
+	file, err := os.CreateTemp(path, ".bittern-storage-write.")
+	if err != nil {
+		return err
+	}
+	name := file.Name()
+	_, writeErr := file.WriteString("bittern storage write test\n")
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	removeErr := os.Remove(name)
+	switch {
+	case writeErr != nil:
+		return writeErr
+	case syncErr != nil:
+		return syncErr
+	case closeErr != nil:
+		return closeErr
+	default:
+		return removeErr
+	}
+}
+
+// mountPointAt reports whether path is a mount point in mountinfo. Comparing
+// the mount point with the path is what separates a real recording mount from
+// the plain directory systemd creates when a nofail mount fails.
+func mountPointAt(mountInfoPath, path string) (bool, error) {
+	data, err := os.ReadFile(mountInfoPath)
+	if err != nil {
+		return false, fmt.Errorf("read mount table: %w", err)
+	}
+	wanted := filepath.Clean(path)
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		if filepath.Clean(unescapeMountField(fields[4])) == wanted {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// unescapeMountField decodes the octal escapes mountinfo uses for whitespace
+// and backslashes in a mount point, such as \040 for a space.
+func unescapeMountField(value string) string {
+	if !strings.Contains(value, "\\") {
+		return value
+	}
+	var result strings.Builder
+	for index := 0; index < len(value); index++ {
+		if value[index] == '\\' && index+3 < len(value) {
+			if decoded, err := strconv.ParseUint(value[index+1:index+4], 8, 8); err == nil {
+				result.WriteByte(byte(decoded))
+				index += 3
+				continue
+			}
+		}
+		result.WriteByte(value[index])
+	}
+	return result.String()
+}
+
+// fstabDeviceForPath returns the device field of the first active fstab line
+// for the mount point. A comment line and a line without a second field are
+// ignored.
+func fstabDeviceForPath(fstabPath, path string) string {
+	data, err := os.ReadFile(fstabPath)
+	if err != nil {
+		return ""
+	}
+	wanted := normalizeMountPoint(path)
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 2 {
+			continue
+		}
+		if normalizeMountPoint(fields[1]) == wanted {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+func normalizeMountPoint(value string) string {
+	cleaned := filepath.Clean(value)
+	if cleaned == "." {
+		return value
+	}
+	return cleaned
+}
+
+// deviceAttached resolves the fstab device spec against the udev by-* links.
+// The link is a stat, not a read: when the drive is unplugged the link is
+// gone, which is the evidence that it is not attached.
+func deviceAttached(devRoot, spec string) bool {
+	var candidate string
+	switch {
+	case strings.HasPrefix(spec, "UUID="):
+		candidate = filepath.Join(devRoot, "disk", "by-uuid", strings.TrimPrefix(spec, "UUID="))
+	case strings.HasPrefix(spec, "LABEL="):
+		candidate = filepath.Join(devRoot, "disk", "by-label", strings.TrimPrefix(spec, "LABEL="))
+	case strings.HasPrefix(spec, "PARTUUID="):
+		candidate = filepath.Join(devRoot, "disk", "by-partuuid", strings.TrimPrefix(spec, "PARTUUID="))
+	case strings.HasPrefix(spec, "PARTLABEL="):
+		candidate = filepath.Join(devRoot, "disk", "by-partlabel", strings.TrimPrefix(spec, "PARTLABEL="))
+	case strings.HasPrefix(spec, "/dev/"):
+		candidate = spec
+	default:
+		return false
+	}
+	if _, err := os.Stat(candidate); err != nil {
+		return false
+	}
+	return true
 }
 
 // SystemNetworkProbe reads interface addresses with the standard library and

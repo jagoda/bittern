@@ -131,7 +131,11 @@ it refuses to guess and exits non-zero. It refuses the whole inventory when it c
 `/` to a listed block device, so an unknown or overlay root never offers the OS disk or the ESP. It
 reuses existing ext4 data, rewrites any fstab line for the mountpoint instead of appending a duplicate
 (normalising a trailing slash or doubled separator first), mounts at `/var/lib/bittern/media`, sets
-mode 0755 and verifies the mount, UUID, single fstab line and a write. A blank, unlabelled or
+mode 0755 and verifies the mount, UUID, single fstab line and a write. The fstab line carries
+`nofail` and `x-systemd.device-timeout=30s`, so a missing enclosure does not fail the boot; the
+rendered Frigate unit requires the media mount and refuses to start unless the path is a mount point,
+and the status storage detail state reports the drive condition. The script rewrites an older line without
+these options, so an installed appliance migrates on its next run. A blank, unlabelled or
 ambiguous device needs an explicit choice, and a device without ext4 also needs `--format` approval,
 which applies only to the exact `--device` path. The whole run holds a lock, so a second run refuses
 instead of racing the first. A format that was interrupted leaves a marker and needs `--format` to
@@ -632,6 +636,7 @@ assert d["sections"]["render"]["generation"] == "2", d["sections"]["render"]
 assert d["sections"]["render"]["apply_state"] == "applied", d["sections"]["render"]
 assert d["sections"]["frigate"]["state"] == "ok", d["sections"]["frigate"]
 assert d["sections"]["storage"]["present"] is True, d["sections"]["storage"]
+assert d["sections"]["storage"]["detail_state"] == "ready", d["sections"]["storage"]
 assert d["sections"]["network"]["state"] == "ok", d["sections"]["network"]
 assert "coral_usb" in d["sections"]["hardware"]["accelerators"], d["sections"]["hardware"]
 print("status-ready-generation-2")
@@ -759,7 +764,12 @@ is the setup, not part of the Bittern acceptance path.
    disk or filesystem UUID changed. The explicit device choice for an unlabelled drive and the
    format decision for a blank drive are the named BIT-012 temporary exception; the mount, mode,
    UUID, fstab line and verification are scripted. Record the choice and decision with the result.
-   Until BIT-012 lands, a literal no-manual-steps Level 2 is not achievable for a blank or
+   The Level 2 acceptance also covers the boot-safety pair: with the recording drive removed and the
+   appliance rebooted, the boot completes and the UI answers, `bittern-frigate.service` does not run,
+   and `/api/status` reports `sections.storage.state` as `degraded` with
+   `detail_state: not-attached`. A boot into
+   emergency mode, or records appearing under `/var/lib/bittern/media` on the OS disk, fails the
+   run. Until BIT-012 lands, a literal no-manual-steps Level 2 is not achievable for a blank or
    unlabelled drive.
 6. Leave the camera on DHCP with its camera username and password available. Do not set a static
    address, reservation, or secret by hand.
@@ -789,7 +799,7 @@ Common ways Level 1 can pass while Level 2 fails:
 | Service enablement | Prior enablement can persist | `install.sh` enables every unit it installs through one verified step; apply enables the rendered Frigate unit before starting it. A disabled unit is a release-gate failure, not a manual step |
 | Network sequencing | Cleanup keeps the live generated network files by default | Cleanup must keep them, and `install.sh` must still bootstrap link, DHCP, and resolver if they are absent |
 | Firewall | The old table is deleted during cleanup | The payload must create and enable the table from empty state |
-| Storage | The existing fstab mount is retained | `install.sh` mounts a labelled preformatted ext4 drive non-destructively after the packages; a blank or unlabelled drive still needs an explicit `--format` or `--device` choice until BIT-012 |
+| Storage | The existing fstab mount is retained | `install.sh` mounts a labelled preformatted ext4 drive non-destructively after the packages; a blank or unlabelled drive still needs an explicit `--format` or `--device` choice until BIT-012. The media line carries `nofail`, and a missing drive must leave the UI reachable with storage `degraded` and `detail_state: not-attached`, not a boot failure or an OS-disk fallback |
 
 ## Failure handling
 

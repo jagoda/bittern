@@ -69,6 +69,7 @@
       "state": "ok",
       "path": "/var/lib/bittern/media",
       "present": true,
+      "detail_state": "ready",
       "free_bytes": 1099511627776,
       "reserve_bytes": 53687091200,
       "member_count": 1,

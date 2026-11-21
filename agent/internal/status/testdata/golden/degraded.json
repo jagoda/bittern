@@ -2,7 +2,7 @@
   "schema": 1,
   "generated_at": "2026-11-14T12:00:00Z",
   "state": "degraded",
-  "reason": "Frigate API is unreachable: dial tcp 127.0.0.1:5000: connect: connection refused; recording media path /var/lib/bittern/media is missing: stat /var/lib/bittern/media: no such file or directory",
+  "reason": "Frigate API is unreachable: dial tcp 127.0.0.1:5000: connect: connection refused; recording media has 1073741824 free bytes, below the 53687091200 byte reserve",
   "sections": {
     "config": {
       "state": "ok",
@@ -68,10 +68,11 @@
     "storage": {
       "state": "degraded",
       "path": "/var/lib/bittern/media",
-      "present": false,
-      "free_bytes": null,
+      "present": true,
+      "detail_state": "ready",
+      "free_bytes": 1073741824,
       "reserve_bytes": 53687091200,
-      "member_count": null,
+      "member_count": 1,
       "missing_members": []
     },
     "network": {

@@ -1044,7 +1044,12 @@ an fstab line for a mounted media path whose live options do not match it.
   instead of reporting the mount as configured.
 - Keep the existing lock, root guard, device re-check, format marker, fstab normalisation,
   durability and UUID checks; do not weaken them.
-- Do not change the mount options and do not add `nofail`. The boot hazard is OQ-31.
+- The boot hazard is settled by
+  [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md): the media line carries `nofail` with a
+  bounded device timeout, the Frigate unit gates on a real mount, and status carries the storage
+  detail state. This ticket does not re-litigate it. Keep the live-options comparison aware that
+  `nofail` and `x-systemd.device-timeout` are consumed by systemd and do not appear in the live
+  mount options.
 **Acceptance.**
 - A signal during selection, format or mount exits non-zero and does not continue to the next step.
   A temporary file is removed; a format marker stays when the format did not finish, so the next run

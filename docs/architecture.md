@@ -107,7 +107,10 @@ Frigate details are upstream behavior verified 2026-11-14: the container runs as
 
 `bitternd` serves one read-only status document on loopback. The overall state is `booting`, `ready`,
 `degraded`, `updating`, or `failed`, and each section reports its own state. Config and render faults
-fail the appliance; an unreachable Frigate or missing media path degrades it. The render section also
+fail the appliance; an unreachable Frigate or a recording-storage fault degrades it. A recording
+drive that is not attached, is attached but not mounted, or is mounted but fails its write test sets
+the storage detail state and degrades the appliance, because nothing is recording and the fault needs
+the owner. Storage faults never resolve into a healthy-looking page. The render section also
 reports the applied generation and the last apply state from `apply.Inspect`, so a failed or
 rolled-back transaction stays visible without inventing a new current generation. Update and reset
 data are explicitly unknown until BIT-009 and BIT-010 implement their records. Hardware detection
@@ -164,9 +167,14 @@ Recordings, snapshots, and the Frigate media database live on a pool of one or m
 recording drives, separate from the OS and app drive, so reflash, OS updates, and bundle rollback do
 not touch footage ([ADR 0014](adr/0014-dedicated-recording-drive.md),
 [ADR 0018](adr/0018-recording-capacity-pool.md)). The pool is mergerfs over plain ext4 members and
-is mounted at `/var/lib/bittern/media/`. It must be mounted before Frigate starts; a missing pool is
-a hard failure, never a fallback to the OS drive, and a failed member loses only its share of the
-archive and is reported as degraded. Capacity grows by formatting a new drive and adding it to the
+is mounted at `/var/lib/bittern/media/`. It must be mounted before Frigate starts; a missing pool
+stops Frigate and is never a fallback to the OS drive, and a failed member loses only its share of
+the archive and is reported as degraded. The media fstab line carries `nofail` and a bounded device
+timeout, so a missing enclosure does not fail the boot and the UI still reports the fault. The
+rendered Frigate unit requires the media mount and refuses to start unless the path is a mount point,
+so the OS-disk fallback cannot happen. A missing drive degrades the appliance instead of failing the
+boot; the status storage detail state tells the owner which condition occurred. Capacity grows by
+formatting a new drive and adding it to the
 pool; existing members and their recordings are not reformatted. v1 has no network storage and no
 redundancy; backup remains open ([OQ-16](open-questions.md)) and redundancy is
 [OQ-19](open-questions.md).

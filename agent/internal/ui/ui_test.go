@@ -541,6 +541,69 @@ func TestStatusPageDoesNotInventUnknownValues(t *testing.T) {
 	assertContains(t, ready, "192.168.1.50/24", "10.77.0.1/24", "Intel N100")
 }
 
+func TestStatusPageDescribesEveryStorageDetailState(t *testing.T) {
+	tests := []struct {
+		name        string
+		detailState string
+		present     bool
+		missing     []string
+		want        []string
+	}{
+		{
+			name:        "not attached",
+			detailState: status.StorageDetailNotAttached,
+			missing:     []string{"UUID=recordings-0000"},
+			want:        []string{"The recording drive is not attached", "recording is stopped", "Connect the drive and reboot"},
+		},
+		{
+			name:        "not mounted",
+			detailState: status.StorageDetailNotMounted,
+			present:     true,
+			want:        []string{"attached but", "is not mounted", "recording is stopped"},
+		},
+		{
+			name:        "write test failed",
+			detailState: status.StorageDetailWriteTestFailed,
+			present:     true,
+			want:        []string{"mounted but failed its write test", "recording fails"},
+		},
+		{
+			name:        "ready",
+			detailState: status.StorageDetailReady,
+			present:     true,
+			want:        []string{"mounted and passed its write test"},
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			document := MockStatusDocument(string(status.StateReady), testNow)
+			document.State = status.StateDegraded
+			document.Reason = "recording storage is degraded"
+			document.Sections.Storage.State = status.SectionDegraded
+			document.Sections.Storage.Present = testCase.present
+			document.Sections.Storage.DetailState = testCase.detailState
+			document.Sections.Storage.MissingMembers = testCase.missing
+			if testCase.detailState != status.StorageDetailReady {
+				document.Sections.Storage.FreeBytes = nil
+			}
+			server, client := newTestServer(t, Options{Status: fixedStatusProvider{document: document}})
+			statusCode, body := getPage(t, client, server.URL+"/ui/status")
+			if statusCode != http.StatusOK {
+				t.Fatalf("status page: %d", statusCode)
+			}
+			assertContains(t, body, testCase.want...)
+		})
+	}
+}
+
+type fixedStatusProvider struct {
+	document status.Document
+}
+
+func (p fixedStatusProvider) Status(context.Context, string) status.Document {
+	return p.document
+}
+
 func TestStatusFragmentIsASinglePanel(t *testing.T) {
 	server, client := newTestServer(t, Options{
 		Status:      MockStatusProvider{Now: func() time.Time { return testNow }},

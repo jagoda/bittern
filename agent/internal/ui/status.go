@@ -220,6 +220,7 @@ func mockBase(now time.Time) status.Document {
 				State:          status.SectionOK,
 				Path:           status.DefaultMediaPath,
 				Present:        true,
+				DetailState:    status.StorageDetailReady,
 				FreeBytes:      &free,
 				ReserveBytes:   &reserve,
 				MemberCount:    &members,

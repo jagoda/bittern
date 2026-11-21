@@ -387,44 +387,78 @@ func (b *Builder) buildStorage(cfg *config.Config, ctx context.Context, reasons 
 		missingMembers = []string{}
 	}
 	memberCount := observation.MemberCount
-	if memberCount == nil && observation.Present {
+	if memberCount == nil && observation.Mounted {
 		members := 1
 		memberCount = &members
+	}
+	// Free space belongs to the media filesystem. An unmounted path is a
+	// directory on the OS disk, so its free space is never reported as
+	// recording capacity, whatever a probe returns.
+	freeBytes := observation.FreeBytes
+	if !observation.Mounted {
+		freeBytes = nil
 	}
 	section := StorageSection{
 		State:          SectionOK,
 		Path:           mediaPath,
 		Present:        observation.Present,
-		FreeBytes:      observation.FreeBytes,
+		FreeBytes:      freeBytes,
 		ReserveBytes:   reserve,
 		MemberCount:    memberCount,
 		MissingMembers: missingMembers,
 	}
 
+	// DetailState is the recording-storage state from ADR 0028 and the three
+	// failure details are degraded: the appliance is reachable and the owner
+	// can act, while the Frigate section names the stopped service. Free space
+	// is never measured on the OS filesystem behind an unmounted media path.
 	switch {
-	case !observation.Present:
-		section.State = SectionDegraded
-		reason := "recording media path " + mediaPath + " is missing"
-		if observation.LastError != "" {
-			reason += ": " + observation.LastError
-		}
-		*reasons = append(*reasons, reason)
-	case len(missingMembers) > 0:
-		section.State = SectionDegraded
-		*reasons = append(*reasons, "recording pool has missing members: "+strings.Join(missingMembers, ", "))
 	case observation.LastError != "":
 		section.State = SectionDegraded
 		*reasons = append(*reasons, "storage probe failed: "+observation.LastError)
-	case reserve != nil && observation.FreeBytes != nil && *observation.FreeBytes < *reserve:
+	case !observation.Mounted && observation.Present:
+		section.DetailState = StorageDetailNotMounted
 		section.State = SectionDegraded
 		*reasons = append(*reasons, fmt.Sprintf(
-			"recording media has %d free bytes, below the %d byte reserve",
-			*observation.FreeBytes, *reserve,
+			"recording drive is attached but %s is not mounted; check the fstab line and the mount, then rerun storage-setup.sh",
+			mediaPath,
 		))
+	case !observation.Mounted && len(missingMembers) > 0:
+		section.DetailState = StorageDetailNotAttached
+		section.State = SectionDegraded
+		*reasons = append(*reasons, fmt.Sprintf(
+			"recording drive %s is not attached, so %s is not mounted; connect the drive and reboot, or rerun storage-setup.sh",
+			strings.Join(missingMembers, ", "), mediaPath,
+		))
+	case !observation.Mounted:
+		section.DetailState = StorageDetailNotAttached
+		section.State = SectionDegraded
+		*reasons = append(*reasons, fmt.Sprintf(
+			"no recording drive is attached and %s is not mounted; connect a drive and rerun storage-setup.sh",
+			mediaPath,
+		))
+	case observation.WriteError != "":
+		section.DetailState = StorageDetailWriteTestFailed
+		section.State = SectionDegraded
+		*reasons = append(*reasons, "recording media at "+mediaPath+" is mounted but failed its write test: "+observation.WriteError)
+	default:
+		section.DetailState = StorageDetailReady
+	}
+	if section.DetailState == StorageDetailReady {
+		switch {
+		case len(missingMembers) > 0:
+			section.State = SectionDegraded
+			*reasons = append(*reasons, "recording pool has missing members: "+strings.Join(missingMembers, ", "))
+		case reserve != nil && observation.FreeBytes != nil && *observation.FreeBytes < *reserve:
+			section.State = SectionDegraded
+			*reasons = append(*reasons, fmt.Sprintf(
+				"recording media has %d free bytes, below the %d byte reserve",
+				*observation.FreeBytes, *reserve,
+			))
+		}
 	}
 	return section
 }
-
 func (b *Builder) buildNetwork(ctx context.Context, reasons *[]string) NetworkSection {
 	observation := b.probes.Network.Probe(ctx)
 	section := NetworkSection{

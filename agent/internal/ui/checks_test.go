@@ -4,12 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/status"
 )
+
+func freeBytes(value uint64) *uint64 { return &value }
 
 func newChecksBuilder(t *testing.T, probes status.Probes) *status.Builder {
 	t.Helper()
@@ -52,6 +55,7 @@ func TestAgentChecksUseLiveStatus(t *testing.T) {
 		}),
 		Storage: status.StorageProbeFunc(func(context.Context, string) status.StorageObservation {
 			return status.StorageObservation{
+				Mounted:        true,
 				Present:        true,
 				FreeBytes:      &free,
 				MemberCount:    &members,
@@ -76,7 +80,7 @@ func TestAgentChecksUseLiveStatus(t *testing.T) {
 	if storage.Free != "1 TiB" || storage.Reserve != "50 GiB" {
 		t.Fatalf("unexpected storage amounts: %+v", storage)
 	}
-	assertContains(t, storage.Detail, "present", "1 TiB", "50 GiB", "1 member", "No pool members are missing")
+	assertContains(t, storage.Detail, "is mounted", "1 TiB", "50 GiB", "1 member", "No pool members are missing")
 }
 
 func TestAgentChecksReportsCameraCarrierDown(t *testing.T) {
@@ -119,7 +123,53 @@ func TestAgentChecksReportsMissingMediaPath(t *testing.T) {
 	if check.Free != "Unavailable" {
 		t.Fatalf("free space = %q, want Unavailable", check.Free)
 	}
-	assertContains(t, check.Detail, "is missing", "no such file or directory")
+	assertContains(t, check.Detail, "detail state is unavailable", "no such file or directory")
+}
+
+func TestAgentChecksDescribesTheThreeStorageFailures(t *testing.T) {
+	tests := []struct {
+		name        string
+		observation status.StorageObservation
+		want        []string
+		forbidden   []string
+	}{
+		{
+			name:        "drive not attached",
+			observation: status.StorageObservation{MissingMembers: []string{"UUID=recordings-0000"}},
+			want:        []string{"not attached", "UUID=recordings-0000", "recording is stopped", "still work"},
+		},
+		{
+			name:        "drive attached but not mounted",
+			observation: status.StorageObservation{Present: true},
+			want:        []string{"attached but", "is not mounted", "recording is stopped"},
+		},
+		{
+			name: "mounted but not writable",
+			observation: status.StorageObservation{
+				Mounted:    true,
+				Present:    true,
+				FreeBytes:  freeBytes(1 << 40),
+				WriteError: "read-only file system",
+			},
+			want:      []string{"mounted but failed its write test", "read-only file system", "recording fails"},
+			forbidden: []string{"is not mounted"},
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			check := (AgentChecks{Builder: newChecksBuilder(t, status.Probes{
+				Storage: status.StorageProbeFunc(func(context.Context, string) status.StorageObservation {
+					return testCase.observation
+				}),
+			})}).Storage(context.Background())
+			assertContains(t, check.Detail, testCase.want...)
+			for _, forbidden := range testCase.forbidden {
+				if strings.Contains(check.Detail, forbidden) {
+					t.Fatalf("detail contains %q: %s", forbidden, check.Detail)
+				}
+			}
+		})
+	}
 }
 
 func TestAgentChecksWithoutBuilderReportsUnavailable(t *testing.T) {

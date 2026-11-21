@@ -10,6 +10,14 @@
 # BIT-012.
 #
 # Safety properties this script holds:
+# - A missing recording drive does not block boot. The fstab line carries
+#   nofail and x-systemd.device-timeout, so local-fs.target does not fail when
+#   the enclosure is unplugged or dead. Recordings never fall back to the OS
+#   disk: the rendered Frigate unit requires the media mount and refuses to
+#   start unless /var/lib/bittern/media is a mount point, and the status
+#   storage section reports the drive as failed. The script rewrites an
+#   existing line that lacks these options, so an installed appliance migrates
+#   on its next run.
 # - One run at a time. The whole run holds flock(2) on
 #   /run/lock/bittern-storage.lock, and the fstab content is stamped before the
 #   run and re-checked immediately before the rename. A second run refuses
@@ -49,7 +57,12 @@ set -eu
 
 MOUNTPOINT=/var/lib/bittern/media
 MEDIA_LABEL=bittern-media
-FSTAB_OPTIONS=defaults,noatime
+# nofail keeps a missing enclosure from failing local-fs.target, and the
+# device timeout bounds how long the boot waits for it. The Frigate unit's
+# RequiresMountsFor and mount-point assertion provide the safety that the old
+# no-nofail rule was protecting: a failed mount never lets Frigate record into
+# the OS disk. See docs/runbooks/gk41-poc.md#prepare-the-recording-drive.
+FSTAB_OPTIONS='defaults,noatime,nofail,x-systemd.device-timeout=30s'
 FSTAB_DUMP=0
 FSTAB_PASS=2
 LSBLK_COLUMNS='NAME,KNAME,PATH,TYPE,SIZE,MODEL,SERIAL,TRAN,LABEL,FSTYPE,UUID,MOUNTPOINTS,RO,RM,PKNAME'
@@ -107,8 +120,12 @@ usage: sudo ./storage-setup.sh [--format [--yes]] [--device PATH] [--dry-run]
 
 Prepare the dedicated recording drive at /var/lib/bittern/media. The script
 detects a whole disk or partition, reuses an existing ext4 filesystem, mounts
-it, sets mode 0755, writes one fstab line by UUID with defaults,noatime, and
-verifies the result. It never formats without explicit approval.
+it, sets mode 0755, writes one fstab line by UUID with
+defaults,noatime,nofail,x-systemd.device-timeout=30s, and verifies the result.
+It never formats without explicit approval. An existing line without the
+boot-safety options is replaced, so an installed appliance migrates when the
+script runs again. A missing drive then does not fail the boot, and the
+Frigate unit still refuses to start unless the media path is a mount point.
 
 One run holds a lock for its whole duration, and the inventory fails closed:
 when the running / cannot be mapped to a listed block device the script offers
@@ -1439,7 +1456,8 @@ update_fstab() {
 
     # The mount, mode, UUID and root checks must pass before the line is
     # committed. A line for a device that is not mounted correctly is worse
-    # than no line at all: it can fail local-fs.target at the next boot.
+    # than no line at all: it leaves the media path on the OS disk, and the
+    # mount assertion in the Frigate unit then refuses to start it.
     verify_mount_state
 
     _fstab_dir=${FSTAB%/*}

@@ -59,6 +59,7 @@ func testBuilder(t *testing.T) *status.Builder {
 			}),
 			Storage: status.StorageProbeFunc(func(context.Context, string) status.StorageObservation {
 				return status.StorageObservation{
+					Mounted:        true,
 					Present:        true,
 					FreeBytes:      &free,
 					MemberCount:    &members,
