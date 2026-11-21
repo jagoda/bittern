@@ -71,6 +71,10 @@ does not apply gets a one-line reason in the review.
   at phone and desktop width and read them yourself. Fix what is visibly wrong or name it as a known
   gap. Do not hand the images to a human to find the defects, and do not treat a green check as the
   sign-off.
+- **Design system before local styling.** Use the tokens, components, and patterns in
+  [the design system](design/README.md), then apply
+  [the professional test](design/professional-test.md) and name the question number in every
+  finding.
 - **No console requirement.** The normal owner path runs from the browser. Do not require a shell, a
   config edit, or a value copied between devices.
 - **No secret in the browser.** Do not render a saved secret, put a token in a request URL or log, or

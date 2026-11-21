@@ -1,0 +1,148 @@
+# Design system changelog
+
+- Date: 2026-11-21
+- Status: Proposed for review. Documentation only; no `ui/` change.
+- Applies to: every change to a token, a component, a pattern, or a rule in
+  [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
+  [patterns.md](patterns.md), or [professional-test.md](professional-test.md).
+- Process: [evolution.md](evolution.md) defines the change classes and the evidence bar.
+  [review.md](review.md) defines the review that a change passes before it is recorded here.
+
+The changelog records what changed in the design system, when, why, and on what evidence. It is
+not a second tracker and it is not a release note for the appliance: the note is the evidence, the
+ticket owns the fix, and the ADR owns the decision. This file answers "what did the system look
+like at vN, and why is it different now".
+
+Versions are internal to the design documents. Bittern does not publish a package and has no
+second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
+a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0: 2026-11-18
+
+- Class: adoption
+- Status: Proposed for review
+- Recorded: 2026-11-21, with the governance and review protocol
+- What changed: adopted a documented design system for every browser surface: a token set, a
+  component inventory, a pattern set, and a ten-question professional test. Added the change
+  classes, the deprecation path, the design debt table, the authoring and review protocol, and the
+  `ui-design` skill.
+- Why: the Level 2 hardware run found a screen that passed the geometric browser check and still
+  looked wrong on a phone, and the visual pass found fact rows split across a wide card and a
+  single narrow column on a status page. The stylesheet had 20 colour properties, one radius, and
+  many literals with no documented rule for what to use, and no review step that could say no for
+  a reason.
+- Evidence: [the evolution research](../research/2026-11-18-ui-design-evolution.md),
+  [the foundations research](../research/2026-11-18-ui-design-foundations.md),
+  [the interaction research](../research/2026-11-18-ui-design-interaction.md),
+  [the precedents research](../research/2026-11-18-ui-design-precedents.md),
+  [the Level 2 hardware run](../notes/2026-11-17-level2-hardware-run.md),
+  [UX-12](../principles.md#ux-12-a-passing-geometric-check-is-not-proof-a-screen-looks-right),
+  [UX-13](../principles.md#ux-13-read-the-full-page-screenshots-before-human-review),
+  [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop),
+  [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md),
+  [ADR 0026](../adr/0026-design-system-and-ui-review.md).
+
+### What v0 covers
+
+| Area | Document | State at v0 |
+| --- | --- | --- |
+| Philosophy, stances, and the three-layer model | [README.md](README.md) | Proposed; every stance names its cost and its check |
+| Tokens, contrast floors, and the mapping from today's CSS | [tokens.md](tokens.md) | Proposed; the values are not yet in `ui/static/bittern.css` |
+| Component inventory with keep, extend, and retire | [components.md](components.md) | Proposed; 23 components classified, 13 retired usages listed |
+| Flows, primary actions, states, and rule IDs | [patterns.md](patterns.md) | Proposed; seven patterns, W1 to W10, S1 to S8, L1 to L8, E1 to E9, O1 to O9, D1 to D7, R1 to R7 |
+| Ten questions, severity, and the review record | [professional-test.md](professional-test.md) | Proposed; run by the author, then by the reviewer |
+| Change classes, deprecation, design debt, cadence | [evolution.md](evolution.md) | Proposed |
+| Authoring and review order, findings, stop rule | [review.md](review.md) | Proposed |
+| Geometry check | [tests/browser/README.md](../../tests/browser/README.md), `make ui-browser-check` | Existing and opt-in; four viewports, Chromium only |
+| Agent procedure | [.pi/skills/ui-design/SKILL.md](../../.pi/skills/ui-design/SKILL.md) | Proposed |
+
+### What v0 does not cover
+
+- No `ui/` change. The stylesheet, the templates, and the screenshots still show the old tokens
+  and the retired usages. The implementation chunk that maps `tokens.md` onto
+  `ui/static/bittern.css` is not in this change.
+- No `make design-check`. The design rules are prose plus the browser check, and a static check
+  lands only when a rule is violated twice ([evolution.md](evolution.md)).
+- No committed screenshots while [OQ-28](../open-questions.md) is open.
+- No touch-target floor and no acceptance width while [OQ-26](../open-questions.md) and
+  [OQ-27](../open-questions.md) are open. The provisional values are 44 with a 24 floor, and the
+  four measured widths.
+- No kiosk surface. [OQ-25](../open-questions.md) is still open, and the kiosk would inherit these
+  tokens and patterns rather than forking them.
+- No second reader as a rule. The independent review is required when a second reader exists and
+  is named as an accepted risk when none does.
+
+## Entry format
+
+One entry per class change, newest version first. A version groups the entries that landed
+together; a version with one entry is normal.
+
+| Field | Content |
+| --- | --- |
+| Version and date | `## vN: YYYY-MM-DD`, the date the change merged, not the date it was drafted |
+| Class | One of `adoption`, `token`, `component`, `pattern`, `breaking`, from [evolution.md](evolution.md). A copy fix is not an entry |
+| What changed | One or two sentences naming the token, component, pattern, or rule, and the file that now states it |
+| Why | The finding, the rule violation, or the decision that prompted it. "It looked better" is not a why |
+| Evidence | The note, ticket, ADR, contrast pair, screenshot path, or measurement that proves the change is right. Relative links only |
+
+Template:
+
+```markdown
+## vN: YYYY-MM-DD
+
+- Class: token | component | pattern | breaking | adoption
+- What changed: the item, the file, and the new state in one or two sentences.
+- Why: the finding, rule violation, or decision, with the owner consequence.
+- Evidence: [note](../notes/YYYY-MM-DD-topic.md), [ticket](../plan/implementation-plan.md#bit-nnn),
+  [ADR](../adr/NNNN-title.md), the contrast pair, or the screenshot path.
+```
+
+Example entry, not a recorded version:
+
+```markdown
+## vN: YYYY-MM-DD
+
+- Class: token
+- What changed: `--color-border-control` is added at `#8a867b` for input, button, and disclosure
+  boundaries; `--color-border-subtle` stays decorative at `#c9c5bb`. [tokens.md](tokens.md) carries
+  the new mapping.
+- Why: the decorative border measured 1.72:1 on white and cannot identify an input boundary at the
+  3:1 floor, so the owner could not see where a field starts. The two roles now have two values.
+- Evidence: the contrast table in [tokens.md](tokens.md), the four-width screenshots, and the
+  review record in the change.
+```
+
+### Deprecation entries
+
+A deprecation is two entries, in this order:
+
+1. `Deprecated` with the date, the item, the replacement, the removal date, and the inventory that
+   lists every current use.
+2. `Removed` with the date, the item, the evidence that the inventory is empty, and the replacement
+   that is now the only path. The `Deprecated` entry stays.
+
+The overlap rule and the paths are in [evolution.md](evolution.md#deprecation). In short: internal
+refactors are atomic, a shared CSS or template contract gets one app release, and a user-visible
+term gets one release with both terms named in the release note.
+
+### How to add an entry
+
+1. Land the docs and the check in the same change as the entry. An entry with no document update
+   is a claim, not a record.
+2. Choose the class from [evolution.md](evolution.md). If the change does not fit a class, it is a
+   ticket fix and does not get an entry.
+3. Add an entry for every class change. Bump the version when a batch of entries lands; several
+   entries may share one version. Do not bump it for a review record, a typo in a sentence that
+   changes nothing, or a new screenshot.
+4. Link the evidence. A finding with no note, ticket, or measurement is taste, and taste does not
+   enter the changelog.
+5. Do not paste a screenshot, a transcript, a log, or a secret. Link the note and name the
+   screenshot file.
+6. Keep the newest version at the top and do not rewrite an older entry. A correction is a new
+   entry with the same class and a link to the entry it corrects, because the changelog records
+   what was believed and when.
+
+Related: [README.md](README.md), [tokens.md](tokens.md), [components.md](components.md),
+[patterns.md](patterns.md), [professional-test.md](professional-test.md),
+[evolution.md](evolution.md), [review.md](review.md),
+[ADR 0026](../adr/0026-design-system-and-ui-review.md).

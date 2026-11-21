@@ -18,6 +18,9 @@ Read these in order, and read the ADRs relevant to your task in full:
 5. [docs/plan/implementation-plan.md](docs/plan/implementation-plan.md): what is being built now.
 6. [docs/research/frigate-assessment.md](docs/research/frigate-assessment.md) when your task relies
    on Frigate behavior.
+7. [docs/design/README.md](docs/design/README.md) and the `ui-design` skill at
+   [.pi/skills/ui-design/SKILL.md](.pi/skills/ui-design/SKILL.md) before any change to `ui/`, a
+   template, or a browser-facing flow.
 
 Do not start implementation that contradicts an Accepted ADR. If the task requires contradicting
 one, stop, explain the conflict, and propose a new ADR that supersedes it. Do not quietly work
