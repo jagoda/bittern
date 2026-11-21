@@ -135,9 +135,11 @@ Cost: every badge needs a word, a border, or a glyph, so a compact coloured dot 
 available. Some status summaries become wider and more textual.
 
 Check: Q5 in [the professional test](professional-test.md), a greyscale screenshot at 360 and
-1280, and the contrast table in [tokens.md](tokens.md). The v0.1 token layer moved the action hue to
-blue `#0b4f8a`, so the implemented palette no longer fails the action-hue rule; the research records
-the earlier green primary against the green ok state as the failure.
+1280, and the contrast table in [tokens.md](tokens.md). The implemented palette keeps the action
+green `#0b5d4b`, 1.16:1 from the ok green, so it still carries the action-versus-ok proximity as
+design debt in [evolution.md](evolution.md); the research records the green primary against the
+green ok state as the failure, and the token refactor's brief move to the link blue was restored as
+a regression in v0.13.
 
 ### No surprises
 

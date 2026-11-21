@@ -15,11 +15,11 @@
   --color-text-muted: var(--neutral-700);
   --color-border-subtle: var(--neutral-300);
   --color-border-control: var(--neutral-400);
-  --color-action: #0b4f8a;
-  --color-action-hover: #083b68;
+  --color-action: #0b5d4b;
+  --color-action-hover: #084a3c;
   --color-on-action: var(--neutral-0);
   --color-link: #0b4f8a;
-  --color-focus: #0b4f8a;
+  --color-focus: #0b5d4b;
   --color-ok-text: #14532d;
   --color-ok-surface: #e7f4ec;
   --color-degraded-text: #7a4b00;

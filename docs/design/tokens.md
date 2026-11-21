@@ -12,9 +12,10 @@ This is the token set that `ui/static/bittern.css` exposes. It replaced the earl
 colour properties, one radius, one unused spacing property, and many literals. The mapping table at
 the end records how the implementation was made mechanical.
 
-The values were proposed and have since landed. The largest visible change is the action hue, which
-moved from green to blue so it cannot be confused with the green ok state. That change is called out
-in [provisional choices](#provisional-choices). The research behind the rules is in
+The values were proposed and have since landed. The action and focus values stayed as they were
+before the token layer: the refactor briefly moved them to the link blue without a token entry, and
+v0.13 restored them. The action-versus-ok proximity that the blue proposal would have solved is
+still an open design-debt row in [evolution.md](evolution.md). The research behind the rules is in
 [the foundations research](../research/2026-11-21-ui-design-foundations.md) and
 [the interaction research](../research/2026-11-21-ui-design-interaction.md).
 
@@ -59,11 +60,11 @@ Check: Q3 in [the professional test](professional-test.md), the mapping table be
   --color-text-muted: var(--neutral-700);
   --color-border-subtle: var(--neutral-300);
   --color-border-control: var(--neutral-400);
-  --color-action: #0b4f8a;
-  --color-action-hover: #083b68;
+  --color-action: #0b5d4b;
+  --color-action-hover: #084a3c;
   --color-on-action: var(--neutral-0);
   --color-link: #0b4f8a;
-  --color-focus: #0b4f8a;
+  --color-focus: #0b5d4b;
   --color-ok-text: #14532d;
   --color-ok-surface: #e7f4ec;
   --color-degraded-text: #7a4b00;
@@ -156,11 +157,11 @@ overall status badge.
 | `--color-text-muted` | `#56544d` | Hints, metadata, secondary facts, disabled text |
 | `--color-border-subtle` | `#c9c5bb` | Decorative separator between independent regions |
 | `--color-border-control` | `#8a867b` | Input, button, disclosure, and focus-adjacent boundary |
-| `--color-action` | `#0b4f8a` | Filled primary button background |
-| `--color-action-hover` | `#083b68` | Primary button hover and active background |
+| `--color-action` | `#0b5d4b` | Filled primary button background |
+| `--color-action-hover` | `#084a3c` | Primary button hover and active background |
 | `--color-on-action` | `#ffffff` | Text and icon on a filled action |
 | `--color-link` | `#0b4f8a` | Inline and navigation links |
-| `--color-focus` | `#0b4f8a` | The one focus ring |
+| `--color-focus` | `#0b5d4b` | The one focus ring |
 | `--color-ok-text` | `#14532d` | Ok text and border |
 | `--color-ok-surface` | `#e7f4ec` | Ok badge and notice tint |
 | `--color-degraded-text` | `#7a4b00` | Degraded text and border |
@@ -188,9 +189,10 @@ control that explains itself still has to be readable.
 | `--color-text-muted` on `--color-surface` | 7.58:1 | 4.5:1 | Hints inside a card |
 | `--color-link` on `--color-page` | 7.71:1 | 4.5:1 | Inline links |
 | `--color-link` on `--color-surface` | 8.40:1 | 4.5:1 | Navigation and links in a card |
-| `--color-on-action` on `--color-action` | 8.40:1 | 4.5:1 | Primary button |
-| `--color-focus` on `--color-page` | 7.71:1 | 3:1 | Focus ring |
-| `--color-focus` on `--color-surface` | 8.40:1 | 3:1 | Focus ring |
+| `--color-on-action` on `--color-action` | 7.83:1 | 4.5:1 | Primary button |
+| `--color-on-action` on `--color-action-hover` | 10.22:1 | 4.5:1 | Primary button hover and active |
+| `--color-focus` on `--color-page` | 7.18:1 | 3:1 | Focus ring |
+| `--color-focus` on `--color-surface` | 7.83:1 | 3:1 | Focus ring |
 | `--color-border-control` on `--color-surface` | 3.64:1 | 3:1 | Input and button boundary |
 | `--color-border-control` on `--color-page` | 3.33:1 | 3:1 | Boundary against the page |
 | `--color-ok-text` on `--color-ok-surface` | 8.05:1 | 4.5:1 | Ok badge |
@@ -385,10 +387,10 @@ is the implementation checklist; later code should not need a second decision.
 | `--color-border` | `--color-border-subtle` | rename | `#c9c5bb` |
 | none | `--color-border-control` | add | `#8a867b` |
 | `--color-link` | `--color-link` | keep | `#0b4f8a` |
-| `--color-primary` | `--color-action` | rename + change | `#0b5d4b` to `#0b4f8a` |
-| `--color-primary-hover` | `--color-action-hover` | rename + change | `#084a3c` to `#083b68` |
+| `--color-primary` | `--color-action` | rename | `#0b5d4b` |
+| `--color-primary-hover` | `--color-action-hover` | rename | `#084a3c` |
 | `--color-on-primary` | `--color-on-action` | rename | `#ffffff` |
-| `--color-focus` | `--color-focus` | change | `#0b5d4b` to `#0b4f8a` |
+| `--color-focus` | `--color-focus` | keep | `#0b5d4b` |
 | `--color-ok-text` | `--color-ok-text` | keep | `#14532d` |
 | `--color-ok-background` | `--color-ok-surface` | rename | `#e7f4ec` |
 | `--color-degraded-text` | `--color-degraded-text` | keep | `#7a4b00` |
@@ -449,11 +451,11 @@ not hidden defaults.
 
 | Choice | Why | If rejected |
 | --- | --- | --- |
-| Action moves from green `#0b5d4b` to blue `#0b4f8a` | The current action and ok colours are 1.16:1 apart and read as one signal; the action hue must not be a state hue | Keep the green action, but move the ok state to a clearly different green and re-run the contrast table |
+| Action and focus stay green `#0b5d4b` | The 2026-11-21 refactor moved them to the link blue without a token entry, and a filled Apply action then read as a link; the green is also the action colour the owner already knows. Action and ok green are 1.16:1 apart, which stays a design-debt row in [evolution.md](evolution.md) | Reopen the action-hue decision with the blue proposal and a recorded token entry |
 | Control border darkens to `#8a867b` | `#c9c5bb` is 1.72:1 on white and cannot identify an input boundary | Keep `#c9c5bb` as decorative, add a darker control border, and state the two roles |
 | Type stops using `clamp()` | The scales must not grow with the viewport; a fixed 28/22/16/14 scale is checkable | Keep a fixed phone scale and a fixed desktop scale as separate token overrides, not a fluid clamp |
 | Fieldsets lose their default border | The current camera form nests a fieldset inside a disclosure inside a card | Keep a border only on a radio or checkbox group, where the group boundary carries meaning |
-| Notices use the action blue | Information is not a status, and the current info blue already passes contrast | Use a neutral notice surface and keep blue for links only |
+| Notices use the link blue | Information is not a status, and the current info blue already passes contrast | Use a neutral notice surface and keep blue for links only |
 
 Related: [README.md](README.md), [components.md](components.md), [patterns.md](patterns.md),
 [professional-test.md](professional-test.md),

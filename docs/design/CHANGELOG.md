@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-11-21
-- Status: Accepted; v0.12 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.13 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,26 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.13: 2026-11-21
+
+- Class: token
+- What changed: restored `--color-action` to `#0b5d4b`, `--color-action-hover` to `#084a3c`, and
+  `--color-focus` to `#0b5d4b` in `ui/static/bittern.css`. The token names are unchanged, links stay
+  `#0b4f8a`, and [tokens.md](tokens.md) carries the restored values, the contrast pairs, and the
+  corrected mapping.
+- Why: the token refactor in `0510df9` was declared a visual no-op but changed the three values to
+  the link blue, so a filled primary action read as a link and action no longer differed from link.
+  The regression was found by reading `build/ui-screenshots/wizard-review-360x800.png`, where the
+  Apply button was blue. No token entry recorded the change, which is exactly the case the change
+  classes exist for; the action-versus-ok proximity remains a design-debt row in
+  [evolution.md](evolution.md).
+- Evidence: `build/ui-screenshots/wizard-review-360x800.png`, then
+  `build/ui-screenshots/setup-360x800.png`, `build/ui-screenshots/cameras-360x800.png` and
+  `build/ui-screenshots/camera-remove-360x800.png` at 360 by 800; the contrast pairs
+  `--color-on-action` on `--color-action` 7.83:1, `--color-on-action` on `--color-action-hover`
+  10.22:1, `--color-focus` on `--color-page` 7.18:1, and `--color-focus` on `--color-surface`
+  7.83:1; [the regression note](../notes/2026-11-21-token-regression.md).
 
 ## v0.12: 2026-11-21
 
