@@ -17,6 +17,21 @@ Versions are internal to the design documents. Bittern does not publish a packag
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
 
+## v0.4: 2026-11-21
+
+- Class: component variant
+- What changed: added the quiet destructive link variant to [components.md](components.md#link)
+  and `ui/static/bittern.css`. The camera card's Remove action now uses the variant's
+  `--color-failed-text` with the normal underline, focus ring, and body weight.
+- Why: the muted Remove link read as a disabled control beside the quiet Test snapshot action, so
+  the owner could not tell which action removes the camera. The variant keeps the destructive
+  action lighter than a button while making it unmistakably destructive.
+- Evidence: `build/ui-screenshots/cameras-360x800.png` and
+  `build/ui-screenshots/cameras-1920x1080.png`, read with
+  `build/ui-screenshots/camera-remove-360x800.png` and
+  `build/ui-screenshots/camera-remove-1920x1080.png` to confirm the confirmation page is unchanged;
+  the contrast pair `--color-failed-text` on `--color-surface` in [tokens.md](tokens.md).
+
 ## v0.1: 2026-11-18
 
 - Class: component variant

@@ -33,7 +33,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Status badge | `.state-badge`, `.state-*` | Extend |
 | State pill | `.badge`, `.badge-disabled` | Extend |
 | Button | `.button`, `button`, `.button.secondary`, `.link-button` | Extend |
-| Link | `a`, `.page-links`, `.action-links` | Keep |
+| Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
@@ -287,19 +287,30 @@ adds a real destructive variant and a quiet button, and keeps one filled action 
 
 ## Link
 
-- Class: keep.
+- Class: extend.
 - Purpose: navigate without submitting, or move to a secondary task.
 - Anatomy: text; underline; optional inline padding for the hit area.
-- Variants: inline prose link, navigation link, quiet action link, page link.
-- States: default, hover, visited if the browser supplies it, focus, current page.
-- Tokens: `--color-link`, `--type-body`, `--space-4`, `--space-8`, `--focus-ring`.
+- Variants: inline prose link, navigation link, quiet action link, quiet destructive link, page
+  link.
+- States: default, hover, visited if the browser supplies it, focus, current page, destructive.
+- Tokens: `--color-link`, `--color-failed-text`, `--type-body`, `--space-4`, `--space-8`,
+  `--focus-ring`.
 - Do: use link text that names the destination. Keep the underline. Keep inline links in the
-  sentence flow.
+  sentence flow. Use the quiet destructive link for a destructive action that stays on the current
+  surface, and keep it at body weight so it stays lighter than a button.
 - Don't: use a link for an action that changes state. Do not use "click here", "more", or a bare
-  URL. Do not rely on colour alone; the underline is the second signal.
+  URL. Do not use the muted text colour for a destructive link; beside a quiet action it reads as
+  disabled. Do not rely on colour alone; the underline is the second signal.
 - Accessibility: visible focus, 24 by 24 minimum where the link is a control, inline prose links
-  may be smaller, accessible name matches the visible text.
-- Check: Q6, Q8, and Q9 in [the professional test](professional-test.md); keyboard pass.
+  may be smaller, accessible name matches the visible text, and the destructive state keeps the
+  underline and focus ring so it is not colour alone.
+- Check: Q5, Q6, Q8, and Q9 in [the professional test](professional-test.md); keyboard pass and
+  the 360 and 1920 screenshots.
+
+The link is extended because the camera card needs a quiet destructive action. The muted text
+colour made Remove read as disabled beside the quiet Test snapshot action. The quiet destructive
+link uses `--color-failed-text`, keeps the normal underline and focus ring, and stays at body
+weight so it is lighter than a button.
 
 ## Fieldset and field
 

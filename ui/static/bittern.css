@@ -1076,15 +1076,15 @@ button:disabled {
   margin-block-start: var(--space-16);
 }
 
-.camera-remove {
+.quiet-destructive {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--touch-target);
-  color: var(--color-text-muted);
-}
-
-.camera-remove:hover {
+  min-inline-size: var(--touch-target);
   color: var(--color-failed-text);
+  font-weight: var(--font-weight-regular);
+  text-decoration-thickness: var(--border-width);
+  text-underline-offset: calc(var(--border-width) * 2);
 }
 
 .camera-details {

@@ -719,7 +719,7 @@ func TestCameraListShowsManagedFieldsAndActions(t *testing.T) {
 		"Enabled",
 		"/ui/cameras/front_door/edit",
 		"/ui/cameras/front_door/snapshot",
-		"/ui/cameras/front_door/remove",
+		`class="quiet-destructive" href="/ui/cameras/front_door/remove"`,
 	)
 }
 
