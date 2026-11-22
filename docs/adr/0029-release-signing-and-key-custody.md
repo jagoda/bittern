@@ -2,7 +2,8 @@
 
 *Application bundles and OS image artifacts are signed with Ed25519 over a canonical manifest, and the
 appliance verifies them against a public key pinned in the image, never against data the bundle, the
-owner, or the environment can change.*
+owner, or the environment can change. The release private key is a key file on an airgapped signing
+machine; a hardware token is an optional alternative.*
 
 - Status: Proposed
 - Date: 2026-11-21
@@ -16,6 +17,7 @@ owner, or the environment can change.*
   [BIT-009](../plan/implementation-plan.md#bit-009-app-bundle-update-transaction-with-rollback),
   [BIT-032](../plan/implementation-plan.md#bit-032-mkosi-image-build-and-boot),
   [BIT-009 recon](../notes/2026-11-21-bit009-update-recon.md),
+  [hardware token capability note](../notes/2026-11-21-hardware-token-capability.md),
   [managed update path](../notes/2026-11-15-managed-update-path.md),
   [architecture](../architecture.md)
 
@@ -37,16 +39,18 @@ replace the archive can replace the checksum. The update server is untrusted, th
 offline, and the owner is not expected to inspect a signature.
 
 The choice is narrow. This ADR decides the signature primitive, the bytes that are signed, the
-manifest fields, the trust anchor, the rotation rule, and the test-key path. Hosting, the release
-server, the OS image signature envelope and verification point, the update transaction, and the A/B
-layout are decided elsewhere. The decision must work without CI, without a cloud service, and with
-one maintainer.
+manifest fields, the trust anchor, the custody mechanism, the rotation rule, the recovery key, and
+the test-key path. Hosting, the release server, the OS image signature envelope and verification
+point, the update transaction, and the A/B layout are decided elsewhere. The decision must work
+without CI, without a cloud service, and with one maintainer.
 
 Facts dated 2026-11-21: Go's standard library provides Ed25519 in `crypto/ed25519`, so an in-tree
-verifier needs no external dependency. Ed25519 is specified by RFC 8032. Some hardware tokens support
-Ed25519 and some do not; the custody choice must confirm support before relying on a token. Cosign and
-TUF are external tools with their own release and verification models. Re-check these facts before
-the first release if the toolchain changes.
+verifier needs no external dependency. Ed25519 is specified by RFC 8032. Some hardware tokens
+support Ed25519 and some do not. The chosen custody is an offline signing machine, so the release path has
+no token firmware dependency. A token remains an optional alternative, and its capability check in
+[the token note](../notes/2026-11-21-hardware-token-capability.md) has not been run and is not
+required. Cosign and TUF are external tools with their own release and verification models.
+Re-check these facts before the first release if the toolchain changes.
 
 ## Decision
 
@@ -175,18 +179,73 @@ On a release build there is no test key and no bypass. No build tag, environment
 configuration field, CLI flag, or UI action can disable verification or replace the trust store. The
 existing `BITTERN_*` variables are install and test seams, not a precedent for trust.
 
-Custody rules:
+#### Custody: an offline signing machine
 
-- The private release key is generated on an offline machine or in a hardware token that supports
-  Ed25519. It never exists on the build host, the release server, the appliance, or a CI runner.
-- The maintainer holds the private key. The signing step is manual per release: the build and test
-  pipeline produces the canonical manifest and payload, the manifest is moved to the offline signer,
-  the signature is moved back, and the release is verified on a clean machine before publication.
-- On an offline machine the private key is stored encrypted at rest, with the passphrase stored
-  separately. In a hardware token it is protected by the token's PIN or passphrase, which is stored
-  separately from the token. A backup of the key, or a recovery key, is stored offline and separately
-  from the primary. The key-loss procedure decides which.
-- The key is never printed, logged, copied into a support bundle, or committed to git.
+The release private key is a 32-byte Ed25519 seed in a file, mode 0600, owned by the signing user,
+on an encrypted volume on a machine that never joins a network. The key is generated on that
+machine, never on the build host, the release server, the appliance, or a CI runner. The signing
+machine holds the signing tool, the key, and nothing else. The tool is a static binary built
+reproducibly from this repository, and its hash is recorded before the machine is used.
+
+The airgap is the control. The only things that cross the boundary are the canonical manifest to the
+signer and the 64-byte signature back. The payload never crosses: the manifest already carries the
+payload digest and the file list, and the verifier checks the payload against them. The machine
+never joins a network, and there is no writable path from the build host to it.
+
+Before writing a signature, the tool prints product, version, generation, channel, `source_commit`,
+`payload.sha256`, `key_id`, and the SHA-256 of the manifest bytes, and requires a typed
+confirmation. The human compares `source_commit` and `version` against the build host's output and
+confirms the rest of the fields. A tool that signs a path argument without showing the contents is
+not acceptable.
+
+The tool refuses to run unless all of these hold for the key file:
+
+- It is exactly 32 bytes.
+- It is owned by the signing user.
+- It is mode 0600: not group-readable and not other-readable.
+- It is a regular file, not a symlink.
+
+It also refuses to run when the key path is on a filesystem other than the expected encrypted
+volume, when the tool can check that.
+
+The key is never printed, logged, copied into a support bundle, or committed to git. It is not
+backed up by copying it to the build host or a network share. The recovery copy is a second key file
+on a second encrypted volume, held separately (section 8).
+
+#### Optional hardware token
+
+A hardware token that supports EdDSA in PIV may replace the key file without changing the verifier.
+It must export the raw 32-byte public key, return a raw 64-byte signature over the bytes presented
+with no pre-hash or ASN.1 wrapper, be drivable from the host command line, and accept a manifest of
+the largest release size. The maintainer chose the airgap for simplicity, so the token is an
+alternative, not the default. [The token capability
+note](../notes/2026-11-21-hardware-token-capability.md) records the check; it has not been run and is
+not required for acceptance.
+
+#### Threat model: what the signature attests
+
+A compromised build host can obtain a valid signature. The signature attests that the maintainer
+approved the manifest's claims (version, generation, source commit, digests), not that those claims
+are true. Build integrity is out of scope for v1. The mitigations are reproducible builds or an
+independent rebuild before signing.
+
+The custody mechanism does not protect provenance. A signature proves that the signing key approved
+the bytes of the manifest and the claims in it. It does not prove that the bundle was built from the
+named `source_commit`, that the digests describe what the build produced, or that no code was added
+after the build. A compromised build host can produce a manifest whose fields are internally
+consistent with a malicious payload and hand it to the signing machine.
+
+The airgap protects the key and the human gate. It keeps the key off the build host and the network,
+and it makes the signing step a deliberate act with a printed manifest. It does not prove
+provenance: a host that built something else can describe it accurately, and the human gate checks
+the manifest, not the build. The confirmation step catches a manifest the maintainer did not intend;
+it does not catch a build that produced something else.
+
+Reproducible builds are a follow-up decision in their own right. They are the only control that
+verifies provenance rather than asserting it: an independent party rebuilds from `source_commit` and
+compares the artifacts, or the maintainer rebuilds independently before signing. Until that exists,
+the release signature is an approval of claims, not a proof of build integrity. v1 accepts this
+residual risk explicitly; it is not a gap that a later implementation can close by signing more.
 
 ### 5. Verification order in the transaction
 
@@ -290,6 +349,17 @@ maintainer accepts that devices which missed the rotation will not update remote
 there is no way to know when that is true, so the overlap is indefinite or the risk is accepted
 explicitly.
 
+A recovery rotation is a variant of the same statement. The first image pins the primary release key
+and a separately generated recovery key (section 8). If the primary key is lost, the recovery key
+takes the outgoing role and the replacement key takes the incoming role. The statement names the
+lost primary key id, the recovery key id, and the replacement key id. The verifier accepts it only
+when the recovery signature verifies with the pinned recovery key, the replacement signature
+verifies with the named replacement key, and both keys are in the current set. It is the only
+statement that does not carry a signature by the lost primary key. It adds the replacement key; it
+does not remove the lost primary key, which only a new image can do. The new image that carries the
+replacement trust store is signed by the recovery key and the replacement key, so a device that
+trusts the first image can verify it.
+
 If the pinned key must change because the image is rebuilt with a new anchor, the new image must be
 signed by the current key, or by both the current and the new key. A device on the old image cannot
 verify an image signed only by a key it does not trust. The new image carries the new trust store;
@@ -298,12 +368,32 @@ verified remotely and the device needs the recovery path below.
 
 ### 8. Key loss and compromise
 
-A lost release key has no remote replacement. A device that trusts only the lost key cannot verify a
-new manifest. The recovery path is the USB or physical reinstall from ADR 0008, using an image that
-carries a new anchor. The key-loss procedure must be written and tested before the first release,
-including how the owner is told, which image is used, and how the device is re-anchored. If a second
-recovery key is pinned from the first image, it can authorize a rotation statement; whether to pin
-one is part of that procedure.
+A lost release key has no remote replacement from the lost key itself. A device that trusts only the
+lost key cannot verify a new manifest. The physical recovery path is the USB or physical reinstall
+from ADR 0008, using an image that carries a new anchor. The recovery key below is the path that
+avoids a physical reinstall; the physical path remains for when the recovery key is also lost or
+unavailable. The key-loss procedure must be written and tested before the first release, including
+how the owner is told, which image is used, and how the device is re-anchored.
+
+The first image pins a second recovery key, generated separately and held as a second key file on
+a second encrypted volume. Both keys are in the image store as `<key_id>.pub` files under the rules
+in section 4. The recovery key file is stored separately from the primary key file and from the
+signing machine, and it is not used for routine releases. If the primary key file is lost or
+destroyed, the recovery key signs the recovery rotation statement in section 7 with the replacement
+key, and signs the new image that carries the replacement trust store. That is what keeps a lost key
+from automatically forcing a physical reinstall for every device.
+
+The recovery key is not a backup of the primary key. It is a separate key with its own key id,
+generated separately and held on its own encrypted volume, and it cannot produce a signature that
+verifies under the primary key id. Pinning it adds a second trusted signer, so a compromise of the
+recovery key is as serious as a compromise of the primary key. The recovery key file follows the
+same mode, ownership, and encrypted-volume rules as the primary.
+
+The lost key is removed only by the new image. Until a device installs that image, it still trusts
+the lost key, so a lost primary key is treated as a possible compromise until the new image is
+installed. The recovery path restores the ability to ship a trusted image; it does not invalidate
+signatures made with the lost key. If both key files are lost, the physical reinstall remains the
+only path.
 
 A compromised release key is worse. An attacker with the private key can sign a bundle or image that
 devices accept until they receive a new trust store. A dual-signed rotation can stop a compromised
@@ -315,7 +405,8 @@ recovery: any image the device can verify with the old key could have been signe
 The response is an advisory, a new image installed through the physical recovery path, and physical
 recovery for devices that may have installed a malicious bundle. There is no online revocation
 service, transparency log, or timestamp authority in v1, so revocation is offline and eventual.
-This is why the private key stays offline or hardware-backed and is used manually per release.
+This is why the private key stays on the airgapped signing machine, never on the build host or a
+network share, and is used manually per release.
 
 ### 9. Test-key path
 
@@ -351,8 +442,12 @@ against the production trust store.
   health checks, and rollback. BIT-009 and ADR 0008 own them.
 - The A/B slot layout, the bootloader, and slot selection. ADR 0030 and the image ADR own them.
 - CI, the build pipeline, and the release cadence. ADR 0021 and the release ADR own them.
-- The exact offline machine or hardware token, the key ceremony, and the key-loss procedure. They are
-  follow-ups below.
+- The exact signing machine, encrypted volume, and key file layout; the key ceremony; and the
+  key-loss procedure. The airgap is decided here; those details are follow-ups below.
+- The optional hardware token and its capability check. The airgap is the chosen mechanism; the
+  token is an alternative, not a requirement.
+- Reproducible builds and independent rebuilds. They are the follow-up decision that would verify
+  provenance rather than assert it; v1 signs the maintainer's claims about the build.
 - Secure boot, TPM, and disk encryption (OQ-06).
 
 ## Relationship to ADR 0008 and ADR 0021
@@ -381,14 +476,32 @@ are consistent.
   generation.
 - The canonical form and the domain prefix make the signed bytes deterministic and prevent
   cross-document replay.
+- The private key never exists on the build host, the release server, the appliance, or a CI runner.
+  It lives on one encrypted volume on a machine that never joins a network.
+- The airgap keeps the key off the network, and the tool's key-file checks reject a key that is
+  readable by another user or reachable through a symlink.
+- The second key file on a separate encrypted volume gives a lost primary key a recovery path
+  without a physical reinstall for every device.
 - The test-key path lets the transaction be built and tested before the release key exists.
 
 ### Negative / costs
 
 - Signing is manual per release. The maintainer is the bottleneck, and a release cannot ship while
-  the key holder is unavailable.
-- Key custody is an operational burden: an offline machine or hardware token, a backup, a ceremony,
-  and a key-loss procedure. A lost key has no online recovery.
+  the signing machine or its key holder is unavailable.
+- Signing needs the offline machine, the encrypted volume, the key file, and a human at the console.
+  It cannot be unattended, and the maintainer must be physically present.
+- Key custody is an operational burden: an offline machine, an encrypted volume, a second key file,
+  a ceremony, and a key-loss procedure. A lost primary key has no recovery without the second key
+  file, and losing both has no online recovery.
+- The offline machine is a second system to maintain, patch offline, and keep physically secure.
+  The encrypted volume and the key file are a single point of failure.
+- The airgap ritual is manual and error-prone: the wrong manifest or signature can be carried, and
+  the tool's printed fields are the main check.
+- The recovery key is a second trusted signer, so a compromise of the recovery key is as serious as
+  a compromise of the primary key.
+- The signature still does not attest build integrity. A compromised build host can obtain a valid
+  signature over a manifest that accurately describes malicious output. Reproducible builds or an
+  independent rebuild before signing are the only mitigations, and both are follow-ups.
 - Rotation needs an overlap where releases are signed by both keys. The old key is retired by a new
   image, and without telemetry the maintainer cannot know when every device has installed it. The
   overlap is indefinite or the risk of stranding devices is accepted explicitly.
@@ -399,15 +512,30 @@ are consistent.
 - The ASCII-only canonical form is deliberately narrow. It rejects manifests from generic JSON tools
   that add whitespace, floats, Unicode, or a different key order. The release tooling must use the
   in-tree canonicalizer, which is one more thing to maintain.
-- The custody choice must support Ed25519. If the chosen hardware token does not, the key stays on an
-  offline machine or this ADR must be superseded with a different primitive.
+- If the optional hardware token is used, its input cap may be below the size of a real manifest and
+  its capability check has not been run. The airgap path does not have that limit.
 
 ### Follow-ups
 
-- Write the key ceremony and custody procedure: who holds the key, where the offline machine or token
-  lives, how the backup is stored, how access is logged, and how a release is signed and verified.
-- Write and test the key-loss and compromise procedure, including the physical recovery path and
-  whether a second recovery key is pinned from the first image.
+- Exercise the airgap ritual end to end: generate a test key on the offline machine, sign a
+  canonical manifest, carry it back, verify it with the in-tree verifier, and record the tool hash
+  and the key-file checks. This is the release-path rehearsal, not the optional token check.
+- Write the key ceremony and custody procedure for the primary and recovery key files: who holds
+  each, where each encrypted volume is stored, how the public keys are exported and pinned in the
+  first image, how access is logged, and how a release is signed and verified.
+- Write and test the key-loss and compromise procedure, including the recovery rotation statement,
+  the replacement image, and the physical recovery path when both key files are lost.
+- Choose the offline machine, encrypted volume, and key file layout, and confirm the key-file
+  checks, before the ceremony.
+- Add the release manifest vector from the [token capability
+  note](../notes/2026-11-21-hardware-token-capability.md) to the test fixtures, with its canonical
+  bytes and SHA-256, and use it in the verifier tests.
+- The optional hardware token is not on the critical path. Run the [token capability
+  note](../notes/2026-11-21-hardware-token-capability.md) only if the maintainer considers a token;
+  do not block acceptance on it.
+- Decide reproducible builds in their own ADR. They are the only control that verifies provenance
+  rather than asserting it, and v1 does not have them. Include the independent rebuild before
+  signing as an interim option.
 - Implement the manifest type, canonicalizer, verifier, and test-key harness in
   [BIT-009](../plan/implementation-plan.md#bit-009-app-bundle-update-transaction-with-rollback).
 - Add canonicalization test vectors and the negative tests listed in this ADR.
@@ -417,7 +545,6 @@ are consistent.
   that the store survives an OS slot switch.
 - Record the key id and manifest digest in the update record and the support bundle.
 - Add the signing and verification check to the ADR 0012 release checklist and the release notes.
-- Confirm Ed25519 support in the chosen hardware token before buying or relying on it.
 - Revisit TUF or cosign if the project grows beyond one maintainer or needs a hosted repository with
   expiry, transparency, or online revocation.
 
@@ -463,11 +590,13 @@ are consistent.
 - [BIT-009: app bundle update transaction](../plan/implementation-plan.md#bit-009-app-bundle-update-transaction-with-rollback)
 - [BIT-032: mkosi image build and boot](../plan/implementation-plan.md#bit-032-mkosi-image-build-and-boot)
 - [BIT-009 update recon](../notes/2026-11-21-bit009-update-recon.md)
+- [Hardware token capability note](../notes/2026-11-21-hardware-token-capability.md)
 - [Managed update path for a field camera fix](../notes/2026-11-15-managed-update-path.md)
 - [Architecture](../architecture.md)
 - RFC 8032, Ed25519: <https://www.rfc-editor.org/rfc/rfc8032>
 - RFC 8785, JSON Canonicalization Scheme: <https://www.rfc-editor.org/rfc/rfc8785>
 - Go `crypto/ed25519`: <https://pkg.go.dev/crypto/ed25519>
+- YubiKey PIV compatible specifics: <https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-apps-piv.html>
 - Cosign: <https://docs.sigstore.dev/cosign/overview/>
 - The Update Framework: <https://theupdateframework.io/>
 - Minisign: <https://jedisct1.github.io/minisign/>

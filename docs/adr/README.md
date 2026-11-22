@@ -75,7 +75,7 @@ need an ADR. When in doubt, write a short one.
 | 0026 | [Design system and UI review](./0026-design-system-and-ui-review.md) | Accepted | 2026-11-18 | One documented design system and review protocol for every UI change. |
 | 0027 | [Flow layer above patterns](./0027-flow-layer-above-patterns.md) | Accepted | 2026-11-21 | Add a flow layer above patterns and six flow questions. |
 | 0028 | [A missing recording drive does not block boot](./0028-missing-recording-drive-and-boot.md) | Accepted | 2026-11-21 | Boot continues; Frigate is gated on a real media mount. |
-| 0029 | [Release signing and key custody](./0029-release-signing-and-key-custody.md) | Proposed | 2026-11-21 | Ed25519 over a canonical manifest, verified with a pinned key. |
+| 0029 | [Release signing and key custody](./0029-release-signing-and-key-custody.md) | Proposed | 2026-11-21 | Ed25519 manifests, airgapped key file, pinned trust anchor. |
 | 0030 | [A/B from the first image](./0030-ab-from-the-first-image.md) | Proposed | 2026-11-21 | Two OS slots from the first shipped image; shared app partition. |
 
 ## Related documents
