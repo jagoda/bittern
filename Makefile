@@ -17,7 +17,7 @@ PAYLOAD_STAGE = $(PAYLOAD_DIR)/stage/$(PAYLOAD_NAME)
 PAYLOAD_ARCHIVE = $(PAYLOAD_DIR)/$(PAYLOAD_NAME).tar.gz
 PAYLOAD_EPOCH ?= 0
 
-.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd apply-test first-boot-poc poc-payload
+.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd bittern-release apply-test first-boot-poc poc-payload
 
 help:
 	@printf '%s\n' \
@@ -50,6 +50,7 @@ help:
 		'  make first-boot-poc FIRST_BOOT_ROOT=...  Run first boot offline in a temp root' \
 		'  make poc-payload Build the POC bridge tarball under build/payload' \
 		'  make bitternd    Build the daemon into agent/bin' \
+		'  make bittern-release  Build the offline release signing tool into agent/bin' \
 		'  make assets      Regenerate the embedded templates, defaults, schema, and UI assets' \
 		'  make help        Show this help' \
 		'' \
@@ -211,6 +212,13 @@ render-poc: assets
 bitternd: assets
 	@mkdir -p $(AGENT_DIR)/bin
 	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) build -trimpath -ldflags='-s -w' -o bin/bitternd ./cmd/bitternd
+
+# The release signing tool runs on an offline signing machine. It is not part of
+# the appliance payload or the image, so it has no assets to embed and no
+# payload target builds it.
+bittern-release:
+	@mkdir -p $(AGENT_DIR)/bin
+	@cd $(AGENT_DIR) && CGO_ENABLED=0 GOPROXY=off GOFLAGS=-mod=vendor $(GO) build -trimpath -buildvcs=false -ldflags='-s -w' -o bin/bittern-release ./cmd/bittern-release
 
 FIRST_BOOT_ROOT ?= build/first-boot
 

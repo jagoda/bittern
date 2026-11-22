@@ -30,7 +30,9 @@ hardware detection, the resumable apply transaction from BIT-011, first-boot pro
 read-only status daemon from BIT-006, and the BIT-007 first-run wizard and status page skeleton are
 implemented. The `bittern` CLI
 has `detect`, `render`, `first-boot`, `setup-token` and `setup-token --qr`; it is still a local
-command, not a client of a daemon API.
+command, not a client of a daemon API. `bittern-release` signs and verifies the release manifest on
+an offline signing machine, using the same `internal/release` verifier as the appliance; it is not
+built into the payload or the image.
 `bitternd` serves `GET /api/status` and `GET /api/version` on loopback, and serves the authenticated
 UI under `/ui/` over TLS on `0.0.0.0:443` when started with `--ui`. The setup network and storage
 checks read the live status builder; `--ui-mock` selects mock status states and sample checks, while
@@ -60,6 +62,7 @@ daemon.
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
 | `cmd/bittern/` | Operator CLI: `detect`, `render`, `first-boot` and `setup-token` |
 | `cmd/bitternd/` | Status API and optional UI server, with its HTTP handlers |
+| `cmd/bittern-release/` | Offline release signing and verification tool (not in the appliance) |
 | [packaging/](packaging/README.md) | Sample `bitternd.service` and first-boot units; nothing installs them yet |
 | `scripts/sync-assets.sh` | Copies root `templates/`, `defaults/`, the schema, and `ui/` assets into the module |
 
@@ -107,9 +110,9 @@ build.
 - Every module is vendored in `agent/vendor/` with `go mod vendor`. Builds and tests use
   `GOPROXY=off` and `GOFLAGS=-mod=vendor`; no network access is needed once the clone and toolchain
   are present.
-- `cmd/bittern` and `cmd/bitternd` are the two main packages. `go build ./...` compiles both.
-  `make bitternd` builds the daemon into `agent/bin/`; the release flags above apply to both
-  binaries.
+- `cmd/bittern`, `cmd/bitternd` and `cmd/bittern-release` are the main packages. `go build ./...`
+  compiles all three. `make bitternd` builds the daemon into `agent/bin/`, and `make bittern-release`
+  builds the signing tool there; the release flags above apply to each binary.
 
 ## Building and testing
 
@@ -123,6 +126,7 @@ make render-poc CONFIG=schema/examples/poc-gk41.yaml OUT=build/poc-gk41
 make apply-test # run the apply and first-boot tests only
 make first-boot-poc FIRST_BOOT_ROOT=build/first-boot
 make bitternd   # build the status daemon into agent/bin/bitternd
+make bittern-release  # build the signing tool into agent/bin/bittern-release
 ```
 
 `make detect`, `make render-poc` and `make first-boot-poc` run `go run ./cmd/bittern` from `agent/`,
@@ -150,6 +154,61 @@ cd agent && go test ./internal/status -update
 Review the resulting diff before committing it. The renderer `-update` flag is documented in
 [tests/render/README.md](../tests/render/README.md). The status golden files are
 `internal/status/testdata/golden/healthy.json` and `degraded.json`.
+
+## Release signing tool
+
+`bittern-release` is the signing half of
+[ADR 0029](../docs/adr/0029-release-signing-and-key-custody.md). It is a static binary built from
+this module; it needs no network, no configuration file and no environment beyond its flags. It is
+not part of the appliance payload or the image. The appliance verifies with `internal/release`, and
+the tool calls the same package for its signature self-check and for `verify`, so there is one
+implementation of the scheme.
+
+| Command | Runs on | What it does |
+| --- | --- | --- |
+| `init --key PATH [--pub-dir DIR]` | signing machine | Generate a 32-byte Ed25519 seed with `crypto/rand`, write it mode 0600, and write `<key_id>.pub` (32 raw bytes, mode 0644) into `DIR` |
+| `manifest --payload ARCHIVE ...` | build host | Build the canonical manifest from the payload archive: digest, size and the regular-file list with modes, sorted by path |
+| `sign MANIFEST.json --key PATH` | signing machine | Print the fields, require `sign` or the version, sign the domain-prefixed canonical bytes, write `MANIFEST.json.sig` (64 bytes), then verify its own output |
+| `verify MANIFEST.json MANIFEST.json.sig --trust-dir DIR` | build host or any machine | Verify with the production trust-store reader, the same one the appliance uses |
+| `key-id KEYFILE [--pub-dir DIR]` | signing machine | Re-derive the key id, public key and anchor path after a move |
+
+Every command refuses an existing output without `--force` where replacement is meaningful, and
+`init`, `manifest` and `sign` have `--dry-run`; `manifest --out -` writes the canonical bytes to
+stdout and `--dry-run` checks without writing. `manifest` rewrites only when the bytes changed, so a
+second run reports `unchanged`.
+
+`init` and `sign` refuse a key file that is not exactly 32 bytes, not a regular file, a symlink, owned
+by another user, or readable by group or others. `sign` also refuses a manifest whose
+`signing.key_id` is not the key file's id, so the manifest that crosses the airgap must already name
+its signer. It verifies the signature it just wrote with the production verifier and deletes the
+signature file if that check fails.
+
+Exit codes for `sign` and `verify`:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | valid manifest and signature |
+| 1 | failure that is not a manifest or signature rejection, such as a key file or I/O error |
+| 2 | usage error |
+| 3 | bad signature: missing, truncated or invalid |
+| 4 | untrusted key or unreadable trust store |
+| 5 | non-canonical or invalid manifest |
+| 6 | manifest rejected by the kind or generation rule |
+
+`verify` has no test branch and reads no environment variable. The QEMU harness points it at a
+temporary key file and a temporary trust directory, which is the production code path with test
+material:
+
+```sh
+bittern-release init --key "$tmp/release.key" --pub-dir "$tmp/trust"
+bittern-release sign "$tmp/manifest.json" --key "$tmp/release.key" --yes
+bittern-release verify "$tmp/manifest.json" "$tmp/manifest.json.sig" \
+  --trust-dir "$tmp/empty-image-store" --rotation-dir "$guest/etc/bittern/trust/release-keys"
+```
+
+The three-command release ritual, after the one-time `init`, is `manifest` on the build host, `sign`
+on the signing machine, and `verify` before publication. The tool and its interpretations are
+recorded in [the release signing tool note](../docs/notes/2026-11-21-release-signing-tool.md).
 
 ## The embed asset copy
 

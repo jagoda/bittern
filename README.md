@@ -56,7 +56,7 @@ component directory has a README describing its boundaries and status.
 | Component | README | Role |
 | --- | --- | --- |
 | Image | [image](image/README.md) | Reproducible Debian image, partitions, A/B slots, signing |
-| Agent | [agent](agent/README.md) | `bitternd` daemon and `bittern` CLI |
+| Agent | [agent](agent/README.md) | `bitternd` daemon, `bittern` CLI, and the offline `bittern-release` signing tool |
 | UI | [ui](ui/README.md) | First-run, onboarding, status, updates, logs, support, reset |
 | Schema | [schema](schema/README.md) | `appliance.yaml` schema, versions, migrations, examples |
 | Templates | [templates](templates/README.md) | Renderer inputs for networkd, nftables, dnsmasq, chrony, compose |
