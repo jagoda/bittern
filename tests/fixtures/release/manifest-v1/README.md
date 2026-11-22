@@ -20,10 +20,15 @@ Expected values:
 | `wc -c < signing-input.bin` | `734` |
 | `sha256sum signing-input.bin` | `c8bf57b86c9e033f6ef08d39a70ffdd1562599b9c8e1b2b3d4d4f0f616356559` |
 
-The `signing.key_id` is the placeholder `2222...`. It is not a real key, and the vector has no
-signature. Do not give this manifest to the verifier as a trusted release: it will reject the key as
-unknown. The vector fixes the canonical form, not a signer. The verifier tests generate a key per run
-and sign a manifest with the real key id, as required by ADR 0029 section 9. No private key is
+This is a **canonical-form test vector**, not a signable release. The `signing.key_id` is the
+placeholder `2222...`, not a real key, and the vector has no signature. Signing this manifest with
+any real signing key must fail with exit 1, because the key file derives its own id and the manifest
+declares the placeholder instead. Do not give it to the verifier as a trusted release: the verifier
+rejects the placeholder key as unknown. The vector fixes the canonical form, not a signer.
+
+The tests substitute a per-run key id before signing the vector. `TestGoldenVectorSigningInput` in
+[`vector_test.go`](../../../../agent/cmd/bittern-release/vector_test.go) performs that substitution
+and signs the result with the generated key, as required by ADR 0029 section 9. No private key is
 committed.
 
 The manifest records a placeholder source commit, a placeholder payload digest, and one file digest

@@ -184,7 +184,7 @@ func TestSignRequiresConfirmation(t *testing.T) {
 }
 
 func TestSignRefusesWrongKeyID(t *testing.T) {
-	keyPath, _, _ := newReleaseKey(t)
+	keyPath, _, keyID := newReleaseKey(t)
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, "manifest.json")
 	writeFile(t, manifestPath, vectorBytes(t), 0o644)
@@ -192,7 +192,7 @@ func TestSignRefusesWrongKeyID(t *testing.T) {
 	if code != exitFailure {
 		t.Fatalf("sign exited %d, want %d", code, exitFailure)
 	}
-	for _, want := range []string{"names key id", "set signing.key_id"} {
+	for _, want := range []string{vectorPlaceholderKeyID, keyID, "declares signing.key_id", "set signing.key_id"} {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("stderr does not contain %q:\n%s", want, stderr)
 		}

@@ -45,9 +45,10 @@ tag or test branch can replace the store or skip verification.
 | `manifest --payload ARCHIVE ... --out PATH [--dry-run]` | Canonical manifest bytes; `--out -` writes them to stdout and the record to stderr |
 | `key-id KEYFILE [--pub-dir DIR]` | Key id, public key, anchor paths, and optionally the anchor file |
 
-Exit codes are shared by `sign` and `verify`: 0 valid, 1 other failure, 2 usage, 3 bad signature,
-4 untrusted key or unreadable trust store, 5 non-canonical or invalid manifest, 6 kind or generation
-rejection. `sign` classifies a rejected manifest the same way, so a script sees one vocabulary.
+Exit codes are shared by `sign` and `verify`: 0 valid, 1 signer-side or I/O failure, 2 usage, 3 bad
+signature, 4 untrusted key or unreadable trust store, 5 non-canonical or invalid manifest, 6 kind or
+generation rejection. `sign` classifies a rejected manifest the same way, so a script sees one
+vocabulary.
 
 ## Key custody checks
 
@@ -90,6 +91,15 @@ The task specifies `<manifest>.sig`, so signing `build/manifest.json` writes
 bundle. `verify` takes the signature path explicitly, so both layouts work; the bundle assembly
 step must decide the published name. This is not recorded as a new question because it is a naming
 choice in the bundle layout, which the release ADR owns.
+
+### The canonical vector is not a signable release
+
+`tests/fixtures/release/manifest-v1/manifest.json` exists to fix the canonical form. Its
+`signing.key_id` is the placeholder from the token note, so `sign` correctly exits 1 with a key id
+mismatch when given any real key. The fixture README now says this, and `vector_test.go` is the test
+that substitutes a per-run key id before signing it. The documented recipe was run end to end in a
+temporary directory; the tamper cases recorded a bad signature as exit 3, an untrusted key as exit 4
+and a non-canonical manifest as exit 5.
 
 ### Format handling
 

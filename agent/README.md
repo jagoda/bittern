@@ -188,12 +188,44 @@ Exit codes for `sign` and `verify`:
 | Code | Meaning |
 | --- | --- |
 | 0 | valid manifest and signature |
-| 1 | failure that is not a manifest or signature rejection, such as a key file or I/O error |
+| 1 | signer-side or I/O failure, such as a key file error, a `signing.key_id` mismatch or a write error |
 | 2 | usage error |
 | 3 | bad signature: missing, truncated or invalid |
 | 4 | untrusted key or unreadable trust store |
 | 5 | non-canonical or invalid manifest |
 | 6 | manifest rejected by the kind or generation rule |
+
+### Release signing recipe
+
+`init` runs once on the signing machine. `manifest` runs on the build host. Only the canonical
+manifest and its 64-byte signature cross the airgap; the payload stays on the build host. `KEY` is
+the seed file on the encrypted volume, `ANCHORS` receives the new `<key_id>.pub`, `TRUST` is the
+pinned trust directory on the build host, and `XFER` is the removable medium.
+
+```sh
+# Signing machine, once per key. Record the printed key id as KEY_ID and carry the new .pub file
+# to the build host.
+bittern-release init --key "$KEY" --pub-dir "$ANCHORS"
+
+# Build host, per release, using KEY_ID from init.
+bittern-release manifest --payload build/bittern-app.tar.gz \
+  --version 1.2.3 --generation 7 --source-commit "$(git rev-parse HEAD)" \
+  --key-id "$KEY_ID" --os-generation-min 1 --os-generation-max 1 \
+  --schema-min 1 --schema-max 1 --updater-min 1 --out build/manifest.json
+
+# Move build/manifest.json to the signing machine, then sign it there.
+bittern-release sign "$XFER/manifest.json" --key "$KEY"
+
+# Move manifest.json.sig back to the build host, then verify before publication.
+bittern-release verify build/manifest.json "$XFER/manifest.json.sig" \
+  --trust-dir "$TRUST"
+```
+
+The manifest must arrive at the signing machine with the key id `init` printed. A mismatch exits 1
+before any signature is written and names both the manifest's `signing.key_id` and the key file's
+id. The smoke test of this recipe recorded a tampered signature as exit 3, an unknown key as exit 4
+and a non-canonical manifest as exit 5. The tool and its interpretations are recorded in
+[the release signing tool note](../docs/notes/2026-11-21-release-signing-tool.md).
 
 `verify` has no test branch and reads no environment variable. The QEMU harness points it at a
 temporary key file and a temporary trust directory, which is the production code path with test
@@ -205,10 +237,6 @@ bittern-release sign "$tmp/manifest.json" --key "$tmp/release.key" --yes
 bittern-release verify "$tmp/manifest.json" "$tmp/manifest.json.sig" \
   --trust-dir "$tmp/empty-image-store" --rotation-dir "$guest/etc/bittern/trust/release-keys"
 ```
-
-The three-command release ritual, after the one-time `init`, is `manifest` on the build host, `sign`
-on the signing machine, and `verify` before publication. The tool and its interpretations are
-recorded in [the release signing tool note](../docs/notes/2026-11-21-release-signing-tool.md).
 
 ## The embed asset copy
 

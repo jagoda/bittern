@@ -72,7 +72,7 @@ func runSign(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if manifest.Signing.KeyID != key.id {
 		return fail(stderr, "sign",
-			"the manifest names key id %s but the key file derives %s; set signing.key_id on the build host before signing",
+			"the manifest declares signing.key_id %s but the signing key derives %s; set signing.key_id on the build host to the key id, then sign again",
 			manifest.Signing.KeyID, key.id)
 	}
 	signaturePath := manifestPath + ".sig"

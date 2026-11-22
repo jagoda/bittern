@@ -37,7 +37,7 @@ host, and verify runs anywhere with the pinned trust store.
 
 Exit codes:
   0  success
-  1  failure that is not a manifest or signature rejection
+  1  signer-side or I/O failure
   2  usage error
   3  bad signature
   4  untrusted key or unreadable trust store
