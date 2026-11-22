@@ -56,6 +56,7 @@ daemon.
 | `internal/ui/` | First-run wizard, login and setup pages, status pages, embedded templates and assets |
 | `internal/redact/` | Secret redaction shared by status, logging, apply and first boot |
 | `internal/logging/` | Structured JSON logging with redaction on every attribute |
+| `internal/release/` | Release manifest canonical form, validation, Ed25519 verifier and pinned trust store |
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
 | `cmd/bittern/` | Operator CLI: `detect`, `render`, `first-boot` and `setup-token` |
 | `cmd/bitternd/` | Status API and optional UI server, with its HTTP handlers |

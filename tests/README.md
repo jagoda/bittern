@@ -62,6 +62,11 @@ dual-NIC, IPv6-off, four-camera CPU, POC, Hailo plus QSV, no-camera, and overlap
 validation hooks, the `.link` outputs, the Frigate config and compose files, and the exact expected
 files.
 
+The release manifest canonical vector is in
+[fixtures/release/manifest-v1](fixtures/release/manifest-v1/README.md): the fixed canonical bytes,
+their SHA-256, and the exact domain-prefixed signing input. Its key id is a placeholder, so it tests
+the canonical form and not a signer.
+
 The responsive UI browser check is in [tests/browser](browser/README.md). It is opt-in, starts its
 own `bitternd`, and drives Chromium at phone and desktop widths. It is not part of `make check`, and
 its screenshots stay under the gitignored `build/ui-screenshots/`.
