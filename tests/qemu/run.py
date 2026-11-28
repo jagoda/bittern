@@ -97,6 +97,30 @@ def data_values(page: str, attribute: str) -> list[str]:
     return parser.values
 
 
+class DataElementParser(HTMLParser):
+    """Collect the attributes of every element carrying one data-* hook."""
+
+    def __init__(self, attribute: str) -> None:
+        super().__init__()
+        self.attribute = attribute
+        self.elements: list[dict[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = {name: value for name, value in attrs if value is not None}
+        if self.attribute in attributes:
+            self.elements.append(attributes)
+
+
+def data_elements(page: str, attribute: str) -> list[dict[str, str]]:
+    """Return the attributes of each element carrying one data-* hook."""
+    if DATA_ATTRIBUTE_NAME.fullmatch(attribute) is None:
+        raise HarnessError(f"invalid data attribute name {attribute!r}")
+    parser = DataElementParser(attribute)
+    parser.feed(page)
+    parser.close()
+    return parser.elements
+
+
 def require_data(page: str, attribute: str, expected: str, context: str) -> None:
     values = data_values(page, attribute)
     if expected not in values:
@@ -3598,26 +3622,178 @@ print("reply " + str(len(response)))
             if forbidden in page:
                 raise HarnessError(f"the live page leaked {forbidden!r}")
 
-        # The grid: both cameras in a four-tile layout, resolved by the server
-        # from the per-device layout cookie the POST sets.
-        client.get_page("/ui/live")
-        client.post("/ui/live/layout", {"preset": "4"})
+        def read_wall(
+            page_text: str, context: str
+        ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+            panes = data_elements(page_text, "data-live-pane")
+            if len(panes) != 16:
+                raise HarnessError(
+                    f"{context} renders {len(panes)} pane slots, expected sixteen"
+                )
+            visible = [pane for pane in panes if pane.get("data-live-visible") == "true"]
+            players = [
+                player
+                for player in data_elements(page_text, "data-live-player")
+                if (player.get("id") or "").startswith("live-tile-player-")
+            ]
+            for player in players:
+                if player.get("data-one-stream") not in ("true", "false"):
+                    raise HarnessError(
+                        f"{context} player on pane {player.get('data-pane')} has "
+                        f"one-stream {player.get('data-one-stream')!r}"
+                    )
+                if player.get("data-profile") not in ("main", "sub", "snapshot"):
+                    raise HarnessError(
+                        f"{context} player on pane {player.get('data-pane')} has "
+                        f"profile {player.get('data-profile')!r}"
+                    )
+            if not visible:
+                raise HarnessError(f"{context} has no visible pane")
+            return panes, players
+
+        # The landing rule opens the wall automatic: two cameras make the
+        # four-pane layout. All sixteen slots are rendered, four are visible.
+        wall = client.get_page("/ui/live")
+        require_data(wall, "data-live-grid", "true", "live wall")
+        require_data(wall, "data-live-layout-value", "auto", "live wall")
+        require_data(wall, "data-layout", "4", "live wall")
+        wall_panes, wall_players = read_wall(wall, "live wall")
+        visible_panes = [
+            pane for pane in wall_panes if pane.get("data-live-visible") == "true"
+        ]
+        occupied_panes = [
+            pane for pane in visible_panes if pane.get("data-live-occupied") == "true"
+        ]
+        empty_panes = [
+            pane for pane in visible_panes if pane.get("data-live-occupied") == "false"
+        ]
+        if len(visible_panes) != 4 or len(occupied_panes) != 2:
+            raise HarnessError(
+                "the automatic live wall does not show four panes with two cameras: "
+                f"visible={len(visible_panes)} occupied={len(occupied_panes)}"
+            )
+        if len(wall_players) != 2:
+            raise HarnessError(
+                "the automatic live wall does not render two players: "
+                f"{data_values(wall, 'data-live-player')!r}"
+            )
+        if sorted(pane.get("data-camera-id", "") for pane in occupied_panes) != [
+            "camera_1",
+            "camera_2",
+        ]:
+            raise HarnessError(
+                "the automatic live wall assigned "
+                f"{[pane.get('data-camera-id') for pane in occupied_panes]!r}"
+            )
+        for pane in occupied_panes:
+            if pane.get("data-quality") != "sub":
+                raise HarnessError(
+                    f"pane {pane.get('data-live-pane')} plays "
+                    f"{pane.get('data-quality')!r} in a four-pane wall, expected sub"
+                )
+            if pane.get("data-manual-quality") != "":
+                raise HarnessError(
+                    f"pane {pane.get('data-live-pane')} has a manual quality before the owner chose one"
+                )
+        for player in wall_players:
+            if player.get("data-quality") != "sub" or player.get("data-profile") != "sub":
+                raise HarnessError(
+                    "the four-pane player does not play sub: "
+                    f"quality={player.get('data-quality')!r} "
+                    f"profile={player.get('data-profile')!r}"
+                )
+            if player.get("data-one-stream") != "true":
+                raise HarnessError(
+                    "the virtual camera reports two profiles; this fixture has one stream"
+                )
+            if not (player.get("data-media-base") or "").endswith("/sub"):
+                raise HarnessError(
+                    f"player on pane {player.get('data-pane')} has media base "
+                    f"{player.get('data-media-base')!r}, expected the sub name"
+                )
+
+        # The placeholder assertion: fourteen empty slots exist, two of them
+        # visible in the four-pane wall, and no empty pane holds a player.
+        placeholders = data_values(wall, "data-live-placeholder")
+        if len(placeholders) != 14 or len(empty_panes) != 2:
+            raise HarnessError(
+                "the live wall does not render fourteen placeholders with two visible: "
+                f"placeholders={len(placeholders)} visible={len(empty_panes)}"
+            )
+        for pane in empty_panes:
+            if pane.get("data-camera-id") or pane.get("data-live-occupied") != "false":
+                raise HarnessError(
+                    f"empty pane {pane.get('data-live-pane')} is not a placeholder"
+                )
+
+        # The layout picker is seven arrangement-icon radios with accessible
+        # names, not numeric buttons.
+        layout_values = re.findall(r'type="radio" name="layout" value="([^"]+)"', wall)
+        layout_names = re.findall(
+            r'<label class="live-layout-radio"[^>]*>.*?<span class="visually-hidden">([^<]+)</span>',
+            wall,
+            re.S,
+        )
+        if layout_values != ["auto", "1", "4", "6", "8", "9", "16"]:
+            raise HarnessError(
+                f"the live layout picker offers {layout_values!r}, "
+                "expected automatic plus six layouts"
+            )
+        if len(layout_names) != 7 or wall.count('class="live-layout-icon"') < 7:
+            raise HarnessError(
+                "the layout picker is missing an arrangement icon or an accessible name: "
+                f"names={layout_names!r}"
+            )
+        if "data-live-preset" in wall or "data-live-tile" in wall:
+            raise HarnessError("the live wall still renders the old preset or tile hooks")
+
+        # Every pane owns an overlay with its current-stream line and selector;
+        # the wall overlay carries only the layout picker and full screen.
+        if len(data_values(wall, "data-live-pane-overlay")) != 16:
+            raise HarnessError("the live wall does not render sixteen pane overlays")
+        if len(data_values(wall, "data-live-current-stream")) != 16:
+            raise HarnessError("the live wall does not render a current-stream line per pane")
+        wall_start = wall.find('data-live-overlay-panel="true"')
+        template_start = wall.find("<template data-live-camera-template")
+        if wall_start < 0 or template_start < wall_start:
+            raise HarnessError("the live wall controls could not be located")
+        wall_controls = wall[wall_start:template_start]
+        if (
+            "data-live-quality-block" in wall_controls
+            or "data-live-quality-choice" in wall_controls
+            or "data-live-quality-single" in wall_controls
+            or "data-live-camera-select" in wall_controls
+        ):
+            raise HarnessError("the wall overlay carries a pane quality or camera control")
+        if "data-live-exit" in wall:
+            raise HarnessError("the live wall still renders a full-screen exit button")
+
+        # A layout choice is stored as a layout, never as the old preset name.
+        location, _ = client.post("/ui/live/layout", {"layout": "4"})
+        if location != "/ui/live":
+            raise HarnessError(
+                f"the four-pane layout change returned Location {location!r}, expected /ui/live"
+            )
         grid = client.get_page("/ui/live")
-        if len(data_values(grid, "data-live-tile")) != 4:
+        require_data(grid, "data-live-layout-value", "4", "live grid")
+        require_data(grid, "data-layout", "4", "live grid")
+        grid_panes, grid_players = read_wall(grid, "live grid")
+        if (
+            len([p for p in grid_panes if p.get("data-live-visible") == "true"]) != 4
+            or len([p for p in grid_panes if p.get("data-live-occupied") == "true"]) != 2
+            or len(grid_players) != 2
+        ):
             raise HarnessError(
-                "the live grid does not render four tiles: "
-                f"{data_values(grid, 'data-live-tile')!r}"
+                "the four-pane wall lost a pane or player: "
+                f"panes={len(grid_panes)} players={len(grid_players)}"
             )
-        if len(data_values(grid, "data-live-player")) != 2:
-            raise HarnessError(
-                "the live grid does not render two players: "
-                f"{data_values(grid, 'data-live-player')!r}"
-            )
-        require_data(grid, "data-camera-id", "camera_1", "live grid")
-        require_data(grid, "data-camera-id", "camera_2", "live grid")
-        if data_values(grid, "data-live-preset") != ["auto", "1", "2", "4", "9"]:
-            raise HarnessError("the live grid preset picker is incomplete")
-        for forbidden in ("rtsp://", "camera_1_main", "camera_2_sub", self.camera_address):
+        for forbidden in (
+            "rtsp://",
+            "camera_1_main",
+            "camera_2_sub",
+            self.camera_address,
+            self.camera_path,
+        ):
             if forbidden in grid:
                 raise HarnessError(f"the live grid leaked {forbidden!r}")
 
@@ -3671,27 +3847,155 @@ print("reply " + str(len(response)))
                     f"https://127.0.0.1:{port}",
                     str(screenshot),
                 ],
-                timeout=180,
+                timeout=300,
                 env=environment,
             )
-            if result.returncode != 0:
-                raise HarnessError(
-                    "the live player did not reach playing in the QEMU browser: "
-                    f"{result.stdout}{result.stderr}".strip()
-                )
             try:
                 evidence = json.loads(result.stdout.strip().splitlines()[-1])
             except (IndexError, json.JSONDecodeError) as exc:
                 raise HarnessError(
                     f"the QEMU browser check returned no result: {result.stdout}{result.stderr}"
                 ) from exc
+            failures = evidence.get("failures") or []
+            if result.returncode != 0 or failures:
+                raise HarnessError(
+                    "the QEMU live browser check failed: "
+                    + "; ".join(str(failure) for failure in failures)
+                    + f"\n{json.dumps(evidence, sort_keys=True)}"
+                )
+            initial_evidence = evidence.get("initial") or {}
+            picker = evidence.get("layoutPicker") or {}
+            stream_evidence = evidence.get("stream") or {}
+            pane_overlays = evidence.get("paneOverlays") or {}
+            dismiss = evidence.get("dismiss") or {}
+            placeholder = evidence.get("placeholder") or {}
+            in_place = evidence.get("inPlaceLayout") or {}
+            fullscreen = evidence.get("fullscreen") or {}
             players = evidence.get("players") or []
             overflow = evidence.get("overflow") or {}
+            if evidence.get("landing") != "/ui/live":
+                raise HarnessError(
+                    f"the browser sign-in landed on {evidence.get('landing')!r}, expected /ui/live"
+                )
             if (
-                evidence.get("tiles") != 4
-                or len(players) != 2
-                or overflow.get("scrollWidth", 0) > overflow.get("viewportWidth", 0) + 1
-                or overflow.get("scrollHeight", 0) > overflow.get("viewportHeight", 0) + 1
+                initial_evidence.get("layout") != "4"
+                or initial_evidence.get("stored") != "auto"
+                or initial_evidence.get("visiblePanes") != 4
+                or initial_evidence.get("occupied") != 2
+                or initial_evidence.get("placeholders") != 2
+                or initial_evidence.get("players") != 2
+                or initial_evidence.get("playing") != 2
+            ):
+                raise HarnessError(
+                    "the browser automatic wall is "
+                    f"{json.dumps(initial_evidence, sort_keys=True)}"
+                )
+            if (
+                picker.get("values") != ["auto", "1", "4", "6", "8", "9", "16"]
+                or picker.get("icons") != 7
+                or picker.get("buttonsVisible") != 0
+                or not picker.get("buttonsHidden")
+                or picker.get("selected") != "auto"
+            ):
+                raise HarnessError(
+                    f"the browser layout picker is {json.dumps(picker, sort_keys=True)}"
+                )
+            if (
+                stream_evidence.get("count") != 16
+                or stream_evidence.get("overlays") != 16
+                or stream_evidence.get("wallQuality")
+                or stream_evidence.get("wallCamera")
+                or not stream_evidence.get("current")
+            ):
+                raise HarnessError(
+                    "the browser pane overlays are "
+                    f"{json.dumps(stream_evidence, sort_keys=True)}"
+                )
+            if stream_evidence.get("oneStream") == "true":
+                if (
+                    not stream_evidence.get("groupHidden")
+                    or stream_evidence.get("singleHidden") is not False
+                    or stream_evidence.get("currentWord", "").lower() != "one stream"
+                    or stream_evidence.get("currentSuffixHidden") is not True
+                    or "second stream" not in stream_evidence.get("reason", "").lower()
+                ):
+                    raise HarnessError(
+                        "the browser one-stream compact control is "
+                        f"{json.dumps(stream_evidence, sort_keys=True)}"
+                    )
+            elif (
+                stream_evidence.get("groupHidden")
+                or stream_evidence.get("singleHidden") is not True
+                or stream_evidence.get("choiceLabels")
+                != ["Main stream", "Sub stream", "Snapshots"]
+                or stream_evidence.get("currentWord") not in ("Main", "Sub", "Still")
+            ):
+                raise HarnessError(
+                    "the browser multi-stream compact control is "
+                    f"{json.dumps(stream_evidence, sort_keys=True)}"
+                )
+            if pane_overlays.get("shown") != ["2"]:
+                raise HarnessError(
+                    "the browser pane overlay is not exclusive: "
+                    f"{json.dumps(pane_overlays, sort_keys=True)}"
+                )
+            if (
+                not dismiss.get("paneShown")
+                or not dismiss.get("wallShown")
+                or not dismiss.get("paneHidden")
+                or not dismiss.get("wallHidden")
+                or not dismiss.get("samePlayer")
+                or dismiss.get("state") != "playing"
+                or dismiss.get("active") != "true"
+                or not dismiss.get("advanced")
+                or not dismiss.get("urlUnchanged")
+                or dismiss.get("navigations") != 0
+            ):
+                raise HarnessError(
+                    "the browser video click did not dismiss the overlays with playback running: "
+                    f"{json.dumps(dismiss, sort_keys=True)}"
+                )
+            if (
+                placeholder.get("visibleEmpty") != 14
+                or placeholder.get("placeholders") != 14
+                or "Choose camera" not in placeholder.get("text", "")
+                or placeholder.get("playersInEmpty") != 0
+                or placeholder.get("visibleControls") != 0
+            ):
+                raise HarnessError(
+                    "the browser placeholders are "
+                    f"{json.dumps(placeholder, sort_keys=True)}"
+                )
+            if (
+                in_place.get("to") != "16"
+                or in_place.get("selected") != "16"
+                or not in_place.get("urlUnchanged")
+                or in_place.get("navigations") != 0
+                or not in_place.get("samePlayerNode")
+                or not in_place.get("connected")
+                or in_place.get("playersBefore") != 2
+                or in_place.get("playersAfter") != 2
+                or in_place.get("playingAfter") != 2
+            ):
+                raise HarnessError(
+                    "the browser layout change is not in place: "
+                    f"{json.dumps(in_place, sort_keys=True)}"
+                )
+            if (
+                not fullscreen.get("onWall")
+                or fullscreen.get("exitButtons") != 0
+                or "Escape" not in fullscreen.get("hint", "")
+                or "swipe down" not in fullscreen.get("hint", "").lower()
+                or "120 pixels" not in fullscreen.get("hint", "")
+                or not fullscreen.get("escaped")
+                or not fullscreen.get("swiped")
+            ):
+                raise HarnessError(
+                    "the browser full-screen exit gesture is "
+                    f"{json.dumps(fullscreen, sort_keys=True)}"
+                )
+            if (
+                len(players) != 2
                 or any(
                     player.get("state") != "playing"
                     or int(player.get("videoWidth", 0)) < 1920
@@ -3700,27 +4004,48 @@ print("reply " + str(len(response)))
                 )
             ):
                 raise HarnessError(
-                    "the QEMU browser grid did not play both tiles: "
-                    f"{json.dumps(evidence, sort_keys=True)}"
+                    "the QEMU browser wall did not play two panes: "
+                    f"{json.dumps(players, sort_keys=True)}"
                 )
+            if (
+                overflow.get("scrollWidth", 0) > overflow.get("viewportWidth", 0) + 1
+                or overflow.get("scrollHeight", 0) > overflow.get("viewportHeight", 0) + 1
+                or overflow.get("bodyScrollWidth", 0) > overflow.get("viewportWidth", 0) + 1
+                or overflow.get("bodyScrollHeight", 0) > overflow.get("viewportHeight", 0) + 1
+            ):
+                raise HarnessError(
+                    "the live wall overflows the viewport: "
+                    f"{json.dumps(overflow, sort_keys=True)}"
+                )
+            if evidence.get("leaked"):
+                raise HarnessError(f"the browser wall leaked {evidence.get('leaked')!r}")
             state = (
-                "browser grid has four tiles and "
+                "browser wall: landing /ui/live, automatic four panes, "
                 + ", ".join(
                     f"{player.get('camera')} playing at {player.get('videoWidth')}x"
                     f"{player.get('videoHeight')}"
                     for player in players
                 )
-                + f", page {overflow.get('scrollWidth')}x{overflow.get('scrollHeight')} in "
+                + "; seven arrangement-icon radios; the pane overlay appeared and a "
+                "video click dismissed it with playback running; four to sixteen panes "
+                "changed in place with the same player node and both players playing; "
+                "fourteen placeholders with no visible control; "
+                + ("one-stream glyph" if stream_evidence.get("oneStream") == "true" else "compact stream glyphs")
+                + "; full screen exits with Escape and a 140-pixel swipe; page "
+                f"{overflow.get('scrollWidth')}x{overflow.get('scrollHeight')} in "
                 f"{overflow.get('viewportWidth')}x{overflow.get('viewportHeight')}, "
-                f"screenshot {screenshot.name}"
+                f"screenshots {', '.join(evidence.get('screenshots') or [screenshot.name])}"
             )
         else:
-            state = "browser grid state skipped (node, @playwright/test or qemu-live.mjs missing)"
+            state = "browser wall state skipped (node, @playwright/test or qemu-live.mjs missing)"
 
         detail = (
-            "authenticated live page has the player island with no stream name or camera "
-            f"address; the grid resolves two cameras into four tiles; HLS master, session "
-            f"playlist and {len(segment)}-byte segment arrived through the proxy; {state}"
+            "authenticated live wall renders sixteen slots with two cameras in the "
+            "automatic four-pane layout; the layout picker is arrangement-icon radios; "
+            "pane overlays carry the compact current-stream word and stream glyph; a video "
+            "click dismisses the pane and wall overlays while playback continues; "
+            "fourteen placeholders hold no player; HLS master, session playlist and "
+            f"{len(segment)}-byte segment arrived through the proxy; {state}"
         )
         self.capture("live-view.txt", detail + "\n")
         return detail

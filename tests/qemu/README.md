@@ -14,8 +14,14 @@ at 640x360 and the screenshot is `build/qemu/logs/firstboot-20261126-135843/live
 camera fixture now serves 1920x1080 so the live phase exercises a realistic stream; the phase also
 asserts that the guest document has no horizontal or vertical overflow. The
 firstboot and adoption scenarios with the
-setup-token QR phase passed again on 2026-11-17. The measured cold-boot, snapshot, and restore
-times are in [the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot`
+setup-token QR phase passed again on 2026-11-17. The firstboot live phase now asserts the
+[ADR 0038](../../docs/adr/0038-live-wall-controls-act-in-place.md) in-place wall and the compact
+pane controls from [ADR 0039](../../docs/adr/0039-compact-pane-controls-and-in-place-status-actions.md):
+arrangement-icon layout radios, per-pane overlays with a current-stream word and stream glyphs,
+placeholders, video-click dismissal with playback continuing, and full-screen exit by Escape and a
+120-pixel swipe. It passed under KVM on 2026-11-28 with two 1920x1080 players and a four-to-sixteen
+layout change that kept both players alive. The measured cold-boot, snapshot, and restore times are
+in [the harness note](../../docs/notes/2026-11-14-qemu-harness.md). The `firstboot`
 scenario also passes with the camera link down through first boot and apply: generation 2, Frigate
 healthy, one camera, and a JPEG snapshot. The same scenario reads `bittern setup-token --qr`,
 decodes the terminal QR to the exact `https://<lan0-address>/ui/setup#token=<token>` payload, checks
@@ -133,10 +139,19 @@ that names the field and contains the value. The visible copy is free to change.
 | `data-camera-sources`, `data-discovery-layer`, `data-discovery-layer-state`, `data-discovery-detail`, `data-discovery-state` | discovery evidence and page state | camera step |
 | `data-network-lan-address`, `data-network-lan-carrier`, `data-network-cam-address`, `data-network-cam-carrier` | live network values | network step |
 | `data-storage-path`, `data-storage-present`, `data-storage-free`, `data-storage-reserve` | live storage values | storage step |
-| `data-live-tile` | tile index | live grid tile |
-| `data-live-preset` | `auto`, `1`, `2`, `4`, `9` | live grid preset picker |
-| `data-live-player` | `true` | live page or tile player island |
-| `data-camera-id` | camera ID | live page or tile player island |
+| `data-live-pane` | pane number | live wall pane slot |
+| `data-live-visible` | `true` or `false` | live wall pane slot |
+| `data-live-occupied` | `true` or `false` | live wall pane slot |
+| `data-live-layout-value` | `auto` or a layout count | live wall |
+| `data-live-placeholder` | `true` | empty live pane |
+| `data-live-pane-overlay`, `data-live-pane-overlay-state` | `true`; `shown` or `hidden` | per-pane overlay |
+| `data-live-current-stream`, `data-live-current-stream-value` | current sentence; compact word | occupied pane overlay |
+| `data-live-quality-group`, `data-live-quality-choice` | `true`; quality value | compact stream glyph group |
+| `data-live-quality-single` | `true` | one-stream glyph |
+| `data-live-camera-select` | camera ID | pane camera chooser |
+| `data-live-fullscreen` | `true` | wall full-screen control |
+| `data-live-player` | `true` | live wall player island |
+| `data-camera-id` | camera ID | live wall pane or player island |
 | `data-player-state` | `connecting`, `playing`, `stalled`, `reconnecting`, `idle`, `offline`, `unsupported`, `session` | live player state |
 
 `data_values(page, "data-camera-address")` in [run.py](run.py) returns every value for one hook.
