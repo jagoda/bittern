@@ -1,6 +1,7 @@
 # Beta bench rollout
 
-- Date: 2026-11-22; revised 2026-11-23 after the first publish run failed in the publish job
+- Date: 2026-11-22; revised 2026-11-23 after the first publish run failed in the publish job;
+  revised 2026-11-28 with the stale update state recovery
 - Status: maintainer checklist for the first two published beta generations. The release workflow
   dispatch is the normal path and the tag push is the fallback. The release workflow defaults to a
   dry-run call that exercises the called publish workflow and the signing step without creating a
@@ -410,6 +411,7 @@ the device and the channel unchanged.
 | Failure | Updates card | Device | Channel | What to do |
 | --- | --- | --- | --- | --- |
 | A check cannot reach GitHub | "Could not reach the update server", "Bittern cannot say whether an update is available" | Unchanged: committed and running generations stay as they were | Unchanged | Check the management link, DHCP lease, default route, and DNS, then check again. Do not start an install from a failed check |
+| An update cannot start from stale state | "The update could not start", the typed sentence for the kind, and its next action | Unchanged: the helper did not run, no generation changed, and a path Bittern cannot prove it wrote is left in place | Unchanged | Use the stale state recovery below. Do not delete or edit the request, the incoming download, or the journal by hand |
 | A bundle is rejected | "The update did not finish", "Stopped while" names `verify-manifest` or `verify-payload`, and the reason names the failing check | Unchanged: no live write, the previous generation keeps running, the journal is removed, and a `rejected` history record remains | Unchanged | Collect the journal, history, check record, and `bittern update status`. Compare the release digest and key id. Do not force the install |
 | A health gate fails | "The update did not finish", "Stopped while" names `health`, and the alert says the previous version is running | Automatic rollback: the pointer returns to the previous generation, the failed candidate is retained, and a `rolled-back` history record names the failed step and the restored generation | Unchanged | Collect the unit journals, the journal, the history, and the status. Do not re-tag the same generation; a new tag must be a higher generation than every published tag |
 
@@ -549,6 +551,125 @@ is `bitternd.service`.
 Never include `/etc/bittern/secrets.yaml`, a camera URL with credentials, the administrator password,
 the setup token, the short code, or the setup URL fragment in a report or a support bundle. The status
 document is already redacted; read the daemon log before sharing it.
+
+### Recover a device that cannot start an update from stale state
+
+A start failure happens before the fixed helper runs, so the running and committed generations, the
+live configuration, and the history are unchanged. Bittern clears the stale state it can prove it
+wrote; the steps below cover only what it refuses. That refusal is deliberate: an unproven path may
+be a kit directory, an operator's copy, or a symlink to another location, so an automatic delete
+could destroy data Bittern does not own.
+
+This section covers `start.stale-request` and `start.incoming-leftover`. `start.space`,
+`start.helper`, `start.download`, `start.request-write`, and `start.source-read` name other causes;
+their card action is the whole recovery.
+
+#### Identify the case
+
+The card reads "The update could not start" with "Bittern found an update request from an earlier
+attempt and could not clear it." or "Bittern found a leftover download from an earlier attempt and
+could not remove it." In Technical details, "Update start failing step" and "Update start reported
+reason" name the step, the exact path, and the failed proof: mode, owner, type, name, or a read or
+write error. Use that reason, not the listing alone.
+
+```sh
+sudo bittern update status
+sudo ls -ld /var/lib/bittern/update/incoming
+sudo find /var/lib/bittern/update/incoming -maxdepth 1 -mindepth 1 -printf '%M %u %p\n'
+sudo test -e /var/lib/bittern/update/journal.json && echo "journal present"
+```
+
+`operation: none` means no transaction is active; `request: pending at ...` appears only while
+`request.json` exists. An `operation:` line means another operation is running: wait for it, this
+section does not apply.
+
+| Listing | Meaning |
+| --- | --- |
+| `candidate-*` regular directory, root owner, mode 0700, no request, no journal | Orphan download; the next install start removes it. No hand action. |
+| Another entry under `incoming`, or a `candidate-*` entry with a wrong owner, mode, type, or name | Refused; move it aside. |
+| `incoming` is a symlink, another owner, or not a directory | Not a stale download but a changed root; collect `ls -ld` and `readlink` and stop. |
+| `request.json` with no journal | `bittern update cancel` removes it; the next install start clears it only when it is valid and names a `candidate-*` source under `incoming`. |
+| `journal.json` | Active or interrupted transaction, not stale state; resume it and never move it. |
+
+#### What Bittern clears on its own
+
+- The next Check for updates then Install update runs `PrepareStart`. It removes a valid local-file
+  request with no journal and a direct `candidate-*` source, then every other engine-owned
+  `candidate-*` entry. The proof is a direct child of `incoming`, a regular directory, owned by the
+  agent euid (root), named `candidate-*`, mode 0700. A failed proof leaves every entry in place.
+- `sudo bittern update cancel` removes a pending request and refuses while a journal exists. It
+  leaves the download for the next start.
+- A reboot is not a cleanup. The helper unit starts only when `request.json` exists and removes the
+  request and source only when it reaches its finish step. An orphan download with no request
+  survives a reboot; the next install start clears it.
+
+#### What is safe to move aside
+
+Move, never delete, and only when `journal.json` is absent. Quarantine outside `incoming` so the
+cleanup scan does not see it and the entry stays available for the support bundle.
+
+```sh
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+sudo install -d -m 0755 "/var/lib/bittern/update/quarantine/$stamp"
+```
+
+- A request that `bittern update cancel` cannot remove: move `request.json` and, only when it is a
+  direct `candidate-*` child of `incoming`, the source it names. They are one cleanup decision.
+  Leave a source outside `incoming` in place; it may be the kit.
+
+  ```sh
+  sudo mv /var/lib/bittern/update/request.json "/var/lib/bittern/update/quarantine/$stamp/"
+  ```
+
+- A refused entry under `incoming`: name the exact entry, never a wildcard. `mv` moves a symlink
+  itself and never follows it. Do not use `rm -rf` or `find -delete`; the quarantined path is the
+  evidence.
+
+  ```sh
+  sudo mv "/var/lib/bittern/update/incoming/candidate-0123456789abcdef" \
+    "/var/lib/bittern/update/quarantine/$stamp/"
+  ```
+
+- An engine-written entry with the right name and type but the wrong owner or mode: restore
+  `root:root` and 0700, then let the next install start clear it, so the cleanup decision stays in
+  the engine.
+
+  ```sh
+  sudo chown root:root /var/lib/bittern/update/incoming/candidate-<hex>
+  sudo chmod 0700 /var/lib/bittern/update/incoming/candidate-<hex>
+  ```
+
+#### What must not be deleted or moved
+
+| Path | Why |
+| --- | --- |
+| `update/journal.json` | Resume authority. Moving it can strand the activation pointer and live files. Only the helper removes it, after commit, rejection, or rollback. |
+| `update/lock` | The flock target for the daemon, the helper, and apply. The kernel releases it when the process exits, so a lock file that looks stale is not. Moving it breaks mutual exclusion. |
+| `update/state.json` | Committed generation, version, and channel. |
+| `app/current` | Activation pointer for the running generation. |
+| `app/bundles/<generation>/` | Committed and retained rollback bundles. |
+| `update/history/` and `backups/` | Committed, rejected, and rolled-back records, and the database snapshot a manual rollback restores. |
+| `update/pending/` and `update/<operation-id>/` | Pending config migrations and the operation's `appliance.yaml` draft. |
+| `update/check.json` | The verified offer the card reads. Removing it only forces a new check. |
+
+Never edit `request.json`, `journal.json`, `state.json`, or `app/current` to make the card look
+clean. An edited state file is worse than a refused start because the next operation trusts it.
+
+#### Confirm the state
+
+```sh
+sudo bittern update status
+sudo find /var/lib/bittern/update/incoming -maxdepth 1 -mindepth 1
+sudo test ! -e /var/lib/bittern/update/journal.json && echo "no journal"
+sudo stat -c '%a %U:%G %n' /var/lib/bittern/update/lock
+```
+
+Expected: `operation: none`, no `request: pending`, `incoming` lists nothing, no journal, and the
+lock is `600 root:root`. The committed and running generations are the ones before the recovery. On
+the card, Check for updates then Install update; it must leave "The update could not start" and show
+"Installing update". Keep the quarantine until the update commits and the run record is filed. If it
+is refused again, the new technical reason names the next failed proof; that reason plus the
+quarantine are the report.
 
 ## What this runbook does not cover
 
