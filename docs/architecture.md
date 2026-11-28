@@ -234,11 +234,15 @@ the OS.
    signature and verify them against a pinned key before trusting any manifest field.
 3. Download the payload and verify its digest and file list.
 4. Back up `appliance.yaml`, the Frigate config, and the Frigate database.
-5. Stop Frigate gracefully, activate the staged generation, and stage the schema migration and the
+5. Start the transaction in the transient `bittern-update-transient.service` unit, which runs the
+   active verified bundle's helper under the fixed unit's sandbox. A device whose agent predates
+   that start still starts the fixed `bittern-update.service`
+   ([ADR 0040](adr/0040-update-starts-from-the-active-bundle.md)).
+6. Stop Frigate gracefully, activate the staged generation, and stage the schema migration and the
    candidate renderer.
-6. Run the candidate renderer's render, native-check, and atomic-write pipeline for the generated
+7. Run the candidate renderer's render, native-check, and atomic-write pipeline for the generated
    configuration, ensure the pinned Frigate digest, start services, and run the health gate.
-7. Commit on success, then let the agent persist the staged schema migration and restart it to
+8. Commit on success, then let the agent persist the staged schema migration and restart it to
    consume the record. On failure, restore the previous bundle, the previous configuration
    generation, and the database backup, then re-run health. Prune old bundles and record the outcome
    in the update history shown in the UI.
@@ -270,6 +274,11 @@ These hold for the app bundle transaction and for any later OS image provider.
   namespace, the apply live targets, and the restore of the previous configuration generation; it
   is not a general `/etc` write. The helper unit's `ReadWritePaths` names the directories that an
   atomic replacement needs, but the fixed apply target map is the code-enforced allowlist.
+- **The transaction start does not depend on a kit unit.** The agent starts the transient
+  `bittern-update-transient.service`, which runs the active verified bundle's helper under the fixed
+  unit's sandbox ([ADR 0040](adr/0040-update-starts-from-the-active-bundle.md)). The fixed
+  `bittern-update.service` stays installed as the compatibility path for a pre-change agent and as
+  the recovery fallback. A bundle can deliver a `bittern-bundle-*` unit, not the fixed unit.
 - **The agent records a base fingerprint in the status contract.** It covers the Debian version, the
   kernel, the Docker version, device availability, and firmware presence. It is recorded evidence,
   not a trust input; compatibility checks still use the root-owned image metadata.

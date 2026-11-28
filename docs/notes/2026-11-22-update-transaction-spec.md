@@ -818,8 +818,8 @@ the verification order, the rollback order, or the `/var/lib/bittern` write boun
 
 | Slice one gap | Slice two fix |
 | --- | --- |
-| No production caller | A fixed `bittern-update.service` runs `bittern update helper`. The helper takes no arguments, reads one 0600 request record, runs one transaction, and exits. |
-| The request is a test driver argument | `/var/lib/bittern/update/request.json` is the only input. The agent writes it, starts the unit, follows the journal, and reads the history. |
+| No production caller | The agent starts the transient `bittern-update-transient.service`, which runs the active bundle's `bittern update helper`. The helper takes no arguments, reads one 0600 request record, runs one transaction, and exits. The fixed `bittern-update.service` remains the compatibility path for a pre-change agent and the recovery fallback ([ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md)). |
+| The request is a test driver argument | `/var/lib/bittern/update/request.json` is the only input. The agent writes it, starts the helper unit, follows the journal, and reads the history. |
 | `PlatformProvider` is a test fake | `FilePlatformProvider` reads `/usr/lib/bittern/platform.json`, which must be root-owned and is never read from `appliance.yaml`. |
 | `UnitSystem` is a test fake | `ExecSystem` delegates stop, start, and probes to `apply.ExecSystem` and the existing `apply.ProbeUnit` and `apply.ProbeHTTP` kinds, including `apply.FrigateHealthProbe()`. |
 | `ImageEnsurer` is a test fake | `DockerImageEnsurer` uses the existing `frigateimage.Ensure` path with the pinned reference and digest. |
@@ -870,13 +870,19 @@ verification result.
 
 ### The helper unit contract
 
-The unit is `agent/packaging/bittern-update.service`. It is fixed, installed by the preparation
-kit, enabled for the next boot, and started explicitly by the agent.
+Changed on 2026-11-28: the normal start is the transient `bittern-update-transient.service`, which
+runs the resolved active verified bundle's helper with the fixed `update helper` arguments and the
+same `[Service]` properties as the fixed unit
+([ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md),
+[the update start note](2026-11-28-update-start-from-the-active-bundle.md)). The table below
+describes the fixed `agent/packaging/bittern-update.service`, which the preparation kit installs and
+enables and which an agent that predates the transient start still starts. Both run the same helper
+entry point.
 
 | Unit property | Value and reason |
 | --- | --- |
 | `Type` | `oneshot`. One transaction, then exit. |
-| `ExecStart` | `/usr/bin/bittern update helper`. The subcommand accepts no arguments. |
+| `ExecStart` | `/usr/libexec/bittern/bittern-update update helper`. The launcher resolves the active bundle's `usr/bin/bittern` and falls back to `/usr/bin/bittern`; the subcommand accepts no arguments. |
 | Environment | No `Environment=`, no `EnvironmentFile=`, no `%i`, `%n`, `%j`, no variable expansion, no user-supplied property. The fixed paths are compiled into the helper. |
 | `ConditionPathExists` | `/var/lib/bittern/update/request.json`. A boot with no request skips the unit. A boot with a request resumes the interrupted transaction. |
 | Ordering | `After=local-fs.target bittern-first-boot.service bitternd.service`. A resumed transaction owns the agent restart and does not race first-boot provisioning. It must not be `Before=bitternd.service`: the transaction restarts the agent itself, and an ordering dependency in the other direction would deadlock that start. |
@@ -884,11 +890,11 @@ kit, enabled for the next boot, and started explicitly by the agent.
 | `UMask` | `0077`. Every metadata file still sets its documented mode explicitly. |
 | Timeout | `TimeoutStartSec=2h`, above the 60 minute image budget, the 5 minute health gate, and the stop bounds. A timeout is a process cut; the journal resumes it. |
 | Restart | `Restart=no`. A failed transaction is not retried in a loop; the request and journal decide the next start. |
-| Writable paths | `ReadWritePaths=/var/lib/bittern`. `/etc` stays read-only, which keeps the live config write with the agent. |
+| Writable paths | `ReadWritePaths=/etc /var/lib/bittern`. `/etc` is writable because the transaction writes the bounded apply targets, the declared `bittern-bundle-*` units, and their wants links, and because an atomic replacement creates its temporary file beside the target ([ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md)). The live `appliance.yaml` is still written by the agent after commit. |
 | Sandbox | `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `RestrictNamespaces`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`, `MemoryDenyWriteExecute`, `RemoveIPC`, `NoNewPrivileges=true`, `SystemCallArchitectures=native`, `SystemCallFilter=@system-service`. |
 | Capabilities | An empty `CapabilityBoundingSet`. The helper runs `systemctl` as a D-Bus client, `docker` through the socket, and `sqlite3` on regular files; it needs no capability. |
 | Devices | `PrivateDevices` is not enabled. The base fingerprint reads `/dev/dri` and `/sys/firmware` as evidence. |
-| Address families | `AF_UNIX`, `AF_INET`, `AF_INET6`. Docker uses the socket, Frigate health uses loopback HTTP, and no netlink socket is needed. |
+| Address families | `AF_UNIX`, `AF_INET`, `AF_INET6`, `AF_NETLINK`. Docker uses the socket, Frigate health uses loopback HTTP, and `nft -c` asks the kernel to validate the ruleset over netlink. Without `CAP_NET_ADMIN` the checker reports the documented environment skip instead of a false pass. |
 
 `bittern update helper` rejects any argument and any environment-derived path. It reads the request
 record, the same inputs the transaction already reads (`appliance.yaml`, the trust stores, the
@@ -907,9 +913,13 @@ start it. The sequence is:
    transaction. A journal with the same path is a resume and may reuse or recreate the request.
 4. With no journal, write a new request or reuse a matching pending request. A request with a
    different source is a refusal.
-5. Release the shared lock, then start the fixed unit with `systemctl start --no-block`. Releasing
-   is required because the helper takes the same lock for the whole transaction. The lock check in
-   step 2 is advisory; the helper's acquisition is authoritative.
+5. Release the shared lock, then start the transient helper unit with `systemd-run
+   --unit=bittern-update-transient.service --collect --no-block`. Releasing is required because the
+   helper takes the same lock for the whole transaction. The lock check in step 2 is advisory; the
+   helper's acquisition is authoritative. A resolve or `systemd-run` failure is a typed
+   `start.helper-resolve` or `start.transient-unit` error, and it removes the request this attempt
+   wrote. The fixed unit is started only by an agent that predates this change and by the recovery
+   "start or resume" action.
 6. Follow the journal: print each new `next_step`, `last_completed_step`, candidate generation, and
    phase transition once. Release the terminal, then read the newest history record.
 7. Exit 0 only for `committed`. A `rejected`, `failed`, `rolled-back`, or `state-unknown` result

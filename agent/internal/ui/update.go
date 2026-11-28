@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"bittern.invalid/agent/internal/launcher"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/status"
 	"bittern.invalid/agent/internal/timezone"
@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	updateUnit           = "bittern-update.service"
 	updateRollbackReason = "Rolled back from the status page."
 )
 
@@ -129,15 +128,22 @@ func (s *MockUpdateService) Recover(context.Context, update.RecoveryAction) (upd
 func (s *MockUpdateService) RecoveryOutcome() *update.RecoveryResult { return nil }
 
 // AgentUpdateService calls the same update package functions as the command
-// line. Fetching a candidate downloads and verifies it before the fixed helper
-// unit starts; that download runs in the background so the POST returns and the
-// status card can poll the journal.
+// line. Fetching a candidate downloads and verifies it before the verified
+// helper starts; that download runs in the background so the POST returns and
+// the status card can poll the journal. The start itself is the shared
+// transient unit, so the transaction does not depend on the kit unit.
 type AgentUpdateService struct {
 	StateRoot  string
 	ConfigPath string
 	Now        func() time.Time
-	Systemctl  func(args ...string) error
 	FreeSpace  func(path string) (uint64, error)
+
+	// ResolveHelper and RunHelper are the shared start path's seams. A nil
+	// field uses the production launcher and systemd-run. Both the install and
+	// rollback paths and the recovery action use them, so a test can assert
+	// one mechanism for all three.
+	ResolveHelper func() (launcher.Choice, error)
+	RunHelper     func(ctx context.Context, path string) error
 
 	mu                sync.Mutex
 	progress          UpdateProgress
@@ -151,13 +157,6 @@ func (s *AgentUpdateService) now() time.Time {
 		return s.Now()
 	}
 	return time.Now()
-}
-
-func (s *AgentUpdateService) systemctl(args ...string) error {
-	if s.Systemctl != nil {
-		return s.Systemctl(args...)
-	}
-	return exec.Command("systemctl", args...).Run()
 }
 
 func (s *AgentUpdateService) checkOptions() update.CheckOptions {
@@ -177,7 +176,27 @@ func (s *AgentUpdateService) recoveryConfig() update.RecoveryOptions {
 	if options.Now == nil {
 		options.Now = s.now
 	}
+	if options.ResolveHelper == nil {
+		options.ResolveHelper = s.ResolveHelper
+	}
+	if options.RunHelper == nil {
+		options.RunHelper = s.RunHelper
+	}
 	return options
+}
+
+// helperStart is the shared start path's options. The install, rollback, and
+// recovery paths all hand these same seams to update.StartVerifiedHelper.
+func (s *AgentUpdateService) helperStart() update.HelperStartOptions {
+	return update.HelperStartOptions{Resolve: s.ResolveHelper, Run: s.RunHelper}
+}
+
+// startHandoff starts a prepared request through the shared transient unit. A
+// failed start removes the request this attempt wrote; update.StartHandoff also
+// removes an engine-written incoming download, so the card never offers a
+// recovery action for a request that has no transaction.
+func (s *AgentUpdateService) startHandoff(ctx context.Context, handoff update.Handoff) error {
+	return update.StartHandoff(ctx, s.StateRoot, handoff, s.helperStart())
 }
 
 func (s *AgentUpdateService) Recovery(context.Context) update.RecoveryStatus {
@@ -305,14 +324,8 @@ func (s *AgentUpdateService) install() {
 		s.failStart(err)
 		return
 	}
-	if err := s.systemctl("start", "--no-block", updateUnit); err != nil {
-		if handoff.WroteRequest {
-			_ = update.RemoveRequest(update.RequestPath(s.StateRoot))
-		}
-		if update.IsIncomingSource(s.StateRoot, source) {
-			_ = update.RemoveIncomingSource(s.StateRoot, source)
-		}
-		s.failStart(update.NewStartError(update.StartHelper, err, "start %s: %v", updateUnit, err))
+	if err := s.startHandoff(context.Background(), handoff); err != nil {
+		s.failStart(err)
 		return
 	}
 	s.setProgress(UpdateProgress{})
@@ -337,11 +350,8 @@ func (s *AgentUpdateService) rollback() {
 		s.failStart(err)
 		return
 	}
-	if err := s.systemctl("start", "--no-block", updateUnit); err != nil {
-		if handoff.WroteRequest {
-			_ = update.RemoveRequest(update.RequestPath(s.StateRoot))
-		}
-		s.failStart(update.NewStartError(update.StartHelper, err, "start %s: %v", updateUnit, err))
+	if err := s.startHandoff(context.Background(), handoff); err != nil {
+		s.failStart(err)
 		return
 	}
 	s.setProgress(UpdateProgress{})
@@ -380,6 +390,16 @@ var updateStartCopies = map[string]updateStartCopy{
 	},
 	update.StartHelper: {
 		Step:    "starting the update service",
+		Primary: "Bittern could not start the update on the appliance.",
+		Action:  "Restart the appliance and try again. If it still fails, contact support with the technical details.",
+	},
+	update.StartResolveHelper: {
+		Step:    "finding the verified version to run the update",
+		Primary: "Bittern could not find the verified version that should run this update.",
+		Action:  "Check for updates again to download a fresh copy, then try again.",
+	},
+	update.StartTransientUnit: {
+		Step:    "starting the update transaction",
 		Primary: "Bittern could not start the update on the appliance.",
 		Action:  "Restart the appliance and try again. If it still fails, contact support with the technical details.",
 	},
@@ -535,6 +555,10 @@ func previewStartFailure(hint string) (error, bool) {
 		kind = update.StartBusy
 	case "start-helper":
 		kind = update.StartHelper
+	case "start-helper-resolve":
+		kind = update.StartResolveHelper
+	case "start-transient-unit":
+		kind = update.StartTransientUnit
 	case "start-space":
 		kind = update.StartSpace
 	case "start-request-write":

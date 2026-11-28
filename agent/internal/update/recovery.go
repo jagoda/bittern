@@ -138,7 +138,9 @@ func (o RecoveryOptions) normalized() RecoveryOptions {
 		o.Now = time.Now
 	}
 	if o.UnitState == nil {
-		o.UnitState = func() (RecoveryUnitState, error) { return systemctlUnitState(o.Unit) }
+		o.UnitState = func() (RecoveryUnitState, error) {
+			return systemctlHelperUnitState(o.Unit, TransientHelperUnit)
+		}
 	}
 	if o.StartUnit == nil {
 		o.StartUnit = func() error { return systemctlAction("start", "--no-block", o.Unit) }
@@ -365,17 +367,13 @@ func Recover(ctx context.Context, options RecoveryOptions, action RecoveryAction
 					Detail: "there is no saved update to run"},
 				errorf("recovery.no-input", "there is no saved update request or journal to run")
 		}
-		choice, err := options.ResolveHelper()
-		if err != nil {
-			_ = lock.Release()
-			return RecoveryResult{Status: RecoveryFailed, Action: action, State: status.State, Reason: "recovery.bundle",
-				Detail: "resolve the active bundle helper: " + err.Error()}, err
-		}
-		err = options.RunHelper(ctx, choice.Path)
+		// The install card and the CLI start the helper through the same
+		// function, so the same failure carries the same typed kind here.
+		err := StartVerifiedHelper(ctx, HelperStartOptions{Resolve: options.ResolveHelper, Run: options.RunHelper})
 		_ = lock.Release()
 		if err != nil {
-			return RecoveryResult{Status: RecoveryFailed, Action: action, State: status.State, Reason: "recovery.helper",
-				Detail: "start the active bundle helper: " + err.Error()}, err
+			return RecoveryResult{Status: RecoveryFailed, Action: action, State: status.State, Reason: startFailureReason(err),
+				Detail: "start the active verified helper: " + err.Error()}, err
 		}
 		return verifyRecovery(options, action, status, beforeHistory), nil
 	case RecoveryActionQuarantine:
@@ -700,6 +698,35 @@ func ReadHelperFailure(stateRoot string) (*HelperFailure, error) {
 	return &record, nil
 }
 
+// systemctlHelperUnitState combines the fixed helper unit and the transient
+// unit the normal start path creates. Either running unit is a live
+// transaction. The transient unit is collected when it exits, and a unit that
+// has never run is a not-found unit rather than an error, so the fixed unit's
+// state stays the durable observation for a device whose agent predates this
+// change.
+func systemctlHelperUnitState(fixed, transient string) (RecoveryUnitState, error) {
+	state, err := systemctlUnitState(fixed)
+	if err != nil {
+		return RecoveryUnitState{}, err
+	}
+	if state.Active {
+		return state, nil
+	}
+	run, runErr := systemctlUnitState(transient)
+	if runErr != nil {
+		// A transient unit that has never existed is not a detection
+		// failure; the fixed unit's state is authoritative.
+		return state, nil
+	}
+	if run.Active {
+		return run, nil
+	}
+	if run.Failed && !state.Failed {
+		return run, nil
+	}
+	return state, nil
+}
+
 func systemctlUnitState(unit string) (RecoveryUnitState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -738,59 +765,4 @@ func systemctlAction(args ...string) error {
 		return fmt.Errorf("%v: %s", err, detail)
 	}
 	return nil
-}
-
-// startTransientHelper starts the verified helper in its own transient unit so
-// the transaction can restart bitternd.service without killing the helper. The
-// sandbox mirrors bittern-update.service; TestRecoveryTransientUnitMirrorsTheFixedUnit
-// keeps the list aligned with the unit file.
-func startTransientHelper(ctx context.Context, path string) error {
-	name := fmt.Sprintf("bittern-update-recovery-%d-%d", time.Now().UTC().UnixNano(), os.Getpid())
-	args := []string{
-		"--unit=" + name,
-		"--collect",
-		"--no-block",
-		"--quiet",
-		"--property=Type=oneshot",
-		"--property=TimeoutStartSec=2h",
-		"--property=UMask=0077",
-		"--property=User=root",
-		"--property=Group=root",
-	}
-	args = append(args, recoverySandboxProperties...)
-	args = append(args, path, "update", "helper")
-	command := exec.CommandContext(ctx, "/usr/bin/systemd-run", args...)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemd-run: %v: %s", err, strings.TrimSpace(string(output)))
-	}
-	return nil
-}
-
-// recoverySandboxProperties is the transient helper's sandbox. It is the same
-// set as the fixed unit; the test reads the unit and fails on drift.
-var recoverySandboxProperties = []string{
-	"--property=CapabilityBoundingSet=",
-	"--property=AmbientCapabilities=",
-	"--property=RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
-	"--property=ReadWritePaths=/etc /var/lib/bittern",
-	"--property=ProtectSystem=strict",
-	"--property=ProtectHome=true",
-	"--property=PrivateTmp=true",
-	"--property=ProtectKernelTunables=true",
-	"--property=ProtectKernelModules=true",
-	"--property=ProtectKernelLogs=true",
-	"--property=ProtectControlGroups=true",
-	"--property=ProtectClock=true",
-	"--property=ProtectHostname=true",
-	"--property=RestrictNamespaces=true",
-	"--property=RestrictRealtime=true",
-	"--property=RestrictSUIDSGID=true",
-	"--property=LockPersonality=true",
-	"--property=MemoryDenyWriteExecute=true",
-	"--property=RemoveIPC=true",
-	"--property=NoNewPrivileges=true",
-	"--property=SystemCallArchitectures=native",
-	"--property=SystemCallFilter=@system-service",
-	"--property=SystemCallErrorNumber=EPERM",
 }

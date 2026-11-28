@@ -14,8 +14,16 @@
 A signed app bundle may now declare systemd units in its manifest. The fixed helper installs or
 removes only the declared Bittern unit files inside the update transaction, reloads systemd, enables
 or disables the unit, and verifies the result. The transaction snapshot restores the previous units
-when the update fails. A unit fix, including a helper or launcher fix that the kit previously owned,
-is now deliverable as an app update without a kit reinstall.
+when the update fails. A unit fix inside the `bittern-bundle-*` namespace is now deliverable as an
+app update without a kit reinstall.
+
+This does not cover the fixed `bittern-update.service`. That unit is outside the allowlist, so a
+change to its `ExecStart` or its sandbox needs the kit. Corrected on 2026-11-28: the launcher-based
+`ExecStart` change could not arrive by update.
+[ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md) removes the dependency for the
+normal start by running the active bundle's helper in a transient unit; the fixed unit stays as the
+compatibility path. See
+[the update start note](2026-11-28-update-start-from-the-active-bundle.md).
 
 The install plan gains two steps and one rollback step:
 
@@ -169,10 +177,10 @@ The named ADR cases and the end-to-end cases are:
 ## What a bundle can and cannot now change
 
 A bundle can install, replace, enable, disable, or remove a `bittern-bundle-*` service or timer,
-within the allowlist and only when the manifest declares it. It can deliver a helper or launcher unit
-fix this way, so the kit no longer has to be reinstalled for that class. It can also continue to
-deliver app code, templates, defaults, rendered configuration through the candidate renderer, and the
-pinned Frigate reference.
+within the allowlist and only when the manifest declares it. It can deliver app code, templates,
+defaults, rendered configuration through the candidate renderer, and the pinned Frigate reference.
+It cannot deliver a package or kit unit such as `bittern-update.service`, because that path is outside
+the allowlist; the update start path no longer depends on that unit changing (ADR 0040).
 
 It cannot install a package, run a shell, start or stop a unit, write a package or image unit, write a
 drop-in, alias, template, instance, socket, target, mount, path, device, slice, or scope, write

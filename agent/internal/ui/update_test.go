@@ -397,6 +397,18 @@ func TestUpdateStartFailuresNameTheStepReasonAndAction(t *testing.T) {
 			action:  "Restart the appliance and try again. If it still fails, contact support with the technical details.",
 		},
 		{
+			kind:    update.StartResolveHelper,
+			primary: "Bittern could not find the verified version that should run this update.",
+			step:    "finding the verified version to run the update",
+			action:  "Check for updates again to download a fresh copy, then try again.",
+		},
+		{
+			kind:    update.StartTransientUnit,
+			primary: "Bittern could not start the update on the appliance.",
+			step:    "starting the update transaction",
+			action:  "Restart the appliance and try again. If it still fails, contact support with the technical details.",
+		},
+		{
 			kind:    update.StartSpace,
 			primary: "The appliance does not have enough free space for this update.",
 			step:    "checking free space",

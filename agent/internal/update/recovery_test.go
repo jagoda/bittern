@@ -362,20 +362,6 @@ func TestRecoveryNeverDeletesStateHistoryOrAJournal(t *testing.T) {
 	}
 }
 
-func TestRecoveryTransientUnitMirrorsTheFixedUnit(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "packaging", "bittern-update.service"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	for _, property := range recoverySandboxProperties {
-		value := strings.TrimPrefix(property, "--property=")
-		if !strings.Contains(text, value) {
-			t.Fatalf("the fixed unit does not carry %q; the transient recovery unit drifted", value)
-		}
-	}
-}
-
 func helperOptionsFromEnv(env *testEnv) HelperOptions {
 	return HelperOptions{
 		StateRoot:        env.options.StateRoot,

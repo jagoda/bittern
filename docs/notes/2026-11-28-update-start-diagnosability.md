@@ -27,7 +27,9 @@ on the text.
 | `start.stale-request` | Bittern found an update request from an earlier attempt and could not clear it. | Check for updates again to replace the request, then try again. If it still fails, restart the appliance. | Automatic only for a valid request whose source this agent downloaded; otherwise refused and left for the owner. |
 | `start.incoming-leftover` | Bittern found a leftover download from an earlier attempt and could not remove it. | Restart the appliance to clear the leftover download, then try again. If it still fails, contact support with the technical details. | Automatic for an engine-written `candidate-*` directory with owner, mode and type proof; otherwise refused. |
 | `start.busy` | Another update or configuration change is already running. | Wait for it to finish, then try again. | Owner waits. The active journal and lock are never touched. |
-| `start.helper` | Bittern could not start the update on the appliance. | Restart the appliance and try again. If it still fails, contact support with the technical details. | Owner action. The request and incoming source created by this attempt are removed. |
+| `start.helper` | Bittern could not start the update on the appliance. | Restart the appliance and try again. If it still fails, contact support with the technical details. | Owner action. The fixed unit's compatibility path; the normal start reports the two kinds below. The request and incoming source created by this attempt are removed. |
+| `start.helper-resolve` | Bittern could not find the verified version that should run this update. | Check for updates again to download a fresh copy, then try again. | Owner action. The request and incoming source created by this attempt are removed. |
+| `start.transient-unit` | Bittern could not start the update on the appliance. | Restart the appliance and try again. If it still fails, contact support with the technical details. | Owner action. The transient start failed; the request and incoming source created by this attempt are removed, and the recovery actions remain. |
 | `start.space` | The appliance does not have enough free space for this update. | Free space on the appliance, then try again. | Owner action. No incoming directory is written. |
 | `start.request-write` | Bittern could not save the update request. | Restart the appliance and try again. If it still fails, contact support with the technical details. | Owner action. No helper is started. |
 | `start.source-read` | Bittern could not read the downloaded update. | Check for updates again to download a fresh copy, then try again. | Owner action, usually one more check. |
@@ -38,6 +40,13 @@ names the failing step and the typed reason, including the underlying error, and
 the same `internal/redact` redactor as the rest of the UI. It appears only under Technical details
 as "Update start failing step" and "Update start reported reason". The primary copy never carries a
 path, rule name, or raw error.
+
+Changed on 2026-11-28: the normal start is the transient
+`bittern-update-transient.service` ([ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md)),
+so `start.helper-resolve` and `start.transient-unit` are the kinds the install card and the CLI
+produce. `start.helper` remains for the preview and for a build that still starts the fixed unit. The
+recovery result reports the same kind for the same failure
+(`TestStartClassificationIsSharedByTheCardAndRecovery`).
 
 ### Cleanup ownership rule
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/launcher"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/update"
@@ -23,8 +25,9 @@ const updateUnit = "bittern-update.service"
 type updateCLI struct {
 	stdout           io.Writer
 	stderr           io.Writer
-	systemctl        func(args ...string) error
 	systemctlOutput  func(args ...string) (string, error)
+	resolveHelper    func() (launcher.Choice, error)
+	runHelper        func(ctx context.Context, path string) error
 	sleep            func(time.Duration)
 	now              func() time.Time
 	stateRoot        string
@@ -43,12 +46,6 @@ func defaultUpdateCLI() *updateCLI {
 	return &updateCLI{
 		stdout: os.Stdout,
 		stderr: os.Stderr,
-		systemctl: func(args ...string) error {
-			command := exec.Command("systemctl", args...)
-			command.Stdout = os.Stdout
-			command.Stderr = os.Stderr
-			return command.Run()
-		},
 		systemctlOutput: func(args ...string) (string, error) {
 			output, err := exec.Command("systemctl", args...).Output()
 			return strings.TrimSpace(string(output)), err
@@ -153,12 +150,8 @@ func runUpdateInstallWith(args []string, cli *updateCLI) error {
 	default:
 		fmt.Fprintf(cli.stdout, "starting pending update request %s from %s\n", handoff.Request.RequestID, handoff.Request.SourcePath)
 	}
-	if err := cli.systemctl("start", "--no-block", updateUnit); err != nil {
-		if handoff.WroteRequest {
-			_ = update.RemoveRequest(update.RequestPath(*stateRoot))
-		}
-		_ = update.RemoveIncomingSource(*stateRoot, source)
-		return fmt.Errorf("start %s: %w", updateUnit, err)
+	if err := update.StartHandoff(context.Background(), *stateRoot, handoff, update.HelperStartOptions{Resolve: cli.resolveHelper, Run: cli.runHelper}); err != nil {
+		return err
 	}
 	if *noFollow {
 		return nil
@@ -229,11 +222,8 @@ func runUpdateRollbackWith(args []string, cli *updateCLI) error {
 	default:
 		fmt.Fprintf(cli.stdout, "starting pending manual rollback request %s\n", handoff.Request.RequestID)
 	}
-	if err := cli.systemctl("start", "--no-block", updateUnit); err != nil {
-		if handoff.WroteRequest {
-			_ = update.RemoveRequest(update.RequestPath(*stateRoot))
-		}
-		return fmt.Errorf("start %s: %w", updateUnit, err)
+	if err := update.StartHandoff(context.Background(), *stateRoot, handoff, update.HelperStartOptions{Resolve: cli.resolveHelper, Run: cli.runHelper}); err != nil {
+		return err
 	}
 	if *noFollow {
 		return nil

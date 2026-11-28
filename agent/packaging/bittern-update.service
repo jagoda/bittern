@@ -1,9 +1,13 @@
-# Fixed app bundle update worker. The agent writes /var/lib/bittern/update/request.json and starts
-# this unit. ExecStart is the fixed launcher, installed at /usr/libexec/bittern/bittern-update. It
-# execs the active bundle's verified usr/bin/bittern, falling back to the installed /usr/bin/bittern
-# baseline when no bundle is active or the pointer cannot be read, exactly as bitternd.service does.
-# The unit passes only the fixed "update helper" arguments; no argument, environment file, or
-# property is user-controlled. The beta preparation kit installs it and the image keeps it.
+# Fixed app bundle update worker. This unit is the compatibility path: the kit installs it, the
+# image keeps it, and a device whose agent predates the transient start still starts it. The agent's
+# normal install, rollback, and recovery start a transient unit instead, named
+# bittern-update-transient.service, that runs the active verified bundle's helper with the same
+# [Service] sandbox as this file. ExecStart here is the fixed launcher, installed at
+# /usr/libexec/bittern/bittern-update. It execs the active bundle's verified usr/bin/bittern, falling
+# back to the installed /usr/bin/bittern baseline when no bundle is active or the pointer cannot be
+# read, exactly as bitternd.service does. The unit passes only the fixed "update helper" arguments;
+# no argument, environment file, or property is user-controlled. The beta preparation kit installs
+# it and the image keeps it.
 [Unit]
 Description=Bittern app bundle update
 Documentation=file:/usr/share/doc/bittern/README.md
@@ -25,7 +29,9 @@ StateDirectory=bittern
 # under /etc, and the declared /etc/systemd/system/bittern-bundle-* unit files with their wants
 # links. The fixed apply target map and the unit allowlist are the code-enforced boundary; /etc is
 # writable because an atomic replacement creates its temporary file beside the target. The live
-# appliance.yaml is still written by the agent after commit, not by this helper.
+# appliance.yaml is still written by the agent after commit, not by this helper. The transient unit
+# carries this exact [Service] set; TestTransientHelperUnitMirrorsTheFixedUnit fails if this file and
+# the transient property list drift apart.
 ReadWritePaths=/etc /var/lib/bittern
 
 # The helper needs to see /dev/dri and /sys/firmware for the read-only base fingerprint, so

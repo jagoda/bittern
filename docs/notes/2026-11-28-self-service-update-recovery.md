@@ -60,18 +60,20 @@ lock instead of trusting a form field. The result distinguishes `recovered`, `st
 
 ## The actions and the safety rules
 
-- **Start or resume** runs `systemctl start --no-block bittern-update.service`, the same handoff the
-  Install card uses. It is refused when the unit is active, when a state changed since the card was
-  rendered, or when the shared operation lock is held by another operation.
+- **Start or resume** runs `systemctl start --no-block bittern-update.service`, the fixed kit unit.
+  This is the compatibility fallback for a device whose start path predates
+  [the transient start](2026-11-28-update-start-from-the-active-bundle.md). It is refused when the
+  unit is active, when a state changed since the card was rendered, or when the shared operation
+  lock is held by another operation.
 - **Run or continue with the installed version** resolves the active verified bundle with
   `launcher.Resolve(launcher.HelperConfig())`, checks that a request or journal exists, and starts
-  the bundle's own `bittern update helper` in a transient systemd unit. The transient unit is needed
-  because the transaction restarts `bitternd.service`, which would kill a child in the agent's
-  cgroup. The transient unit's sandbox mirrors `bittern-update.service`, and
-  `TestRecoveryTransientUnitMirrorsTheFixedUnit` fails if the unit changes and the list does not.
-  The helper is the same `update.RunHelper` the fixed unit runs, with the same request, lock,
-  journal, rollback, and history. There is one transaction implementation. When the fixed unit is
-  already the launcher, the action uses the unit instead and the transient path is not needed.
+  the bundle's own `bittern update helper` in the transient `bittern-update-transient.service` unit.
+  The transient unit is needed because the transaction restarts `bitternd.service`, which would kill
+  a child in the agent's cgroup. It is the same `update.StartVerifiedHelper` and the same
+  `transientHelperProperties` the install card and the root CLI use, so there is one start path and
+  one sandbox. `TestTransientHelperUnitMirrorsTheFixedUnit` fails if the fixed unit and the transient
+  properties drift. The helper is the same `update.RunHelper` the fixed unit runs, with the same
+  request, lock, journal, rollback, and history. There is one transaction implementation.
 - **Quarantine the leftover download** moves only engine-written direct children of
   `update/incoming` (the `candidate-` prefix, owner check, mode 0700) into
   `update/quarantine/incoming-<UTC>/`. It writes a quarantine record and verifies the incoming root
@@ -97,7 +99,9 @@ lock instead of trusting a form field. The result distinguishes `recovered`, `st
 | `TestRecoveryActiveBundleCompletesAPendingUpdate` | The active-bundle action failing to use the same helper path and complete the update |
 | `TestRecoveryReportsTheUnderlyingFailure` | A failed recovery that loses the reason |
 | `TestRecoveryNeverDeletesStateHistoryOrAJournal` | Any action that removes the durable state, history, or a live journal |
-| `TestRecoveryTransientUnitMirrorsTheFixedUnit` | The transient helper's sandbox drifting from the fixed unit |
+| `TestTransientHelperUnitMirrorsTheFixedUnit` | The transient start's sandbox drifting from the fixed unit |
+| `TestStartClassificationIsSharedByTheCardAndRecovery` | The normal start and the recovery action reporting different reasons for the same failure |
+| `TestPreChangeBundleStillUpdatesThroughTheFixedUnit` | The fixed unit and the pre-change start path being removed |
 | `TestUpdateRecoveryCardNamesTheProblemAndOneAction` | A recovery state with no action or a competing action |
 | `TestUpdateRecoveryCopyAvoidsImplementationWords` | A journal, schema, or path leaking into the primary copy |
 | `TestUpdateRecoveryStatesRenderFromTheCard` | A state that is detected but not visible to the owner |

@@ -64,6 +64,16 @@ helper resolves `usr/bin/bittern`, and both fall back to the installed baseline
 when no bundle is active or the pointer cannot be read. The launcher keeps the
 same path, owner, regular-file, and symlink checks.
 
+Updated on 2026-11-28. The normal start no longer starts this unit. The install
+card, the rollback, the root CLI, and the recovery action run the resolved
+bundle helper in a transient `bittern-update-transient.service` with the same
+sandbox ([ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md),
+[the update start note](2026-11-28-update-start-from-the-active-bundle.md)).
+This unit remains the compatibility path for an agent that predates that change
+and the recovery fallback. It still runs the active verified bundle's helper,
+so the fix in this note reaches a device through the bundle, not only through a
+kit reinstall.
+
 The unit still passes only the fixed `update helper` arguments. It has no
 environment file, no user-controlled property, and no path from the request.
 
@@ -116,9 +126,11 @@ pointer.
 
 - Unit delivery landed on 2026-11-28. A signed bundle may declare a bounded
   `bittern-bundle-*` service or timer and the update transaction installs, enables, or disables it
-  with a snapshot and rollback. A helper or launcher unit fix is now deliverable as an app update
-  without a preparation kit reinstall. See
-  [the unit delivery note](2026-11-28-unit-delivery-manifest-v2.md).
+  with a snapshot and rollback. A helper or launcher fix inside that namespace is an app update. The
+  fixed `bittern-update.service` is outside the allowlist, so the normal start no longer depends on
+  it: the transient start runs the active bundle's helper directly. See
+  [the unit delivery note](2026-11-28-unit-delivery-manifest-v2.md) and
+  [the update start note](2026-11-28-update-start-from-the-active-bundle.md).
 - The `migrate` step still runs the helper's migration code, not the candidate's
   `plan` entry point. A helper older than the document therefore records a
   no-op instead of delivering a newer migration. The candidate renderer can read

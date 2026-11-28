@@ -454,9 +454,11 @@ sudo "/var/lib/bittern/app/bundles/$generation/files/usr/bin/bittern" update hel
 
 Expected: the same steps and history as a unit run, and the update commits or reports its own
 failure with a reason. If the process is cut, run the same command again; the journal resumes it.
-The command is a bridge, not the product procedure. The durable fix is to install the current
-preparation kit, which installs the fixed launcher at `/usr/libexec/bittern/bittern-update` and the
-unit that starts it, then start the next update normally.
+The command is a bridge, not the product procedure. A release that carries
+[ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md) starts every later update, rollback,
+and recovery from the active verified bundle in a transient unit, so this class does not need a kit
+reinstall after that release is installed. The recovery card action is the product procedure on such
+a release; the bridge is only for a device whose active bundle predates it.
 
 Do not edit any of these files to get the update in:
 

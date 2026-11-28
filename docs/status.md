@@ -12,8 +12,10 @@ two interfaces and hardware, and reads the apply state from the state root. It s
 and, with `--ui`, the first-run wizard and status pages over TLS. The daemon
 does not run an apply transaction on its own; the wizard applier calls the
 BIT-011 transaction. It does not update, reset, or discover cameras. Updates run
-through the fixed `bittern-update.service` helper; the status `updates` section
-reports their last committed state.
+in a transient `bittern-update-transient.service` unit that execs the active
+verified bundle's helper; the kit's fixed `bittern-update.service` remains the
+compatibility path for a pre-change agent and the recovery fallback. The status
+`updates` section reports their last committed state.
 
 ## Overall states
 
@@ -264,7 +266,9 @@ writable root or knowledge of OS slots. The platform generation is supplied by a
 reads `/usr/lib/bittern/platform.json`, so image metadata can supply it now and
 an installer fingerprint can supply it later without changing the process. The
 daemon does not host the update worker, so it does not set the overall `updating`
-state; the separate `bittern-update.service` owns the transaction and the journal. The status
+state; the update helper owns the transaction and the journal, and the agent
+starts it in the transient unit (or the fixed `bittern-update.service` for an
+agent that predates the transient start). The status
 probe reads the active journal read-only so the browser can show the current step; it never starts,
 resumes, or changes the operation.
 See [the architecture update flow](architecture.md#update-flow) and

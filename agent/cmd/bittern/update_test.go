@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,15 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"bittern.invalid/agent/internal/launcher"
 	"bittern.invalid/agent/internal/oplock"
 	"bittern.invalid/agent/internal/update"
 )
 
 type fakeUpdateCLI struct {
-	cli      *updateCLI
-	calls    [][]string
-	startErr error
-	state    string
+	cli        *updateCLI
+	startCalls int
+	startPaths []string
+	startErr   error
+	state      string
 }
 
 func newFakeUpdateCLI(t *testing.T) *fakeUpdateCLI {
@@ -26,12 +29,16 @@ func newFakeUpdateCLI(t *testing.T) *fakeUpdateCLI {
 	fake.cli = &updateCLI{
 		stdout: &bytes.Buffer{},
 		stderr: &bytes.Buffer{},
-		systemctl: func(args ...string) error {
-			fake.calls = append(fake.calls, append([]string{}, args...))
-			return fake.startErr
-		},
 		systemctlOutput: func(args ...string) (string, error) {
 			return fake.state, nil
+		},
+		resolveHelper: func() (launcher.Choice, error) {
+			return launcher.Choice{Path: "/bundle/usr/bin/bittern", Generation: 7}, nil
+		},
+		runHelper: func(_ context.Context, path string) error {
+			fake.startCalls++
+			fake.startPaths = append(fake.startPaths, path)
+			return fake.startErr
 		},
 		sleep:         func(time.Duration) {},
 		now:           func() time.Time { return time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC) },
@@ -56,8 +63,8 @@ func TestUpdateInstallWritesRequestAndStartsUnit(t *testing.T) {
 	if request.SourcePath != source {
 		t.Fatalf("request source = %s, want %s", request.SourcePath, source)
 	}
-	if len(fake.calls) != 1 || len(fake.calls[0]) != 3 || fake.calls[0][0] != "start" || fake.calls[0][1] != "--no-block" || fake.calls[0][2] != updateUnit {
-		t.Fatalf("systemctl calls = %v, want start --no-block %s", fake.calls, updateUnit)
+	if fake.startCalls != 1 || fake.startPaths[0] != "/bundle/usr/bin/bittern" {
+		t.Fatalf("helper starts = %d %v, want the resolved active bundle binary", fake.startCalls, fake.startPaths)
 	}
 }
 
@@ -96,8 +103,8 @@ func TestUpdateInstallRefusesSecondRequestWhileJournalExists(t *testing.T) {
 	if _, err := os.Stat(update.RequestPath(stateRoot)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("refused install wrote a request: %v", err)
 	}
-	if len(fake.calls) != 0 {
-		t.Fatalf("refused install started the unit: %v", fake.calls)
+	if fake.startCalls != 0 {
+		t.Fatalf("refused install started the helper: %v", fake.startPaths)
 	}
 }
 
@@ -107,11 +114,16 @@ func TestUpdateInstallRemovesRequestWhenTheUnitFailsToStart(t *testing.T) {
 	fake := newFakeUpdateCLI(t)
 	fake.cli.stateRoot = stateRoot
 	fake.startErr = errors.New("systemd refused the unit")
-	if err := runUpdateInstallWith([]string{"--no-follow", source}, fake.cli); err == nil {
+	err := runUpdateInstallWith([]string{"--no-follow", source}, fake.cli)
+	if err == nil {
 		t.Fatal("a failed unit start was accepted")
 	}
-	if _, err := os.Stat(update.RequestPath(stateRoot)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("failed unit start kept the request: %v", err)
+	var startErr *update.StartError
+	if !errors.As(err, &startErr) || startErr.Kind != update.StartTransientUnit {
+		t.Fatalf("error = %v, want the typed transient-unit failure", err)
+	}
+	if _, statErr := os.Stat(update.RequestPath(stateRoot)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("failed unit start kept the request: %v", statErr)
 	}
 }
 
@@ -129,8 +141,8 @@ func TestUpdateInstallRefusesWhenAnotherOperationHoldsTheLock(t *testing.T) {
 	if !errors.Is(err, oplock.ErrBusy) {
 		t.Fatalf("error = %v, want ErrBusy", err)
 	}
-	if len(fake.calls) != 0 {
-		t.Fatalf("contended install started the unit: %v", fake.calls)
+	if fake.startCalls != 0 {
+		t.Fatalf("contended install started the helper: %v", fake.startPaths)
 	}
 }
 
@@ -182,8 +194,8 @@ func TestUpdateInstallFromTheChannelQueuesTheVerifiedCandidate(t *testing.T) {
 	if request.Source != update.RequestSourceLocalFile || request.SourcePath != source {
 		t.Fatalf("request = %+v, want a local-file request for %s", request, source)
 	}
-	if len(fake.calls) != 1 || fake.calls[0][0] != "start" || fake.calls[0][2] != updateUnit {
-		t.Fatalf("systemctl calls = %v, want start --no-block %s", fake.calls, updateUnit)
+	if fake.startCalls != 1 || fake.startPaths[0] != "/bundle/usr/bin/bittern" {
+		t.Fatalf("helper starts = %d %v, want the resolved active bundle binary", fake.startCalls, fake.startPaths)
 	}
 }
 
@@ -200,8 +212,8 @@ func TestUpdateInstallRefusesWhenNoVerifiedCandidateIsAvailable(t *testing.T) {
 	if err := runUpdateInstallWith([]string{"--no-follow"}, fake.cli); err == nil {
 		t.Fatal("install accepted an up-to-date check")
 	}
-	if len(fake.calls) != 0 {
-		t.Fatalf("install started the unit without a candidate: %v", fake.calls)
+	if fake.startCalls != 0 {
+		t.Fatalf("install started the helper without a candidate: %v", fake.startPaths)
 	}
 }
 
@@ -243,7 +255,7 @@ func TestUpdateRollbackQueuesTheManualRequest(t *testing.T) {
 	if request.Source != update.RequestSourceManualRollback || request.Reason != "bench test" {
 		t.Fatalf("request = %+v, want a manual rollback with the reason", request)
 	}
-	if len(fake.calls) != 1 || fake.calls[0][0] != "start" || fake.calls[0][2] != updateUnit {
-		t.Fatalf("systemctl calls = %v, want start --no-block %s", fake.calls, updateUnit)
+	if fake.startCalls != 1 || fake.startPaths[0] != "/bundle/usr/bin/bittern" {
+		t.Fatalf("helper starts = %d %v, want the resolved active bundle binary", fake.startCalls, fake.startPaths)
 	}
 }
