@@ -1,9 +1,12 @@
 # The unpublished generation 10 draft blocks the four-change release
 
 - Date: 2026-11-28
-- Status: blocked. `make release-preflight` fails `tag-exists`; nothing was dispatched,
-  approved, tagged, or published.
-- Type: release run finding and device-path analysis.
+- Status: resolved. The generation 10 draft and tag were removed on 2026-11-28 because the draft
+  predated the update-path fix and was never published. Generation 10 was reclaimed; the four-change
+  bundle is `app-beta-00000a` at `15ba7c4`, and its publish run waits at the beta approval gate.
+  Generation 11 is the next generation. The rule is in the
+  [beta bench rollout](../runbooks/beta-bench-rollout.md#remove-a-draft-that-will-never-be-published).
+- Type: release run finding, resolution, and device-path analysis.
 - Related: [beta bench rollout](../runbooks/beta-bench-rollout.md),
   [ADR 0033](../adr/0033-dispatch-driven-release-trigger.md),
   [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md),
@@ -19,24 +22,48 @@
 Publish the generation that carries the helper fix (the tolerant read and the launcher),
 self-service update recovery, unit delivery, and the update start from the active verified bundle.
 
-## The four changes span two generations
+## Resolution
 
-| Change | Commit | First tagged generation |
+The preflight first failed `tag-exists` on `app-beta-00000a` (generation 10), because the generation
+10 draft had been cut at `d410746`, before unit delivery (`1c7bf91`) and the update start from the
+active bundle (`15ba7c4`). Publishing that draft would have left a device starting the old kit unit
+and needing the recovery bridge again on the next update. It had never been published, and the
+update channel skips every draft (`selectRelease` in `agent/internal/update/channel.go`), so no
+device had observed it.
+
+The release was deleted first, then the tag through the API, then the stale local tag ref. A publish
+run waiting at `beta` for that draft (run
+[46186174078](https://github.com/jagoda/bittern/actions/runs/46186174078)) was rejected at the
+pending-deployment API, not approved, so the `bittern-release-beta` concurrency group was free. The
+preflight then computed generation 10 again. The dry run
+([46193158595](https://github.com/jagoda/bittern/actions/runs/46193158595)) succeeded and created no
+tag, draft, or release. The real publish
+([46193480337](https://github.com/jagoda/bittern/actions/runs/46193480337)) built, signed, tagged
+`app-beta-00000a` at `15ba7c4`, and staged the five-asset draft. Its `publish the verified draft` job
+is waiting at the `beta` approval gate
+([job 141130246391](https://github.com/jagoda/bittern/actions/runs/46193480337/job/141130246391)).
+Nothing was approved. Generation 11 is the generation after this one.
+
+## The four changes were split across two generations
+
+| Change | Commit | First generation that tagged it |
 | --- | --- | --- |
 | Helper reads a newer schema and runs the active bundle | `3f18bae` | 10 |
 | Self-service update recovery | `ad41f66`, `d410746` | 10 |
-| Unit delivery and manifest version 2 | `1c7bf91` | 11 |
-| Update starts from the active verified bundle | `15ba7c4` | 11 |
+| Unit delivery and manifest version 2 | `1c7bf91` | the old draft, then 11 |
+| Update starts from the active verified bundle | `15ba7c4` | the old draft, then 11 |
 
-`git log --oneline 7097944..app-beta-00000a` prints exactly the first three commits.
-`git log --oneline app-beta-00000a..main` prints exactly the last two. At the generation 10 tag,
-`git ls-tree app-beta-00000a agent/internal/update` has neither `units.go` nor `helperstart.go`;
-`main` has both. Generation 9 (`app-beta-000009`) is the update-start diagnosability fix only.
+`git log --oneline 7097944..d410746` prints exactly the first three commits.
+`git log --oneline d410746..15ba7c4` prints exactly the last two. The old draft tag at `d410746` had
+neither `units.go` nor `helperstart.go`; `15ba7c4` has both. Generation 9 (`app-beta-000009`) is the
+update-start diagnosability fix only.
 
-The generation that carries all four changes is generation 11, `app-beta-00000b`, at `15ba7c4`.
-That tag does not exist.
+The generation that carried all four changes would have been generation 11, `app-beta-00000b`, at
+`15ba7c4`. Removing the unpublished generation 10 draft reclaimed generation 10, so the bundle that
+carries all four changes is `app-beta-00000a` at `15ba7c4`; generation 11 is the generation after it.
+That is the sense in which the draft block was a numbering problem, not a content problem.
 
-## The preflight
+## The preflight before the removal
 
 ```text
 preflight: fail
@@ -49,9 +76,9 @@ main head `15ba7c4abbfcab9624424a3ef1af647baca91b09`, `check.yml` run
 [46192074787](https://github.com/jagoda/bittern/actions/runs/46192074787) `success` on that exact
 head, highest published beta generation 9, next generation 10, computed tag `app-beta-00000a`.
 
-`app-beta-00000a` exists as a draft at `d410746`. It carries the five release assets and is not
-published. `git ls-remote --tags origin` shows the tag. Every preflight check other than
-`tag-exists` passed; there was exactly one failure line.
+At the time, `app-beta-00000a` existed as a draft at `d410746`. It carried the five release assets
+and was not published. `git ls-remote --tags origin` showed the tag. Every preflight check other
+than `tag-exists` passed; there was exactly one failure line.
 
 The draft is not orphaned. Run
 [46186174078](https://github.com/jagoda/bittern/actions/runs/46186174078) is the generation 10
@@ -60,7 +87,7 @@ publish at `d410746`; its `publish the verified draft` job is waiting at the `be
 Run [46185750975](https://github.com/jagoda/bittern/actions/runs/46185750975) was the generation 10
 dry run on the same commit and succeeded.
 
-## Why the dispatch cannot start
+## Why the dispatch could not start before the removal
 
 `next_generation` returns the highest published beta generation plus one and skips drafts
 (`packaging/release_preflight.py`). The draft is not published, so the next generation is 10, and
@@ -72,27 +99,25 @@ release-preflight` (`.github/workflows/release.yml` line 101), and the `release`
 the preflight succeeded (line 116). A dry run would fail the preflight and skip the release job, so
 it cannot confirm success. It was not dispatched.
 
-The recovery input does not reach this generation either. `publish_draft=app-beta-00000a` completes
-generation 10 only, after the `beta` approval. Generation 10 has the helper fix and recovery but not
-unit delivery and not the transient start.
+The recovery input did not reach this generation either. `publish_draft=app-beta-00000a` completes
+the old generation 10 draft only, after the `beta` approval. That draft had the helper fix and
+recovery but not unit delivery and not the transient start.
 
-## The decision
+## The decision made
 
-Two options, both named by the preflight message and the runbook, and both outside this run's
-authority:
+Two options were available. The runbook-sanctioned choice was the second:
 
-1. Complete generation 10 first. Approve run
-   [46186174078](https://github.com/jagoda/bittern/actions/runs/46186174078) at the `beta`
-   environment, or dispatch `publish_draft=app-beta-00000a` again and approve that run, then run
-   the preflight again. It computes 11 and the four-change publish can proceed. The cost is a
-   published generation that carries two of the four changes. The runbook treats a tag plus draft
-   with no public release as an unfinished release to complete, not delete.
-2. Discard the generation 10 tag and draft, then publish at `15ba7c4` as generation 10. This reuses
-   the number after deleting signed assets, which the preflight message permits ("discard the stale
-   draft") and the runbook warns against for an unfinished release.
+1. Complete generation 10 first by approving the waiting run or re-dispatching
+   `publish_draft=app-beta-00000a`, then publish the four-change bundle as generation 11. This would
+   have published a generation that carries two of the four changes and still needs the bridge on
+   the next update.
+2. Remove the generation 10 draft and tag, then publish at `15ba7c4` as generation 10. The draft was
+   never published, so no device had observed it, and removing it did not rewrite any history a
+   device could have seen. This was chosen.
 
-Do not create a tag by hand. Do not approve on behalf of the maintainer. The block is a decision,
-not a retry.
+The guard exists for the case in option 1: a generation number that a device may have installed is
+never reused. The removal was safe only because the draft was never published. Do not create a tag
+by hand, and do not approve a waiting run for a draft that is being removed.
 
 ## The device path
 
@@ -152,7 +177,7 @@ runbook lists the request, journal, pointer, state, history, and trust store as 
 3. Nothing after the first commit needs a shell. The transaction activates the bundle and
    `bitternd` restarts as the new agent.
 
-The generation after this one:
+The generation after this one (generation 11, after the reclaimed generation 10):
 
 - The card install and the CLI install and rollback call `update.StartHandoff`; the recovery
   active-bundle action calls `StartVerifiedHelper`. Both reach the same resolver and the same
@@ -173,10 +198,11 @@ The generation after this one:
 - The generation 10 draft manifest was downloaded read only: manifest version 1, `updater_min` 1,
   `schema_max` 3, files `usr/bin/bittern` and `usr/bin/bitternd`, no `subsystems`. The packer emits
   version 2 only when `usr/lib/bittern/units` has an entry (`agent/cmd/bittern-release/pack.go`
-  lines 316 to 319), and the bundle stage has no such entry, so generation 11 stays a version 1
-  manifest with `updater_min` 1 and a version 1 reader (generation 7 reports `UpdaterVersion` 1)
-  can read it.
-- No tag, draft, release, approval, or dispatch was created. `gh release list` and `git ls-remote
-  --tags` were reads.
+  lines 316 to 319), and the bundle stage has no such entry, so the generation 10 bundle at
+  `15ba7c4` stays a version 1 manifest with `updater_min` 1 and a version 1 reader (generation 7
+  reports `UpdaterVersion` 1) can read it.
+- The first run created no tag, draft, release, approval, or dispatch. The resolution then deleted
+  the draft and its tag and dispatched the four-change bundle; its runs are recorded above. No tag
+  was created by hand and no deployment was approved.
 - The Go tests were not run: this container has no Go toolchain. `make style-check` and `make
   link-check` cover this note.

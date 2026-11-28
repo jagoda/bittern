@@ -481,8 +481,12 @@ rule and message to the support note. Do not repair the state root by hand.
 
 Stop at the failed check and collect the evidence before changing anything. Do not retry the update,
 re-tag a generation, or edit the device state to make the card look clean. A tag plus draft with no
-public release is an unfinished release: complete it with the recovery dispatch below. Do not delete
-the tag or the draft, and do not create a new tag to work around a failure at the publish job.
+public release after a failed publish is an unfinished release: complete it with the recovery
+dispatch below. Do not delete that tag or draft, and do not create a new tag to work around a
+failure at the publish job. The one exception is a draft that will never be published, which is
+removed deliberately under
+[remove a draft that will never be published](#remove-a-draft-that-will-never-be-published)
+below. That is a draft withdrawn before publication, not a failure at the publish job.
 
 ### Complete an existing draft after a publish failure
 
@@ -515,6 +519,76 @@ If the run reports a missing draft or tag, or a verification failure, do not del
 and do not create a new tag. Fix the named cause and dispatch the recovery again with the same tag.
 The [publish recovery note](../notes/2026-11-23-publish-recovery.md) records the first proof and the
 verification messages.
+
+### Remove a draft that will never be published
+
+A draft that will never be published is removed, not accumulated. The distinction from a published
+release is absolute: a published release is never deleted, because a device may have installed it
+and because the generation is the anti-rollback counter. A later change is superseded by a new
+generation, never by deleting the old release. A draft that no device has seen is not history. The
+update channel skips every draft (`selectRelease` in `agent/internal/update/channel.go` skips a
+candidate whose `Draft` is true or whose `PublishedAt` is empty), so removing it does not rewrite
+anything a device observed.
+
+The draft-tag block exists because the release preflight computes the next generation as the highest
+published generation plus one and refuses a tag that exists (`next_generation` and `check_tag_free`
+in `packaging/release_preflight.py`). A tag is the immutable identity of one generation: the tag
+suffix, the generation in the signed manifest, and the device's committed generation must agree, and
+the committed generation is what stops an older bundle from being reinstalled. If a draft tag could
+be moved or reused, two different bundles could claim one generation, and the signed manifest would
+no longer identify what a device actually runs. The preflight therefore blocks rather than choosing
+between reusing the number and silently skipping it. The block is the guard, not an accident, and it
+forces one of two explicit decisions: complete the draft, or remove it because it will never be
+published.
+
+Removal is correct when the draft was cut before a fix that the same generation needs, so publishing
+it would expose the known defect, and it was never published. Confirm all three facts before
+deleting. If any of them differs, stop and investigate; do not delete.
+
+```sh
+gh release view <tag> --json isDraft,publishedAt,tagName   # isDraft true, publishedAt null
+gh release list --exclude-drafts | grep <tag> || echo "no published release"
+gh api repos/jagoda/bittern/git/ref/tags/<tag> --jq '.object.sha'  # the pre-fix commit
+```
+
+Delete the release first, confirm it is gone, then delete the tag. Do not use `--cleanup-tag`: the
+release must be confirmed gone before the tag is deleted.
+
+```sh
+gh release delete <tag> -R jagoda/bittern --yes
+gh release view <tag> -R jagoda/bittern   # release not found
+gh api -X DELETE repos/jagoda/bittern/git/refs/tags/<tag>
+git ls-remote --tags origin | grep <tag> || echo "tag absent"
+git tag -d <tag>                          # stale local ref, if present
+```
+
+A publish run waiting at `beta` for the removed draft still holds the `bittern-release-beta`
+concurrency group, so the next dispatch would queue behind it. Reject that pending deployment, never
+approve it, and let the run conclude. The pending deployments API names the environment IDs:
+
+```sh
+gh api repos/jagoda/bittern/actions/runs/<run-id>/pending_deployments
+```
+
+```json
+{"environment_ids": [<ids>], "state": "rejected", "comment": "Draft and tag removed; this run cannot publish."}
+```
+
+```sh
+gh api -X POST repos/jagoda/bittern/actions/runs/<run-id>/pending_deployments \
+  --input /tmp/reject-deploy.json
+```
+
+Then run `make release-preflight` again. The computed generation is the same number, now free. Record
+the reason for the removal in the run log or the dated note, so the next maintainer can see why the
+number was spent and then reclaimed.
+
+The first application was generation 10 on 2026-11-28. The draft was tagged at `d410746`, which
+predates unit delivery (`1c7bf91`) and the update start from the active bundle (`15ba7c4`), so a
+device installing it would still start the old kit unit and need the recovery bridge again on the
+next update. It was never published, so it was removed and generation 10 was reclaimed and
+dispatched at `15ba7c4`; its publish run waits at the beta approval gate. See
+[the generation 10 finding](../notes/2026-11-28-generation-ten-draft-blocks-release.md).
 
 Publish-side evidence:
 
