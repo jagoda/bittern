@@ -68,6 +68,11 @@ It cannot apply the declarations. That helper has no subsystem step. The unit be
 a later generation declares it and a helper that reads declarations runs that update. This is why the
 packer does not raise `updater_min` for a declaration: the app fix is useful without the unit.
 
+It also ignores a migration declaration. The packer emits unit declarations only, the `migrations`
+array is reserved, and candidate migration code is still the open ADR 0036 `plan` slice. A future
+migration delivery must set `updater_min` to the helper that applies it, because the old helper
+cannot run the migration either.
+
 ## What still needs a decision
 
 - The declarations file has `schema_version` 1. A future bump has to add the graceful skip path

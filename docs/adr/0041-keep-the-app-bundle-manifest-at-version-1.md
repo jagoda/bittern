@@ -130,6 +130,11 @@ the helper version that applies declarations, and that is a visible, typed compa
 rather than an invisible format wall. The default stays 1 because the app fix is useful without the
 unit and the unit can arrive on a later update.
 
+The packer emits unit declarations only. The declarations schema reserves the `migrations` array, but
+no step consumes a declared migration yet; candidate migration code is the open ADR 0036 `plan`
+slice. When migration delivery lands it sets `updater_min` the same way, because a helper that
+predates the declarations cannot apply the migration either.
+
 ### 5. The regression test
 
 `TestV1OnlyAgentSeesVerifiesAndInstallsPackedRelease` in
