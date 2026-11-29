@@ -12,18 +12,18 @@ equals a bundle built from the same commit. The status API reports it with
 `baseline: true`; a published bundle reports `baseline: false`.
 
 This archive prepares a disposable Debian 13 amd64 test machine for the beta channel. It installs
-the Bittern CLI, the status and UI daemon, the fixed agent launcher, the units, the provisional
-platform metadata, and the CI test trust anchor. It is a bootstrap for a bench device, not a product
-image and not a signed application bundle. A signed bundle is installed later through the update
-path.
+the Bittern CLI baseline, the status and UI daemon, the fixed launcher for the operator CLI, agent,
+and update helper, the units, the provisional platform metadata, and the CI test trust anchor. It is
+a bootstrap for a bench device, not a product image and not a signed application bundle. A signed
+bundle is installed later through the update path.
 
 ## Contents
 
 | File | Purpose |
 | --- | --- |
-| `bittern` | Operator CLI: `detect`, `render`, `first-boot`, `setup-token --qr`, `image`, `update` |
-| `bitternd` | Status API and TLS wizard daemon |
-| `bittern-launch` | Fixed launcher installed at `/usr/libexec/bittern/bitternd` for the agent and `/usr/libexec/bittern/bittern-update` for the update helper; execs the active bundle binary or the `/usr/bin` baseline |
+| `bittern` | Operator CLI baseline: `detect`, `render`, `first-boot`, `setup-token --qr`, `image`, `update`; installed at `/usr/libexec/bittern/bittern-baseline` |
+| `bitternd` | Status API and TLS wizard daemon baseline |
+| `bittern-launch` | Fixed launcher installed at `/usr/bin/bittern` for the operator CLI, `/usr/libexec/bittern/bitternd` for the agent, and `/usr/libexec/bittern/bittern-update` for the update helper; execs the active bundle binary or the installed baseline |
 | `platform.json` | Provisional image platform metadata installed at `/usr/lib/bittern/platform.json` with generation 1 |
 | `bittern-first-boot.service` | Oneshot provisioning unit |
 | `bittern-image-prewarm.service` | Background prewarm of the pinned recording-software image |
@@ -94,15 +94,19 @@ stops with a clear error naming the reboot consequence. It does not rely on the 
 postinst for dnsmasq or chrony. The rendered `bittern-frigate.service` does not exist until the
 first camera apply, so apply owns its enablement and verifies it before starting the stack.
 
-The installer also installs the same fixed launcher binary twice: at
-`/usr/libexec/bittern/bitternd` for the agent and at `/usr/libexec/bittern/bittern-update` for the
-update helper, both mode 0755 and root-owned. `bitternd.service` starts the first, which reads
-`/var/lib/bittern/app/current`, execs `usr/bin/bitternd` from the active bundle, and falls back to
-the installed `/usr/bin/bitternd` when no bundle is active or the pointer cannot be read.
-`bittern-update.service` starts the second with the fixed `update helper` arguments, which execs
-`usr/bin/bittern` from the active bundle and falls back to `/usr/bin/bittern`. A present but
-malformed pointer, a bundle binary that is not a regular root-owned executable, or a path that
-escapes the bundle tree is refused instead of executed.
+The installer also installs the same fixed launcher binary at three entry points, all mode 0755 and
+root-owned: `/usr/bin/bittern` for the operator CLI, `/usr/libexec/bittern/bitternd` for the agent,
+and `/usr/libexec/bittern/bittern-update` for the update helper. The actual CLI baseline is installed
+at `/usr/libexec/bittern/bittern-baseline`, because `/usr/bin/bittern` is the launcher.
+
+The operator CLI and the update helper use the same profile. Both read
+`/var/lib/bittern/app/current`, exec `usr/bin/bittern` from the active bundle, and fall back to the
+installed `/usr/libexec/bittern/bittern-baseline` when no bundle is active or the pointer cannot be
+read. `bitternd.service` starts the agent profile, which execs `usr/bin/bitternd` and falls back to
+`/usr/bin/bitternd`. A present but malformed pointer, a bundle binary that is not a regular
+root-owned executable, or a path that escapes the bundle tree is refused instead of executed. On a
+device that has never updated, the missing pointer selects the baseline, so the CLI and units behave
+as before.
 
 `platform.json` is installed as `/usr/lib/bittern/platform.json`, mode 0644 and root-owned, with
 `schema_version` 1 and `generation` 1. Generation 1 is provisional until the image ADR fixes the

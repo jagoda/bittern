@@ -4,10 +4,10 @@
 # bittern-update-transient.service, that runs the active verified bundle's helper with the same
 # [Service] sandbox as this file. ExecStart here is the fixed launcher, installed at
 # /usr/libexec/bittern/bittern-update. It execs the active bundle's verified usr/bin/bittern, falling
-# back to the installed /usr/bin/bittern baseline when no bundle is active or the pointer cannot be
-# read, exactly as bitternd.service does. The unit passes only the fixed "update helper" arguments;
-# no argument, environment file, or property is user-controlled. The beta preparation kit installs
-# it and the image keeps it.
+# back to the installed /usr/libexec/bittern/bittern-baseline when no bundle is active or the pointer
+# cannot be read, exactly as bitternd.service does. The unit passes only the fixed "update helper"
+# arguments; no argument, environment file, or property is user-controlled. The beta preparation
+# kit installs it and the image keeps it.
 [Unit]
 Description=Bittern app bundle update
 Documentation=file:/usr/share/doc/bittern/README.md

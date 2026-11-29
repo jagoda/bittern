@@ -6,8 +6,12 @@ downloads the pinned recording-software image in the background after first boot
 has written the network configuration. `bittern-update.service` is the fixed
 app bundle update worker. The QEMU first-boot harness and the beta preparation
 kit installer (`packaging/install.sh`) install all four units and enable them.
-The product image and app bundle packaging work in the implementation plan will
-decide the final installed paths, users, and service ordering.
+The installer puts the same launcher binary at `/usr/bin/bittern` for the
+operator CLI, `/usr/libexec/bittern/bitternd` for the agent, and
+`/usr/libexec/bittern/bittern-update` for the update helper. The CLI baseline
+lives at `/usr/libexec/bittern/bittern-baseline`. The product image and app
+bundle packaging work in the implementation plan will decide the final installed
+paths, users, and service ordering.
 
 ## First boot
 
@@ -36,7 +40,8 @@ transaction and its tests.
 
 ## Recording software prewarm
 
-The prewarm unit runs `/usr/bin/bittern image prewarm` after
+The prewarm unit runs `/usr/bin/bittern image prewarm` through the CLI launcher, so after an update
+it uses the active bundle's CLI and otherwise the installed baseline. It runs after
 `docker.service`, `network-online.target`, and `bittern-first-boot.service`. It
 is ordered after first boot but is not a dependency: first boot never waits for
 the download, and a failed download does not fail first boot. The command reads

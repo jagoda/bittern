@@ -577,6 +577,26 @@ does not apply gets a one-line reason in the review.
   `TestApplyGuardNamesTheFileAndKeyWithoutTheValue` and the
   `tests/render/credentialed-profiles` golden run in `make check`.
 
+### EN-8 The operator CLI resolves the same build as the running agent
+
+- Date: 2026-11-29
+- Rule: Every operator-facing command that diagnoses or drives the appliance resolves the same
+  verified build as the running agent. A command installed from the kit baseline while the agent
+  runs the active bundle is a defect, because it makes the appliance's own diagnostics describe
+  code that is not running.
+- Evidence: [the operator CLI note](notes/2026-11-29-operator-cli-runs-the-active-bundle.md) records
+  a generation 11 device where `bittern update status` and `bittern update check` disagreed because
+  `/usr/bin/bittern` was the schema version 2 kit baseline and the agent was the schema version 3
+  active bundle. The CLI and agent were different builds of the same program.
+- Do: Install one launcher at the operator CLI path, select the CLI and helper profile from the
+  installed name, and test both the active-bundle path and the no-pointer baseline fallback.
+- Don't: Keep a second CLI binary on `PATH` that reads live state with the kit's schema, defaults,
+  or command behavior, or call the baseline the normal operator path after an update.
+- Check: `TestOperatorCLIEntryPointRunsTheActiveBundle`,
+  `TestOperatorCLIEntryPointFallsBackToTheBaselineWithoutAPointer`, and
+  `TestLauncherEntryPointsShareOneResolutionRule` in
+  [the launcher tests](../agent/internal/launcher/launcher_test.go).
+
 ## Operations
 
 ### OP-1 A repeated manual bridge becomes an idempotent script whose dry run covers the real path

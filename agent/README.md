@@ -1,7 +1,8 @@
 # agent
 
 `agent/` contains `bitternd`, the privileged management daemon, `bittern`, the operator CLI, and
-`bittern-launch`, the fixed launcher that starts the agent or the update helper from the active app bundle. The
+`bittern-launch`, the fixed launcher that starts the operator CLI, the agent, or the update helper
+from the active app bundle. The
 agent is the only component that writes system configuration. It validates `appliance.yaml` against
 the schema, renders templates, applies changes atomically with health checks and rollback, discovers
 and onboards cameras, produces support bundles, runs the application update transaction, and performs
@@ -68,7 +69,7 @@ describe the intended daemon.
 | `internal/assets/` | Tracked embed declarations plus a generated, gitignored asset copy |
 | `cmd/bittern/` | Operator CLI: `detect`, `render`, `first-boot` and `setup-token` |
 | `cmd/bitternd/` | Status API and optional UI server, with its HTTP handlers |
-| `cmd/bittern-launch/` | Fixed launcher; the installed name selects the agent (`usr/bin/bitternd`) or the update helper (`usr/bin/bittern`), with the installed baseline as fallback |
+| `cmd/bittern-launch/` | Fixed launcher; the installed name selects the operator CLI or update helper (`usr/bin/bittern`) or the agent (`usr/bin/bitternd`), with the installed baseline as fallback |
 | `cmd/bittern-release/` | Offline release signing and verification tool (not in the appliance) |
 | [packaging/](packaging/README.md) | Sample `bitternd.service` and first-boot units; nothing installs them yet |
 | `scripts/sync-assets.sh` | Copies root `templates/`, `defaults/`, the schema, and `ui/` assets into the module |
@@ -336,6 +337,11 @@ generation from `<state-root>/current` and the last transaction state from the l
 journal, including a failed or rolled-back attempt.
 
 ## Update CLI
+
+`bittern` on `PATH` is `/usr/bin/bittern`, the same fixed launcher the agent and helper use. On a
+device with an active bundle it runs that bundle's `usr/bin/bittern`, so the CLI and the running
+agent are the same build. It falls back to `/usr/libexec/bittern/bittern-baseline` when no bundle is
+active or the pointer cannot be read, so a fresh kit device still runs the baseline.
 
 `bittern update` drives the fixed `bittern-update.service` helper. The helper still takes no
 arguments; it reads one 0600 request record.

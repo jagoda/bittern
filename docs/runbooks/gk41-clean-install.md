@@ -206,7 +206,7 @@ run.
 | --- | --- | --- |
 | `/etc/systemd/system/bittern-first-boot.service`, `/etc/systemd/system/bittern-image-prewarm.service`, `/etc/systemd/system/bitternd.service` | installed by `install.sh` | remove the unit files and their drop-in directories |
 | `/etc/systemd/system/bittern-frigate.service` | renderer output `systemd/bittern-frigate.service` | remove |
-| `/usr/bin/bittern`, `/usr/bin/bitternd` | installed by `install.sh` | remove |
+| `/usr/bin/bittern`, `/usr/bin/bitternd`, `/usr/libexec/bittern/bittern-baseline`, `/usr/libexec/bittern/bitternd`, `/usr/libexec/bittern/bittern-update` | installed by `install.sh` | remove |
 | `/etc/bittern/` | installer directory, first-boot config, secrets, TLS | remove the whole tree |
 | `/var/lib/bittern/` | state root, Frigate config, compose, camera env, generations, marker | remove every entry except the media path; keep the media mount and recordings by default. `--purge-media` requires an unmount, a second confirmation, and removes only the media directory |
 | `/etc/docker/daemon.json` | written by `install.sh` | back up under `/var/backups/bittern/` and remove only the exact Bittern policy; leave a different file for manual review |
@@ -282,7 +282,9 @@ sudo ./cleanup.sh | tee /tmp/bittern-cleanup-plan.txt
 Expected in the plan:
 
 - The three Bittern units are stopped, disabled, and removed with their drop-ins.
-- `/usr/bin/bittern` and `/usr/bin/bitternd` are removed.
+- The operator CLI launcher at `/usr/bin/bittern`, the agent baseline at `/usr/bin/bitternd`, the
+  CLI baseline at `/usr/libexec/bittern/bittern-baseline`, and the two fixed launchers under
+  `/usr/libexec/bittern` are removed.
 - `/etc/bittern` and every `/var/lib/bittern` entry except `media` are removed.
 - The rendered `/etc/chrony/chrony.conf` and `/etc/nftables.conf` are removed and the stock package
   conffiles are restored. The `nftables` unit is disabled after the restore. These restores are
@@ -471,7 +473,10 @@ systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.serv
   systemd-networkd.service systemd-resolved.service
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern /usr/lib/bittern /usr/libexec/bittern
 sudo cat /usr/lib/bittern/platform.json
+test -x /usr/bin/bittern && echo cli-launcher-present
+test -x /usr/libexec/bittern/bittern-baseline && echo cli-baseline-present
 test -x /usr/libexec/bittern/bitternd && echo launcher-present
+test -x /usr/libexec/bittern/bittern-update && echo helper-launcher-present
 systemctl is-active docker systemd-resolved
 readlink /etc/resolv.conf
 test -s /etc/resolv.conf && echo resolv-conf-present
@@ -482,8 +487,8 @@ Expected: `/etc/docker/daemon.json` is exactly
 `{"iptables": false, "ip-forward": false, "bridge": "none"}`, every unit in the list prints
 `enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, `/usr/lib/bittern` and
 `/usr/libexec/bittern` are root-owned, Docker and systemd-resolved are `active`, `readlink` prints
-`../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present`, `launcher-present`, and
-`no-docker0` print. `/usr/lib/bittern/platform.json` is mode 0644, root-owned, and contains
+`../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present`, `cli-launcher-present`,
+`cli-baseline-present`, `launcher-present`, `helper-launcher-present`, and `no-docker0` print. `/usr/lib/bittern/platform.json` is mode 0644, root-owned, and contains
 `{"schema_version":1,"generation":1}`. Generation 1 is provisional until the image ADR fixes the
 image layout; a missing or non-root-owned file still fails the update preflight closed. The installer enables all installed units in one verified step before first
 boot and fails clearly with the reboot consequence if one cannot be enabled. The rendered

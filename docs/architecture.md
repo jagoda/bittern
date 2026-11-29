@@ -247,6 +247,11 @@ the OS.
    generation, and the database backup, then re-run health. Prune old bundles and record the outcome
    in the update history shown in the UI.
 
+The operator CLI at `/usr/bin/bittern` is the same fixed launcher as `bitternd.service` and the
+update helper. It runs the active bundle's `usr/bin/bittern` and falls back to
+`/usr/libexec/bittern/bittern-baseline` when no bundle is active or the pointer cannot be read, so
+an operator command and the running agent read the same build.
+
 The app bundle channel is GitHub Releases in `jagoda/bittern`, published from a tag with immutable
 releases and a draft as the atomic publish step ([ADR 0031](adr/0031-update-channel-on-github-releases.md)).
 An on-demand check reports a verified candidate as a status fact and never installs it

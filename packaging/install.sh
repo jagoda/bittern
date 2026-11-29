@@ -2,9 +2,10 @@
 # Bittern beta preparation kit installer for a manual Debian 13 amd64 test machine.
 #
 # This is a beta bootstrap, not the product image installer. It verifies the
-# bundled kit, installs the packages the beta device needs, installs the two
-# static binaries, the units, and the CI test trust anchor, and leaves first
-# boot to systemd on the next boot. Every step is idempotent.
+# bundled kit, installs the packages the beta device needs, installs the static
+# binaries and the fixed launcher entry points, the units, and the CI test trust
+# anchor, and leaves first boot to systemd on the next boot. Every step is
+# idempotent.
 set -eu
 
 # Debian 13 splits the Docker CLI out of docker.io into docker-cli. docker.io
@@ -995,16 +996,21 @@ install_channel() {
 }
 
 install_files() {
-    install_binary "$SCRIPT_DIR/bittern" /usr/bin/bittern
-    install_binary "$SCRIPT_DIR/bitternd" /usr/bin/bitternd
-
-    # The fixed launcher is the only ExecStart of bitternd.service. It lives
-    # outside the state root and execs the active bundle or the baseline above.
     run install -d -o root -g root -m 0755 /usr/libexec/bittern ||
         die "could not create /usr/libexec/bittern"
+
+    # /usr/bin/bittern is the operator CLI launcher, so the CLI baseline lives
+    # beside the other launcher targets outside /usr/bin. A never-updated device
+    # has no activation pointer and the launcher runs this baseline.
+    install_binary "$SCRIPT_DIR/bittern" /usr/libexec/bittern/bittern-baseline
+    install_binary "$SCRIPT_DIR/bitternd" /usr/bin/bitternd
+
+    # One launcher binary serves all three entry points: /usr/bin/bittern for
+    # the operator CLI, /usr/libexec/bittern/bitternd for the agent, and
+    # /usr/libexec/bittern/bittern-update for the update helper. The installed
+    # name selects the profile and every profile uses the same resolution path.
+    install_binary "$SCRIPT_DIR/bittern-launch" /usr/bin/bittern
     install_binary "$SCRIPT_DIR/bittern-launch" /usr/libexec/bittern/bitternd
-    # The same launcher binary serves the fixed update helper unit under its
-    # second fixed name; the installed name selects the bundle binary.
     install_binary "$SCRIPT_DIR/bittern-launch" /usr/libexec/bittern/bittern-update
 
     # The platform provider reads this root-owned file and fails closed without

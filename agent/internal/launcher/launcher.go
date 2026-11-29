@@ -1,13 +1,15 @@
-// Package launcher selects the agent binary to exec from the active app bundle
-// and falls back to the installed baseline binary when no bundle is active.
+// Package launcher selects the program to exec from the active app bundle and
+// falls back to the installed baseline binary when no bundle is active.
 //
-// The launcher is installed at a fixed root-owned path outside /var/lib/bittern
-// and is the only ExecStart of bitternd.service. It never writes anything. A
-// bundle binary is used only when the activation pointer names a generation, the
-// resulting path stays under that generation's files tree, and the file is a
-// regular root-owned executable. A missing or unreadable pointer is the
-// documented fallback to the baseline; a present but malformed pointer is a
-// refusal, not a silent fallback.
+// The same launcher binary is installed at three fixed root-owned entry points:
+// /usr/bin/bittern for the operator CLI, /usr/libexec/bittern/bitternd for the
+// agent, and /usr/libexec/bittern/bittern-update for the update helper. The
+// installed name selects the profile, and every profile uses this one Resolve
+// path. It never writes anything. A bundle binary is used only when the
+// activation pointer names a generation, the resulting path stays under that
+// generation's files tree, and the file is a regular root-owned executable. A
+// missing or unreadable pointer is the documented fallback to the baseline; a
+// present but malformed pointer is a refusal, not a silent fallback.
 package launcher
 
 import (
@@ -31,10 +33,14 @@ const (
 	// DefaultAgentPath is the agent's path inside a bundle files tree.
 	DefaultAgentPath = "usr/bin/bitternd"
 	// DefaultHelperBaseline is the operator CLI the preparation kit installs.
-	DefaultHelperBaseline = "/usr/bin/bittern"
+	// It lives outside /usr/bin because /usr/bin/bittern is the CLI launcher.
+	DefaultHelperBaseline = "/usr/libexec/bittern/bittern-baseline"
 	// DefaultHelperAgentPath is the operator CLI's path inside a bundle files
 	// tree.
 	DefaultHelperAgentPath = "usr/bin/bittern"
+	// DefaultCLILauncherName is the installed name that selects the operator
+	// CLI profile. The kit installs the launcher at /usr/bin/bittern.
+	DefaultCLILauncherName = "bittern"
 	// DefaultHelperLauncherName is the installed name that selects the helper
 	// profile. The unit starts /usr/libexec/bittern/bittern-update.
 	DefaultHelperLauncherName = "bittern-update"
@@ -65,10 +71,10 @@ func DefaultConfig() Config {
 	}
 }
 
-// HelperConfig returns the fixed launcher config for the fixed update helper
-// unit. It resolves the bundle's usr/bin/bittern and falls back to the
-// /usr/bin/bittern baseline. The unit passes only the fixed "update helper"
-// arguments; the launcher adds no path of its own.
+// HelperConfig returns the fixed launcher config for the operator CLI and the
+// fixed update helper. Both entry points resolve the bundle's usr/bin/bittern
+// and fall back to the same installed baseline. The helper unit passes only the
+// fixed "update helper" arguments; the launcher adds no path of its own.
 func HelperConfig() Config {
 	return Config{
 		StateRoot: DefaultStateRoot,
@@ -80,16 +86,19 @@ func HelperConfig() Config {
 }
 
 // ConfigForName selects the launcher profile from the installed executable
-// name. The preparation kit installs one launcher binary under two fixed
-// names: /usr/libexec/bittern/bitternd for the agent and
-// /usr/libexec/bittern/bittern-update for the update helper. Every other name
-// keeps the agent profile, so running the kit's bittern-launch directly does
-// what it did before.
+// name. The preparation kit installs one launcher binary under three fixed
+// names: /usr/bin/bittern for the operator CLI, /usr/libexec/bittern/bitternd
+// for the agent, and /usr/libexec/bittern/bittern-update for the update helper.
+// The CLI and helper share the helper profile because both run the bundle's
+// usr/bin/bittern. Every other name keeps the agent profile, so running the
+// kit's bittern-launch directly does what it did before.
 func ConfigForName(name string) Config {
-	if filepath.Base(name) == DefaultHelperLauncherName {
+	switch filepath.Base(name) {
+	case DefaultCLILauncherName, DefaultHelperLauncherName:
 		return HelperConfig()
+	default:
+		return DefaultConfig()
 	}
-	return DefaultConfig()
 }
 
 // Choice is the resolved exec target. Baseline is true when no active bundle

@@ -15,7 +15,7 @@ set -eu
 # shellcheck shell=sh
 
 BITTERN_UNITS='bittern-first-boot.service bittern-image-prewarm.service bitternd.service bittern-frigate.service'
-BITTERN_BINARIES='/usr/bin/bittern /usr/bin/bitternd'
+BITTERN_BINARIES='/usr/bin/bittern /usr/bin/bitternd /usr/libexec/bittern/bittern-baseline /usr/libexec/bittern/bitternd /usr/libexec/bittern/bittern-update'
 BITTERN_DAEMON_JSON='{"iptables":false,"ip-forward":false,"bridge":"none"}'
 BITTERN_IMAGE_REPOSITORY='ghcr.io/blakeblackshear/frigate'
 NETWORK_RECOVERY_FILES='10-lan0.link 10-cam0.link 10-lan0.network 10-cam0.network'

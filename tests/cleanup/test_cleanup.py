@@ -194,6 +194,9 @@ class CleanupTest(unittest.TestCase):
         self.write("/etc/systemd/system/nftables.service", "[Service]\nExecStart=/bin/true\n")
         self.write("/usr/bin/bittern", "binary\n", 0o755)
         self.write("/usr/bin/bitternd", "binary\n", 0o755)
+        self.write("/usr/libexec/bittern/bittern-baseline", "binary\n", 0o755)
+        self.write("/usr/libexec/bittern/bitternd", "binary\n", 0o755)
+        self.write("/usr/libexec/bittern/bittern-update", "binary\n", 0o755)
 
         self.write("/etc/bittern/appliance.yaml", "schema_version: 2\n")
         self.write("/etc/bittern/secrets.yaml", f"setup_token: {SECRET}\n", 0o600)
@@ -366,6 +369,9 @@ class CleanupTest(unittest.TestCase):
         self.assertFalse(self.path("/var/lib/bittern/compose").exists())
         self.assertFalse(self.path("/usr/bin/bittern").exists())
         self.assertFalse(self.path("/usr/bin/bitternd").exists())
+        self.assertFalse(self.path("/usr/libexec/bittern/bittern-baseline").exists())
+        self.assertFalse(self.path("/usr/libexec/bittern/bitternd").exists())
+        self.assertFalse(self.path("/usr/libexec/bittern/bittern-update").exists())
         self.assertEqual(
             self.path("/etc/chrony/chrony.conf").read_text(encoding="utf-8"),
             "# stock chrony conffile\n",
