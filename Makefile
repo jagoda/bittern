@@ -41,7 +41,10 @@ OS_GENERATION_MIN ?= 1
 OS_GENERATION_MAX ?= 1
 SCHEMA_MIN ?= 1
 SCHEMA_MAX ?= 3
-UPDATER_MIN ?= 1
+# compatibility.updater_min is not set here. The packer derives it from what a
+# release uses: the manifest version, its declared units and migrations, and
+# schema_max. A hand-maintained number is what let a bundle that needed the
+# tolerant helper read ship with a floor of 1. See internal/release/capability.go.
 
 .PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check version-check release-preflight qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-update qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd bittern-release apply-test first-boot-poc beta-payload
 
@@ -226,7 +229,7 @@ beta-payload: assets bittern-release
 		--version "$(BUNDLE_VERSION)" --generation "$(GENERATION)" --channel "$(BUNDLE_CHANNEL)" \
 		--source-commit "$(PAYLOAD_COMMIT)" --key-id "$(KEY_ID)" \
 		--os-generation-min "$(OS_GENERATION_MIN)" --os-generation-max "$(OS_GENERATION_MAX)" \
-		--schema-min "$(SCHEMA_MIN)" --schema-max "$(SCHEMA_MAX)" --updater-min "$(UPDATER_MIN)" \
+		--schema-min "$(SCHEMA_MIN)" --schema-max "$(SCHEMA_MAX)" \
 		--created "$(PAYLOAD_CREATED)" --epoch "$(PAYLOAD_EPOCH)"; \
 	install -m 0755 "$$bundle/usr/bin/bittern" "$$kit/bittern"; \
 	install -m 0644 packaging/platform.json "$$kit/platform.json"; \
@@ -255,6 +258,7 @@ beta-payload: assets bittern-release
 		printf 'channel: %s\n' "$(BUNDLE_CHANNEL)"; \
 		printf 'generation: 0\n'; \
 		printf 'version: %s\n' "$(BASELINE_VERSION)"; \
+		printf 'installer_level: %s\n' "$$(agent/bin/bittern-release installer-level)"; \
 		printf 'source_commit: %s\n' "$(PAYLOAD_COMMIT)"; \
 		printf 'payload_sha256: '; sha256sum "$(APP_PAYLOAD)" | cut -d' ' -f1; \
 	} > "$$kit/VERSION"; \

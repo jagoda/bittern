@@ -89,78 +89,100 @@ type githubAsset struct {
 	Size               int64  `json:"size"`
 }
 
-func discoverCandidate(client *http.Client, options CheckOptions, channel string, committed int64, platform Platform, schema int64) (*CheckCandidate, string, string, error) {
+// checkOutcome is one candidate decision. RequiredUpdaterMin is the floor the
+// refused or offered release declared, so the caller can record it even when no
+// candidate is handed back.
+type checkOutcome struct {
+	Candidate          *CheckCandidate
+	Result             string
+	Reason             string
+	RequiredUpdaterMin int64
+}
+
+func discoverCandidate(client *http.Client, options CheckOptions, channel string, committed int64, platform Platform, schema int64) (checkOutcome, error) {
 	releases, err := fetchReleases(client, options)
 	if err != nil {
 		result, reason := failureResult(err)
-		return nil, result, reason, err
+		return checkOutcome{Result: result, Reason: reason}, err
 	}
 	selected, tagGeneration, err := selectRelease(releases, channel, committed)
 	if err != nil {
 		result, reason := failureResult(err)
-		return nil, result, reason, err
+		return checkOutcome{Result: result, Reason: reason}, err
 	}
 	if selected == nil {
-		return nil, CheckUpToDate, "", nil
+		return checkOutcome{Result: CheckUpToDate}, nil
 	}
 	manifestAsset, err := findAsset(selected, "manifest.json")
 	if err != nil {
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
 	signatureAsset, err := findAsset(selected, "manifest.json.sig")
 	if err != nil {
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
 	manifestBytes, err := fetchAsset(client, options, manifestAsset.BrowserDownloadURL, checkAssetLimit)
 	if err != nil {
 		result, reason := failureResult(err)
-		return nil, result, reason, err
+		return checkOutcome{Result: result, Reason: reason}, err
 	}
 	signature, err := fetchAsset(client, options, signatureAsset.BrowserDownloadURL, signatureLimit)
 	if err != nil {
 		result, reason := failureResult(err)
-		return nil, result, reason, err
+		return checkOutcome{Result: result, Reason: reason}, err
 	}
 	if len(signature) != 64 {
 		err := checkFailure(CheckFailed, "signature.length", "the manifest signature is %d bytes, not 64", len(signature))
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
 	trust, err := release.LoadTrustStore(options.TrustImageDir, options.TrustRotationDir)
 	if err != nil {
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
 	manifest, err := release.VerifyManifest(manifestBytes, signature, trust, release.KindAppBundle, committed)
 	if err != nil {
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
 	if manifest.Generation != tagGeneration {
 		err := checkFailure(CheckFailed, "channel.tag-generation", "the tag %s decodes generation %d but the manifest names generation %d", selected.TagName, tagGeneration, manifest.Generation)
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
 	if manifest.Channel != channel {
 		err := checkFailure(CheckFailed, "channel.mismatch", "the manifest channel %q is not the device channel %q", manifest.Channel, channel)
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
-	if err := verifyCompatibility(manifest, platform, schema); err != nil {
-		return nil, CheckFailed, err.Error(), err
+	required, _ := updaterRequirement(manifest, schema)
+	if err := verifyCompatibility(manifest, platform, schema, options.updaterLevel()); err != nil {
+		outcome := checkOutcome{Result: CheckFailed, Reason: err.Error(), RequiredUpdaterMin: required}
+		if isUpdaterTooOld(err) {
+			// The check completed. The release exists and this appliance cannot
+			// install it, which is neither a failure to read the channel nor an
+			// up-to-date appliance. The effective floor travels with the result
+			// so the record explains the refusal after the release is gone.
+			outcome.Result = CheckBaselineTooOld
+		}
+		return outcome, err
 	}
 	payloadAsset, err := findAsset(selected, manifest.Payload.Filename)
 	if err != nil {
-		return nil, CheckFailed, err.Error(), err
+		return checkOutcome{Result: CheckFailed, Reason: err.Error()}, err
 	}
-	candidate := &CheckCandidate{
-		Tag:            selected.TagName,
-		Generation:     manifest.Generation,
-		Version:        manifest.Version,
-		ManifestSHA256: sha256Hex(manifestBytes),
-		SigningKeyID:   manifest.Signing.KeyID,
-		SourceCommit:   manifest.SourceCommit,
-		ManifestURL:    manifestAsset.BrowserDownloadURL,
-		SignatureURL:   signatureAsset.BrowserDownloadURL,
-		PayloadURL:     payloadAsset.BrowserDownloadURL,
-		PayloadSize:    manifest.Payload.Size,
-	}
-	return candidate, CheckUpdateAvailable, "", nil
+	return checkOutcome{
+		Candidate: &CheckCandidate{
+			Tag:            selected.TagName,
+			Generation:     manifest.Generation,
+			Version:        manifest.Version,
+			ManifestSHA256: sha256Hex(manifestBytes),
+			SigningKeyID:   manifest.Signing.KeyID,
+			SourceCommit:   manifest.SourceCommit,
+			ManifestURL:    manifestAsset.BrowserDownloadURL,
+			SignatureURL:   signatureAsset.BrowserDownloadURL,
+			PayloadURL:     payloadAsset.BrowserDownloadURL,
+			PayloadSize:    manifest.Payload.Size,
+		},
+		Result:             CheckUpdateAvailable,
+		RequiredUpdaterMin: manifest.Compatibility.UpdaterMin,
+	}, nil
 }
 
 func selectRelease(releases []githubRelease, channel string, committed int64) (*githubRelease, int64, error) {
@@ -401,7 +423,7 @@ func FetchCandidate(options CheckOptions, candidate CheckCandidate) (string, err
 	if manifest.Channel != view.Channel {
 		return "", errorf("channel.mismatch", "the manifest channel %q is not the device channel %q", manifest.Channel, view.Channel)
 	}
-	if err := verifyCompatibility(manifest, platform, int64(view.SchemaVersion)); err != nil {
+	if err := verifyCompatibility(manifest, platform, int64(view.SchemaVersion), options.updaterLevel()); err != nil {
 		return "", err
 	}
 	if err := validatePayloadFilename(manifest.Payload.Filename); err != nil {

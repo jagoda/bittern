@@ -59,13 +59,13 @@ func verifyManifest(manifestBytes, signature []byte, store *release.TrustStore, 
 	if manifest.Channel != deviceChannel {
 		return nil, errorf("channel.mismatch", "the manifest channel %q does not match the device channel %q", manifest.Channel, deviceChannel)
 	}
-	if err := verifyCompatibility(manifest, platform, runningSchema); err != nil {
+	if err := verifyCompatibility(manifest, platform, runningSchema, UpdaterVersion); err != nil {
 		return nil, err
 	}
 	return manifest, nil
 }
 
-func verifyCompatibility(manifest *release.Manifest, platform Platform, runningSchema int64) error {
+func verifyCompatibility(manifest *release.Manifest, platform Platform, runningSchema, updaterVersion int64) error {
 	if runtime.GOARCH != release.ArchAMD64 {
 		return errorf("compatibility.arch", "the running architecture %q is not %q", runtime.GOARCH, release.ArchAMD64)
 	}
@@ -81,10 +81,38 @@ func verifyCompatibility(manifest *release.Manifest, platform Platform, runningS
 	if runningSchema > manifest.Compatibility.SchemaMax {
 		return errorf("compatibility.schema", "the appliance schema %d is newer than the maximum %d", runningSchema, manifest.Compatibility.SchemaMax)
 	}
-	if UpdaterVersion < manifest.Compatibility.UpdaterMin {
-		return errorf("compatibility.updater", "the updater version %d is older than the minimum %d", UpdaterVersion, manifest.Compatibility.UpdaterMin)
+	required, because := updaterRequirement(manifest, runningSchema)
+	if updaterVersion < required {
+		return errorf("compatibility.updater", "the updater version %d is older than the minimum %d%s", updaterVersion, required, because)
 	}
 	return nil
+}
+
+// updaterRequirement is the oldest update helper that can perform this manifest
+// on an appliance whose configuration is at runningSchema, and the reason the
+// live configuration raised it above the manifest's own declaration.
+//
+// The declared floor is the packer's promise, and a manifest signed before the
+// floor was derived can understate it. The helper also has to read the
+// configuration document the appliance already has, and a version 1 helper
+// reads at most release.UpdaterSchemaCeiling. Raising the requirement here is
+// what turns the field failure, an internal configuration error during
+// preflight, into a refusal the owner can act on.
+func updaterRequirement(manifest *release.Manifest, runningSchema int64) (int64, string) {
+	required := manifest.Compatibility.UpdaterMin
+	if runningSchema > release.UpdaterSchemaCeiling && required < release.UpdaterVersion2 {
+		return release.UpdaterVersion2, fmt.Sprintf("; this helper reads configuration schema %d and the appliance is at %d", release.UpdaterSchemaCeiling, runningSchema)
+	}
+	return required, ""
+}
+
+// isUpdaterTooOld reports whether err is the one compatibility refusal that has
+// a remedy the owner can carry out. Every other compatibility refusal is a
+// check failure, because the release and the appliance cannot be brought
+// together by anything the owner does.
+func isUpdaterTooOld(err error) bool {
+	var updateErr *Error
+	return errors.As(err, &updateErr) && updateErr.Rule == "compatibility.updater"
 }
 
 // verifyBundleFiles requires the exact manifest file set and verifies every

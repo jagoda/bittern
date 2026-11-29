@@ -44,7 +44,9 @@ encoder and is byte-identical for the same inputs, so a second run is a no-op.
   --os-generation-max N      newest OS generation the bundle runs on
   --schema-min N             oldest appliance schema version the bundle can read
   --schema-max N             newest appliance schema version the bundle can read
-  --updater-min N            oldest update helper version that can apply it
+  --updater-min N            oldest update helper version that can apply it;
+                             default derives it from the manifest version, the
+                             declared units and migrations, and schema_max
   --out PATH                 manifest output path, or - for stdout
   --channel stable|beta      release channel (default stable)
   --kind KIND                manifest kind (default app-bundle)
@@ -68,7 +70,7 @@ func runManifest(args []string, stdout, stderr io.Writer) int {
 	osGenerationMax := flags.Int64("os-generation-max", -1, "newest OS generation")
 	schemaMin := flags.Int64("schema-min", -1, "oldest schema version")
 	schemaMax := flags.Int64("schema-max", -1, "newest schema version")
-	updaterMin := flags.Int64("updater-min", -1, "oldest updater version")
+	updaterMin := flags.Int64("updater-min", 0, "oldest updater version; default derives it from the manifest")
 	outPath := flags.String("out", "", "manifest output path, or -")
 	dryRun := flags.Bool("dry-run", false, "build without writing")
 	flagArgs, positionals := splitArgs(flags, args)
@@ -102,11 +104,15 @@ func runManifest(args []string, stdout, stderr io.Writer) int {
 		{"--os-generation-max", *osGenerationMax},
 		{"--schema-min", *schemaMin},
 		{"--schema-max", *schemaMax},
-		{"--updater-min", *updaterMin},
 	} {
 		if required.value < 0 {
 			missing = append(missing, required.name)
 		}
+	}
+	if *updaterMin < 0 {
+		flags.Usage()
+		fmt.Fprintln(stderr, "manifest: --updater-min must not be negative")
+		return exitUsage
 	}
 	if len(missing) > 0 {
 		flags.Usage()
@@ -153,6 +159,7 @@ func runManifest(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(summary, "manifest: files %d (%d %s not listed)\n", len(manifest.Files), archive.directories, directories)
 	fmt.Fprintf(summary, "manifest: %s %s generation %d channel %s key id %s\n",
 		manifest.Kind, manifest.Version, manifest.Generation, manifest.Channel, manifest.Signing.KeyID)
+	fmt.Fprintf(summary, "manifest: %s\n", updaterFloorNote(manifest))
 	fmt.Fprintf(summary, "manifest: created %s, sha256 %s (%d bytes)\n",
 		manifest.Created, manifestDigest(canonical), len(canonical))
 	if *dryRun {
@@ -214,24 +221,19 @@ type manifestSpec struct {
 // a bundle that claims a unit it does not carry is refused before the manifest
 // is written.
 func buildManifest(archive *payloadArchive, spec manifestSpec) (*release.Manifest, []byte, error) {
+	if spec.UpdaterMin < 0 {
+		return nil, nil, fmt.Errorf("compatibility.updater_min %d is negative", spec.UpdaterMin)
+	}
+	var declarations *release.Declarations
 	if archive.declarations != nil {
 		if spec.Kind != release.KindAppBundle {
 			return nil, nil, fmt.Errorf("the payload carries %s but the manifest kind is %q", release.DeclarationsPath, spec.Kind)
 		}
-		declarations, err := release.ParseDeclarations(archive.declarations)
+		parsed, err := release.ParseDeclarations(archive.declarations)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := declarations.Validate(archive.files, release.Compatibility{
-			Arch:            spec.Arch,
-			OSGenerationMin: spec.OSGenerationMin,
-			OSGenerationMax: spec.OSGenerationMax,
-			SchemaMin:       spec.SchemaMin,
-			SchemaMax:       spec.SchemaMax,
-			UpdaterMin:      spec.UpdaterMin,
-		}); err != nil {
-			return nil, nil, err
-		}
+		declarations = parsed
 	} else if spec.Kind == release.KindAppBundle {
 		for path := range archive.unitSources {
 			return nil, nil, fmt.Errorf("the payload carries the unit source %s but no %s; a bundle may not carry a unit it does not declare", path, release.DeclarationsPath)
@@ -262,11 +264,56 @@ func buildManifest(archive *payloadArchive, spec manifestSpec) (*release.Manifes
 		},
 		Files: archive.files,
 	}
+	// Settle the floor before the declarations are validated, because the
+	// declarations are compared with the compatibility range that will be
+	// signed, and because a release that uses a capability must not be signed
+	// with a floor that predates it.
+	if err := applyUpdaterFloor(manifest, spec.UpdaterMin); err != nil {
+		return nil, nil, err
+	}
+	if declarations != nil {
+		if err := declarations.Validate(archive.files, manifest.Compatibility); err != nil {
+			return nil, nil, err
+		}
+	}
 	canonical, err := manifest.Canonical()
 	if err != nil {
 		return nil, nil, err
 	}
 	return manifest, canonical, nil
+}
+
+// applyUpdaterFloor sets compatibility.updater_min to the oldest update helper
+// that can install the manifest, derived from what the manifest uses. A
+// declared floor may raise it, because withholding a release from an older
+// baseline is safe, but it may never lower it: a floor that understates the
+// need strands every older baseline once the manifest is signed.
+//
+// The packer refuses a floor above the helper version this build implements.
+// Such a release would be installable by no baseline at all, and publishing it
+// would make every device report an update it can never take.
+func applyUpdaterFloor(manifest *release.Manifest, declared int64) error {
+	floor := release.RequiredUpdaterVersion(manifest)
+	if declared > floor {
+		floor = declared
+	}
+	if floor > release.UpdaterVersion {
+		return fmt.Errorf("compatibility.updater_min %d is above the update helper version this build implements (%d); no baseline could install that release", floor, release.UpdaterVersion)
+	}
+	manifest.Compatibility.UpdaterMin = floor
+	return nil
+}
+
+// updaterFloorNote describes the derived floor for the command summary, so a
+// release engineer sees why a release moved without reading the manifest. The
+// declarations document is already validated by buildManifest; a parse failure
+// here only drops the reason from the summary.
+func updaterFloorNote(manifest *release.Manifest) string {
+	note := fmt.Sprintf("updater_min %d", manifest.Compatibility.UpdaterMin)
+	if reasons := release.RequiredUpdaterVersionReasons(manifest); len(reasons) > 0 {
+		note += " (derived from " + strings.Join(reasons, ", ") + ")"
+	}
+	return note
 }
 
 // payloadArchive is the archive facts the manifest records and the file list.

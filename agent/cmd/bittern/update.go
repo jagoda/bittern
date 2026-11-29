@@ -239,11 +239,23 @@ func printCheck(w io.Writer, checked update.CheckResult) {
 		fmt.Fprintf(w, "checked: %s\n", checked.CheckedAt)
 	}
 	fmt.Fprintf(w, "check: %s\n", checked.Result)
+	if checked.UpdaterLevel > 0 {
+		fmt.Fprintf(w, "installer level: %d\n", checked.UpdaterLevel)
+	}
 	if checked.Cached {
 		fmt.Fprintln(w, "source: cached result; no network request")
 	}
 	if checked.Available != nil {
 		fmt.Fprintf(w, "available: version %s, generation %d, tag %s\n", checked.Available.Version, checked.Available.Generation, checked.Available.Tag)
+	}
+	if checked.Result == update.CheckBaselineTooOld {
+		// The one refusal the owner can act on. Print it before the rule text so
+		// the reason reads as detail, not as the message.
+		fmt.Fprintf(w, "cannot install: %s\n", update.BaselineTooOldHeadline)
+		fmt.Fprintf(w, "next: %s\n", update.BaselineTooOldSummary)
+		if checked.RequiredUpdaterMin > 0 {
+			fmt.Fprintf(w, "requires: installer level %d\n", checked.RequiredUpdaterMin)
+		}
 	}
 	if checked.Reason != "" {
 		fmt.Fprintf(w, "reason: %s\n", checked.Reason)
@@ -424,6 +436,10 @@ func runUpdateStatus(args []string) error {
 	} else {
 		fmt.Println("committed: generation 0 (kit baseline, no active bundle)")
 	}
+	// The installer level is the update helper version this build reports. It is
+	// what a release's compatibility.updater_min is compared with, so support can
+	// read the refusal from the appliance without guessing which build it ran.
+	fmt.Printf("installer level: %d\n", update.UpdaterVersion)
 	running, runningVersion, runningErr := update.RunningGeneration(*stateRoot)
 	switch {
 	case runningErr != nil:
@@ -442,6 +458,13 @@ func runUpdateStatus(args []string) error {
 		fmt.Printf("last check: %s at %s\n", check.Result, check.CheckedAt)
 		if check.Available != nil {
 			fmt.Printf("  available: generation %d (%s)\n", check.Available.Generation, check.Available.Version)
+		}
+		if check.Result == update.CheckBaselineTooOld {
+			fmt.Printf("  cannot install: %s\n", update.BaselineTooOldHeadline)
+			fmt.Printf("  next: %s\n", update.BaselineTooOldSummary)
+			if check.RequiredUpdaterMin > 0 {
+				fmt.Printf("  requires: installer level %d\n", check.RequiredUpdaterMin)
+			}
 		}
 		if check.Reason != "" {
 			fmt.Printf("  reason: %s\n", check.Reason)

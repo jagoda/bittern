@@ -40,4 +40,7 @@ release:
     os_generation_max: 1
     schema_min: 1
     schema_max: 2
-    updater_min: 1
+    # compatibility.updater_min is not a product default. The packer derives it
+    # for each release from schema_max and any legacy inline declaration. See
+    # agent/internal/release/capability.go and
+    # docs/adr/0042-declare-an-installer-compatibility-floor.md.

@@ -203,6 +203,12 @@
   },
   {
     "route": "status",
+    "path": "/ui/status?update=baseline-too-old",
+    "flow": "auth",
+    "variant": "update-baseline-too-old"
+  },
+  {
+    "route": "status",
     "path": "/ui/status?update=start-stale-request",
     "flow": "auth",
     "variant": "update-start-stale-request"

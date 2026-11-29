@@ -166,10 +166,10 @@ fact list, table and table wrapper, inline alert, disclosure, empty state, page 
 
 **States.** Booting, ready, degraded, updating, failed, unknown section, not applicable section,
 stale status, partial data, no data yet, unavailable API, expired session, reconnecting, factory
-version, update available, up to date, update check failed, update installing, update failed, update
-rolled back, update waiting, update interrupted, update stuck, update cannot read the settings,
-leftover download, update service stopped, not enough free space, update recovery started,
-update recovered.
+version, update available, up to date, update check failed, update cannot install, update installing,
+update failed, update rolled back, update waiting, update interrupted, update stuck, update cannot
+read the settings, leftover download, update service stopped, not enough free space, update recovery
+started, update recovered.
 
 **Rules.**
 
@@ -183,7 +183,7 @@ update recovered.
 | S6 | The update card refreshes every 15 seconds, or every 2 seconds while an update or rollback runs. The poll replaces only the card's live facts and actions, keeps the action controls with stable ids, and never replaces the status page's disclosures, table wrappers, or other controls. It does not move focus, steal scroll, or announce every unchanged section. | Q6, the live refresh browser check, and a keyboard pass with the fragment refresh. |
 | S7 | Tables are comparison only, inside a named focusable scroll region; rows that are records stack as a description list below 44rem. | Q4 and Q6; keyboard pass and 360 screenshot. |
 | S8 | A healthy page may have no filled button. A degraded page has exactly one repair action. | Q1 and the state matrix. |
-| S9 | The update card always names the running version and the last check result. A failed, offline, or rate-limited check never reads as up to date. The factory baseline is named as the factory version. | Q5 and Q7; the update card state tests and the four-width screenshots. |
+| S9 | The update card always names the running version and the last check result. A failed, offline, rate-limited, or too-old-installer check never reads as up to date. A check that found a release this appliance cannot install says so in plain words, names the current preparation kit as the remedy, and offers no install action. The factory baseline is named as the factory version. | Q5 and Q7; the update card state tests, the refusal state tests, and the four-width screenshots. |
 | S10 | Update actions are POST forms with the administrator session and a CSRF token. Check and install answer an HTMX request with the card fragment only and no redirect, so the result and progress appear in place; the ordinary POST still redirects for a browser without JavaScript. The fragment is never the status page or another page shell. Install is absent without a verified newer version; roll back is absent without a saved previous version; every action is absent while an update or rollback runs. | Q5, Q8, Q11 and Q14; the action guard, session, CSRF, inline-card and install browser checks. |
 | S11 | Install and rollback show the current step and the measured progress, and the update card's live region polls every two seconds while either runs. A failure names the step and the effect, and offers the next action. | Q5, Q7, and Q14; the operation fragment and state tests. |
 | S12 | A manual rollback asks for confirmation on its own destination and states that configuration and recordings are not reverted. It is a secondary, destructive-variant action, not the page's filled action. | Q1, Q9, and Q13; the rollback confirmation test and 360 screenshot. |
@@ -203,7 +203,9 @@ section, a failed check, and a running operation each render a named state inste
 The actions go to the authenticated POST routes under `/ui/status/updates/`, and a manual rollback
 has a dedicated confirmation destination at `/ui/status/updates/rollback`. The states and the
 limitation are recorded in
-[the update card note](../notes/2026-11-22-update-card-ui.md).
+[the update card note](../notes/2026-11-22-update-card-ui.md). The refusal state that names the
+installer and the preparation kit is recorded in
+[the installer compatibility floor note](../notes/2026-11-29-installer-compatibility-floor.md).
 
 ## Live view
 

@@ -159,7 +159,9 @@ The Updates card is the browser update surface. It names the running version, th
 on a kit baseline, the last check time and result, the verified offered version and update number,
 the current install or rollback step, a failed step and its plain reason, or the rolled-back
 running and last installed versions with the next-update rule. A failed, offline, or rate-limited
-check is never shown as up to date. Check and install act in place through HTMX: the handler returns
+check is never shown as up to date, and a release this appliance's installer cannot perform is shown
+as cannot install with the current preparation kit named as the remedy and no install action. Check
+and install act in place through HTMX: the handler returns
 the whole update card, the URL stays the same, the page does not reload, and the preparing or
 downloading step and the progress region appear where the action was. Without JavaScript the same
 forms post and redirect to status. Rollback keeps its confirmation page and its POST redirect.
@@ -170,7 +172,7 @@ reverted. `AgentUpdateService` calls the same `internal/update` functions as the
 download runs in the background, then the fixed `bittern-update.service` owns the transaction and
 the status document exposes its journal as `current_operation`. `--ui-mock` previews the card with
 `?update=baseline`, `available`, `up-to-date`, `installing`, `failed`, `rolled-back`, `offline`,
-`rate-limited`, or `check-failed`.
+`rate-limited`, `check-failed`, or `baseline-too-old`.
 
 A preview build names the review configuration as a preview instead of showing the temporary
 preview path; a real appliance shows the configured path. The apply boundary is an `Applier`

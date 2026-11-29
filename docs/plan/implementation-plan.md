@@ -38,7 +38,11 @@ implemented. The links at the end are the required reading.
   workflow exist, and the `workflow_dispatch` dry run is green. The QEMU update scenario passes
   under KVM. No tag was created and no release was published. The tag path and the bench rollout
   remain unproven; [the beta bench rollout](../runbooks/beta-bench-rollout.md) is the next action.
-  Evidence is in [the session checkpoint note](../notes/2026-11-22-session-checkpoint.md).
+  Evidence is in [the session checkpoint note](../notes/2026-11-22-session-checkpoint.md). The
+  installer compatibility floor is declared once and derived by the packer, so a release that needs a
+  newer installer is refused at check time with the remedy named, not with an internal error. See
+  [the installer compatibility floor note](../notes/2026-11-29-installer-compatibility-floor.md) and
+  [ADR 0042](../adr/0042-declare-an-installer-compatibility-floor.md).
 - The QEMU firstboot scenario was re-verified on 2026-11-18 with the baseline units disabled and a
   post-apply reboot: first boot, TLS wizard, generation 2, healthy Frigate, one camera and a JPEG
   snapshot. Evidence is in [the Frigate after reboot note](../notes/2026-11-18-frigate-not-after-reboot.md)

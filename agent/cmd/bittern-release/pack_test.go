@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -586,4 +587,121 @@ func readArchiveEntry(t *testing.T, data []byte, name string) []byte {
 	}
 	t.Fatalf("the payload does not carry %s", name)
 	return nil
+}
+
+// stripFlag removes a flag and its value so a test can exercise the derived
+// default instead of a declared value.
+func stripFlag(args []string, name string) []string {
+	stripped := make([]string, 0, len(args))
+	for index := 0; index < len(args); index++ {
+		if args[index] == name {
+			index++
+			continue
+		}
+		stripped = append(stripped, args[index])
+	}
+	return stripped
+}
+
+// setFlag replaces the value of a flag the argument list already carries.
+func setFlag(args []string, name, value string) []string {
+	updated := append([]string(nil), args...)
+	for index := 0; index < len(updated); index++ {
+		if updated[index] == name && index+1 < len(updated) {
+			updated[index+1] = value
+			return updated
+		}
+	}
+	return append(updated, name, value)
+}
+
+func TestPackDerivesTheMinimumBaselineFromTheRelease(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		schemaMax string
+		want      int64
+	}{
+		{name: "a release the first helper version can install", schemaMax: "2", want: release.UpdaterVersion1},
+		{name: "a release that can leave schema 3", schemaMax: "3", want: release.UpdaterVersion2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, keyID := newReleaseKey(t)
+			tree := writeBundleTree(t)
+			out := t.TempDir()
+			args := setFlag(stripFlag(packArgs(tree, out, keyID), "--updater-min"), "--schema-max", test.schemaMax)
+			code, stdout, stderr := runCommand(t, "", args...)
+			if code != exitOK {
+				t.Fatalf("pack exited %d: %s", code, stderr)
+			}
+			manifest, err := release.ParseManifest(readFile(t, filepath.Join(out, "manifest.json")))
+			if err != nil {
+				t.Fatalf("the packed manifest does not parse: %v", err)
+			}
+			if manifest.Compatibility.UpdaterMin != test.want {
+				t.Fatalf("updater_min = %d, want the derived %d", manifest.Compatibility.UpdaterMin, test.want)
+			}
+			if !strings.Contains(stdout, "updater_min") {
+				t.Fatalf("the pack summary does not report the floor:\n%s", stdout)
+			}
+		})
+	}
+}
+
+func TestPackKeepsADeclaredFloorAboveTheDerivedOne(t *testing.T) {
+	_, _, keyID := newReleaseKey(t)
+	tree := writeBundleTree(t)
+	out := t.TempDir()
+	args := setFlag(packArgs(tree, out, keyID), "--updater-min", "2")
+	code, _, stderr := runCommand(t, "", args...)
+	if code != exitOK {
+		t.Fatalf("pack exited %d: %s", code, stderr)
+	}
+	manifest, err := release.ParseManifest(readFile(t, filepath.Join(out, "manifest.json")))
+	if err != nil {
+		t.Fatalf("the packed manifest does not parse: %v", err)
+	}
+	if manifest.Compatibility.UpdaterMin != 2 {
+		t.Fatalf("updater_min = %d, want the declared 2", manifest.Compatibility.UpdaterMin)
+	}
+}
+
+func TestPackRefusesAFloorNoBaselineCanMeet(t *testing.T) {
+	_, _, keyID := newReleaseKey(t)
+	tree := writeBundleTree(t)
+	out := t.TempDir()
+	tooHigh := strconv.FormatInt(release.UpdaterVersion+1, 10)
+	args := setFlag(packArgs(tree, out, keyID), "--updater-min", tooHigh)
+	code, _, stderr := runCommand(t, "", args...)
+	if code == exitOK {
+		t.Fatal("pack published a floor no baseline implements")
+	}
+	if !strings.Contains(stderr, "no baseline could install") {
+		t.Fatalf("the refusal does not explain itself: %s", stderr)
+	}
+	if _, err := os.Stat(filepath.Join(out, "manifest.json")); err == nil {
+		t.Fatal("a refused pack left a manifest behind")
+	}
+}
+
+func TestManifestRecordsTheDerivedFloor(t *testing.T) {
+	_, _, keyID := newReleaseKey(t)
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "payload.tar.gz")
+	writePayloadArchive(t, payloadPath, testPayloadEntries(), true)
+	out := filepath.Join(dir, "manifest.json")
+	args := stripFlag(setFlag(manifestArgs(payloadPath, out, keyID), "--schema-max", "3"), "--updater-min")
+	code, stdout, stderr := runCommand(t, "", args...)
+	if code != exitOK {
+		t.Fatalf("manifest exited %d: %s", code, stderr)
+	}
+	manifest, err := release.ParseManifest(readFile(t, out))
+	if err != nil {
+		t.Fatalf("the written manifest does not parse: %v", err)
+	}
+	if manifest.Compatibility.UpdaterMin != release.UpdaterVersion2 {
+		t.Fatalf("updater_min = %d, want the derived %d", manifest.Compatibility.UpdaterMin, release.UpdaterVersion2)
+	}
+	if !strings.Contains(stdout, "derived from") {
+		t.Fatalf("the manifest summary does not say why the floor moved:\n%s", stdout)
+	}
 }

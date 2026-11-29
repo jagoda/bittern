@@ -44,6 +44,7 @@ tracker.
 | EN-7 | A safety guard that fires is a missing test; a credential field needs a generated-file scan | Update guard false positive, 2026-11-29 |
 | EN-8 | The operator CLI resolves the same build as the running agent | Operator CLI mismatch, 2026-11-29 |
 | EN-9 | Every format change proves the oldest supported reader can see and install a release | Manifest version 2 wall, 2026-11-29 |
+| EN-10 | A component that cannot be updated by the mechanism it serves needs a declared compatibility floor, and a refusal names the remedy | Installer floor, 2026-11-29 |
 | OP-1 | A repeated manual bridge becomes an idempotent script whose dry run covers the real path | GK41 manual bridges, BIT-016, release call path |
 | OP-2 | An irreversible step has a verifiable completion path that does not need a new generation | Publish recovery note |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
@@ -624,6 +625,38 @@ does not apply gets a one-line reason in the review.
 - Check: `TestV1OnlyAgentSeesVerifiesAndInstallsPackedRelease`,
   `TestManifestV1OnlyReaderRejectsV2`, `TestUpdateRefusesDeclaredUnitNotCarried`, and
   `make check` including the release asset naming check.
+### EN-10 A component that cannot be updated by the mechanism it serves needs a declared compatibility floor
+
+- Date: 2026-11-29
+- Rule: When a component is installed outside the update mechanism it serves, declare the floor it
+  needs as a numbered capability level, derive that floor from what a release actually requires,
+  and refuse a release above it with a sentence that names the remedy. A refusal that reports an
+  internal error, or that reports up to date, is a defect. A refusal that names a remedy the owner
+  cannot carry out is also a defect. A floor that is maintained by hand is not a floor.
+- Evidence: The [installer compatibility floor](notes/2026-11-29-installer-compatibility-floor.md)
+  note records a preparation kit whose installer was older than a release needed. The manifest field
+  existed and was enforced on both paths, but the number came from a hand-set build variable and the
+  packer raised it only for an inline unit declaration, so a files-only release that could leave
+  schema version 3 shipped with a floor of 1. The update failed at preflight with an internal
+  configuration error, and the check reported the same refusal as a failed check, so the card said it
+  could not read the update list. The
+  [stranded update helper](notes/2026-11-28-helper-runs-the-active-bundle.md) note is the first
+  occurrence of the class.
+- Do: Declare the level once, derive the release's floor from its manifest facts before signing, let
+  the device refuse at check time with a completed result that offers no install action, and put the
+  one remedy in the same sentence set the status card, the install action, and the CLI use. Keep the
+  internal rule and both levels in the record, never in primary copy.
+- Don't: Maintain the floor by hand, report the refusal as a network or list failure, show the rule
+  text to the owner, offer an install the installer cannot perform, or raise the floor for a change
+  the oldest supported reader installs and ignores. That last case is
+  [EN-9](#en-9-every-format-change-proves-the-oldest-supported-reader-can-see-and-install-a-release).
+- Check: `TestRequiredUpdaterVersionDerivesTheFloorFromTheManifest`,
+  `TestPackDerivesTheMinimumBaselineFromTheRelease`, `TestPackRefusesAFloorNoBaselineCanMeet`,
+  `TestCheckRefusesAReleaseThatNeedsANewerBaseline`,
+  `TestAnOlderEraKitIsNeverLeftWithAnUpdateItCannotInstallAndCannotExplain`,
+  `TestUpdateCardRefusesWithTheRemedyAndNoRuleText`, and
+  `TestInstallRefusesAReleaseTheBaselineCannotPerform` in `make check`.
+
 
 ## Operations
 

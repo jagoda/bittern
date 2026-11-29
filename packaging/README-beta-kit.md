@@ -34,7 +34,7 @@ bundle is installed later through the update path.
 | `storage-setup.sh` | Idempotent recording-drive setup, list and interactive choice |
 | `templates/` | Renderer inputs carried for inspection and the later installer path |
 | `trust/release-keys/@KEY_ID@.pub` | CI test anchor installed into `/etc/bittern/trust/release-keys` |
-| `VERSION` | Generated version stamp: `baseline: true`, `channel`, generation 0, the baseline version, the source commit, and the payload digest |
+| `VERSION` | Generated version stamp: `baseline: true`, `channel`, generation 0, the baseline version, the installer level this baseline reports, the source commit, and the payload digest |
 | `SHA256SUMS` | Checksums for every file above and this README; the published checksum file beside the tarball names the tarball |
 
 The kit contains no manifest and no signature. It never carries a release anchor. The update helper

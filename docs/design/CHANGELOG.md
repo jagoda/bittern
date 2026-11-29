@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-11-28
-- Status: Accepted; v0.26 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-11-29
+- Status: Accepted; v0.27 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,21 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.27: 2026-11-29
+
+- Class: pattern implementation and copy
+- What changed: the status update card gains a "cannot install" state. It says in plain words that
+  the appliance's installer is too old for the release, states that nothing changed, names the
+  current preparation kit as the remedy, and offers no install action. The glossary gains "installer"
+  and "preparation kit" as owner terms. See [patterns.md](patterns.md#status-page) S9 and
+  [copy.md](copy.md#glossary).
+- Why: a device whose installer could not perform a release reported the refusal as a failed check,
+  so the card said it could not read the update list and gave the owner no next step. The type is
+  useful only if the owner can name it and act on it.
+- Evidence: [the installer compatibility floor note](../notes/2026-11-29-installer-compatibility-floor.md).
+  The browser check reads the refusal at four widths, and the update and UI tests assert the copy,
+  the absent install action, and the preserved check record.
 
 ## v0.26: 2026-11-28
 

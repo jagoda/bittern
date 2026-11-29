@@ -54,6 +54,8 @@ parentheses, on that surface, for example "Hardware address (MAC)".
 | Certificate fingerprint | TLS certificate, SHA-256, hash | Yes, as "the fingerprint the browser shows" | No | Yes | Yes |
 | House network, camera network | lan0, cam0, interface, carrier | Yes | Parenthetical, "labelled lan0 and cam0" | Yes | Yes |
 | Update, installed version | bundle, generation, slot, A/B | Yes | No | Parenthetical | Yes |
+| Installer | update helper, bittern-update.service, baseline binary | Yes, as "the installer" | No | Yes | Yes |
+| Preparation kit | beta kit, bittern-beta-kit, install.sh | Yes, as "the preparation kit" | No | Yes | Yes |
 | Expired page | CSRF token, form token, session cookie | Yes, as "the page expired" | No | Yes | Yes |
 
 ## Sentence rules

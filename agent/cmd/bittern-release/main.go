@@ -36,6 +36,7 @@ const usage = `usage:
                           [--dry-run]
   bittern-release tag TAG
   bittern-release key-id KEYFILE [--pub-dir DIR]
+  bittern-release installer-level
 
 Bittern release signing and verification for an airgapped signing machine. The
 signed object is the canonical release manifest from ADR 0029, never the bundle
@@ -93,6 +94,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTag(args[1:], stdout, stderr)
 	case "key-id":
 		return runKeyID(args[1:], stdout, stderr)
+	case "installer-level":
+		return runInstallerLevel(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK

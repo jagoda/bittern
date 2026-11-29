@@ -24,8 +24,10 @@ import (
 const SchemaVersion = 1
 
 // UpdaterVersion is the update helper version this engine implements. It is
-// compared with a manifest's compatibility.updater_min.
-const UpdaterVersion int64 = 2
+// compared with a manifest's compatibility.updater_min. The number is declared
+// once in the release package, because the packer derives the floor a release
+// needs from the same capability table.
+const UpdaterVersion int64 = release.UpdaterVersion
 
 // ErrPowerLoss is returned by a test hook to model a process cut. The journal
 // is left exactly as the transaction had written it.

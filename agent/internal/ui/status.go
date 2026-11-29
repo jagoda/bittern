@@ -205,6 +205,15 @@ func applyMockUpdate(document *status.Document, hint string, now time.Time) {
 			Result:    update.CheckFailed,
 			Reason:    "channel.read: malformed response",
 		}
+	case "baseline-too-old":
+		// The release is newer than the installed version and needs an installer
+		// this appliance does not have. The reason is the internal rule; the card
+		// replaces it with the plain refusal and the remedy.
+		document.Sections.Updates.LastCheck = status.UpdateCheckSection{
+			CheckedAt: &checked,
+			Result:    update.CheckBaselineTooOld,
+			Reason:    "compatibility.updater: the updater version 1 is older than the minimum 2",
+		}
 	}
 }
 

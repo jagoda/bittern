@@ -32,6 +32,20 @@ const (
 	CheckRateLimited     = "rate-limited"
 	CheckOffline         = "offline"
 	CheckFailed          = "failed"
+	// CheckBaselineTooOld is a completed check whose newest release needs a
+	// newer update helper than this build has. It is not a failure and not
+	// up-to-date: the check succeeded and the release is real, and this
+	// appliance cannot install it. The card must say so and name the remedy.
+	CheckBaselineTooOld = "baseline-too-old"
+)
+
+// The owner-facing refusal for CheckBaselineTooOld. The update package owns
+// the sentences because the status card, the install card path and the root CLI
+// must say the same thing, and none of them may show the internal rule text.
+// The copy names the state, says nothing changed, and names the one remedy.
+const (
+	BaselineTooOldHeadline = "This appliance's installer is too old for that release"
+	BaselineTooOldSummary  = "Nothing on the appliance has changed. Reinstall from the current preparation kit, then check for updates again."
 )
 
 // CheckCandidate is a verified release candidate. The asset URLs come from the
@@ -60,6 +74,12 @@ type Check struct {
 	Reason        string          `json:"reason,omitempty"`
 	Available     *CheckCandidate `json:"available,omitempty"`
 	Cached        bool            `json:"cached,omitempty"`
+	// UpdaterLevel is the update helper version that ran this check, so the
+	// record says which installer produced the result. A refused candidate also
+	// records the floor it declared, which is the only place the requirement is
+	// visible to support after the release is no longer offered.
+	UpdaterLevel       int64 `json:"updater_level,omitempty"`
+	RequiredUpdaterMin int64 `json:"required_updater_min,omitempty"`
 }
 
 // CheckResult is the outcome of one check call. Cached is true when the
@@ -87,6 +107,19 @@ type CheckOptions struct {
 	UID              func() int
 	// FreeSpace is a test seam for the preflight. Nil reads the real filesystem.
 	FreeSpace func(string) (uint64, error)
+	// UpdaterLevel is the update helper version this build reports. Zero selects
+	// the declared version. A test sets it lower to model an older-era baseline
+	// deciding whether it can install a release.
+	UpdaterLevel int64
+}
+
+// updaterLevel is the update helper version this build reports. Zero in the
+// options selects the declared version, so production never varies.
+func (o CheckOptions) updaterLevel() int64 {
+	if o.UpdaterLevel > 0 {
+		return o.UpdaterLevel
+	}
+	return UpdaterVersion
 }
 
 func normalizeCheckOptions(options CheckOptions) CheckOptions {
@@ -184,7 +217,10 @@ func CheckChannel(options CheckOptions) (CheckResult, error) {
 			if err := writeCheck(options.StateRoot, cached); err != nil {
 				return result, errorf("check.record", "write the cached check record: %v", err)
 			}
-			if cached.Result == CheckUpdateAvailable || cached.Result == CheckUpToDate {
+			if cached.Result == CheckUpdateAvailable || cached.Result == CheckUpToDate || cached.Result == CheckBaselineTooOld {
+				// A completed check keeps its answer inside the minimum interval. A
+				// baseline that cannot install the newest release is one of those
+				// answers, not a reason to report a failed check.
 				return result, nil
 			}
 			return result, checkFailure(cached.Result, "check.cached", "the last check at %s returned %s: %s", cached.CheckedAt, cached.Result, cached.Reason)
@@ -196,16 +232,21 @@ func CheckChannel(options CheckOptions) (CheckResult, error) {
 		Channel:       channel,
 		CheckedAt:     now.Format(time.RFC3339),
 		Result:        CheckFailed,
+		UpdaterLevel:  options.updaterLevel(),
 	}
 	client := options.httpClient()
 	platform, platformErr := options.platform()
 	if platformErr != nil {
 		return finishCheck(options, check, checkFailure(CheckFailed, "platform.read", "%v", platformErr))
 	}
-	candidate, result, reason, err := discoverCandidate(client, options, channel, committed, platform, int64(view.SchemaVersion))
-	check.Result = result
-	check.Reason = redactReason(reason)
-	check.Available = candidate
+	outcome, err := discoverCandidate(client, options, channel, committed, platform, int64(view.SchemaVersion))
+	check.Result = outcome.Result
+	check.Reason = redactReason(outcome.Reason)
+	check.Available = outcome.Candidate
+	// The refused release still names the floor that refused it, so the record
+	// explains the decision after the release is no longer the newest. The
+	// reason string is technical detail; the card never renders it.
+	check.RequiredUpdaterMin = outcome.RequiredUpdaterMin
 	if err != nil {
 		return finishCheck(options, check, err)
 	}

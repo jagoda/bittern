@@ -57,7 +57,8 @@ manifest with the existing sign command as a separate step.
   --schema-min N             oldest appliance schema version the bundle can read
   --schema-max N             newest appliance schema version the bundle can read
   --updater-min N            oldest update helper version that can apply it;
-                             not raised automatically for a unit declaration
+                             default derives it from the declared units and
+                             migrations, and from schema_max
   --channel beta|stable      release channel (default beta)
   --created RFC3339          creation time; default now in UTC
   --epoch N                  tar and gzip timestamp in seconds (default 0)
@@ -78,7 +79,7 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 	osGenerationMax := flags.Int64("os-generation-max", -1, "newest OS generation")
 	schemaMin := flags.Int64("schema-min", -1, "oldest schema version")
 	schemaMax := flags.Int64("schema-max", -1, "newest schema version")
-	updaterMin := flags.Int64("updater-min", -1, "oldest updater version")
+	updaterMin := flags.Int64("updater-min", 0, "oldest updater version; default derives it from the manifest")
 	epoch := flags.Int64("epoch", 0, "tar and gzip timestamp")
 	dryRun := flags.Bool("dry-run", false, "build without writing")
 	flagArgs, positionals := splitArgs(flags, args)
@@ -112,11 +113,15 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 		{"--os-generation-max", *osGenerationMax},
 		{"--schema-min", *schemaMin},
 		{"--schema-max", *schemaMax},
-		{"--updater-min", *updaterMin},
 	} {
 		if required.value < 0 {
 			missing = append(missing, required.name)
 		}
+	}
+	if *updaterMin < 0 {
+		flags.Usage()
+		fmt.Fprintln(stderr, "pack: --updater-min must not be negative")
+		return exitUsage
 	}
 	if len(missing) > 0 {
 		flags.Usage()
@@ -206,6 +211,7 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "pack: manifest %s (sha256 %s, %d bytes)\n", manifestPath, manifestDigest(canonical), len(canonical))
 	fmt.Fprintf(stdout, "pack: %s %s generation %d channel %s key id %s\n",
 		manifest.Kind, manifest.Version, manifest.Generation, manifest.Channel, manifest.Signing.KeyID)
+	fmt.Fprintf(stdout, "pack: %s\n", updaterFloorNote(manifest))
 	if *dryRun {
 		fmt.Fprintf(stdout, "pack: dry run, no payload or manifest written\n")
 	}

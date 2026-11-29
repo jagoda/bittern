@@ -282,17 +282,28 @@ func (s *AgentUpdateService) StartInstall(_ context.Context) error {
 func (s *AgentUpdateService) install() {
 	options := s.checkOptions()
 	check, present, err := update.ReadCheck(s.StateRoot)
-	if err != nil || !present || check.Result != update.CheckUpdateAvailable || check.Available == nil {
-		s.failPreparation("Bittern has no verified update to install. Check for updates again.")
+	if err != nil || !present {
+		s.failPreparation("Bittern has no verified update to install. Check for updates again.", "Try again.")
+		return
+	}
+	if check.Result == update.CheckBaselineTooOld {
+		// The owner acted on a card that still offered the release, or posted the
+		// action directly. Refuse before a request exists, so nothing was queued
+		// and the copy names the one remedy.
+		s.failPreparation(update.BaselineTooOldHeadline, update.BaselineTooOldSummary)
+		return
+	}
+	if check.Result != update.CheckUpdateAvailable || check.Available == nil {
+		s.failPreparation("Bittern has no verified update to install. Check for updates again.", "Try again.")
 		return
 	}
 	state, _, err := update.Committed(s.StateRoot)
 	if err != nil {
-		s.failPreparation("Bittern could not read the installed version. Try again.")
+		s.failPreparation("Bittern could not read the installed version. Try again.", "Try again.")
 		return
 	}
 	if check.Available.Generation <= state.CommittedGeneration {
-		s.failPreparation("The offered version is not newer than the installed version. Check for updates again.")
+		s.failPreparation("The offered version is not newer than the installed version. Check for updates again.", "Try again.")
 		return
 	}
 	if err := update.PrepareStart(s.StateRoot); err != nil {
@@ -357,11 +368,11 @@ func (s *AgentUpdateService) rollback() {
 	s.setProgress(UpdateProgress{})
 }
 
-func (s *AgentUpdateService) failPreparation(message string) {
+func (s *AgentUpdateService) failPreparation(message, action string) {
 	s.setProgress(UpdateProgress{
 		Failed:        true,
 		Failure:       message,
-		FailureAction: "Try again.",
+		FailureAction: action,
 		FailureStep:   "starting the update",
 	})
 }
@@ -839,6 +850,19 @@ func buildUpdateViewBase(document status.Document, progress UpdateProgress, loca
 		view.CanCheck = true
 		view.CanRollback = rollbackAvailable
 		view.RollbackLabel = rollbackLabel(updates)
+	case update.CheckBaselineTooOld:
+		// The check completed and the newest release is real, so this is not a
+		// check problem and it is not up to date. There is no install action:
+		// the only remedy is the current preparation kit, which the card names
+		// in plain language with no rule text.
+		view.StateName = "baseline-too-old"
+		view.StateClass = "degraded"
+		view.StateLabel = "Cannot install"
+		view.Headline = update.BaselineTooOldHeadline
+		view.Summary = update.BaselineTooOldSummary
+		view.CanCheck = true
+		view.CanRollback = rollbackAvailable
+		view.RollbackLabel = rollbackLabel(updates)
 	case update.CheckNever:
 		view.ShowLastCheck = false
 		if baseline {
@@ -936,6 +960,12 @@ func failureReason(last *status.UpdateOperationSection) string {
 	}
 	switch last.Result {
 	case update.ResultRejected:
+		if strings.Contains(strings.ToLower(last.Reason), "compatibility.updater") {
+			// The release reached the helper and the helper cannot perform it.
+			// Nothing was written live, and the remedy is the same one the card
+			// gives at check time.
+			return update.BaselineTooOldSummary
+		}
 		return "Bittern did not accept the offered version, so nothing was installed."
 	case update.ResultStateUnknown:
 		return "Bittern could not confirm which version is running. Do not start another update until support checks the appliance."
@@ -949,6 +979,11 @@ func failureReason(last *status.UpdateOperationSection) string {
 		return "The new version did not pass its check. The previous version is still running."
 	case strings.Contains(reason, "signature") || strings.Contains(reason, "verify"):
 		return "Bittern could not verify the update, so nothing was installed."
+	case strings.Contains(reason, "compatibility.updater"):
+		// The install reached the helper with a release this appliance's installer
+		// cannot perform. Nothing was written live, and the response is the same
+		// plain remedy the card gives at check time.
+		return update.BaselineTooOldSummary
 	case strings.Contains(reason, "fetch") || strings.Contains(reason, "download"):
 		return "Bittern could not download the update. The previous version is still running."
 	case step != "":
@@ -988,6 +1023,8 @@ func checkResultLabel(result string) string {
 		return "Update found"
 	case update.CheckUpToDate:
 		return "Up to date"
+	case update.CheckBaselineTooOld:
+		return "Cannot install"
 	case update.CheckRateLimited:
 		return "Could not check: asked to wait"
 	case update.CheckOffline:
@@ -1008,6 +1045,10 @@ func checkResultDetail(result, reason string, cached bool) string {
 		detail = "The appliance could not reach the update server."
 	case update.CheckFailed:
 		detail = "Bittern could not read the update list."
+	case update.CheckBaselineTooOld:
+		// The reason is the internal compatibility rule. The card above already
+		// states the effect and the remedy, so the fact line stays empty rather
+		// than repeating either in technical words.
 	case update.CheckUpToDate, update.CheckUpdateAvailable:
 		if reason != "" {
 			detail = ""

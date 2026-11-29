@@ -5904,8 +5904,6 @@ def build_update_bundle(
             "1",
             "--schema-max",
             "3",
-            "--updater-min",
-            "1",
             "--created",
             created,
             "--epoch",
