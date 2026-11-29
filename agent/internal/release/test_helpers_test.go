@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	vectorDir   = "../../../tests/fixtures/release/manifest-v1"
-	vectorDirV2 = "../../../tests/fixtures/release/manifest-v2"
+	vectorDir       = "../../../tests/fixtures/release/manifest-v1"
+	vectorDirV2     = "../../../tests/fixtures/release/manifest-v2"
+	declarationsDir = "../../../tests/fixtures/release/declarations-v1"
 )
 
 var testPayload = []byte("bittern-release-test-payload")

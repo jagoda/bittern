@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"bittern.invalid/agent/internal/release"
 )
 
 const (
@@ -90,7 +92,7 @@ func TestUpdateRefusesUndeclaredPathWrite(t *testing.T) {
 	addUnit(&spec, unitNameA, unitContentOld, true)
 	// Keep the manifest canonical and signed, but move the live path outside
 	// the Bittern unit namespace after the unit entry was built.
-	spec.rawMutate = func(data []byte) []byte {
+	spec.mutateDeclarations = func(data []byte) []byte {
 		return bytes.Replace(data, []byte(`"path":"/etc/systemd/system/`+unitNameA+`"`), []byte(`"path":"/etc/systemd/system/ssh.service"`), 1)
 	}
 	env.writeBundle(t, dir, spec)
@@ -99,7 +101,67 @@ func TestUpdateRefusesUndeclaredPathWrite(t *testing.T) {
 	if err == nil {
 		t.Fatalf("an undeclared path was accepted: %+v", result)
 	}
-	requireRule(t, err, "manifest.unit-path")
+	requireRule(t, err, "declarations.unit-path")
+	if result.Status != ResultRejected {
+		t.Fatalf("status = %s, want rejected", result.Status)
+	}
+	env.assertLiveUnchanged(t, before)
+	requireAbsent(t, env.unitPath(unitNameA))
+}
+
+func TestUpdateRefusesConflictingDeclarationCarriers(t *testing.T) {
+	// A legacy version 2 manifest and the payload declarations are two
+	// carriers for one fact. A bundle that carries both is refused rather than
+	// letting one silently win.
+	env := newTestEnv(t)
+	dir := env.newSourceDir(t)
+	spec := bundleSpec{generation: 1, files: defaultFiles()}
+	addUnit(&spec, unitNameA, unitContentOld, true)
+	spec.mutate = func(m *release.Manifest) {
+		m.ManifestVersion = release.ManifestVersionV2
+		m.Subsystems = &release.Subsystems{Units: []release.Unit{{
+			Name:    unitNameA,
+			Source:  bundleUnitSourceDir + "/" + unitNameA,
+			Path:    "/etc/systemd/system/" + unitNameA,
+			Mode:    "0644",
+			Owner:   "root:root",
+			SHA256:  sha256Hex([]byte(unitContentOld)),
+			Enabled: true,
+		}}}
+	}
+	env.writeBundle(t, dir, spec)
+	before := env.snapshotLive(t)
+	result, err := env.install(t, dir)
+	if err == nil {
+		t.Fatalf("a bundle with both declaration carriers was accepted: %+v", result)
+	}
+	requireRule(t, err, "declarations.conflict")
+	if result.Status != ResultRejected {
+		t.Fatalf("status = %s, want rejected", result.Status)
+	}
+	env.assertLiveUnchanged(t, before)
+	requireAbsent(t, env.unitPath(unitNameA))
+}
+
+func TestUpdateRefusesDeclaredUnitNotCarried(t *testing.T) {
+	// The declarations are authenticated by the manifest file list and the
+	// payload digest. A bundle that claims a unit source it does not carry is
+	// refused before any live write, even though the manifest and signature
+	// are otherwise valid.
+	env := newTestEnv(t)
+	dir := env.newSourceDir(t)
+	spec := bundleSpec{generation: 1, files: defaultFiles()}
+	addUnit(&spec, unitNameA, unitContentOld, true)
+	spec.mutateDeclarations = func(data []byte) []byte {
+		return bytes.Replace(data, []byte(bundleUnitSourceDir+"/"+unitNameA), []byte(bundleUnitSourceDir+"/bittern-bundle-missing.service"), 1)
+	}
+	env.writeBundle(t, dir, spec)
+	before := env.snapshotLive(t)
+	result, err := env.install(t, dir)
+	if err == nil {
+		t.Fatalf("a declared unit the bundle does not carry was accepted: %+v", result)
+	}
+	requireRule(t, err, "declarations.unit-source")
 	if result.Status != ResultRejected {
 		t.Fatalf("status = %s, want rejected", result.Status)
 	}
@@ -167,12 +229,12 @@ func TestUpdateRefusesUnitModeOrOwnerMismatch(t *testing.T) {
 		dir := env.newSourceDir(t)
 		spec := bundleSpec{generation: 1, files: defaultFiles()}
 		addUnit(&spec, unitNameA, unitContentOld, true)
-		spec.rawMutate = func(data []byte) []byte {
+		spec.mutateDeclarations = func(data []byte) []byte {
 			return bytes.Replace(data, []byte(`"enabled":true,"mode":"0644"`), []byte(`"enabled":true,"mode":"0755"`), 1)
 		}
 		env.writeBundle(t, dir, spec)
 		_, err := env.install(t, dir)
-		requireRule(t, err, "manifest.unit-mode")
+		requireRule(t, err, "declarations.unit-mode")
 		requireAbsent(t, env.unitPath(unitNameA))
 	})
 	t.Run("declared owner", func(t *testing.T) {
@@ -180,12 +242,12 @@ func TestUpdateRefusesUnitModeOrOwnerMismatch(t *testing.T) {
 		dir := env.newSourceDir(t)
 		spec := bundleSpec{generation: 1, files: defaultFiles()}
 		addUnit(&spec, unitNameA, unitContentOld, true)
-		spec.rawMutate = func(data []byte) []byte {
+		spec.mutateDeclarations = func(data []byte) []byte {
 			return bytes.Replace(data, []byte(`"owner":"root:root"`), []byte(`"owner":"user:user"`), 1)
 		}
 		env.writeBundle(t, dir, spec)
 		_, err := env.install(t, dir)
-		requireRule(t, err, "manifest.unit-owner")
+		requireRule(t, err, "declarations.unit-owner")
 		requireAbsent(t, env.unitPath(unitNameA))
 	})
 	t.Run("recorded mode", func(t *testing.T) {

@@ -172,7 +172,7 @@ func (r *runner) clearSnapshot() error {
 }
 
 func (r *runner) subsystemPaths() ([]string, error) {
-	manifest, err := r.candidateManifest()
+	declarations, err := r.candidateDeclarations()
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func (r *runner) subsystemPaths() ([]string, error) {
 		seen[path] = true
 		paths = append(paths, path)
 	}
-	for _, unit := range subsystemUnits(manifest) {
+	for _, unit := range declarations.Units {
 		add(r.liveUnitPath(unit.Path))
 		add(r.liveUnitPath(unitWantsPath(unit)))
 	}
@@ -202,11 +202,71 @@ func (r *runner) subsystemPaths() ([]string, error) {
 	return paths, nil
 }
 
-func subsystemUnits(manifest *release.Manifest) []release.Unit {
-	if manifest == nil || manifest.Subsystems == nil {
+// candidateDeclarations returns the subsystem declarations the transaction
+// applies. Current bundles carry them in the DeclarationsPath payload file,
+// which the v1 manifest lists in files with its size, digest, and mode, so the
+// signed manifest and the payload digest authenticate the document. A version 2
+// manifest that was published before ADR 0041 is read through its legacy
+// subsystems section; the tooling never emits that form now.
+func (r *runner) candidateDeclarations() (*release.Declarations, error) {
+	manifest, err := r.candidateManifest()
+	if err != nil {
+		return nil, err
+	}
+	if manifest.Subsystems != nil {
+		for _, file := range manifest.Files {
+			if file.Path == release.DeclarationsPath {
+				return nil, errorf("declarations.conflict", "the bundle carries both the legacy manifest subsystems section and %s", release.DeclarationsPath)
+			}
+		}
+		return &release.Declarations{
+			SchemaVersion: release.DeclarationsSchemaVersion,
+			Units:         manifest.Subsystems.Units,
+			Migrations:    manifest.Subsystems.Migrations,
+		}, nil
+	}
+	bundle := r.paths.bundleDir(r.journal.CandidateGeneration)
+	path := filepath.Join(bundle, "files", filepath.FromSlash(release.DeclarationsPath))
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &release.Declarations{SchemaVersion: release.DeclarationsSchemaVersion}, nil
+	}
+	if err != nil {
+		return nil, errorf("declarations.read", "read the bundle declarations %s: %v", release.DeclarationsPath, err)
+	}
+	if err := verifyDeclarationsFile(manifest, data); err != nil {
+		return nil, err
+	}
+	declarations, err := release.ParseDeclarations(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := declarations.Validate(manifest.Files, manifest.Compatibility); err != nil {
+		return nil, err
+	}
+	return declarations, nil
+}
+
+// verifyDeclarationsFile requires the declarations bytes to be the manifest
+// file with the same size, digest, and mode. The bundle tree is already
+// verified as a whole; this names the commitment the declarations rely on.
+func verifyDeclarationsFile(manifest *release.Manifest, data []byte) error {
+	for _, file := range manifest.Files {
+		if file.Path != release.DeclarationsPath {
+			continue
+		}
+		if file.Size != int64(len(data)) {
+			return errorf("declarations.file", "the declarations file is %d bytes, not the manifest size %d", len(data), file.Size)
+		}
+		if digest := sha256Hex(data); digest != file.SHA256 {
+			return errorf("declarations.file", "the declarations file digest %s does not match the manifest %s", digest, file.SHA256)
+		}
+		if file.Mode != "0644" {
+			return errorf("declarations.file", "the declarations file mode %s is not 0644", file.Mode)
+		}
 		return nil
 	}
-	return manifest.Subsystems.Units
+	return errorf("declarations.unlisted", "the bundle carries %s but the manifest files list does not", release.DeclarationsPath)
 }
 
 func (r *runner) liveUnitPath(path string) string {
@@ -391,7 +451,11 @@ func (r *runner) applySubsystems() error {
 	if err != nil {
 		return err
 	}
-	desired := subsystemUnits(manifest)
+	declarations, err := r.candidateDeclarations()
+	if err != nil {
+		return err
+	}
+	desired := declarations.Units
 	record, err := r.readUnitsRecord()
 	if err != nil {
 		return err

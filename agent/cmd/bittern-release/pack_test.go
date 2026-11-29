@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -309,7 +310,7 @@ ExecStart=/bin/true
 WantedBy=multi-user.target
 `
 
-func TestPackCarriesDeclaredUnitsInManifestV2(t *testing.T) {
+func TestPackKeepsManifestV1AndCarriesDeclarationsInPayload(t *testing.T) {
 	keyPath, trustDir, keyID := newReleaseKey(t)
 	tree := writeBundleTree(t)
 	source := "usr/lib/bittern/units/bittern-bundle-example.service"
@@ -322,18 +323,50 @@ func TestPackCarriesDeclaredUnitsInManifestV2(t *testing.T) {
 	data := readFile(t, filepath.Join(out, "manifest.json"))
 	manifest, err := release.ParseManifest(data)
 	if err != nil {
-		t.Fatalf("the packed v2 manifest does not parse: %v", err)
+		t.Fatalf("the packed manifest does not parse: %v", err)
 	}
-	if manifest.ManifestVersion != release.ManifestVersionV2 {
-		t.Fatalf("manifest_version = %d, want 2 when a unit is present", manifest.ManifestVersion)
+	if manifest.ManifestVersion != release.ManifestVersionV1 {
+		t.Fatalf("manifest_version = %d, want 1 for every bundle", manifest.ManifestVersion)
 	}
-	if manifest.Compatibility.UpdaterMin != 2 {
-		t.Fatalf("updater_min = %d, want the v2 helper version 2", manifest.Compatibility.UpdaterMin)
+	if manifest.Subsystems != nil {
+		t.Fatalf("the packed manifest carries a subsystems section: %+v", manifest.Subsystems)
 	}
-	if manifest.Subsystems == nil || len(manifest.Subsystems.Units) != 1 {
-		t.Fatalf("the packed manifest does not carry the unit: %+v", manifest.Subsystems)
+	if manifest.Compatibility.UpdaterMin != 1 {
+		t.Fatalf("updater_min = %d, want 1 so a v1-only helper still installs the bundle", manifest.Compatibility.UpdaterMin)
 	}
-	unit := manifest.Subsystems.Units[0]
+	entries := readBundleArchive(t, readFile(t, filepath.Join(out, bundlePayloadName)))
+	byName := make(map[string]archiveEntry, len(entries))
+	for _, entry := range entries {
+		byName[entry.name] = entry
+	}
+	declarationsEntry, present := byName[release.DeclarationsPath]
+	if !present {
+		t.Fatalf("the payload does not carry %s: %+v", release.DeclarationsPath, entries)
+	}
+	var declarationsFile release.File
+	for _, file := range manifest.Files {
+		if file.Path == release.DeclarationsPath {
+			declarationsFile = file
+		}
+	}
+	if declarationsFile.Path == "" {
+		t.Fatalf("the manifest files list does not name %s", release.DeclarationsPath)
+	}
+	if declarationsFile.Size != declarationsEntry.size || declarationsFile.SHA256 != declarationsEntry.sha256 || declarationsFile.Mode != "0644" {
+		t.Fatalf("the declarations file entry does not match the payload: %+v vs %+v", declarationsFile, declarationsEntry)
+	}
+	declarationsBytes := readArchiveEntry(t, readFile(t, filepath.Join(out, bundlePayloadName)), release.DeclarationsPath)
+	declarations, err := release.ParseDeclarations(declarationsBytes)
+	if err != nil {
+		t.Fatalf("parse the packed declarations: %v", err)
+	}
+	if err := declarations.Validate(manifest.Files, manifest.Compatibility); err != nil {
+		t.Fatalf("the packed declarations do not match the manifest: %v", err)
+	}
+	if len(declarations.Units) != 1 {
+		t.Fatalf("the packed declarations carry %d units, want 1", len(declarations.Units))
+	}
+	unit := declarations.Units[0]
 	if unit.Name != "bittern-bundle-example.service" || unit.Source != source || unit.Path != "/etc/systemd/system/"+unit.Name {
 		t.Fatalf("unexpected packed unit: %+v", unit)
 	}
@@ -344,21 +377,10 @@ func TestPackCarriesDeclaredUnitsInManifestV2(t *testing.T) {
 	if unit.SHA256 != digest {
 		t.Fatalf("unit digest = %s, want %s", unit.SHA256, digest)
 	}
-	found := false
-	for _, file := range manifest.Files {
-		if file.Path == source {
-			found = true
-			if file.SHA256 != digest || file.Mode != unit.Mode {
-				t.Fatalf("unit source file does not match the unit entry: %+v", file)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("the unit source is not in the manifest files: %+v", manifest.Files)
-	}
 
-	// The signed manifest covers the unit because it is canonical manifest
-	// bytes; signing and verifying the packed manifest proves the path.
+	// The signature covers the canonical manifest, which commits to the
+	// declarations file through its digest and to the archive through
+	// payload.sha256.
 	manifestPath := filepath.Join(out, "manifest.json")
 	code, _, stderr = runCommand(t, "", "sign", manifestPath, "--key", keyPath, "--yes")
 	if code != exitOK {
@@ -366,7 +388,129 @@ func TestPackCarriesDeclaredUnitsInManifestV2(t *testing.T) {
 	}
 	code, _, stderr = runCommand(t, "", "verify", manifestPath, manifestPath+".sig", "--trust-dir", trustDir)
 	if code != exitOK {
-		t.Fatalf("verify rejected the v2 manifest with its unit: %d\n%s", code, stderr)
+		t.Fatalf("verify rejected the declarations-bearing v1 manifest: %d\n%s", code, stderr)
+	}
+}
+
+// v1ManifestFields is the exact top level field set of the manifest every
+// generation before ADR 0041 understood. The stranded device in the field ran
+// this reader and nothing newer. A regression test that lets this list grow to
+// include "subsystems" or accepts manifest_version 2 is not testing the field
+// case.
+var v1ManifestFields = map[string]bool{
+	"manifest_version": true,
+	"kind":             true,
+	"product":          true,
+	"version":          true,
+	"generation":       true,
+	"channel":          true,
+	"created":          true,
+	"source_commit":    true,
+	"signing":          true,
+	"compatibility":    true,
+	"payload":          true,
+	"files":            true,
+}
+
+// TestV1OnlyAgentSeesVerifiesAndInstallsPackedRelease is the regression test
+// for the manifest format wall. An agent that understands only manifest
+// version 1 must see, verify, and install a release produced by the current
+// tooling. It would have caught generation 11 before it stranded generation 7.
+func TestV1OnlyAgentSeesVerifiesAndInstallsPackedRelease(t *testing.T) {
+	keyPath, trustDir, keyID := newReleaseKey(t)
+	tree := writeBundleTree(t)
+	writeFile(t, filepath.Join(tree, "usr", "lib", "bittern", "units", "bittern-bundle-example.service"), []byte(packedUnitContent), 0o644)
+	out := t.TempDir()
+	code, _, stderr := runCommand(t, "", packArgs(tree, out, keyID)...)
+	if code != exitOK {
+		t.Fatalf("pack exited %d: %s", code, stderr)
+	}
+	manifestPath := filepath.Join(out, "manifest.json")
+	code, _, stderr = runCommand(t, "", "sign", manifestPath, "--key", keyPath, "--yes")
+	if code != exitOK {
+		t.Fatalf("sign exited %d: %s", code, stderr)
+	}
+	manifestBytes := readFile(t, manifestPath)
+	signature := readFile(t, manifestPath+".sig")
+
+	// See: the v1-only reader's field set and version rule accept the bytes.
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(manifestBytes, &top); err != nil {
+		t.Fatalf("decode the packed manifest: %v", err)
+	}
+	for key := range top {
+		if !v1ManifestFields[key] {
+			t.Fatalf("the packed manifest has the field %q, which a version 1 reader refuses", key)
+		}
+	}
+	for key := range v1ManifestFields {
+		if _, present := top[key]; !present {
+			t.Fatalf("the packed manifest is missing the version 1 field %q", key)
+		}
+	}
+	var version int64
+	if err := json.Unmarshal(top["manifest_version"], &version); err != nil {
+		t.Fatalf("decode manifest_version: %v", err)
+	}
+	if version != 1 {
+		t.Fatalf("manifest_version = %d, which a version 1 reader refuses", version)
+	}
+	var compatibility struct {
+		UpdaterMin int64 `json:"updater_min"`
+	}
+	if err := json.Unmarshal(top["compatibility"], &compatibility); err != nil {
+		t.Fatalf("decode compatibility: %v", err)
+	}
+	if compatibility.UpdaterMin > 1 {
+		t.Fatalf("updater_min = %d, but a version 1 helper implements 1", compatibility.UpdaterMin)
+	}
+
+	// Verify: the same signature and payload gates the old agent runs.
+	store, err := release.LoadTrustStore(trustDir, t.TempDir())
+	if err != nil {
+		t.Fatalf("load the trust store: %v", err)
+	}
+	payloadBytes := readFile(t, filepath.Join(out, bundlePayloadName))
+	payloadDigest := sha256.Sum256(payloadBytes)
+	manifest, err := release.Verify(manifestBytes, signature, store, release.VerifyOptions{
+		ExpectedKind:        release.KindAppBundle,
+		CommittedGeneration: manifestGeneration(t, manifestBytes) - 1,
+		PayloadSize:         int64(len(payloadBytes)),
+		PayloadSHA256:       payloadDigest,
+	})
+	if err != nil {
+		t.Fatalf("a version 1 agent rejected the release: %v", err)
+	}
+
+	// Install: the old agent extracts the archive and requires the extracted
+	// set to equal the manifest file list exactly. The declarations are an
+	// ordinary file in that list, so they are installed and never parsed by an
+	// agent that does not know them.
+	entries := readBundleArchive(t, payloadBytes)
+	if len(entries) != len(manifest.Files) {
+		t.Fatalf("the archive carries %d files, the manifest lists %d", len(entries), len(manifest.Files))
+	}
+	for index, file := range manifest.Files {
+		entry := entries[index]
+		if entry.name != file.Path || entry.size != file.Size || entry.sha256 != file.SHA256 || entry.mode != file.Mode {
+			t.Fatalf("archive entry %d %+v does not match the manifest file %+v", index, entry, file)
+		}
+	}
+	found := false
+	for _, file := range manifest.Files {
+		if file.Path == "usr/lib/bittern/units/bittern-bundle-example.service" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the release does not carry the unit source its declarations name")
+	}
+	declarations, err := release.ParseDeclarations(readArchiveEntry(t, payloadBytes, release.DeclarationsPath))
+	if err != nil {
+		t.Fatalf("a version 2 agent cannot read the declarations: %v", err)
+	}
+	if err := declarations.Validate(manifest.Files, manifest.Compatibility); err != nil {
+		t.Fatalf("the declarations are not authenticated by the packed manifest: %v", err)
 	}
 }
 
@@ -385,4 +529,61 @@ func TestPackKeepsManifestV1WithoutUnits(t *testing.T) {
 	if manifest.ManifestVersion != release.ManifestVersionV1 || manifest.Subsystems != nil {
 		t.Fatalf("a bundle without units emitted version %d: %+v", manifest.ManifestVersion, manifest.Subsystems)
 	}
+	for _, file := range manifest.Files {
+		if file.Path == release.DeclarationsPath {
+			t.Fatal("a bundle without units still carries a declarations file")
+		}
+	}
+}
+
+func TestPackRefusesAHandWrittenDeclarationsFile(t *testing.T) {
+	_, _, keyID := newReleaseKey(t)
+	tree := writeBundleTree(t)
+	writeFile(t, filepath.Join(tree, "usr", "lib", "bittern", "subsystems.json"), []byte(`{"schema_version":1}`), 0o644)
+	out := t.TempDir()
+	code, _, stderr := runCommand(t, "", packArgs(tree, out, keyID)...)
+	if code == exitOK {
+		t.Fatal("pack accepted a tree with a hand-written declarations file")
+	}
+	if !strings.Contains(stderr, "generates it") {
+		t.Fatalf("stderr does not name the generated file:\n%s", stderr)
+	}
+}
+
+func manifestGeneration(t *testing.T, data []byte) int64 {
+	t.Helper()
+	manifest, err := release.ParseManifest(data)
+	if err != nil {
+		t.Fatalf("parse the manifest: %v", err)
+	}
+	return manifest.Generation
+}
+
+func readArchiveEntry(t *testing.T, data []byte, name string) []byte {
+	t.Helper()
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("read the payload gzip stream: %v", err)
+	}
+	defer reader.Close()
+	tarReader := tar.NewReader(reader)
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read the payload tar: %v", err)
+		}
+		if header.Name != name {
+			continue
+		}
+		content, err := io.ReadAll(tarReader)
+		if err != nil {
+			t.Fatalf("read the payload entry %s: %v", name, err)
+		}
+		return content
+	}
+	t.Fatalf("the payload does not carry %s", name)
+	return nil
 }

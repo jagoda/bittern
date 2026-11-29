@@ -5,7 +5,7 @@ manifest, and the fixed update helper applies them inside the update transaction
 snapshot of every touched path, and mechanical rollback; rendered configuration is produced by the
 candidate renderer and applied in the same transaction.*
 
-- Status: Accepted
+- Status: Accepted; manifest version 2 superseded in part by [ADR 0041](./0041-keep-the-app-bundle-manifest-at-version-1.md)
 - Date: 2026-11-26
 - Deciders: maintainer
 - Related: [ADR 0006](./0006-declarative-config-and-renderer.md),

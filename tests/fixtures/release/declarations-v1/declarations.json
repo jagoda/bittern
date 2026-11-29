@@ -1,0 +1,1 @@
+{"schema_version":1,"units":[{"enabled":true,"mode":"0644","name":"bittern-bundle-example.service","owner":"root:root","path":"/etc/systemd/system/bittern-bundle-example.service","reload":true,"sha256":"e082fe494bda1a6cd93285077b7e125ee7c27e90ba3bd2e23d28e8f9aed63950","source":"usr/lib/bittern/units/bittern-bundle-example.service"}]}

@@ -349,18 +349,22 @@ These are open after step 5. The first is the next action; the rest do not block
    `TestUpdateMigrationPersistedAfterCommit`, `TestUpdateMigrationDiscardedOnRollback`,
    `TestUpdateConfigPendingIsCommittedAndRecorded`, and `TestUpdateNoSchemaChangeDoesNothingExtra`
    pass. The unit half is item 5; the `plan` step remains.
-5. **Unit delivery and manifest v2 landed on 2026-11-28.** A signed bundle may declare
-   `bittern-bundle-*` services and timers in the manifest `subsystems` section. The transaction
-   snapshots the unit paths and enablement links, installs or removes them after activation, reloads
-   systemd, enables or disables them, and restores the snapshot on rollback. Version 1 remains valid
-   and unchanged; version 2 is emitted only when a subsystem entry is present. See
-   [the unit delivery note](../notes/2026-11-28-unit-delivery-manifest-v2.md). The `plan` step and
-   candidate migration code are the remaining ADR 0036 slice. The image-only answer is replaced for
-   the bounded unit class only. Base-system units, package units, drop-ins, and a unit that needs a
-   package or kernel module remain image changes. The update start moved to the transient
-   `bittern-update-transient.service` on 2026-11-28: the install card, rollback, root CLI, and
-   recovery action share `update.StartVerifiedHelper` and the fixed unit's sandbox, and
-   `bittern-update.service` stays as the compatibility path
+5. **Unit delivery landed on 2026-11-28; the declaration carrier changed on 2026-11-29.** A signed
+   bundle may declare `bittern-bundle-*` services and timers in `usr/lib/bittern/subsystems.json`.
+   The transaction snapshots the unit paths and enablement links, installs or removes them after
+   activation, reloads systemd, enables or disables them, and restores the snapshot on rollback. The
+   manifest stays version 1 for every bundle, so a device that predates the declarations still sees
+   and installs the release and ignores the document
+   ([ADR 0041](../adr/0041-keep-the-app-bundle-manifest-at-version-1.md),
+   [the manifest version 1 note](../notes/2026-11-29-manifest-version-1-declarations.md)). The
+   earlier version 2 carrier is withdrawn and read-only. See
+   [the unit delivery note](../notes/2026-11-28-unit-delivery-manifest-v2.md) for the allowlist and
+   the transaction steps. The `plan` step and candidate migration code are the remaining ADR 0036
+   slice. The image-only answer is replaced for the bounded unit class only. Base-system units,
+   package units, drop-ins, and a unit that needs a package or kernel module remain image changes.
+   The update start moved to the transient `bittern-update-transient.service` on 2026-11-28: the
+   install card, rollback, root CLI, and recovery action share `update.StartVerifiedHelper` and the
+   fixed unit's sandbox, and `bittern-update.service` stays as the compatibility path
    ([ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md),
    [the update start note](../notes/2026-11-28-update-start-from-the-active-bundle.md)).
 6. **OQ-35, the delivery model and supported base.** The image is not yet required, the packaging
@@ -369,8 +373,9 @@ These are open after step 5. The first is the next action; the rest do not block
 7. **Time synchronisation.** [ADR 0035](../adr/0035-appliance-as-time-authority.md) is accepted. It
    follows the apply-on-update and migration persistence work. Its tzdata copy and ONVIF time client
    use the same app bundle and delivery mechanism; it must not add a second subsystem write path. If
-   it adds a signed manifest field for the IANA release, the v2 field set and the release tooling
-   must agree before either ships. The time-source choice itself remains
+   it adds a signed declaration for the IANA release, the declarations field set and the release
+   tooling must agree before either ships, and the manifest stays version 1. The time-source choice
+   itself remains
    [OQ-20](../open-questions.md).
    **Appliance half landed 2026-11-27:** the rendered chrony configuration is a client on `lan0` and
    a camera-only server with `local stratum 10`, the firewall accepts NTP on `cam0` only, the wizard
@@ -381,11 +386,12 @@ These are open after step 5. The first is the next action; the rest do not block
    client with endpoint validation and camera-clock authentication; the 15 minute verified check
    with bounded backoff; and the per-camera clock state in the status contract. See
    [the camera time note](../notes/2026-11-27-camera-time-onvif.md). The tzdata bundle copy and the
-   manifest v2 field set remain out of scope.
+   IANA declaration remain out of scope.
 
-**Subsystem delivery order (2026-11-26).** For the work this ADR creates, the order is: first this
-decision and the manifest v2 change; then the apply-on-update and migration persistence work, with
-the unit delivery that shares the snapshot and rollback; then time synchronisation. The apply and
+**Subsystem delivery order (2026-11-26, carrier revised 2026-11-29).** For the work this ADR
+creates, the order is: first the decision and the declaration carrier (now the version 1 manifest
+plus `usr/lib/bittern/subsystems.json`); then the apply-on-update and migration persistence work,
+with the unit delivery that shares the snapshot and rollback; then time synchronisation. The apply and
 migration steps are what make an update deliver the configuration the bundle already carries; time
 synchronisation is a new subsystem change and must use the same path, not a parallel one.
 
@@ -2465,7 +2471,8 @@ and one snapshot and rollback cover the set. The apply-on-update and migration p
 landed on 2026-11-27: `apply-config` runs the candidate renderer inside the transaction and
 `persist-config` lets the agent consume the durable pending record after commit. The unit half landed
 on 2026-11-28: the transaction-wide `snapshot` and `subsystems` steps, rollback restore, the bounded
-unit allowlist, and manifest v2 with the dual-version verifier. The update start moved to the active
+unit allowlist, and the declarations carrier. The carrier moved to the version 1 payload document on
+2026-11-29 ([ADR 0041](../adr/0041-keep-the-app-bundle-manifest-at-version-1.md)). The update start moved to the active
 verified bundle on 2026-11-28: the install card, rollback, root CLI, and recovery action share one
 transient unit with the fixed unit's sandbox
 ([ADR 0040](../adr/0040-update-starts-from-the-active-bundle.md),
@@ -2506,7 +2513,7 @@ the transaction never writes a bootloader or claims an OS slot. The channel and 
 | 3 | QEMU update scenario, release-path evidence, and the end-to-end case. | A valid update, an invalid signature, a digest mismatch, a downgrade and a rollback pass against the fixture on the local or bench QEMU path. The database backup restores; the failing step is reported; a committed update is idempotent. A bundle with the camera-variant fix and its regression test can be published to the channel and installed by an appliance already on that channel. The evidence is recorded in a dated note. QEMU stays outside CI until the KVM question is measured. |
 | 4 | On-demand channel check, channel install, manual rollback, and status fields. Design delta in [the update channel and manual rollback note](../notes/2026-11-22-update-channel-check-and-manual-rollback.md); evidence in [the slice note](../notes/2026-11-22-update-channel-and-manual-rollback-slice.md). | A verified GitHub Releases candidate is reported as a status fact and never auto-installs; generation 0 is the kit baseline and any published generation is an update; manual rollback restores a retained bundle or the baseline without lowering the committed generation; the status document reports running and committed generations, last check, available candidate, rollback target, and last operation. The fake channel covers drafts, the other channel, tag mismatch, lower and higher generations, a bad signature, rate limits, offline, and malformed responses. |
 | 5 | Browser update card, actions, and rollback confirmation. Design delta and evidence in [the update card note](../notes/2026-11-22-update-card-ui.md). | The status card names every update state without blanking out, a failed check never reads as up to date, and the factory baseline is named. Check, install, and rollback require the session and CSRF token, install and rollback show the journal step through the status fragment, and every impossible action is absent. The browser manifest covers each state at four widths, and the manual-rollback limitation and its closing rule are recorded. |
-| 6 | Subsystem delivery per [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md). The first half landed on 2026-11-27: the `apply-config` and `persist-config` steps, the candidate renderer's render, validate and atomic-write pipeline inside the transaction, the durable pending migration record, and the status and history fields. The unit half landed on 2026-11-28: the transaction-wide `snapshot` step, the `subsystems` step, `rollback-restore-subsystems`, the bounded `bittern-bundle-*` allowlist, the ownership record, manifest version 2 with the dual-version verifier, the v2 fixture, and the packer convention at `usr/lib/bittern/units/<name>`. The start half landed on 2026-11-28: the install card, rollback, root CLI, and recovery action share `update.StartVerifiedHelper` and the transient `bittern-update-transient.service` with the fixed unit's `[Service]` sandbox; `bittern-update.service` stays as the compatibility path. The `plan` step and candidate migration code remain. | The landed halves pass `TestUpdateAppliesCandidateRendererOnActivation`, `TestUpdateApplyValidationFailureRollsBackBundleAndConfiguration`, `TestUpdateApplyPartialWriteFailureRollsBackConfiguration`, `TestUpdateApplyRollbackFailureReportsStateUnknown`, `TestUpdateApplyChecksRunBeforeAnyLiveWrite`, `TestUpdateNoServiceStoppedBeforeVerification`, `TestUpdateMigrationAppliedOnce`, `TestUpdateMigrationPersistedAfterCommit`, `TestUpdateMigrationDiscardedOnRollback`, `TestUpdateConfigPendingIsCommittedAndRecorded`, `TestUpdateNoSchemaChangeDoesNothingExtra`, `TestUpdateRefusesUndeclaredPathWrite`, `TestUpdateRefusesUnitSymlinkTarget`, `TestUpdateRefusesUnitModeOrOwnerMismatch`, `TestUpdateSnapshotFailureAbortsBeforeChange`, `TestUpdateUnitInstallRolledBackAfterFailedApply`, `TestUpdateValidationFailureRollsBackUnitAndBundle`, `TestUpdateRefusesPackageUnitOverwrite`, `TestUpdateUnitDisableRemovesWantsLink`, `TestUpdateBundleInstallsChangedUnit`, `TestUpdateBundleRevertsUnitAfterFailedApply`, and the manifest v2 vector and packer tests. The start half passes `TestTransientHelperUnitMirrorsTheFixedUnit`, `TestMirrorDriftTestDetectsFurtherHardening`, `TestVerifiedHelperStartUsesTheResolvedBundleBinary`, `TestVerifiedHelperStartTypedFailures`, `TestFailedStartLeavesNoRequestBehind`, `TestStartClassificationIsSharedByTheCardAndRecovery`, `TestPreChangeBundleStillUpdatesThroughTheFixedUnit`, `TestUpdateInstallStartsTheTransientHelperNotTheFixedUnit`, `TestUpdateStartFailureLeavesNoRequestAndNamesTheStep`, `TestRecoveryUsesTheSameStartSeamsAsTheCard`, and the updated CLI start tests. The remaining acceptance is the `plan` step and candidate migration delivery. |
+| 6 | Subsystem delivery per [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md). The first half landed on 2026-11-27: the `apply-config` and `persist-config` steps, the candidate renderer's render, validate and atomic-write pipeline inside the transaction, the durable pending migration record, and the status and history fields. The unit half landed on 2026-11-28: the transaction-wide `snapshot` step, the `subsystems` step, `rollback-restore-subsystems`, the bounded `bittern-bundle-*` allowlist, the ownership record, and the packer convention at `usr/lib/bittern/units/<name>`. The declarations moved from the withdrawn manifest version 2 to `usr/lib/bittern/subsystems.json` on 2026-11-29, so the manifest stays version 1 for every bundle ([ADR 0041](../adr/0041-keep-the-app-bundle-manifest-at-version-1.md)). The start half landed on 2026-11-28: the install card, rollback, root CLI, and recovery action share `update.StartVerifiedHelper` and the transient `bittern-update-transient.service` with the fixed unit's `[Service]` sandbox; `bittern-update.service` stays as the compatibility path. The `plan` step and candidate migration code remain. | The landed halves pass `TestUpdateAppliesCandidateRendererOnActivation`, `TestUpdateApplyValidationFailureRollsBackBundleAndConfiguration`, `TestUpdateApplyPartialWriteFailureRollsBackConfiguration`, `TestUpdateApplyRollbackFailureReportsStateUnknown`, `TestUpdateApplyChecksRunBeforeAnyLiveWrite`, `TestUpdateNoServiceStoppedBeforeVerification`, `TestUpdateMigrationAppliedOnce`, `TestUpdateMigrationPersistedAfterCommit`, `TestUpdateMigrationDiscardedOnRollback`, `TestUpdateConfigPendingIsCommittedAndRecorded`, `TestUpdateNoSchemaChangeDoesNothingExtra`, `TestUpdateRefusesUndeclaredPathWrite`, `TestUpdateRefusesUnitSymlinkTarget`, `TestUpdateRefusesUnitModeOrOwnerMismatch`, `TestUpdateSnapshotFailureAbortsBeforeChange`, `TestUpdateUnitInstallRolledBackAfterFailedApply`, `TestUpdateValidationFailureRollsBackUnitAndBundle`, `TestUpdateRefusesPackageUnitOverwrite`, `TestUpdateUnitDisableRemovesWantsLink`, `TestUpdateBundleInstallsChangedUnit`, `TestUpdateBundleRevertsUnitAfterFailedApply`, and the declarations vector, packer, and version 1 compatibility tests. The start half passes `TestTransientHelperUnitMirrorsTheFixedUnit`, `TestMirrorDriftTestDetectsFurtherHardening`, `TestVerifiedHelperStartUsesTheResolvedBundleBinary`, `TestVerifiedHelperStartTypedFailures`, `TestFailedStartLeavesNoRequestBehind`, `TestStartClassificationIsSharedByTheCardAndRecovery`, `TestPreChangeBundleStillUpdatesThroughTheFixedUnit`, `TestUpdateInstallStartsTheTransientHelperNotTheFixedUnit`, `TestUpdateStartFailureLeavesNoRequestAndNamesTheStep`, `TestRecoveryUsesTheSameStartSeamsAsTheCard`, and the updated CLI start tests. The remaining acceptance is the `plan` step and candidate migration delivery. |
 **Depends on.** BIT-005, BIT-006. **Size.** L.
 
 ### BIT-010 Factory reset and support bundle skeleton

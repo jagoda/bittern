@@ -41,9 +41,11 @@ The kit contains no manifest and no signature. It never carries a release anchor
 uses the test anchor only for bench bundles signed by the CI test key.
 
 The units in this table are the fixed kit baseline. A signed app bundle may also declare a bounded
-`bittern-bundle-*` service or timer in its manifest; the update transaction installs, enables, or
-disables that unit and rolls it back with the rest of the transaction. A helper or launcher unit fix
-therefore ships as an app update, not as a new kit.
+`bittern-bundle-*` service or timer in `usr/lib/bittern/subsystems.json`; the update transaction
+installs, enables, or disables that unit and rolls it back with the rest of the transaction. The
+manifest stays version 1, so a helper that predates declarations still installs the bundle and
+ignores the document. A helper or launcher unit fix therefore ships as an app update, not as a new
+kit.
 
 ## Prepare
 

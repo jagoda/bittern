@@ -29,10 +29,11 @@ const manifestUsage = `usage: bittern-release manifest --payload ARCHIVE --versi
 Builds the canonical release manifest from a payload archive: the archive
 digest and size, and the regular-file list with size, SHA-256 and mode, sorted
 by path. Directories are not listed; the transaction creates parent directories.
-The archive may be a plain tar or a gzip-compressed tar. A regular file at
-usr/lib/bittern/units/<name> adds a manifest version 2 unit entry; without one
-the manifest stays version 1. The output is written with the in-tree encoder
-and is byte-identical for the same inputs, so a second run is a no-op.
+The archive may be a plain tar or a gzip-compressed tar. A
+usr/lib/bittern/subsystems.json document is validated against the same file
+list, so a bundle that claims a unit it does not carry is refused. The manifest
+stays version 1 for every bundle. The output is written with the in-tree
+encoder and is byte-identical for the same inputs, so a second run is a no-op.
 
   --payload ARCHIVE          payload archive the manifest describes
   --version V                release version, printable ASCII
@@ -207,26 +208,37 @@ type manifestSpec struct {
 	UpdaterMin      int64
 }
 
-// buildManifest returns the validated manifest and its canonical bytes.
+// buildManifest returns the validated manifest and its canonical bytes. The
+// manifest stays version 1 for every bundle. A declarations document in the
+// archive is validated against the same file list and compatibility range, so
+// a bundle that claims a unit it does not carry is refused before the manifest
+// is written.
 func buildManifest(archive *payloadArchive, spec manifestSpec) (*release.Manifest, []byte, error) {
-	units, err := declaredUnits(archive)
-	if err != nil {
-		return nil, nil, err
-	}
-	if spec.Kind != release.KindAppBundle {
-		units = nil
-	}
-	version := int64(release.ManifestVersionV1)
-	var subsystems *release.Subsystems
-	if len(units) > 0 {
-		version = release.ManifestVersionV2
-		subsystems = &release.Subsystems{Units: units}
-		if spec.UpdaterMin < 2 {
-			spec.UpdaterMin = 2
+	if archive.declarations != nil {
+		if spec.Kind != release.KindAppBundle {
+			return nil, nil, fmt.Errorf("the payload carries %s but the manifest kind is %q", release.DeclarationsPath, spec.Kind)
+		}
+		declarations, err := release.ParseDeclarations(archive.declarations)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := declarations.Validate(archive.files, release.Compatibility{
+			Arch:            spec.Arch,
+			OSGenerationMin: spec.OSGenerationMin,
+			OSGenerationMax: spec.OSGenerationMax,
+			SchemaMin:       spec.SchemaMin,
+			SchemaMax:       spec.SchemaMax,
+			UpdaterMin:      spec.UpdaterMin,
+		}); err != nil {
+			return nil, nil, err
+		}
+	} else if spec.Kind == release.KindAppBundle {
+		for path := range archive.unitSources {
+			return nil, nil, fmt.Errorf("the payload carries the unit source %s but no %s; a bundle may not carry a unit it does not declare", path, release.DeclarationsPath)
 		}
 	}
 	manifest := &release.Manifest{
-		ManifestVersion: version,
+		ManifestVersion: release.ManifestVersionV1,
 		Kind:            spec.Kind,
 		Product:         release.Product,
 		Version:         spec.Version,
@@ -248,8 +260,7 @@ func buildManifest(archive *payloadArchive, spec manifestSpec) (*release.Manifes
 			Size:     archive.size,
 			SHA256:   archive.digest,
 		},
-		Files:      archive.files,
-		Subsystems: subsystems,
+		Files: archive.files,
 	}
 	canonical, err := manifest.Canonical()
 	if err != nil {
@@ -260,13 +271,14 @@ func buildManifest(archive *payloadArchive, spec manifestSpec) (*release.Manifes
 
 // payloadArchive is the archive facts the manifest records and the file list.
 type payloadArchive struct {
-	path        string
-	filename    string
-	size        int64
-	digest      string
-	files       []release.File
-	unitSources map[string][]byte
-	directories int64
+	path         string
+	filename     string
+	size         int64
+	digest       string
+	files        []release.File
+	unitSources  map[string][]byte
+	declarations []byte
+	directories  int64
 }
 
 // countingReader counts the bytes read so the tool can prove the archive did
@@ -323,7 +335,7 @@ func readPayloadArchive(path string) (*payloadArchive, error) {
 		defer reader.Close()
 		stream = reader
 	}
-	files, unitSources, directories, err := readTar(stream)
+	files, unitSources, declarations, directories, err := readTar(stream)
 	if err != nil {
 		return nil, fmt.Errorf("read the payload archive %s: %w", absolute, err)
 	}
@@ -341,22 +353,25 @@ func readPayloadArchive(path string) (*payloadArchive, error) {
 	}
 	sum := hasher.Sum(nil)
 	return &payloadArchive{
-		path:        absolute,
-		filename:    filepath.Base(absolute),
-		size:        counter.count,
-		digest:      hex.EncodeToString(sum),
-		files:       files,
-		unitSources: unitSources,
-		directories: directories,
+		path:         absolute,
+		filename:     filepath.Base(absolute),
+		size:         counter.count,
+		digest:       hex.EncodeToString(sum),
+		files:        files,
+		unitSources:  unitSources,
+		declarations: declarations,
+		directories:  directories,
 	}, nil
 }
 
 // readTar collects the regular files from a tar stream, sorted by path. It
-// keeps the bytes of a bundle-declared unit so the manifest can derive its
-// install action without a second archive read.
-func readTar(reader io.Reader) ([]release.File, map[string][]byte, int64, error) {
+// keeps the bytes of a bundle-declared unit and the declarations document so
+// the manifest can derive and validate the declarations without a second
+// archive read.
+func readTar(reader io.Reader) ([]release.File, map[string][]byte, []byte, int64, error) {
 	files := make([]release.File, 0)
 	unitSources := make(map[string][]byte)
+	var declarations []byte
 	directories := int64(0)
 	tarReader := tar.NewReader(reader)
 	for {
@@ -365,22 +380,22 @@ func readTar(reader io.Reader) ([]release.File, map[string][]byte, int64, error)
 			break
 		}
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, nil, nil, 0, err
 		}
 		switch header.Typeflag {
 		case tar.TypeReg, tar.TypeRegA:
 			if header.Mode&^int64(0o777) != 0 {
-				return nil, nil, 0, fmt.Errorf("the payload entry %s has mode %04o with setuid, setgid or sticky bits; only 0644-style modes are allowed",
+				return nil, nil, nil, 0, fmt.Errorf("the payload entry %s has mode %04o with setuid, setgid or sticky bits; only 0644-style modes are allowed",
 					header.Name, header.Mode)
 			}
 			digest := sha256.New()
 			var content bytes.Buffer
 			size, err := io.Copy(io.MultiWriter(digest, &content), tarReader)
 			if err != nil {
-				return nil, nil, 0, err
+				return nil, nil, nil, 0, err
 			}
 			if size != header.Size {
-				return nil, nil, 0, fmt.Errorf("the payload entry %s is %d bytes, not the %d bytes its header declares",
+				return nil, nil, nil, 0, fmt.Errorf("the payload entry %s is %d bytes, not the %d bytes its header declares",
 					header.Name, size, header.Size)
 			}
 			files = append(files, release.File{
@@ -392,56 +407,19 @@ func readTar(reader io.Reader) ([]release.File, map[string][]byte, int64, error)
 			if pathpkg.Dir(header.Name) == bundleUnitSourceDir {
 				unitSources[header.Name] = content.Bytes()
 			}
+			if header.Name == release.DeclarationsPath {
+				declarations = content.Bytes()
+			}
 		case tar.TypeDir:
 			directories++
 		default:
-			return nil, nil, 0, fmt.Errorf("the payload entry %s is not a regular file or directory; the manifest installs only regular files", header.Name)
+			return nil, nil, nil, 0, fmt.Errorf("the payload entry %s is not a regular file or directory; the manifest installs only regular files", header.Name)
 		}
 	}
 	sort.Slice(files, func(left, right int) bool {
 		return files[left].Path < files[right].Path
 	})
-	return files, unitSources, directories, nil
-}
-
-// declaredUnits turns the build-tree unit convention into manifest entries.
-// A unit in usr/lib/bittern/units is enabled when its [Install] section names
-// the one target the helper creates itself; a unit with no [Install] section or
-// no WantedBy is carried disabled. The helper still validates the same rules
-// again before it writes anything.
-func declaredUnits(archive *payloadArchive) ([]release.Unit, error) {
-	names := make([]string, 0, len(archive.unitSources))
-	for name := range archive.unitSources {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	units := make([]release.Unit, 0, len(names))
-	for _, source := range names {
-		file := release.File{}
-		for _, candidate := range archive.files {
-			if candidate.Path == source {
-				file = candidate
-				break
-			}
-		}
-		name := pathpkg.Base(source)
-		enabled, err := unitEnabled(name, string(archive.unitSources[source]))
-		if err != nil {
-			return nil, fmt.Errorf("unit %s: %w", source, err)
-		}
-		reload := true
-		units = append(units, release.Unit{
-			Name:    name,
-			Source:  source,
-			Path:    "/etc/systemd/system/" + name,
-			Mode:    file.Mode,
-			Owner:   "root:root",
-			SHA256:  file.SHA256,
-			Enabled: enabled,
-			Reload:  &reload,
-		})
-	}
-	return units, nil
+	return files, unitSources, declarations, directories, nil
 }
 
 func unitEnabled(name, content string) (bool, error) {

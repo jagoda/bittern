@@ -1,8 +1,16 @@
-# Release manifest canonical vector v2
+# Release manifest legacy vector v2
 
-This directory is the checked-in canonical vector for the ADR 0036 manifest version 2. It carries one
-bundle-declared unit and one typed migration, so the canonical form, the subsystem field set, and the
-signing input are fixed together.
+This directory is the checked-in canonical vector for the withdrawn manifest version 2 from ADR 0036
+section 5. It carries one bundle-declared unit and one typed migration, so the legacy field set, the
+canonical form, and the signing input stay fixed while the reader keeps a read-only compatibility
+path.
+
+The version 2 manifest is **not an output**. [ADR 0041](../../../../docs/adr/0041-keep-the-app-bundle-manifest-at-version-1.md)
+withdrew it after a version 1-only device could not see a version 2 release. The release tooling emits
+version 1 for every bundle, and the declarations live in
+[`usr/lib/bittern/subsystems.json`](../declarations-v1/README.md). The reader still accepts this form
+so an already-published bundle stays verifiable and a manual rollback to it does not depend on the
+withdrawn writer.
 
 | File | Content |
 | --- | --- |
@@ -30,8 +38,8 @@ placeholder `2222...` and the payload digest is a placeholder. The tests substit
 before signing, as ADR 0029 section 9 requires.
 
 The v1 vector remains unchanged at [manifest-v1](../manifest-v1/README.md). The verifier accepts both;
-the release tooling emits version 1 unless a subsystem change is present. The signature domain prefix
-stays `bittern-release-manifest-v1\n` because it names the signature envelope, not the field set.
+the release tooling emits version 1 for every bundle. The signature domain prefix stays
+`bittern-release-manifest-v1\n` because it names the signature envelope, not the field set.
 
 To regenerate `signing-input.bin`:
 

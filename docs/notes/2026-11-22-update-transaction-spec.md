@@ -226,20 +226,21 @@ than a silent half-update. A cut before `stop-frigate` is a rejection with no li
 
 This was the first half of [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md).
 It added two steps to the install plan and changed `migrate`. The 2026-11-28 amendment below adds the
-`snapshot`, `subsystems`, and `rollback-restore-subsystems` steps and manifest v2 unit delivery. The
-`plan` step remains open.
+`snapshot`, `subsystems`, and `rollback-restore-subsystems` steps and unit delivery. The 2026-11-29
+amendment moves the declarations out of the manifest. The `plan` step remains open.
 
 | Step | Position | What it does |
 | --- | --- | --- |
 | `apply-config` | After `ensure-image`, before `start-agent` | Runs the candidate bundle's `usr/bin/bittern update apply-config`, which executes the same render, native-validate, and atomic-write pipeline a manual apply runs. The candidate binary is the renderer, so its embedded templates, defaults, target map, checkers, and pinned image are the candidate's. The step runs after activation and before commit, so a failure is a rollback. |
 | `persist-config` | After `commit`, before `record` | Restarts `bitternd.service` only when a durable pending migration exists for the committed generation, waits for the agent to consume it, and records `config-pending` when the wait ends without consumption. It never rolls a committed update back. |
 
-### 3b. Amendment 2026-11-28: unit delivery and manifest v2
+### 3b. Amendment 2026-11-28: unit delivery
 
 The install plan gains `snapshot` after `backup-data` and before `stop-frigate`, `subsystems` after
 `activate` and before `migrate`, and `rollback-restore-subsystems` after `rollback-pointer` and
-before `rollback-restore-config`. The manifest may carry version 2 with an optional `subsystems`
-section. See [the unit delivery note](2026-11-28-unit-delivery-manifest-v2.md).
+before `rollback-restore-config`. The declarations were originally carried in a manifest version 2
+`subsystems` section. See [the unit delivery note](2026-11-28-unit-delivery-manifest-v2.md) for the
+transaction steps and the allowlist.
 
 `snapshot` records the declared unit paths, the enablement links, the previous ownership record's
 unit paths, and `/var/lib/bittern/update/units.json` before any live change. `subsystems` writes only
@@ -248,6 +249,21 @@ the allowlisted `/etc/systemd/system/bittern-bundle-*` files and their wants lin
 ownership record. Rollback restores the snapshot in reverse order and reloads systemd. A snapshot
 that cannot be read aborts before `live_touched`; a target that changed since the snapshot aborts the
 write.
+
+### 3c. Amendment 2026-11-29: declarations in the payload, manifest version 1
+
+[ADR 0041](../adr/0041-keep-the-app-bundle-manifest-at-version-1.md) moves the declarations from the
+manifest to `usr/lib/bittern/subsystems.json` in the payload. The manifest stays version 1 for every
+bundle, and `manifest.files` lists the declarations document with its size, SHA-256, and mode.
+`payload.sha256` and the detached signature cover it through the same commitments as every other
+payload file. The `subsystems` step reads the document from the verified bundle tree and re-checks
+its manifest entry. A legacy version 2 manifest that was already published keeps its manifest
+`subsystems` section and is read through it; a bundle that carries both forms is refused.
+
+The packer does not raise `compatibility.updater_min` for a declaration. A helper that predates the
+declarations installs the bundle, ignores the document, and commits the app; the unit becomes live
+when a later generation declares it and a declarations-aware helper runs that update. A bundle that
+cannot run without its unit sets `updater_min` explicitly.
 
 The `migrate` step now writes `/var/lib/bittern/update/pending/<operation-id>.json` instead of a file
 inside the operation directory. The record is written atomically with `fsync` and a directory

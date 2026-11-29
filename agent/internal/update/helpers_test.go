@@ -38,16 +38,17 @@ type tarEntry struct {
 }
 
 type bundleSpec struct {
-	generation    int64
-	files         map[string]fileSpec
-	units         []bundleUnit
-	archiveExtra  []tarEntry
-	archiveRemove []string
-	mutate        func(*release.Manifest)
-	rawMutate     func([]byte) []byte
-	noncanonical  bool
-	signature     []byte
-	signer        ed25519.PrivateKey
+	generation         int64
+	files              map[string]fileSpec
+	units              []bundleUnit
+	mutateDeclarations func([]byte) []byte
+	archiveExtra       []tarEntry
+	archiveRemove      []string
+	mutate             func(*release.Manifest)
+	rawMutate          func([]byte) []byte
+	noncanonical       bool
+	signature          []byte
+	signer             ed25519.PrivateKey
 }
 
 type bundleUnit struct {
@@ -447,13 +448,70 @@ func (e *testEnv) writeBundle(t *testing.T, dir string, spec bundleSpec) (*relea
 		},
 		Payload: release.Payload{Filename: "bittern-app.tar.gz"},
 	}
-	paths := make([]string, 0, len(spec.files))
-	for path := range spec.files {
+	files := make(map[string]fileSpec, len(spec.files)+1)
+	for path, file := range spec.files {
+		files[path] = file
+	}
+	units := make([]release.Unit, 0, len(spec.units))
+	for _, unit := range spec.units {
+		source := unit.source
+		if source == "" {
+			source = bundleUnitSourceDir + "/" + unit.name
+		}
+		content := unit.content
+		if content == nil {
+			content = spec.files[source].data
+		}
+		digest := sha256.Sum256(content)
+		mode := unit.mode
+		if mode == "" {
+			mode = "0644"
+		}
+		owner := unit.owner
+		if owner == "" {
+			owner = "root:root"
+		}
+		unitPath := unit.path
+		if unitPath == "" {
+			unitPath = "/etc/systemd/system/" + unit.name
+		}
+		units = append(units, release.Unit{
+			Name:    unit.name,
+			Source:  source,
+			Path:    unitPath,
+			Mode:    mode,
+			Owner:   owner,
+			SHA256:  hex.EncodeToString(digest[:]),
+			Enabled: unit.enabled,
+			Reload:  unit.reload,
+		})
+	}
+	if len(units) > 0 {
+		// The declarations are a payload file the v1 manifest lists by digest,
+		// so they are covered by the same signature and payload digest as the
+		// rest of the bundle. The test harness writes them the way the packer
+		// does, not as a manifest section.
+		declarations := &release.Declarations{
+			SchemaVersion: release.DeclarationsSchemaVersion,
+			Units:         units,
+		}
+		provisional := fileList(files)
+		canonical, err := declarations.Canonical(provisional, manifest.Compatibility)
+		if err != nil {
+			t.Fatalf("canonical declarations: %v", err)
+		}
+		if spec.mutateDeclarations != nil {
+			canonical = spec.mutateDeclarations(canonical)
+		}
+		files[release.DeclarationsPath] = fileSpec{data: canonical, mode: 0o644}
+	}
+	paths := make([]string, 0, len(files))
+	for path := range files {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		file := spec.files[path]
+		file := files[path]
 		digest := sha256.Sum256(file.data)
 		mode := file.mode
 		if mode == 0 {
@@ -466,46 +524,9 @@ func (e *testEnv) writeBundle(t *testing.T, dir string, spec bundleSpec) (*relea
 			Mode:   fmt.Sprintf("%04o", mode.Perm()),
 		})
 	}
-	if len(spec.units) > 0 {
-		manifest.ManifestVersion = release.ManifestVersionV2
-		manifest.Subsystems = &release.Subsystems{}
-		for _, unit := range spec.units {
-			source := unit.source
-			if source == "" {
-				source = bundleUnitSourceDir + "/" + unit.name
-			}
-			content := unit.content
-			if content == nil {
-				content = spec.files[source].data
-			}
-			digest := sha256.Sum256(content)
-			mode := unit.mode
-			if mode == "" {
-				mode = "0644"
-			}
-			owner := unit.owner
-			if owner == "" {
-				owner = "root:root"
-			}
-			unitPath := unit.path
-			if unitPath == "" {
-				unitPath = "/etc/systemd/system/" + unit.name
-			}
-			manifest.Subsystems.Units = append(manifest.Subsystems.Units, release.Unit{
-				Name:    unit.name,
-				Source:  source,
-				Path:    unitPath,
-				Mode:    mode,
-				Owner:   owner,
-				SHA256:  hex.EncodeToString(digest[:]),
-				Enabled: unit.enabled,
-				Reload:  unit.reload,
-			})
-		}
-	}
 	entries := make([]tarEntry, 0, len(paths)+len(spec.archiveExtra))
 	for _, path := range paths {
-		file := spec.files[path]
+		file := files[path]
 		mode := file.mode
 		if mode == 0 {
 			mode = 0o644
@@ -563,6 +584,33 @@ func (e *testEnv) writeBundle(t *testing.T, dir string, spec bundleSpec) (*relea
 		t.Fatal(err)
 	}
 	return manifest, canonical, signature
+}
+
+// fileList returns the sorted manifest file list for a harness file map. It
+// is used to validate declarations before the declarations file itself is
+// added to the payload.
+func fileList(files map[string]fileSpec) []release.File {
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	list := make([]release.File, 0, len(paths))
+	for _, path := range paths {
+		file := files[path]
+		digest := sha256.Sum256(file.data)
+		mode := file.mode
+		if mode == 0 {
+			mode = 0o644
+		}
+		list = append(list, release.File{
+			Path:   path,
+			Size:   int64(len(file.data)),
+			SHA256: hex.EncodeToString(digest[:]),
+			Mode:   fmt.Sprintf("%04o", mode.Perm()),
+		})
+	}
+	return list
 }
 
 func buildTarGz(t *testing.T, entries []tarEntry) []byte {

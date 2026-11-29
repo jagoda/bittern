@@ -5,35 +5,19 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
 	"testing"
 )
 
-func TestManifestV2VectorSigningInput(t *testing.T) {
-	manifest := readVectorFileAt(t, vectorDirV2, "manifest.json")
-	expected := readVectorFileAt(t, vectorDirV2, "signing-input.bin")
-	actual := SigningInput(manifest)
-	if !bytes.Equal(actual, expected) {
-		t.Fatal("the v2 signing input is not the domain prefix plus the manifest")
-	}
-	if len(manifest) != 1157 || len(actual) != 1185 {
-		t.Fatalf("v2 manifest length = %d, signing input length = %d; want 1157 and 1185", len(manifest), len(actual))
-	}
-	sum := sha256.Sum256(actual)
-	if got, want := hex.EncodeToString(sum[:]), "c4d970b90c3bb22d209b6bac2b8195f45e2f2afe9b26b1880e60c8f22ca1641c"; got != want {
-		t.Fatalf("v2 signing input sha256 = %s, want %s", got, want)
-	}
-	fields := strings.Fields(string(readVectorFileAt(t, vectorDirV2, "manifest.sha256")))
-	if len(fields) != 2 || fields[0] != "0e25336c650488efed2def1d53d4c39efe1fecbfa9f78f375e4ef45aab3c94da" {
-		t.Fatalf("the v2 manifest hash file is %q", fields)
-	}
-}
+// The version 2 manifest is a withdrawn output. ADR 0041 keeps the reader so a
+// bundle that was already published remains verifiable and a manual rollback
+// to it does not depend on the withdrawn writer. These tests pin that read-only
+// compatibility and keep the version 1 fail-closed rule honest.
 
-func TestManifestV2VerifierAcceptsV1AndV2(t *testing.T) {
+func TestManifestV2LegacyVectorStillVerifies(t *testing.T) {
 	v1 := readVectorFile(t, "manifest.json")
 	v1Manifest, err := ParseManifest(v1)
 	if err != nil {
-		t.Fatalf("parse the v1 vector with the v2 verifier: %v", err)
+		t.Fatalf("parse the v1 vector: %v", err)
 	}
 	if v1Manifest.ManifestVersion != ManifestVersionV1 || v1Manifest.Subsystems != nil {
 		t.Fatalf("the v1 vector changed field set: %+v", v1Manifest)
@@ -49,34 +33,49 @@ func TestManifestV2VerifierAcceptsV1AndV2(t *testing.T) {
 	v2Bytes := readVectorFileAt(t, vectorDirV2, "manifest.json")
 	v2Manifest, err := ParseManifest(v2Bytes)
 	if err != nil {
-		t.Fatalf("parse the v2 vector: %v", err)
+		t.Fatalf("parse the legacy v2 vector: %v", err)
 	}
 	if v2Manifest.ManifestVersion != ManifestVersionV2 || v2Manifest.Subsystems == nil || len(v2Manifest.Subsystems.Units) != 1 {
-		t.Fatalf("the v2 vector did not decode the subsystem section: %+v", v2Manifest)
+		t.Fatalf("the legacy v2 vector did not decode the subsystem section: %+v", v2Manifest)
 	}
 	_, privateKey := newTestKey(t)
 	v2Manifest.Signing.KeyID = KeyID(privateKey.Public().(ed25519.PublicKey))
 	canonicalV2, err := v2Manifest.Canonical()
 	if err != nil {
-		t.Fatalf("canonicalize the v2 vector: %v", err)
+		t.Fatalf("canonicalize the legacy v2 vector: %v", err)
 	}
 	signature := ed25519.Sign(privateKey, SigningInput(canonicalV2))
 	keyID := v2Manifest.Signing.KeyID
 	store := &TrustStore{keys: map[string]ed25519.PublicKey{keyID: privateKey.Public().(ed25519.PublicKey)}}
 	if _, err := VerifyManifest(canonicalV2, signature, store, KindAppBundle, v2Manifest.Generation-1); err != nil {
-		t.Fatalf("verify the v2 vector round trip: %v", err)
+		t.Fatalf("verify the legacy v2 vector round trip: %v", err)
 	}
 }
 
-func TestManifestV1VerifierRejectsV2(t *testing.T) {
-	// This is the old verifier rule, kept as a test so a future loosening of
-	// Validate has to notice that a v1-only reader must fail closed.
+func TestManifestV2VectorSigningInput(t *testing.T) {
+	manifest := readVectorFileAt(t, vectorDirV2, "manifest.json")
+	expected := readVectorFileAt(t, vectorDirV2, "signing-input.bin")
+	actual := SigningInput(manifest)
+	if !bytes.Equal(actual, expected) {
+		t.Fatal("the legacy v2 signing input is not the domain prefix plus the manifest")
+	}
+	if len(manifest) != 1157 || len(actual) != 1185 {
+		t.Fatalf("legacy v2 manifest length = %d, signing input length = %d; want 1157 and 1185", len(manifest), len(actual))
+	}
+	sum := sha256.Sum256(actual)
+	if got, want := hex.EncodeToString(sum[:]), "c4d970b90c3bb22d209b6bac2b8195f45e2f2afe9b26b1880e60c8f22ca1641c"; got != want {
+		t.Fatalf("legacy v2 signing input sha256 = %s, want %s", got, want)
+	}
+}
+
+func TestManifestV1OnlyReaderRejectsV2(t *testing.T) {
+	// This is the rule the stranded generation 7 agent implements. It is kept
+	// as a test so a future loosening of Validate has to notice that a v1-only
+	// reader fails closed, and so the current tooling is proved not to emit the
+	// version that reader refuses. See TestV1OnlyAgentSeesVerifiesAndInstallsPackedRelease.
 	manifest := v2VectorManifest(t)
 	if manifest.ManifestVersion == ManifestVersionV1 {
-		t.Fatal("the v2 fixture declares the v1 version")
-	}
-	if err := validateManifestVersion(manifest.ManifestVersion, manifest.Kind); err != nil {
-		t.Fatalf("the dual-version verifier rejected the v2 fixture: %v", err)
+		t.Fatal("the legacy v2 fixture declares the v1 version")
 	}
 	legacy := func(version int64) error {
 		if version != ManifestVersionV1 {
@@ -87,8 +86,8 @@ func TestManifestV1VerifierRejectsV2(t *testing.T) {
 	requireRule(t, legacy(manifest.ManifestVersion), "manifest.version")
 }
 
-func TestManifestV2SubsystemRules(t *testing.T) {
-	zero := strings.Repeat("0", 64)
+func TestManifestV2LegacySubsystemRules(t *testing.T) {
+	zero := "0000000000000000000000000000000000000000000000000000000000000000"
 	validUnit := func(m *Manifest) Unit {
 		return m.Subsystems.Units[0]
 	}
@@ -97,22 +96,22 @@ func TestManifestV2SubsystemRules(t *testing.T) {
 		mutate func(*Manifest)
 		rule   string
 	}{
-		{name: "unit name", mutate: func(m *Manifest) { m.Subsystems.Units[0].Name = "ssh.service" }, rule: "manifest.unit-name"},
-		{name: "unit source missing", mutate: func(m *Manifest) { m.Subsystems.Units[0].Source = "usr/lib/bittern/units/other.service" }, rule: "manifest.unit-source"},
-		{name: "unit digest", mutate: func(m *Manifest) { m.Subsystems.Units[0].SHA256 = zero }, rule: "manifest.unit-digest"},
-		{name: "unit mode", mutate: func(m *Manifest) { m.Subsystems.Units[0].Mode = "0755" }, rule: "manifest.unit-mode"},
-		{name: "unit owner", mutate: func(m *Manifest) { m.Subsystems.Units[0].Owner = "bittern:bittern" }, rule: "manifest.unit-owner"},
-		{name: "unit path", mutate: func(m *Manifest) { m.Subsystems.Units[0].Path = "/etc/systemd/system/other.service" }, rule: "manifest.unit-path"},
+		{name: "unit name", mutate: func(m *Manifest) { m.Subsystems.Units[0].Name = "ssh.service" }, rule: "declarations.unit-name"},
+		{name: "unit source missing", mutate: func(m *Manifest) { m.Subsystems.Units[0].Source = "usr/lib/bittern/units/other.service" }, rule: "declarations.unit-source"},
+		{name: "unit digest", mutate: func(m *Manifest) { m.Subsystems.Units[0].SHA256 = zero }, rule: "declarations.unit-digest"},
+		{name: "unit mode", mutate: func(m *Manifest) { m.Subsystems.Units[0].Mode = "0755" }, rule: "declarations.unit-mode"},
+		{name: "unit owner", mutate: func(m *Manifest) { m.Subsystems.Units[0].Owner = "bittern:bittern" }, rule: "declarations.unit-owner"},
+		{name: "unit path", mutate: func(m *Manifest) { m.Subsystems.Units[0].Path = "/etc/systemd/system/other.service" }, rule: "declarations.unit-path"},
 		{name: "empty subsystems", mutate: func(m *Manifest) { m.Subsystems = &Subsystems{} }, rule: "manifest.subsystems-empty"},
-		{name: "migration target", mutate: func(m *Manifest) { m.Subsystems.Migrations[0].Target = "/etc/passwd" }, rule: "manifest.migration-target"},
-		{name: "migration range", mutate: func(m *Manifest) { m.Subsystems.Migrations[0].To = m.Subsystems.Migrations[0].From }, rule: "manifest.migration-version"},
+		{name: "migration target", mutate: func(m *Manifest) { m.Subsystems.Migrations[0].Target = "/etc/passwd" }, rule: "declarations.migration-target"},
+		{name: "migration range", mutate: func(m *Manifest) { m.Subsystems.Migrations[0].To = m.Subsystems.Migrations[0].From }, rule: "declarations.migration-version"},
 		{name: "unsorted units", mutate: func(m *Manifest) {
 			unit := validUnit(m)
 			second := unit
 			second.Name = "bittern-bundle-a.service"
 			second.Path = "/etc/systemd/system/" + second.Name
 			m.Subsystems.Units = append(m.Subsystems.Units, second)
-		}, rule: "manifest.unsorted-units"},
+		}, rule: "declarations.unsorted-units"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -138,14 +137,14 @@ func TestManifestV2WithoutSubsystemsIsValid(t *testing.T) {
 	manifest.ManifestVersion = ManifestVersionV2
 	data, err := manifest.Canonical()
 	if err != nil {
-		t.Fatalf("a v2 manifest without subsystems is invalid: %v", err)
+		t.Fatalf("a legacy v2 manifest without subsystems is invalid: %v", err)
 	}
 	parsed, err := ParseManifest(data)
 	if err != nil {
-		t.Fatalf("parse a v2 manifest without subsystems: %v", err)
+		t.Fatalf("parse a legacy v2 manifest without subsystems: %v", err)
 	}
 	if parsed.Subsystems != nil {
-		t.Fatalf("a v2 manifest without subsystems gained a section: %+v", parsed.Subsystems)
+		t.Fatalf("a legacy v2 manifest without subsystems gained a section: %+v", parsed.Subsystems)
 	}
 }
 

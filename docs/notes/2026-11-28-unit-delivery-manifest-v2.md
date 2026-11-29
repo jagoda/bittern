@@ -1,6 +1,11 @@
 # Unit delivery and manifest version 2
 
 - Date: 2026-11-28
+- Superseded in part on 2026-11-29: the version 2 carrier is withdrawn. The manifest stays version 1
+  and the declarations live in `usr/lib/bittern/subsystems.json`. See [the manifest version 1
+  note](2026-11-29-manifest-version-1-declarations.md) and
+  [ADR 0041](../adr/0041-keep-the-app-bundle-manifest-at-version-1.md). The unit allowlist, the
+  snapshot, and the rollback rules below are unchanged.
 - Status: landed, completing the unit half of
   [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md).
 - Related: [apply on update](2026-11-27-apply-on-update.md),

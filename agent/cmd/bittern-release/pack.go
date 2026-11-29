@@ -38,10 +38,13 @@ The same tree and arguments produce byte-identical payload and manifest bytes.
 The manifest is built from the archive bytes, so payload.filename, size,
 sha256 and files describe exactly what the packer wrote. A regular file at
 usr/lib/bittern/units/<name> is a declared bundle unit: the packer derives its
-live path, digest, mode, owner, enablement, and reload flag, and emits manifest
-version 2. Without a unit the manifest stays version 1. The packer never needs
-a private key: sign the manifest with the existing sign command as a separate
-step.
+live path, digest, mode, owner, enablement, and reload flag, writes them to
+usr/lib/bittern/subsystems.json, and lists that document like any other payload
+file. The manifest stays version 1 for every bundle, so an older helper sees
+and installs the release and ignores declarations it does not read. The packer
+does not raise --updater-min for a declaration; raise it only when the bundle
+cannot run without the unit. The packer never needs a private key: sign the
+manifest with the existing sign command as a separate step.
 
   --tree DIR                 built file tree to archive
   --out DIR                  output directory for bittern-app.tar.gz and manifest.json
@@ -53,7 +56,8 @@ step.
   --os-generation-max N      newest OS generation the bundle runs on
   --schema-min N             oldest appliance schema version the bundle can read
   --schema-max N             newest appliance schema version the bundle can read
-  --updater-min N            oldest update helper version that can apply it
+  --updater-min N            oldest update helper version that can apply it;
+                             not raised automatically for a unit declaration
   --channel beta|stable      release channel (default beta)
   --created RFC3339          creation time; default now in UTC
   --epoch N                  tar and gzip timestamp in seconds (default 0)
@@ -156,7 +160,8 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 		SchemaMax:       *schemaMax,
 		UpdaterMin:      *updaterMin,
 	}
-	if err := validateTreeAsManifest(absoluteTree, files, spec); err != nil {
+	files, _, err = treeDeclarations(absoluteTree, files, spec)
+	if err != nil {
 		return fail(stderr, "pack", "%v", err)
 	}
 	targetOut := absoluteOut
@@ -207,11 +212,15 @@ func runPack(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// treeFile is one regular file from the built tree.
+// treeFile is one regular file from the built tree. content is set only for a
+// file the packer generates, such as the declarations document, so the archive
+// and the manifest digest the same bytes without writing a hand-edited file
+// into the build tree.
 type treeFile struct {
-	path string
-	mode fs.FileMode
-	size int64
+	path    string
+	mode    fs.FileMode
+	size    int64
+	content []byte
 }
 
 // collectTree lists the regular files in the tree, sorted by slash-separated
@@ -273,9 +282,17 @@ func collectTree(root string) ([]treeFile, error) {
 	return files, nil
 }
 
-// validateTreeAsManifest applies the manifest path and mode rules before the
-// archive is written, so an unsafe tree cannot leave a payload behind.
-func validateTreeAsManifest(root string, files []treeFile, spec manifestSpec) error {
+// treeDeclarations derives the subsystem declarations from the build-tree unit
+// convention and adds the generated declarations document to the payload file
+// list. The document is a normal manifest file: the v1 manifest lists it with
+// its size, digest, and mode, so an older verifier covers it by digest and
+// per-file list without understanding it.
+func treeDeclarations(root string, files []treeFile, spec manifestSpec) ([]treeFile, *release.Declarations, error) {
+	for _, file := range files {
+		if file.path == release.DeclarationsPath {
+			return nil, nil, fmt.Errorf("the tree carries %s; the packer generates it from usr/lib/bittern/units", release.DeclarationsPath)
+		}
+	}
 	manifestFiles := make([]release.File, len(files))
 	for index, file := range files {
 		manifestFiles[index] = release.File{
@@ -286,41 +303,44 @@ func validateTreeAsManifest(root string, files []treeFile, spec manifestSpec) er
 		}
 	}
 	units := make([]release.Unit, 0)
-	for index, file := range files {
-		if pathpkg.Dir(file.path) != bundleUnitSourceDir {
-			continue
+	if spec.Kind == release.KindAppBundle {
+		for index, file := range files {
+			if pathpkg.Dir(file.path) != bundleUnitSourceDir {
+				continue
+			}
+			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.path)))
+			if err != nil {
+				return nil, nil, fmt.Errorf("read the unit source %s: %w", file.path, err)
+			}
+			name := pathpkg.Base(file.path)
+			enabled, err := unitEnabled(name, string(content))
+			if err != nil {
+				return nil, nil, fmt.Errorf("unit %s: %w", file.path, err)
+			}
+			digest := sha256.Sum256(content)
+			manifestFiles[index].SHA256 = hex.EncodeToString(digest[:])
+			reload := true
+			units = append(units, release.Unit{
+				Name:    name,
+				Source:  file.path,
+				Path:    "/etc/systemd/system/" + name,
+				Mode:    fmt.Sprintf("0%03o", file.mode.Perm()),
+				Owner:   "root:root",
+				SHA256:  hex.EncodeToString(digest[:]),
+				Enabled: enabled,
+				Reload:  &reload,
+			})
 		}
-		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.path)))
-		if err != nil {
-			return fmt.Errorf("read the unit source %s: %w", file.path, err)
-		}
-		name := pathpkg.Base(file.path)
-		enabled, err := unitEnabled(name, string(content))
-		if err != nil {
-			return fmt.Errorf("unit %s: %w", file.path, err)
-		}
-		digest := sha256.Sum256(content)
-		manifestFiles[index].SHA256 = hex.EncodeToString(digest[:])
-		reload := true
-		units = append(units, release.Unit{
-			Name:    name,
-			Source:  file.path,
-			Path:    "/etc/systemd/system/" + name,
-			Mode:    fmt.Sprintf("0%03o", file.mode.Perm()),
-			Owner:   "root:root",
-			SHA256:  hex.EncodeToString(digest[:]),
-			Enabled: enabled,
-			Reload:  &reload,
-		})
 	}
-	version := int64(release.ManifestVersionV1)
-	var subsystems *release.Subsystems
-	if len(units) > 0 && spec.Kind == release.KindAppBundle {
-		version = release.ManifestVersionV2
-		subsystems = &release.Subsystems{Units: units}
+	var declarations *release.Declarations
+	if len(units) > 0 {
+		declarations = &release.Declarations{
+			SchemaVersion: release.DeclarationsSchemaVersion,
+			Units:         units,
+		}
 	}
 	provisional := &release.Manifest{
-		ManifestVersion: version,
+		ManifestVersion: release.ManifestVersionV1,
 		Kind:            spec.Kind,
 		Product:         release.Product,
 		Version:         spec.Version,
@@ -342,13 +362,28 @@ func validateTreeAsManifest(root string, files []treeFile, spec manifestSpec) er
 			Size:     0,
 			SHA256:   strings.Repeat("0", 64),
 		},
-		Files:      manifestFiles,
-		Subsystems: subsystems,
+		Files: manifestFiles,
 	}
 	if err := provisional.Validate(); err != nil {
-		return fmt.Errorf("the tree is not a valid application bundle: %w", err)
+		return nil, nil, fmt.Errorf("the tree is not a valid application bundle: %w", err)
 	}
-	return nil
+	if declarations == nil {
+		return files, nil, nil
+	}
+	canonical, err := declarations.Canonical(manifestFiles, provisional.Compatibility)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the tree is not a valid application bundle: %w", err)
+	}
+	files = append(files, treeFile{
+		path:    release.DeclarationsPath,
+		mode:    0o644,
+		size:    int64(len(canonical)),
+		content: canonical,
+	})
+	sort.Slice(files, func(left, right int) bool {
+		return files[left].path < files[right].path
+	})
+	return files, declarations, nil
 }
 
 // writeBundleArchive writes the files-only gzip tar atomically. The header
@@ -395,6 +430,20 @@ func writeBundleArchive(root, archivePath string, files []treeFile, epoch int64)
 			tarWriter.Close()
 			gzipWriter.Close()
 			return fail(fmt.Errorf("write the payload header for %s: %w", file.path, err))
+		}
+		if file.content != nil {
+			written, writeErr := tarWriter.Write(file.content)
+			if writeErr != nil {
+				tarWriter.Close()
+				gzipWriter.Close()
+				return fail(fmt.Errorf("write the generated payload file %s: %w", file.path, writeErr))
+			}
+			if int64(written) != file.size {
+				tarWriter.Close()
+				gzipWriter.Close()
+				return fail(fmt.Errorf("the generated payload file %s is %d bytes, not the %d bytes declared", file.path, written, file.size))
+			}
+			continue
 		}
 		source, err := os.Open(filepath.Join(root, filepath.FromSlash(file.path)))
 		if err != nil {

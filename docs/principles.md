@@ -42,6 +42,8 @@ tracker.
 | EN-5 | A planned-case matrix proves the plan runs; adversarial state proves the invariants | Update engine audit |
 | EN-6 | A fixture must carry realistic data volumes, not a size that hides the defect | Live view real-camera sizing |
 | EN-7 | A safety guard that fires is a missing test; a credential field needs a generated-file scan | Update guard false positive, 2026-11-29 |
+| EN-8 | The operator CLI resolves the same build as the running agent | Operator CLI mismatch, 2026-11-29 |
+| EN-9 | Every format change proves the oldest supported reader can see and install a release | Manifest version 2 wall, 2026-11-29 |
 | OP-1 | A repeated manual bridge becomes an idempotent script whose dry run covers the real path | GK41 manual bridges, BIT-016, release call path |
 | OP-2 | An irreversible step has a verifiable completion path that does not need a new generation | Publish recovery note |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
@@ -596,6 +598,32 @@ does not apply gets a one-line reason in the review.
   `TestOperatorCLIEntryPointFallsBackToTheBaselineWithoutAPointer`, and
   `TestLauncherEntryPointsShareOneResolutionRule` in
   [the launcher tests](../agent/internal/launcher/launcher_test.go).
+
+### EN-9 Every format change proves the oldest supported reader can see and install a release
+
+- Date: 2026-11-29
+- Rule: A format change that an older reader cannot refuse gracefully is a wall, not a version bump.
+  Put an optional addition in a carrier the oldest supported reader already accepts, such as a
+  signed payload file covered by the existing digest and per-file list. If the format itself must
+  change, ship the reader that accepts the old and the new form, and prove that the oldest supported
+  reader can still see, verify, and install a release the current tooling produces. The proof is a
+  named regression test, not a claim in a note. A compatibility gate such as `updater_min` is a
+  visible, typed rejection; a version check that refuses the whole release is a wall.
+- Evidence: The [manifest version 1 note](notes/2026-11-29-manifest-version-1-declarations.md)
+  records a generation 7 device that could not see generation 11 because the manifest version 2
+  field set was refused at the identity check, while a newer CLI reported the release as available.
+  [ADR 0036](adr/0036-update-bundles-deliver-subsystem-changes.md) section 5 made an optional
+  declaration a new manifest version, and the unit delivery change shipped it.
+  [ADR 0041](adr/0041-keep-the-app-bundle-manifest-at-version-1.md) moves the declarations to a
+  payload file and keeps the manifest at version 1.
+- Do: Keep the manifest field set and sign the same bytes; put the new document in the payload and
+  list it in `files`; keep `updater_min` at 1 unless the bundle truly cannot run without the change;
+  add a test that parses and installs the release as the oldest reader.
+- Don't: Add a manifest version for an optional feature, raise `updater_min` as a substitute for a
+  compatibility plan, or rely on a one-time bridge release that a device can miss.
+- Check: `TestV1OnlyAgentSeesVerifiesAndInstallsPackedRelease`,
+  `TestManifestV1OnlyReaderRejectsV2`, `TestUpdateRefusesDeclaredUnitNotCarried`, and
+  `make check` including the release asset naming check.
 
 ## Operations
 

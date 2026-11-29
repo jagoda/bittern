@@ -8,14 +8,16 @@ import (
 	"time"
 )
 
-// Manifest format versions and field values defined by ADR 0029 section 3 and
-// extended for app bundles by ADR 0036 section 5. ManifestVersion is the latest
-// field set. Release tooling emits ManifestVersionV1 unless a subsystem change
-// is present, so an older verifier keeps receiving the form it knows.
+// Manifest format versions and field values defined by ADR 0029 section 3.
+// ADR 0041 withdrew manifest version 2 as an output: every bundle the release
+// tooling builds keeps version 1, and the subsystem declarations travel in the
+// DeclarationsPath payload file. The reader still accepts a version 2 manifest
+// that was already published, so an installed bundle stays readable, and a
+// manual rollback to it does not depend on the withdrawn writer.
 const (
 	ManifestVersionV1 = 1
 	ManifestVersionV2 = 2
-	ManifestVersion   = ManifestVersionV2
+	ManifestVersion   = ManifestVersionV1
 
 	KindAppBundle = "app-bundle"
 	KindOSImage   = "os-image"
@@ -47,7 +49,18 @@ type Manifest struct {
 	Compatibility   Compatibility `json:"compatibility"`
 	Payload         Payload       `json:"payload"`
 	Files           []File        `json:"files"`
-	Subsystems      *Subsystems   `json:"subsystems,omitempty"`
+	// Subsystems is the withdrawn version 2 declaration. It is decoded only so
+	// an already-published bundle remains verifiable and rollback-able. The
+	// release tooling never writes it; current bundles declare units in the
+	// DeclarationsPath payload file.
+	Subsystems *Subsystems `json:"subsystems,omitempty"`
+}
+
+// Subsystems is the legacy version 2 manifest section. Current tooling does
+// not emit it; see Declarations for the payload form.
+type Subsystems struct {
+	Units      []Unit      `json:"units,omitempty"`
+	Migrations []Migration `json:"migrations,omitempty"`
 }
 
 // Signing names the key that signed the manifest. The key id is a selector,
@@ -81,37 +94,7 @@ type File struct {
 	Mode   string `json:"mode"`
 }
 
-// Subsystems is the optional ADR 0036 section 1 declaration. A v2 manifest may
-// omit it; when present it must declare at least one unit or migration.
-type Subsystems struct {
-	Units      []Unit      `json:"units,omitempty"`
-	Migrations []Migration `json:"migrations,omitempty"`
-}
-
-// Unit is one bundle-declared systemd unit. Path is the live destination under
-// /etc/systemd/system and Source is the payload file with the same digest and
-// mode. Reload selects whether a change triggers systemctl daemon-reload; a
-// missing value means true.
-type Unit struct {
-	Name    string `json:"name"`
-	Source  string `json:"source"`
-	Path    string `json:"path"`
-	Mode    string `json:"mode"`
-	Owner   string `json:"owner"`
-	SHA256  string `json:"sha256"`
-	Enabled bool   `json:"enabled"`
-	Reload  *bool  `json:"reload,omitempty"`
-}
-
-// Migration is one typed migration the candidate agent implements. The unit
-// delivery slice validates the declaration; the migration registry and
-// persistence path are the existing appliance.yaml migration.
-type Migration struct {
-	ID     string `json:"id"`
-	From   int64  `json:"from"`
-	To     int64  `json:"to"`
-	Target string `json:"target"`
-}
+var manifestOptionalFields = []string{"subsystems"}
 
 var manifestFields = []string{
 	"manifest_version",
@@ -127,8 +110,6 @@ var manifestFields = []string{
 	"payload",
 	"files",
 }
-
-var manifestOptionalFields = []string{"subsystems"}
 
 // ParseManifest parses and validates a manifest. The input must already be in
 // the canonical form; a document that only re-encodes to it is rejected.
@@ -192,7 +173,18 @@ func (m *Manifest) Validate() error {
 	if err := validateFiles(m.Files); err != nil {
 		return err
 	}
-	return validateSubsystems(m.Subsystems, m.Files, m.Compatibility)
+	if m.Subsystems == nil {
+		return nil
+	}
+	legacy := &Declarations{
+		SchemaVersion: DeclarationsSchemaVersion,
+		Units:         m.Subsystems.Units,
+		Migrations:    m.Subsystems.Migrations,
+	}
+	if len(legacy.Units) == 0 && len(legacy.Migrations) == 0 {
+		return errorAt("$.subsystems", "manifest.subsystems-empty", "subsystems declares no units or migrations")
+	}
+	return legacy.validateEntries(m.Files, m.Compatibility, "$.subsystems.units", "$.subsystems.migrations")
 }
 
 // Canonical returns the canonical bytes of a valid manifest. This is the only
@@ -699,6 +691,10 @@ func validateFiles(files []File) error {
 	return nil
 }
 
+// validateManifestVersion accepts version 1 and the withdrawn version 2. A v2
+// manifest is readable only: the release tooling emits version 1 for every
+// bundle (ADR 0041), but an already-published v2 bundle stays verifiable and a
+// manual rollback to it does not depend on the withdrawn writer.
 func validateManifestVersion(version int64, kind string) error {
 	switch version {
 	case ManifestVersionV1:
@@ -711,109 +707,6 @@ func validateManifestVersion(version int64, kind string) error {
 	default:
 		return errorAt("$.manifest_version", "manifest.version", "manifest_version %d is not 1 or 2", version)
 	}
-}
-
-var unitNameRE = regexp.MustCompile(`^bittern-bundle-[a-z0-9][a-z0-9-]{0,48}\.(service|timer)$`)
-var migrationIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-
-func validateSubsystems(subsystems *Subsystems, files []File, compatibility Compatibility) error {
-	if subsystems == nil {
-		return nil
-	}
-	if len(subsystems.Units) == 0 && len(subsystems.Migrations) == 0 {
-		return errorAt("$.subsystems", "manifest.subsystems-empty", "subsystems declares no units or migrations")
-	}
-	fileByPath := make(map[string]File, len(files))
-	for _, file := range files {
-		fileByPath[file.Path] = file
-	}
-	previousPath := ""
-	for index, unit := range subsystems.Units {
-		unitPath := indexPath("$.subsystems.units", index)
-		if !unitNameRE.MatchString(unit.Name) {
-			return errorAt(childPath(unitPath, "name"), "manifest.unit-name", "unit name %q is not bittern-bundle-<name>.service or .timer", unit.Name)
-		}
-		if err := validateFilePath(unit.Source, childPath(unitPath, "source")); err != nil {
-			return err
-		}
-		source, present := fileByPath[unit.Source]
-		if !present {
-			return errorAt(childPath(unitPath, "source"), "manifest.unit-source", "unit source %q is not in files", unit.Source)
-		}
-		if source.SHA256 != unit.SHA256 {
-			return errorAt(childPath(unitPath, "sha256"), "manifest.unit-digest", "unit sha256 %s does not match file %s", unit.SHA256, source.SHA256)
-		}
-		if source.Mode != unit.Mode {
-			return errorAt(childPath(unitPath, "mode"), "manifest.unit-mode", "unit mode %s does not match file mode %s", unit.Mode, source.Mode)
-		}
-		if unit.Mode != "0644" {
-			return errorAt(childPath(unitPath, "mode"), "manifest.unit-mode", "unit mode %q is not 0644", unit.Mode)
-		}
-		if unit.Owner != "root:root" {
-			return errorAt(childPath(unitPath, "owner"), "manifest.unit-owner", "unit owner %q is not root:root", unit.Owner)
-		}
-		if !sha256RE.MatchString(unit.SHA256) {
-			return errorAt(childPath(unitPath, "sha256"), "manifest.unit-digest", "unit sha256 is not a lowercase SHA-256")
-		}
-		wantPath := "/etc/systemd/system/" + unit.Name
-		if unit.Path != wantPath {
-			return errorAt(childPath(unitPath, "path"), "manifest.unit-path", "unit path %q is not %q", unit.Path, wantPath)
-		}
-		if previousPath != "" {
-			switch {
-			case unit.Path == previousPath:
-				return errorAt(childPath(unitPath, "path"), "manifest.duplicate-unit", "unit path %q appears twice", unit.Path)
-			case unit.Path < previousPath:
-				return errorAt(childPath(unitPath, "path"), "manifest.unsorted-units", "unit path %q is out of byte order after %q", unit.Path, previousPath)
-			}
-		}
-		previousPath = unit.Path
-	}
-	previousID := ""
-	for index, migration := range subsystems.Migrations {
-		migrationPath := indexPath("$.subsystems.migrations", index)
-		if !migrationIDRE.MatchString(migration.ID) {
-			return errorAt(childPath(migrationPath, "id"), "manifest.migration-id", "migration id %q is not lowercase ASCII with hyphens", migration.ID)
-		}
-		if migration.From < 0 || migration.To < 0 {
-			return errorAt(migrationPath, "manifest.migration-version", "a migration version is negative")
-		}
-		if migration.To <= migration.From {
-			return errorAt(childPath(migrationPath, "to"), "manifest.migration-version", "migration to %d is not greater than from %d", migration.To, migration.From)
-		}
-		if migration.From < compatibility.SchemaMin {
-			return errorAt(childPath(migrationPath, "from"), "manifest.migration-schema", "migration from %d is below schema_min %d", migration.From, compatibility.SchemaMin)
-		}
-		if migration.To > compatibility.SchemaMax {
-			return errorAt(childPath(migrationPath, "to"), "manifest.migration-schema", "migration to %d is above schema_max %d", migration.To, compatibility.SchemaMax)
-		}
-		if err := validateMigrationTarget(migration.Target); err != nil {
-			return err
-		}
-		if previousID != "" {
-			switch {
-			case migration.ID == previousID:
-				return errorAt(childPath(migrationPath, "id"), "manifest.duplicate-migration", "migration id %q appears twice", migration.ID)
-			case migration.ID < previousID:
-				return errorAt(childPath(migrationPath, "id"), "manifest.unsorted-migrations", "migration id %q is out of byte order after %q", migration.ID, previousID)
-			}
-		}
-		previousID = migration.ID
-	}
-	return nil
-}
-
-func validateMigrationTarget(value string) error {
-	if value == "appliance.yaml" {
-		return nil
-	}
-	if strings.HasPrefix(value, "bittern-data:") {
-		name := strings.TrimPrefix(value, "bittern-data:")
-		if migrationIDRE.MatchString(name) {
-			return nil
-		}
-	}
-	return errorAt("$.subsystems.migrations", "manifest.migration-target", "migration target %q is not appliance.yaml or bittern-data:<name>", value)
 }
 
 func validateFilePath(value, path string) error {

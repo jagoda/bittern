@@ -183,6 +183,87 @@ func TestManifestAcceptsPlainTar(t *testing.T) {
 	}
 }
 
+func TestManifestReadsDeclarationsFromPayload(t *testing.T) {
+	_, _, keyID := newReleaseKey(t)
+	unitSource := "usr/lib/bittern/units/bittern-bundle-example.service"
+	unitContent := []byte(packedUnitContent)
+	declarations := &release.Declarations{
+		SchemaVersion: release.DeclarationsSchemaVersion,
+		Units: []release.Unit{{
+			Name:    "bittern-bundle-example.service",
+			Source:  unitSource,
+			Path:    "/etc/systemd/system/bittern-bundle-example.service",
+			Mode:    "0644",
+			Owner:   "root:root",
+			SHA256:  sha256Hex(unitContent),
+			Enabled: true,
+		}},
+	}
+	canonical, err := declarations.Canonical([]release.File{{
+		Path:   unitSource,
+		Size:   int64(len(unitContent)),
+		SHA256: sha256Hex(unitContent),
+		Mode:   "0644",
+	}}, release.Compatibility{
+		Arch: release.ArchAMD64, OSGenerationMin: 1, OSGenerationMax: 1,
+		SchemaMin: 1, SchemaMax: 2, UpdaterMin: 1,
+	})
+	if err != nil {
+		t.Fatalf("canonical declarations: %v", err)
+	}
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "payload.tar.gz")
+	writePayloadArchive(t, payloadPath, []tarEntry{
+		{name: release.DeclarationsPath, mode: 0o644, body: string(canonical)},
+		{name: unitSource, mode: 0o644, body: string(unitContent)},
+	}, true)
+	outPath := filepath.Join(dir, "manifest.json")
+	code, _, stderr := runCommand(t, "", manifestArgs(payloadPath, outPath, keyID)...)
+	if code != exitOK {
+		t.Fatalf("manifest exited %d: %s", code, stderr)
+	}
+	manifest, err := release.ParseManifest(readFile(t, outPath))
+	if err != nil {
+		t.Fatalf("the declarations-bearing manifest does not parse: %v", err)
+	}
+	if manifest.ManifestVersion != release.ManifestVersionV1 || manifest.Subsystems != nil {
+		t.Fatalf("the manifest changed field set: %+v", manifest)
+	}
+	found := false
+	for _, file := range manifest.Files {
+		if file.Path == release.DeclarationsPath && file.SHA256 == sha256Hex(canonical) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the manifest does not list the declarations file with its digest: %+v", manifest.Files)
+	}
+}
+
+func TestManifestRefusesDeclaredUnitNotCarried(t *testing.T) {
+	_, _, keyID := newReleaseKey(t)
+	// The document names a unit source the archive does not carry, so it
+	// cannot be canonicalized against the file list; write it directly in the
+	// canonical field order to model an archive built by another tool.
+	canonical := `{"schema_version":1,"units":[{"enabled":true,"mode":"0644","name":"bittern-bundle-example.service","owner":"root:root","path":"/etc/systemd/system/bittern-bundle-example.service","sha256":"` + sha256Hex([]byte(packedUnitContent)) + `","source":"usr/lib/bittern/units/missing.service"}]}`
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "payload.tar.gz")
+	writePayloadArchive(t, payloadPath, []tarEntry{
+		{name: release.DeclarationsPath, mode: 0o644, body: canonical},
+	}, true)
+	outPath := filepath.Join(dir, "manifest.json")
+	code, _, stderr := runCommand(t, "", manifestArgs(payloadPath, outPath, keyID)...)
+	if code == exitOK {
+		t.Fatal("manifest accepted declarations that name a unit the payload does not carry")
+	}
+	if !strings.Contains(stderr, "declarations.unit-source") {
+		t.Fatalf("stderr does not name the unit source rule:\n%s", stderr)
+	}
+	if _, err := os.Lstat(outPath); !os.IsNotExist(err) {
+		t.Fatalf("a rejected archive still wrote a manifest: %v", err)
+	}
+}
+
 func TestManifestRejectsUnsupportedArchiveEntries(t *testing.T) {
 	cases := []struct {
 		name    string
