@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/redact"
 )
 
 func loadRenderFixture(t *testing.T, relative string) []File {
@@ -357,5 +358,57 @@ func TestFrigateCameraSecretsCarryOneAccountForTwoProfiles(t *testing.T) {
 	if !strings.HasSuffix(mainURL, "/Streaming/Channels/101?transport=tcp") ||
 		!strings.HasSuffix(subURL, "/Streaming/Channels/102") {
 		t.Fatalf("built URLs do not carry their own paths: %q %q", mainURL, subURL)
+	}
+}
+
+func TestCredentialedProfilesRenderOnePlaceholderPerProfile(t *testing.T) {
+	files := loadRenderFixture(t, "tests/render/profiles/appliance.yaml")
+	configFile := fileNamed(t, files, "frigate/config.yml")
+	for _, want := range []string{
+		"driveway_main: '{FRIGATE_CAMERA_DRIVEWAY_RTSP_URL}'",
+		"driveway_sub: '{FRIGATE_CAMERA_DRIVEWAY_SUB_RTSP_URL}'",
+	} {
+		if !strings.Contains(configFile, want) {
+			t.Errorf("config.yml lacks %q:\n%s", want, configFile)
+		}
+	}
+	for _, forbidden := range []string{"rtsp://", "10.110.0.20", "viewer", "s3cret"} {
+		if strings.Contains(configFile, forbidden) {
+			t.Errorf("config.yml contains %q for a credentialed camera:\n%s", forbidden, configFile)
+		}
+	}
+	cfg, validationErrors := config.Load(filepath.Join(repoRoot(t), "tests/render/profiles/appliance.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("fixture did not validate: %v", validationErrors)
+	}
+	driveway := cfg.Cameras[0]
+	main, ok := FrigateStreamPlaceholder(driveway, "main")
+	if !ok || main != "{FRIGATE_CAMERA_DRIVEWAY_RTSP_URL}" {
+		t.Fatalf("main placeholder = %q ok=%v", main, ok)
+	}
+	sub, ok := FrigateStreamPlaceholder(driveway, "sub")
+	if !ok || sub != "{FRIGATE_CAMERA_DRIVEWAY_SUB_RTSP_URL}" {
+		t.Fatalf("sub placeholder = %q ok=%v", sub, ok)
+	}
+	if main == sub {
+		t.Fatalf("both profiles produced the same placeholder %q", main)
+	}
+}
+
+func TestGeneratedFilesContainNoCredentialURL(t *testing.T) {
+	for _, fileName := range []string{
+		"tests/render/credentialed-profiles/appliance.yaml",
+		"tests/render/profiles/appliance.yaml",
+		"schema/examples/poc-gk41.yaml",
+		"schema/examples/four-cameras.yaml",
+	} {
+		t.Run(filepath.Base(fileName), func(t *testing.T) {
+			for _, file := range loadRenderFixture(t, fileName) {
+				content := string(file.Data)
+				if redactor := redact.New(); redactor.String(content) != content {
+					t.Errorf("%s contains a credential form; generated files must carry placeholders, not values", file.Path)
+				}
+			}
+		})
 	}
 }

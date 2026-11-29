@@ -56,6 +56,19 @@ Bittern release on upstream advisories and on config-migration tests for the pin
   `cam0` as the reliable path, then DHCP reservations after adoption. A camera at a static vendor
   fallback address such as `192.168.1.64` uses the manual URL fallback.
 
+## Config environment substitution
+
+Rechecked 2026-11-29 against the pinned Frigate 0.18.3 source and the go2rtc 1.9.14 it bundles.
+Frigate substitutes single-brace `{FRIGATE_NAME}` placeholders from the container environment in
+camera input paths and, before writing its go2rtc config, in go2rtc stream definitions. The
+substitution source is `frigate/config/env.py`; the go2rtc preprocessing is
+`docker/main/rootfs/usr/local/go2rtc/create_config.py`; the go2rtc version is selected in
+`docker/main/Dockerfile`. Sources are recorded with the access date in
+[the credentials note](../notes/2026-11-29-credentials-in-generated-config.md). Bittern supplies
+the environment from the mode 0600 `cameras.env` through compose `env_file`, so `config.yml` carries
+placeholders only. go2rtc's `${ENV_VAR}` form is not the path: Frigate formats the braces first and
+rejects the `${VAR}` form in a restricted source.
+
 ## Security posture
 
 Frigate assumes a trusted LAN and an operator who understands its ports. A non-technical owner

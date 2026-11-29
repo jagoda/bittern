@@ -1,6 +1,6 @@
 # Principles
 
-- Last reviewed: 2026-11-23
+- Last reviewed: 2026-11-29
 - Process: [Findings and principles process](notes/2026-11-15-findings-and-principles-process.md),
   [engineering quality](engineering/README.md)
 - Applies to: every finding and every change, as recorded in [AGENTS.md](../AGENTS.md) and the
@@ -41,6 +41,7 @@ tracker.
 | EN-4 | The second occurrence of a defect class triggers an audit of the class | Network path notes, reboot failures |
 | EN-5 | A planned-case matrix proves the plan runs; adversarial state proves the invariants | Update engine audit |
 | EN-6 | A fixture must carry realistic data volumes, not a size that hides the defect | Live view real-camera sizing |
+| EN-7 | A safety guard that fires is a missing test; a credential field needs a generated-file scan | Update guard false positive, 2026-11-29 |
 | OP-1 | A repeated manual bridge becomes an idempotent script whose dry run covers the real path | GK41 manual bridges, BIT-016, release call path |
 | OP-2 | An irreversible step has a verifiable completion path that does not need a new generation | Publish recovery note |
 | SEC-1 | A secret has one storage location and a redaction test | ADR 0010, camera credential tests |
@@ -553,6 +554,29 @@ does not apply gets a one-line reason in the review.
   live phase in [tests/qemu/run.py](../tests/qemu/run.py), and the UI review asks what realistic
   size the fixture used ([review.md](design/review.md#widths)).
 
+### EN-7 A safety guard that fires is a missing test
+
+- Date: 2026-11-29
+- Rule: A safety guard that fires in the field is a missing regression test, not only an incident.
+  Add the test at the contract boundary before changing the guard. Every new field that carries a
+  credential gets a generated-file scan test that reads every generated file except the mode 0600
+  secrets environment file, names the file and key on failure, and never prints the value. A guard
+  must match credential values and credential forms, not key names or ordinary words that contain a
+  short value.
+- Evidence: The [credentials in generated configuration](notes/2026-11-29-credentials-in-generated-config.md)
+  note records an update that rolled back because the rendered-file guard matched the camera
+  username `admin` inside the product key `auth.reset_admin_password`. The per-profile credential
+  change had added account fragments to the staged apply guard but no generated-file scan test, and
+  the old guard compared raw file bytes. The complete URL was never in the file.
+- Do: Add a fixture with a credentialed camera and two profiles, scan every generated file for every
+  stored credential value, and assert that a guard failure names the file and the key.
+- Don't: Treat "the guard fired" as proof of a leak, fix only the message, or let a short username
+  match an unrelated key or comment.
+- Check: `TestApplyStagedAcceptsCredentialedProfiles`,
+  `TestApplyStagedGeneratedFilesCarryNoStoredCredential`,
+  `TestApplyGuardNamesTheFileAndKeyWithoutTheValue` and the
+  `tests/render/credentialed-profiles` golden run in `make check`.
+
 ## Operations
 
 ### OP-1 A repeated manual bridge becomes an idempotent script whose dry run covers the real path
@@ -625,8 +649,10 @@ does not apply gets a one-line reason in the review.
   only on the local console or in the fragment. A complete URL is accepted for compatibility and
   migrated, not written again.
 - Don't: Put a camera password in `appliance.yaml`, a query string, a log line, or a support bundle.
-- Check: The redaction tests, the applier tests, and the BIT-019 scan of the journal, logs, status,
-  and support bundle cover the new secret. A security review rejects a secret without a leak test.
+- Check: The redaction tests, the applier tests, the generated-file scan in
+  [EN-7](#en-7-a-safety-guard-that-fires-is-a-missing-test), and the BIT-019 scan of the journal,
+  logs, status, and support bundle cover the new secret. A security review rejects a secret without
+  a leak test.
 
 ## Research
 

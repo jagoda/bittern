@@ -150,6 +150,40 @@ func (r *Redactor) String(value string) string {
 	return value
 }
 
+// Leaks reports whether value carries a secret. It is the leak-scan form of
+// String: a registered value is a leak when it is the whole value, when it is
+// a complete URL, or when it is a long literal substring, and a credential form
+// is a leak wherever it appears. A short username or password inside an
+// ordinary word is not a leak, so a key such as auth.reset_admin_password does
+// not match a camera username of admin.
+func (r *Redactor) Leaks(value string) bool {
+	if value == "" {
+		return false
+	}
+	if r != nil {
+		r.mu.RLock()
+		literals := append([]string(nil), r.literals...)
+		r.mu.RUnlock()
+		for _, secret := range literals {
+			if value == secret {
+				return true
+			}
+			if strings.Contains(secret, "://") && strings.Contains(value, secret) {
+				return true
+			}
+			if len(secret) >= 12 && strings.Contains(value, secret) {
+				return true
+			}
+		}
+	}
+	for _, pattern := range patterns {
+		if pattern.expression.MatchString(value) {
+			return true
+		}
+	}
+	return false
+}
+
 // Bytes is String for a byte slice.
 func (r *Redactor) Bytes(value []byte) []byte {
 	if len(value) == 0 {

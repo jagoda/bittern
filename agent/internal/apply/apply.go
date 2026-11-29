@@ -186,14 +186,10 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 	}
 	if envData != nil {
 		redactor.Add(envValues...)
-		// The rendered-file leak check needs the complete URLs, not a short
-		// username or password that can occur inside an ordinary word. The
-		// log redactor keeps every value.
-		for _, value := range envValues {
-			if strings.Contains(value, "://") {
-				secretRedactor.Add(value)
-			}
-		}
+		// The rendered-file guard registers every camera value. The scanner
+		// checks generated values and comments, not keys, so a username such
+		// as admin cannot match the product key auth.reset_admin_password.
+		secretRedactor.Add(envValues...)
 		for _, file := range options.ExtraFiles {
 			source := strings.TrimPrefix(file.Path, "./")
 			if source == "frigate/cameras.env" || file.Destination == "var/lib/bittern/frigate/cameras.env" {
@@ -779,9 +775,11 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 			return nil, nil, fmt.Errorf("apply: target %s has no generated data", target.Source)
 		}
 		if target.Destination != strings.TrimPrefix(render.FrigateCameraEnvPath, "/") {
-			secret := redactor.String(string(data))
-			if secret != string(data) {
-				return nil, nil, fmt.Errorf("apply: generated file %s contains a secret value", target.Source)
+			if location, found := generatedSecretLocation(target.Source, data, redactor); found {
+				// The path is built from generated keys, so redact it too: a key
+				// must never carry a credential into an error message.
+				safeLocation := redactor.String(location)
+				return nil, nil, fmt.Errorf("apply: generated file %s contains a secret value at %s; the renderer must not write credentials, and a camera URL belongs in %s behind a {FRIGATE_...} placeholder", target.Source, safeLocation, render.FrigateCameraEnvPath)
 			}
 		}
 		mode := modes[target.Source]

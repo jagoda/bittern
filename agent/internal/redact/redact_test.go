@@ -118,3 +118,27 @@ func TestShortValuesAreIgnored(t *testing.T) {
 		t.Fatalf("short values were redacted: %q", output)
 	}
 }
+
+func TestLeaksMatchesValuesNotWords(t *testing.T) {
+	redactor := New("admin", "side", "camera-pass-91bc", "rtsp://viewer:camera-pass-91bc@10.110.0.20:554/stream1")
+	cases := []struct {
+		name  string
+		value string
+		leak  bool
+	}{
+		{name: "product key", value: "false", leak: false},
+		{name: "ordinary word containing a short username", value: "outside this pool", leak: false},
+		{name: "short username as a whole value", value: "admin", leak: true},
+		{name: "long password inside a longer value", value: "prefix camera-pass-91bc suffix", leak: true},
+		{name: "complete URL", value: "rtsp://viewer:camera-pass-91bc@10.110.0.20:554/stream1", leak: true},
+		{name: "unregistered URL credentials", value: "rtsp://viewer:another@10.110.0.20/stream1", leak: true},
+		{name: "password assignment", value: "password=short", leak: true},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := redactor.Leaks(testCase.value); got != testCase.leak {
+				t.Fatalf("Leaks(%q) = %v, want %v", testCase.value, got, testCase.leak)
+			}
+		})
+	}
+}

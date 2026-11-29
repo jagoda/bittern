@@ -10,6 +10,7 @@ temporary directory and compares the tree byte for byte.
 | `ipv6-off` | `ipv6-off/appliance.yaml` | `ipv6-off/expected/` | `cam0` is IPv4-only; Tailscale adds no inbound tailnet service rule; `lan0` matches by MAC and `cam0` by PCI path in the `.link` files |
 | `poc-gk41` | `schema/examples/poc-gk41.yaml` | `poc-gk41/expected/` | Coral USB detection plus VAAPI decode: `/dev/bus/usb`, `/dev/dri`, and the numeric `video` (44) and `render` (992) GIDs |
 | `hailo-qsv` | `hailo-qsv/appliance.yaml` | `hailo-qsv/expected/` | Hailo-8 detection plus QSV decode: `/dev/hailo0` and `/dev/dri`, with no `/dev/bus/usb`; direct RTSP URLs and no env file |
+| `credentialed-profiles` | `credentialed-profiles/appliance.yaml` | `credentialed-profiles/expected/` | One camera with `credentials_ref` and distinct ONVIF main and sub profiles; `config.yml` carries two `{FRIGATE_CAMERA_...}` placeholders and compose points at the mode 0600 env file |
 | `no-cameras` | `no-cameras/appliance.yaml` | `no-cameras/expected/` | No Frigate config, compose file, or unit, because Frigate with zero cameras is not a valid service; chrony still serves the configured camera network |
 | `camera-role-absent` | Built in the test, with no `cam0` address | `camera-role-absent/expected/` | The chrony server is disabled with `port 0` rather than binding every address, no `allow` line is rendered, and nftables accepts no NTP packet |
 | `reserved-camera` | `reserved-camera/appliance.yaml` | `reserved-camera/expected/` | A camera inside the dynamic pool with a MAC renders `dnsmasq/reservations.conf` with one `dhcp-host` entry; a camera without a MAC is rejected |
@@ -55,10 +56,16 @@ A case with at least one enabled camera also has:
 (`bittern-image-prewarm.service`) downloads the pinned reference in the background, and the compose
 start uses the local image.
 
-The POC and four-camera goldens use `credentials_ref`, so their configs contain env placeholders and
-their compose files reference `/var/lib/bittern/frigate/cameras.env`. The Hailo case has no
-`credentials_ref`, so its configs contain direct URLs and its compose file has no `env_file`. The
-goldens never contain a credential value or a full URL for a secret-backed camera.
+The POC, four-camera and credentialed-profile goldens use `credentials_ref`, so their configs
+contain env placeholders and their compose files reference
+`/var/lib/bittern/frigate/cameras.env`. The Hailo case has no `credentials_ref`, so its configs
+contain direct URLs and its compose file has no `env_file`. The goldens never contain a credential
+value or a full URL for a secret-backed camera.
+
+`TestCredentialedProfilesRenderOnePlaceholderPerProfile` asserts the two distinct profile
+placeholders, and `TestGeneratedFilesContainNoCredentialURL` scans every generated file in the
+credentialed fixtures for a credential form. The apply package adds the value-level scan across the
+staged and live files, so this suite checks the renderer contract rather than only its bytes.
 
 The `hailo-qsv` case sets `hardware.detector.device` to a PCI address to prove the renderer uses
 Frigate's `hailo8l` detector with the product transport (`PCIe`) rather than copying a PCI address

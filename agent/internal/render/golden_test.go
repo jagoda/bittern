@@ -55,6 +55,11 @@ var goldenCases = []goldenCase{
 		expectedDir: "tests/render/profiles/expected",
 	},
 	{
+		name:        "credentialed-profiles",
+		configPath:  "tests/render/credentialed-profiles/appliance.yaml",
+		expectedDir: "tests/render/credentialed-profiles/expected",
+	},
+	{
 		name:        "overlap",
 		configPath:  "tests/render/overlap/appliance.yaml",
 		expectedDir: "tests/render/overlap/expected",

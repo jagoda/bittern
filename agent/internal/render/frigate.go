@@ -278,25 +278,57 @@ func FrigateCameraSecrets(cfg *config.Config) []FrigateCameraSecret {
 	}
 	secrets := make([]FrigateCameraSecret, 0, len(cfg.Cameras)*len(livestream.Profiles()))
 	for _, camera := range cfg.Cameras {
-		if camera.CredentialsRef == nil || strings.TrimSpace(*camera.CredentialsRef) == "" {
+		main, ok := frigateCameraSecret(camera, livestream.ProfileMain)
+		if !ok {
 			continue
 		}
-		secrets = append(secrets, FrigateCameraSecret{
-			CameraID:  camera.ID,
-			SecretKey: strings.TrimSpace(*camera.CredentialsRef),
-			EnvName:   FrigateRTSPEnvName(camera.ID),
-			Profile:   livestream.ProfileMain,
-		})
-		if hasDistinctSubProfile(camera) {
-			secrets = append(secrets, FrigateCameraSecret{
-				CameraID:  camera.ID,
-				SecretKey: strings.TrimSpace(*camera.CredentialsRef),
-				EnvName:   FrigateSubRTSPEnvName(camera.ID),
-				Profile:   livestream.ProfileSub,
-			})
+		secrets = append(secrets, main)
+		sub, ok := frigateCameraSecret(camera, livestream.ProfileSub)
+		if ok && sub.EnvName != main.EnvName {
+			secrets = append(secrets, sub)
 		}
 	}
 	return secrets
+}
+
+// frigateCameraSecret maps one profile to its env var. A camera with one
+// stream maps both profile names to the main env var, so the renderer and
+// apply always agree on the placeholder and the env file line.
+func frigateCameraSecret(camera config.Camera, profile string) (FrigateCameraSecret, bool) {
+	if camera.CredentialsRef == nil || strings.TrimSpace(*camera.CredentialsRef) == "" {
+		return FrigateCameraSecret{}, false
+	}
+	envName := FrigateRTSPEnvName(camera.ID)
+	switch profile {
+	case livestream.ProfileMain:
+	case livestream.ProfileSub:
+		if hasDistinctSubProfile(camera) {
+			envName = FrigateSubRTSPEnvName(camera.ID)
+		}
+	default:
+		return FrigateCameraSecret{}, false
+	}
+	return FrigateCameraSecret{
+		CameraID:  camera.ID,
+		SecretKey: strings.TrimSpace(*camera.CredentialsRef),
+		EnvName:   envName,
+		Profile:   profile,
+	}, true
+}
+
+// FrigateStreamPlaceholder returns the config placeholder for one profile. It
+// is the only path by which a credentialed stream enters config.yml. Frigate
+// 0.18.3 substitutes single-brace {FRIGATE_*} placeholders from the container
+// environment in camera input paths and in go2rtc streams; compose supplies
+// that environment from the mode 0600 cameras.env file. The pinned 0.18.3
+// source and bundled go2rtc 1.9.14 are recorded in
+// docs/notes/2026-11-29-credentials-in-generated-config.md.
+func FrigateStreamPlaceholder(camera config.Camera, profile string) (string, bool) {
+	secret, ok := frigateCameraSecret(camera, profile)
+	if !ok {
+		return "", false
+	}
+	return "{" + secret.EnvName + "}", true
 }
 
 // hasDistinctSubProfile reports whether the camera has a sub profile whose path
@@ -648,18 +680,13 @@ func cameraRTSPPath(camera config.Camera) string {
 	return cameraStreamSource(camera, livestream.ProfileMain)
 }
 
-// cameraStreamSource is the go2rtc source for one profile. The environment
-// placeholder supplies a credentialed camera's complete RTSP URL, so a camera
-// with credentials_ref keeps that one URL for both keys until the secrets
-// interface carries one URL per profile. Without a credential reference the
+// cameraStreamSource is the go2rtc source for one profile. A credentialed
+// camera gets the placeholder for that profile, so main and sub keep distinct
+// URLs while config.yml carries no value. Without a credential reference the
 // profile path is rendered directly and a profile path takes precedence.
 func cameraStreamSource(camera config.Camera, profile string) string {
-	if camera.CredentialsRef != nil && strings.TrimSpace(*camera.CredentialsRef) != "" {
-		envName := FrigateRTSPEnvName(camera.ID)
-		if profile == livestream.ProfileSub && hasDistinctSubProfile(camera) {
-			envName = FrigateSubRTSPEnvName(camera.ID)
-		}
-		return "{" + envName + "}"
+	if placeholder, ok := FrigateStreamPlaceholder(camera, profile); ok {
+		return placeholder
 	}
 	return directRTSPURL(camera, camera.StreamPath(profile))
 }
