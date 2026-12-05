@@ -332,6 +332,12 @@ p {
   color: var(--color-notice-text);
 }
 
+.notice-degraded {
+  border-color: var(--color-degraded-text);
+  background: var(--color-degraded-surface);
+  color: var(--color-degraded-text);
+}
+
 .preview-notice {
   display: inline-block;
   max-width: 100%;
@@ -2064,6 +2070,12 @@ body.recordings-page h1 {
   align-items: flex-end;
   gap: var(--space-8);
   min-inline-size: 0;
+  margin: 0;
+}
+
+.playback-range-form {
+  min-inline-size: 0;
+  margin: 0;
 }
 
 .playback-day-field {
@@ -2246,6 +2258,23 @@ body.recordings-page h1 {
   gap: var(--space-8);
 }
 
+.recordings-transport[hidden],
+.recordings-transport .button[hidden],
+.playback-grid[hidden],
+.playback-range-form[hidden],
+.playback-transport-word[hidden],
+.recordings-degraded[hidden] {
+  display: none;
+}
+
+.recordings-degraded {
+  margin-block: 0;
+}
+
+.recordings-degraded p {
+  margin-block-end: var(--space-8);
+}
+
 .recordings-transport a {
   display: inline-flex;
   align-items: center;
@@ -2281,7 +2310,8 @@ body.recordings-page h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-24) var(--space-8) var(--space-8);
+  padding: var(--space-48) var(--space-8) var(--space-8);
+  overflow: hidden;
   background: var(--color-text);
   color: var(--color-on-scrim);
   font: var(--type-meta);
@@ -2327,7 +2357,7 @@ body.recordings-page h1 {
     grid-row: 2;
   }
 
-  .playback-range {
+  .playback-range-form {
     grid-column: 2;
     grid-row: 1 / span 2;
   }

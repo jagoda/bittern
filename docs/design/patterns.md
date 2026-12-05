@@ -323,9 +323,10 @@ one next action.
 | Session ended | page and player | The player stops, one top-level sign-in replaces the page, and the minute survives the round trip in `next`. | sign in |
 | No JavaScript | page | The day control, the readout, one "Open" submit, the JavaScript sentence, and Live. | "Open" |
 
-Three rules carry a limit in this slice: PB5's glyph half is deferred with the schema reason, PB9 is
-`n/a` because the timeline never overlays, and PB11 is gated rather than deferred. A rule marked as a
-limit states why, so the next reader does not read the gap as a pass.
+Two rules carry a limit in this slice: PB5's glyph half is deferred with the schema reason, and PB9
+is `n/a` because the timeline never overlays. PB11 is implemented by the no-JavaScript browser case.
+A rule marked as a limit states why, so the next reader does not read the gap as a pass. The first
+slice landed on 2026-12-05; its browser cases are in `tests/browser/recordings.mjs`.
 
 **Rules.**
 
@@ -341,7 +342,7 @@ limit states why, so the next reader does not read the gap as a pass.
 | PB8 | When the recordings cannot be read, the page renders no player, names the reason, and offers one repair action that lands on status. | Q5 and Q7; the media-unavailable state at four widths. |
 | PB9 | The timeline sits in normal flow and never overlays the panes. If a later slice overlays it, the 30 percent budget in LV16 decides. | `n/a`: the rule is satisfied by not overlaying, so no overlay case exists to check. Reopen it if an overlay is proposed. |
 | PB10 | The cursor is a native range: arrows move one minute, Home and End go to the first and last recorded minute, and the page adds no second arrow-key scope. The pane wall's arrow geometry applies only while the wall has focus. | Q6; the keyboard pass with the rail focused and then the wall focused. |
-| PB11 | Without JavaScript the page renders the day control, the readout, one "Open" submit, the sentence that playing a recording needs JavaScript, and the Live exit. It does not promise a still frame. | Q5 and Q14; the no-JavaScript template path. Gated, not deferred. |
+| PB11 | Without JavaScript the page renders the day control, the readout, one "Open" submit, the sentence that playing a recording needs JavaScript, and the Live exit. It does not promise a still frame. | Q5 and Q14; the no-JavaScript browser case, which also checks that the rail, transport and wall are not visible. |
 | PB12 | The media box is reserved before the first frame, so changing the cursor never moves the layout and the transport stays usable while a pane opens. | Q4; the reserved-box check at four widths. |
 
 **Review checks.** Walk the state matrix with a fixture that has one continuous camera, one camera

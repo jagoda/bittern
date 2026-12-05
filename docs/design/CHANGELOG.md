@@ -35,7 +35,9 @@ a date-stamped batch of class changes; the date is how it maps to an app release
 - Evidence: [the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md), the
   decided media path in [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md),
   and the page decision in [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md). The
-  component has no template yet, so its browser cases land with the frontend change.
+  template and the browser cases landed on 2026-12-05: the recordings page renders the component, and
+  `tests/browser/recordings.mjs` covers playing, paused, scrubbing, gap, one-pane gap, out-of-day,
+  nothing retained, media unavailable and no JavaScript at four widths.
 
 - Class: pattern
 - What changed: added the [Recordings](patterns.md#recordings) pattern with rules PB1 to PB12, and the

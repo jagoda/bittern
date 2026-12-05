@@ -282,15 +282,29 @@ func TestLayoutCookieCarriesPerPaneQuality(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	writeLiveLayout(recorder, layout)
 	cookies := recorder.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("cookies = %d, want 1", len(cookies))
+	if len(cookies) != 2 {
+		t.Fatalf("cookies = %d, want the new layout cookie and the expired legacy path", len(cookies))
 	}
-	cookie := cookies[0]
-	if cookie.Name != liveLayoutCookieName {
-		t.Fatalf("cookie name = %q", cookie.Name)
+	var cookie *http.Cookie
+	var legacy *http.Cookie
+	for _, candidate := range cookies {
+		if candidate.Name != liveLayoutCookieName {
+			t.Fatalf("cookie name = %q", candidate.Name)
+		}
+		if candidate.Path == "/ui/live" {
+			legacy = candidate
+			continue
+		}
+		cookie = candidate
 	}
-	if cookie.Path != "/ui/live" {
-		t.Fatalf("cookie path = %q, want /ui/live", cookie.Path)
+	if cookie == nil {
+		t.Fatal("the shared /ui layout cookie was not written")
+	}
+	if cookie.Path != "/ui" {
+		t.Fatalf("cookie path = %q, want /ui", cookie.Path)
+	}
+	if legacy == nil || legacy.MaxAge >= 0 {
+		t.Fatalf("legacy /ui/live cookie = %#v, want an expiry", legacy)
 	}
 	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("cookie flags = HttpOnly %v Secure %v SameSite %v", cookie.HttpOnly, cookie.Secure, cookie.SameSite)

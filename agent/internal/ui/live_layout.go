@@ -385,10 +385,23 @@ func (layout liveLayout) cookieValue() string {
 }
 
 func writeLiveLayout(w http.ResponseWriter, layout liveLayout) {
+	// The layout is per device, not per route: the recordings wall reads the
+	// same cookie as live (ADR 0044). The old /ui/live path is expired on the
+	// next write so a browser that saved a layout before this change does not
+	// send two values under one name.
+	http.SetCookie(w, &http.Cookie{
+		Name:     liveLayoutCookieName,
+		Value:    "",
+		Path:     BasePath + "/live",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
 	http.SetCookie(w, &http.Cookie{
 		Name:     liveLayoutCookieName,
 		Value:    layout.cookieValue(),
-		Path:     BasePath + "/live",
+		Path:     BasePath,
 		MaxAge:   liveLayoutCookieMaxAge,
 		HttpOnly: true,
 		Secure:   true,

@@ -97,9 +97,10 @@ type recordingsView struct {
 	OutOfDayClock   string
 	OutOfDayURL     string
 
-	BackURL    string
-	ForwardURL string
-	RetryURL   string
+	BackURL        string
+	ForwardURL     string
+	DegradedText   string
+	HasUnavailable bool
 }
 
 // cameraRecording is one displayed camera's summary for the selected day.
@@ -159,13 +160,12 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		Retention:   retention,
 		Layout:      grid.Layout,
 		LayoutValue: grid.LayoutValue,
-		RetryURL:    playbackBasePath,
 	}
-	view.Days = playbackIncludeAskedDay(view.Days, dayStart, retained)
+	view.Days = playbackIncludeAskedDay(view.Days, dayStart)
 	if len(displayed) == 0 {
 		view.Empty = true
 		view.EmptyTitle = "No cameras on this wall"
-		view.EmptyMessage = "Open Live to see the wall, or open Cameras to manage which cameras are enabled."
+		view.EmptyMessage = "Open Live to see the wall."
 		playbackSetCursor(&view, now.Unix(), location)
 		h.renderRecordingsPage(w, r, view)
 		return
@@ -176,11 +176,11 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	days, err := client.recordingDays(ctx, zone)
 	if err != nil {
-		h.renderRecordingsUnavailable(w, r, view, "The recording service did not answer, so recordings are not available right now. Nothing was changed.")
+		h.renderRecordingsUnavailable(w, r, view, "Bittern cannot read the recordings right now. Nothing was changed.")
 		return
 	}
 	view.Days = playbackDayOptions(now, location, retention, days, day)
-	view.Days = playbackIncludeAskedDay(view.Days, dayStart, retained)
+	view.Days = playbackIncludeAskedDay(view.Days, dayStart)
 	if nearest, ok := playbackNearestRecordedDay(dayStart, earliest, today, days); ok {
 		view.NearestDayLabel = playbackDayLabel(nearest)
 		view.NearestDayURL = playbackDayURL(nearest.Format("2006-01-02"))
@@ -223,7 +223,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	firstHour, lastHour, hasFootage := playbackHourSpan(aggregated)
 	if !hasFootage {
 		if anyUnavailable {
-			h.renderRecordingsUnavailable(w, r, view, "Some recordings could not be read, so the timeline for this day is not available. Nothing was changed.")
+			h.renderRecordingsUnavailable(w, r, view, "Bittern cannot read every recording for this day. Nothing was changed.")
 			return
 		}
 		view.NothingRetained = true
@@ -249,7 +249,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	}
 	minStart, maxEnd, haveBounds, err := recordingBounds(ctx, client, recordings, dayStart, lower, upper)
 	if err != nil {
-		h.renderRecordingsUnavailable(w, r, view, "The recording service did not return the recording range for this day, so playback is not available right now. Nothing was changed.")
+		h.renderRecordingsUnavailable(w, r, view, "Bittern cannot read the recordings for this day right now. Nothing was changed.")
 		return
 	}
 	if !haveBounds || maxEnd <= minStart {
@@ -323,13 +323,20 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !recording.available:
 			tile.State = "unavailable"
-			tile.StateText = fmt.Sprintf("Recordings are not available for %s.", recording.camera.Name)
+			tile.StateText = fmt.Sprintf("%s is not available.", recording.camera.Name)
 		case recording.hours[localCursor.Hour()] > 0:
 			tile.State = "loading"
 			tile.StateText = fmt.Sprintf("Loading recording at %s.", localCursor.Format("15:04"))
 			tile.MediaURL = playbackMediaURL(recording.camera.ID, cursor, windowEnd)
 		}
 		view.Tiles = append(view.Tiles, tile)
+	}
+	view.DegradedText = playbackDegradedText(view.Tiles, localCursor)
+	for _, tile := range view.Tiles {
+		if tile.State == "unavailable" {
+			view.HasUnavailable = true
+			break
+		}
 	}
 
 	h.renderRecordingsPage(w, r, view)
@@ -484,6 +491,60 @@ func playbackCount(value int64, unit string) string {
 	return strconv.FormatInt(value, 10) + " " + unit + "s"
 }
 
+// playbackDegradedText names what still works when at least one pane has no
+// picture, so the wall is not the only place the owner can see the section is
+// degraded. The band is only rendered when one pane can play, because a wall
+// with no playable pane is already the no-recording state in every pane.
+func playbackDegradedText(tiles []recordingTile, cursor time.Time) string {
+	playable := 0
+	var gaps []string
+	var unavailable []string
+	for _, tile := range tiles {
+		switch tile.State {
+		case "loading":
+			playable++
+		case "gap":
+			gaps = append(gaps, tile.CameraName)
+		case "unavailable":
+			unavailable = append(unavailable, tile.CameraName)
+		}
+	}
+	if playable == 0 || len(gaps)+len(unavailable) == 0 {
+		return ""
+	}
+	parts := []string{playbackCount(int64(playable), "camera") + " can play."}
+	if len(gaps) > 0 {
+		names, plural := playbackNameList(gaps)
+		verb := "has"
+		if plural {
+			verb = "have"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s no recording at %s.", names, verb, cursor.Format("15:04")))
+	}
+	if len(unavailable) > 0 {
+		names, plural := playbackNameList(unavailable)
+		verb := "is"
+		if plural {
+			verb = "are"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s not available.", names, verb))
+	}
+	return strings.Join(parts, " ")
+}
+
+func playbackNameList(names []string) (string, bool) {
+	switch len(names) {
+	case 0:
+		return "", false
+	case 1:
+		return names[0], false
+	case 2:
+		return names[0] + " and " + names[1], true
+	default:
+		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1], true
+	}
+}
+
 // recordingBounds queries only each camera's first and last recorded hour.
 func recordingBounds(ctx context.Context, client *playbackFrigateClient, recordings []cameraRecording, dayStart time.Time, lower, upper int64) (int64, int64, bool, error) {
 	minStart := int64(0)
@@ -588,7 +649,7 @@ func playbackDayOptions(now time.Time, location *time.Location, retentionDays in
 	return options
 }
 
-func playbackIncludeAskedDay(options []recordingDayOption, asked time.Time, retained bool) []recordingDayOption {
+func playbackIncludeAskedDay(options []recordingDayOption, asked time.Time) []recordingDayOption {
 	value := asked.Format("2006-01-02")
 	for _, option := range options {
 		if option.Value == value {
@@ -596,9 +657,6 @@ func playbackIncludeAskedDay(options []recordingDayOption, asked time.Time, reta
 		}
 	}
 	label := playbackDayLabel(asked)
-	if !retained {
-		label += " (not retained)"
-	}
 	askedOption := recordingDayOption{
 		Value:    value,
 		Label:    label,

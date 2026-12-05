@@ -68,6 +68,18 @@ const ACTIONS = {
     await page.locator(action.selector).first();
     await pauseRecordings(page, result);
   },
+  // Move the cursor without settling it: the page keeps the last picture and
+  // the readout says where the drag is going, which is the scrubbing state.
+  scrub: async (page, action) => {
+    const offset = Number(action.offset);
+    if (!Number.isFinite(offset)) {
+      throw new Error("scrub action needs a numeric offset in seconds");
+    }
+    await page.locator(action.selector).first().evaluate((element, delta) => {
+      element.value = String(Number(element.value) + delta);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    }, offset);
+  },
   wait: async (page, action) => {
     const state = action.state ?? "visible";
     if (!WAIT_STATES.has(state)) {
@@ -460,6 +472,7 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
     width: width.name,
     failures: [],
     warnings: [],
+    notes: [],
     screenshot: false,
     expanded: false,
   };
@@ -803,6 +816,7 @@ async function main() {
             width: width.name,
             failures: [error.message],
             warnings: [],
+            notes: [],
             screenshot: false,
             expanded: false,
           });
@@ -840,6 +854,7 @@ async function main() {
                 width: width.name,
                 failures: [error.message],
                 warnings: [],
+                notes: [],
                 screenshot: false,
                 expanded: false,
               });
@@ -935,6 +950,12 @@ async function main() {
         console.log(`WARN ${result.label}`);
         for (const warning of result.warnings) {
           console.log(`  - ${warning}`);
+        }
+      }
+      if (result.notes && result.notes.length > 0) {
+        console.log(`NOTE ${result.label}`);
+        for (const note of result.notes) {
+          console.log(`  - ${note}`);
         }
       }
     }

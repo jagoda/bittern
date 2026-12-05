@@ -78,6 +78,9 @@ element:
 | --- | --- | --- |
 | `click` | `selector` | Clicks the first element matching the selector. |
 | `wait` | `selector`; optional `state`; optional `decoded` | Waits for the first element to reach `state` (`attached`, `detached`, `visible`, or `hidden`; default `visible`). With `decoded: true` it then waits for the element to be an `img` that is `complete` with `naturalWidth > 0`. |
+| `pause` | `selector` | Runs the recordings pause check: it waits for a pane to settle, clicks Pause and records the held cursor for the entry's assertions. |
+| `scrub` | `selector`; `offset` | Moves the range by `offset` seconds and dispatches `input` without settling it, so the screenshot is the scrubbing state. |
+| `cookie` | `selector` (validated but unused); `name`; `value`; optional `path` | Sets a first-party cookie and reloads, used to read a saved wall layout. |
 
 The screenshot is written after every action succeeds, so a failed action leaves no image for that
 screen and fails the check. An unknown action, unknown wait state, missing selector, or timeout is a
@@ -89,6 +92,17 @@ clicks `Test picture` on `/ui/cameras`, waits for `img[data-picture-image]` to b
 decoded, then captures and measures that state as `cameras-picture-taken-<width>x<height>.png`. The
 `-expanded` capture still applies.
 
+
+## Recordings checks
+
+`tests/browser/recordings.mjs` walks nine recordings variants at the four widths: playing, paused,
+scrubbing, a four-camera gap, a one-camera gap from the saved layout, out-of-day, nothing retained,
+media unavailable and no JavaScript. It checks the day, rail, transport and wall order; that no pane
+carries a control; the readout's zone suffix; the gap and camera-unavailable pane sentences; the
+degraded band and its Open cameras action; the no-JavaScript surface (day, readout, one Open, the
+JavaScript sentence, Live; no rail, transport or wall); the saved one-pane layout and its rail gap;
+and the pause URL. Each player-bearing case also reads `data-playback-engine` and prints a `NOTE`
+line with the recorded player paths, so the run states whether Chromium used hls.js or native HLS.
 
 ## Live wall checks
 

@@ -13,6 +13,8 @@
   var clock = document.getElementById("playback-clock");
   var stateWord = document.getElementById("playback-transport-state");
   var playButton = document.getElementById("recordings-play");
+  var transportRow = document.querySelector(".recordings-transport");
+  var degraded = document.getElementById("recordings-degraded");
   if (!clock) return;
 
   var zoneElement = document.querySelector("[data-recordings-zone]");
@@ -32,6 +34,7 @@
     startedAt: 0,
     pausedByUser: false,
     scrubbing: false,
+    scrubShown: cursor,
     navigated: false,
     timer: null,
   };
@@ -79,6 +82,10 @@
     return timeText(epoch) + (zoneSuffix ? " " + zoneSuffix : "");
   }
 
+  function minuteEpoch(epoch) {
+    return epoch - (epoch % 60);
+  }
+
   function setStateWord(text) {
     if (!stateWord || stateWord.textContent === text) return;
     stateWord.textContent = text;
@@ -90,12 +97,17 @@
       if (text) player.stateLine.textContent = text;
       player.stateLine.hidden = state === "playing";
     }
+    if (player.showing && state !== "playing") player.showing.hidden = true;
     if (player.video) player.video.hidden = state !== "playing";
   }
 
   function setPlaying(player) {
     if (player.failed) return;
     setPaneState(player, "playing");
+    if (transport.scrubbing && player.showing) {
+      player.showing.textContent = "Showing " + timeText(transport.scrubShown) + ".";
+      player.showing.hidden = false;
+    }
   }
 
   function showGap(player) {
@@ -138,7 +150,9 @@
     if (transport.state === "playing") transport.frozen = currentEpoch();
     stopTicker();
     transport.state = "paused";
-    setStateWord("Paused");
+    // No pane can play. The panes carry the reason; a transport word would
+    // claim a player the page does not have.
+    if (stateWord) stateWord.hidden = true;
     if (playButton) {
       playButton.textContent = "Play";
       playButton.hidden = true;
@@ -157,7 +171,7 @@
     clock.textContent = text;
     if (range) {
       range.setAttribute("aria-valuetext", text);
-      if (transport.state === "playing") range.value = String(epoch);
+      range.value = String(minuteEpoch(epoch));
     }
     markCurrentHour(timeParts(epoch).hour);
   }
@@ -193,7 +207,7 @@
   }
 
   function startTransport() {
-    if (transport.pausedByUser || transport.state === "playing") return;
+    if (transport.pausedByUser || transport.scrubbing || transport.state === "playing") return;
     transport.base = transport.frozen;
     transport.startedAt = Date.now();
     transport.state = "playing";
@@ -238,7 +252,7 @@
 
   function pauseTransport() {
     if (transport.state === "paused" && transport.pausedByUser) return;
-    transport.frozen = currentEpoch();
+    transport.frozen = minuteEpoch(currentEpoch());
     transport.pausedByUser = true;
     transport.state = "paused";
     stopTicker();
@@ -248,6 +262,20 @@
     setStateWord("Paused");
     if (playButton) playButton.textContent = "Play";
     renderClock(transport.frozen);
+    syncURL(transport.frozen);
+  }
+
+  function syncURL(epoch) {
+    var day = form.getAttribute("data-playback-day");
+    if (!day) return;
+    try {
+      var target = new URL(window.location.href);
+      target.searchParams.set("day", day);
+      target.searchParams.set("at", String(minuteEpoch(epoch)));
+      window.history.replaceState(window.history.state, "", target.toString());
+    } catch (error) {
+      // History is best effort; the readout still holds the minute.
+    }
   }
 
   function playTransport() {
@@ -300,6 +328,7 @@
       pane: pane,
       video: video,
       stateLine: pane.querySelector("[data-playback-state-text]"),
+      showing: pane.querySelector("[data-playback-showing]"),
       gapText: pane.getAttribute("data-playback-gap") || "",
       cameraName: nameElement ? nameElement.textContent.trim() : "",
       source: source,
@@ -308,6 +337,7 @@
       usesNative: false,
       probing: false,
     };
+    pane.setAttribute("data-playback-engine", "none");
     if (!source) {
       showUnavailable(player);
       return player;
@@ -327,6 +357,7 @@
       video.load();
       var hls = new HlsClass({ enableWorker: false });
       player.hls = hls;
+      pane.setAttribute("data-playback-engine", "hls");
       hls.attachMedia(video);
       hls.on(HlsClass.Events.MEDIA_ATTACHED, function () {
         hls.loadSource(source);
@@ -362,6 +393,7 @@
     }
 
     player.usesNative = true;
+    pane.setAttribute("data-playback-engine", "native");
     video.preload = "auto";
     var ready = function () {
       setPlaying(player);
@@ -447,19 +479,51 @@
 
   if (range) {
     range.addEventListener("input", function () {
-      transport.scrubbing = true;
+      beginScrub();
       var epoch = number(range.value, cursor);
       var parts = timeParts(epoch);
-      var preview = "To " + parts.hour + ":" + parts.minute;
+      var preview = "To " + parts.hour + ":" + parts.minute + (zoneSuffix ? " " + zoneSuffix : "");
       clock.textContent = preview;
-      range.setAttribute("aria-valuetext", preview + (zoneSuffix ? " " + zoneSuffix : ""));
+      range.setAttribute("aria-valuetext", preview);
       markCurrentHour(parts.hour);
     });
     range.addEventListener("change", function () {
+      clearScrubbing();
       // The browser's ordinary GET carries day and at. The server owns the new
       // minute and the new playlist window.
       form.submit();
     });
+  }
+
+  // The picture keeps the last settled minute while the rail is held, so each
+  // pane says which minute it still shows until the new page loads (PB3).
+  function beginScrub() {
+    if (transport.scrubbing) return;
+    transport.scrubbing = true;
+    transport.scrubShown = currentEpoch();
+    stopTicker();
+    for (var index = 0; index < players.length; index += 1) {
+      if (players[index].video) players[index].video.pause();
+    }
+    showScrubbing();
+  }
+
+  function showScrubbing() {
+    if (transport.state !== "playing" && transport.state !== "paused") return;
+    var text = "Showing " + timeText(transport.scrubShown) + ".";
+    for (var index = 0; index < players.length; index += 1) {
+      var player = players[index];
+      if (!player.showing || player.failed || !player.video) continue;
+      player.showing.textContent = text;
+      player.showing.hidden = false;
+    }
+  }
+
+  function clearScrubbing() {
+    transport.scrubbing = false;
+    for (var index = 0; index < players.length; index += 1) {
+      if (players[index].showing) players[index].showing.hidden = true;
+    }
   }
 
   document.addEventListener("visibilitychange", function () {
@@ -482,6 +546,11 @@
   });
 
   markCurrentHour(timeParts(cursor).hour);
+  form.hidden = false;
+  if (transportRow) transportRow.hidden = false;
+  if (degraded) degraded.hidden = false;
+  if (stateWord) stateWord.hidden = false;
+  grid.hidden = false;
   Array.prototype.forEach.call(
     document.querySelectorAll("[data-playback-camera]"),
     function (pane) {
@@ -492,7 +561,7 @@
 
   if (!visiblePlayers().length) {
     transport.state = "paused";
-    setStateWord("Paused");
+    if (stateWord) stateWord.hidden = true;
     if (playButton) playButton.hidden = true;
   } else if (playButton) {
     playButton.hidden = false;

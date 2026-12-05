@@ -201,7 +201,7 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`data-zone-suffix="UTC"`,
 		`aria-valuetext="11:59 UTC"`,
 		`>11:59 UTC</output>`,
-		`<noscript><p class="hint">Playing a recording needs JavaScript. <a href="/ui/live">Live</a></p></noscript>`,
+		`<noscript><p class="hint">Playing a recording needs JavaScript.</p><div class="action-links"><a href="/ui/live">Live</a></div></noscript>`,
 		`data-day-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
 		`aria-label="Recording controls"`,
 	)
@@ -441,6 +441,22 @@ func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 	assertContains(t, body, "Recordings are not available", `id="recordings-unavailable"`, `id="playback-day"`)
 	if strings.Contains(body, "<video") || strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, `id="playback-grid"`) {
 		t.Fatal("unavailable media still renders a player or range")
+	}
+
+	jarURL, _ := url.Parse(server.URL)
+	client.Jar.SetCookies(jarURL, []*http.Cookie{{
+		Name:  liveLayoutCookieName,
+		Value: url.Values{"p": {"1"}, "t": {""}, "q": {""}}.Encode(),
+	}})
+	body = getPageBody(t, client, server.URL+"/ui/recordings")
+	assertContains(t, body,
+		`id="recordings-empty"`,
+		"No cameras on this wall",
+		"Open Live to see the wall.",
+		`href="/ui/live">Open live</a>`,
+	)
+	if strings.Contains(body, "<video") || strings.Contains(body, `id="playback-cursor"`) {
+		t.Fatal("the empty wall still renders a player or range")
 	}
 }
 

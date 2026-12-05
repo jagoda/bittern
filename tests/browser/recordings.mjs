@@ -121,7 +121,7 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
     return;
   }
   if (variant === "no-javascript") {
-    await page.locator("#playback-controls").waitFor({ state: "visible", timeout: 15_000 });
+    await page.locator("#playback-show").waitFor({ state: "visible", timeout: 15_000 });
     return;
   }
 
@@ -241,7 +241,82 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if ((await open.count()) !== 1 || (await open.innerText()).trim() !== "Open") {
       result.failures.push("the no-JavaScript page does not have exactly one Open submit");
     }
+    const shown = await page.evaluate(() => {
+      const visible = (selector) => {
+        const element = document.querySelector(selector);
+        return Boolean(
+          element &&
+            element.getClientRects().length > 0 &&
+            window.getComputedStyle(element).visibility !== "hidden",
+        );
+      };
+      return {
+        transport: visible(".recordings-transport"),
+        wall: visible("#playback-grid"),
+        video: visible("video"),
+        word: visible("#playback-transport-state"),
+      };
+    });
+    if (shown.transport) {
+      result.failures.push("the no-JavaScript page still shows the transport row");
+    }
+    if (shown.wall || shown.video) {
+      result.failures.push("the no-JavaScript page still promises a player wall");
+    }
+    if (shown.word) {
+      result.failures.push("the no-JavaScript page still shows the transport word");
+    }
+    if (await page.locator("#playback-controls").isVisible()) {
+      result.failures.push("the no-JavaScript page still shows the rail form");
+    }
     return;
+  }
+
+  if (variant === "scrubbing") {
+    if (!state.clock.startsWith("To ")) {
+      result.failures.push(
+        `the scrubbing readout is ${JSON.stringify(state.clock)} instead of a To time`,
+      );
+    }
+    const urlAt = new URL(page.url()).searchParams.get("at") || "";
+    if (urlAt !== state.cursor) {
+      result.failures.push(
+        `scrubbing changed the URL to at=${urlAt} before the minute settled`,
+      );
+    }
+    const showing = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("[data-playback-showing]"))
+        .filter(
+          (note) =>
+            note.getClientRects().length > 0 &&
+            window.getComputedStyle(note).visibility !== "hidden",
+        )
+        .map((note) => note.textContent.trim()),
+    );
+    if (showing.length === 0) {
+      result.failures.push("no pane says which minute it still shows while scrubbing");
+    } else if (!showing.every((text) => /^Showing \d\d:\d\d\.$/.test(text))) {
+      result.failures.push(
+        `a scrubbing pane note is not a Showing minute: ${showing.join(" | ")}`,
+      );
+    }
+  }
+
+  if (["playing", "paused", "gap", "scrubbing"].includes(variant)) {
+    const band = page.locator("#recordings-degraded");
+    if (!(await band.isVisible())) {
+      result.failures.push("the degraded band is missing while one pane cannot play");
+    } else {
+      const text = (await band.innerText()).replace(/\s+/g, " ").trim();
+      if (!text.includes("can play") || !text.includes("Side gate is not available.")) {
+        result.failures.push(
+          `the degraded band does not name what still works: ${JSON.stringify(text)}`,
+        );
+      }
+      if ((await band.locator('a[href="/ui/cameras"]').count()) !== 1) {
+        result.failures.push("the degraded band has no Open cameras action");
+      }
+    }
   }
 
   const transports = await page
@@ -293,6 +368,31 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
 
   const gapPane = state.wallStates.find((pane) => pane.camera === "driveway");
   const unavailablePane = state.wallStates.find((pane) => pane.camera === "side_gate");
+  if (variant === "layout-gap") {
+    if (state.wallStates.length !== 1 || !gapPane || gapPane.state !== "gap") {
+      result.failures.push(
+        `the saved one-pane layout is ${state.wallStates.length} pane(s) and driveway is ` +
+          `${gapPane ? gapPane.state : "missing"} instead of one gap`,
+      );
+    }
+    const marks = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("#playback-timeline .playback-hour")).map(
+        (cell) => `${cell.getAttribute("data-hour")}:${cell.getAttribute("data-recorded")}`,
+      ),
+    );
+    if (!marks.includes("9:none") || !marks.includes("8:full") || !marks.includes("10:full")) {
+      result.failures.push(
+        `the one-camera rail marks are ${JSON.stringify(marks)} instead of 8 full, 9 none, 10 full`,
+      );
+    }
+    const pauseVisible = await page.locator("#recordings-play").isVisible();
+    if (pauseVisible) {
+      result.failures.push("the one-camera gap still offers Pause with nothing to play");
+    }
+    if (await page.locator("#playback-transport-state").isVisible()) {
+      result.failures.push("the one-camera gap still shows a transport word with nothing to play");
+    }
+  }
   if (variant === "gap") {
     if (!gapPane || gapPane.state !== "gap") {
       result.failures.push(
@@ -384,13 +484,38 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
             `the second pause held ${held.clock}/${held.value} instead of ${advanced.clock}/${advanced.value}`,
           );
         }
+        const urlAt = new URL(page.url()).searchParams.get("at") || "";
+        if (urlAt !== held.value) {
+          result.failures.push(
+            `Pause left at=${urlAt || "absent"} in the URL instead of ${held.value}`,
+          );
+        }
       } catch (error) {
         result.warnings.push(`pause and resume check could not finish: ${error.message}`);
       }
     }
   }
 
-  if (hasPlayer && (variant === "playing" || variant === "paused")) {
+  if (hasPlayer && ["playing", "paused", "gap", "scrubbing"].includes(variant)) {
+    const engines = await page.evaluate(() => ({
+      nativeSupport: document.createElement("video").canPlayType(
+        "application/vnd.apple.mpegurl",
+      ),
+      panes: Array.from(document.querySelectorAll("[data-playback-engine]")).map(
+        (pane) => pane.getAttribute("data-playback-engine"),
+      ),
+    }));
+    const engineList = engines.panes.filter(Boolean);
+    (result.notes ||= []).push(
+      `Chrome recorded player paths: ${engineList.join(", ") || "none"} ` +
+        `(native HLS canPlayType: ${engines.nativeSupport || "none"})`,
+    );
+    if (engineList.length > 0 && !engineList.includes("hls")) {
+      result.failures.push("Chromium did not use hls.js for recorded playback");
+    }
+    if (engineList.includes("native")) {
+      result.failures.push("Chromium fell back to native HLS for recorded playback");
+    }
     if (!frigate) {
       result.failures.push("the Frigate stub was not available for the media requests");
     } else {

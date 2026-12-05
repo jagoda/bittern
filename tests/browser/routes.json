@@ -130,9 +130,41 @@
   },
   {
     "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "scrubbing",
+    "actions": [
+      {
+        "action": "wait",
+        "selector": "[data-playback-state='playing']"
+      },
+      {
+        "action": "scrub",
+        "selector": "#playback-cursor",
+        "offset": -1800
+      }
+    ]
+  },
+  {
+    "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_GAP_AT__",
     "flow": "auth",
     "variant": "gap"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_GAP_AT__",
+    "flow": "auth",
+    "variant": "layout-gap",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=1&t=driveway&q=",
+        "path": "/ui"
+      }
+    ]
   },
   {
     "route": "recordings",

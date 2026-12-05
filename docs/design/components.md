@@ -38,10 +38,10 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
-| Time range and marked spans | No template yet; the target recorded in the Recordings pattern | Extend |
+| Time range and marked spans | `.playback-controls`, `.playback-range`, `.playback-rail`, `.playback-timeline`, `#playback-cursor`, `.playback-details` | Extend |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
-| Inline alert and notice | `.alert`, `.notice` | Extend |
+| Inline alert and notice | `.alert`, `.notice`, `.notice-degraded` | Extend |
 | Empty state | camera list, discovery list | Extend |
 | Busy button state | `data-busy`, `.button-spinner`, `.button-busy-content` | Extend |
 | Footer and page links | `.site-footer`, `.page-links`, `.action-links` | Keep |
@@ -767,8 +767,10 @@ Current evidence for the list:
 ## Time range and marked spans
 
 - Class: extend. New component for [BIT-025](../plan/implementation-plan.md#bit-025-playback-and-recording-timeline).
-  No template renders it yet, so this entry is the target the implementation must meet, and the
-  `Extend` class records that it is not yet a shipped fragment.
+  Implemented by the recordings page in `ui/templates/playback.html` and `ui/static/playback.js`;
+  the browser cases are in `tests/browser/recordings.mjs`, and the 2026-12-05 browser run wrote the
+  four-width screenshots. The `Extend` class records that the component is still evolving, not that
+  it is unimplemented.
 - Purpose: choose one value from a continuous range and see, in the same control, where values exist
   inside that range and where they do not.
 - Anatomy, in order: a visible label; the readout, in a `<output>` or an equivalent value line; the
