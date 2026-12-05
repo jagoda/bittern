@@ -3,8 +3,8 @@
 - Date: 2026-11-28
 - Status: resolved. The generation 10 draft and tag were removed on 2026-11-28 because the draft
   predated the update-path fix and was never published. Generation 10 was reclaimed; the four-change
-  bundle is `app-beta-00000a` at `15ba7c4`, and its publish run waits at the beta approval gate.
-  Generation 11 is the next generation. The rule is in the
+  bundle was published as `app-beta-00000a` at `15ba7c4` on 2026-11-28. Generation 11 followed as the
+  next generation. The rule is in the
   [beta bench rollout](../runbooks/beta-bench-rollout.md#remove-a-draft-that-will-never-be-published).
 - Type: release run finding, resolution, and device-path analysis.
 - Related: [beta bench rollout](../runbooks/beta-bench-rollout.md),
@@ -40,9 +40,10 @@ preflight then computed generation 10 again. The dry run
 tag, draft, or release. The real publish
 ([46193480337](https://github.com/jagoda/bittern/actions/runs/46193480337)) built, signed, tagged
 `app-beta-00000a` at `15ba7c4`, and staged the five-asset draft. Its `publish the verified draft` job
-is waiting at the `beta` approval gate
-([job 141130246391](https://github.com/jagoda/bittern/actions/runs/46193480337/job/141130246391)).
-Nothing was approved. Generation 11 is the generation after this one.
+waited at the `beta` approval gate
+([job 141130246391](https://github.com/jagoda/bittern/actions/runs/46193480337/job/141130246391)),
+was approved later that day, and published generation 10 with the five assets. Generation 11 followed
+as the generation after it.
 
 ## The four changes were split across two generations
 

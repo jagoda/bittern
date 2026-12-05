@@ -587,7 +587,7 @@ The first application was generation 10 on 2026-11-28. The draft was tagged at `
 predates unit delivery (`1c7bf91`) and the update start from the active bundle (`15ba7c4`), so a
 device installing it would still start the old kit unit and need the recovery bridge again on the
 next update. It was never published, so it was removed and generation 10 was reclaimed and
-dispatched at `15ba7c4`; its publish run waits at the beta approval gate. See
+dispatched at `15ba7c4` and published as `app-beta-00000a` on 2026-11-28. See
 [the generation 10 finding](../notes/2026-11-28-generation-ten-draft-blocks-release.md).
 
 Publish-side evidence:
@@ -630,9 +630,12 @@ document is already redacted; read the daemon log before sharing it.
 
 A start failure happens before the fixed helper runs, so the running and committed generations, the
 live configuration, and the history are unchanged. Bittern clears the stale state it can prove it
-wrote; the steps below cover only what it refuses. That refusal is deliberate: an unproven path may
-be a kit directory, an operator's copy, or a symlink to another location, so an automatic delete
-could destroy data Bittern does not own.
+wrote; the steps below cover only what it refuses. A release that carries
+[self-service update recovery](../notes/2026-11-28-self-service-update-recovery.md) offers the card
+action for the states it can prove, so use that action first on such a device; the steps below are
+for the refused remainder and for a device whose active bundle predates that release. The refusal is
+deliberate: an unproven path may be a kit directory, an operator's copy, or a symlink to another
+location, so an automatic delete could destroy data Bittern does not own.
 
 This section covers `start.stale-request` and `start.incoming-leftover`. `start.space`,
 `start.helper`, `start.download`, `start.request-write`, and `start.source-read` name other causes;

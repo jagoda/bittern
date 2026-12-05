@@ -19,9 +19,9 @@ kinds, the cleanup ownership proof, the free-space preflight, and the in-place c
 | Dry run dispatch | run 46177282339 | success; `publish the verified draft` skipped; no tag, draft, or release |
 | Publish dispatch | run 46177663946 | tag `app-beta-000009` created after signing, draft staged, waiting at the `beta` environment |
 
-No approval was given and no tag was created by hand. The next step is the `beta` approval in run
-46177663946, then the post-approval verification in the runbook: the run is green, the tag is at the
-preflight commit, `isDraft` is false, and the five assets are present.
+No tag was created by hand. The `beta` approval in run 46177663946 was given later that day, and
+generation 9 published on 2026-11-28 with the run green, the tag at the preflight commit, `isDraft`
+false, and the five assets present.
 
 ## Finding: a reboot is not a cleanup for an orphan download
 
@@ -54,8 +54,7 @@ The automatic behaviour is covered by `TestUpdateStartRetryClearsItsOwnStaleRequ
 steps are operator actions on refused paths and have no automated test; the typed start failures have
 `TestUpdateStartFailuresNameTheStepReasonAndAction`.
 
-## Unfinished
+## Outcome
 
-The publish run waits at `beta`. Approve it and run the verification; if the publish job fails after
-approval, use the recovery dispatch with `publish_draft=app-beta-000009` instead of creating a new
-generation.
+Generation 9 was published on 2026-11-28. If a publish job fails after approval, use the recovery
+dispatch with `publish_draft=app-beta-000009` instead of creating a new generation.
