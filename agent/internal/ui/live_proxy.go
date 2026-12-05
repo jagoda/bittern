@@ -222,7 +222,16 @@ func liveHLSSessionRequest(kind string) bool {
 }
 
 func (h *handler) liveSource(cameraID, profile string) (config.Camera, bool) {
-	if cameraID == "" || !livestream.ValidProfile(profile) {
+	if !livestream.ValidProfile(profile) {
+		return config.Camera{}, false
+	}
+	return h.enabledCamera(cameraID)
+}
+
+// enabledCamera is the one rule for naming a configured, enabled camera. The
+// live and recordings media routes both use it.
+func (h *handler) enabledCamera(cameraID string) (config.Camera, bool) {
+	if cameraID == "" {
 		return config.Camera{}, false
 	}
 	cfg, validationErrors := config.Load(h.configPath())

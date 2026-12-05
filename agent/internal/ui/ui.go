@@ -75,6 +75,9 @@ type Options struct {
 	// Go2RTCURL is the loopback go2rtc base used by the live media proxy.
 	// Empty uses http://127.0.0.1:1984. Tests point it at a local server.
 	Go2RTCURL string
+	// FrigateURL is the loopback Frigate API and VOD base used by recordings.
+	// Empty uses http://127.0.0.1:5000. Tests point it at a local server.
+	FrigateURL string
 	// StreamProbe verifies a manually entered sub stream path before it is
 	// saved. Nil uses the bounded RTSP probe.
 	StreamProbe cameraprofile.StreamProbe
@@ -162,6 +165,7 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 		stateRoot:   options.StateRoot,
 		updates:     options.Updates,
 		go2rtcURL:   options.Go2RTCURL,
+		frigateURL:  options.FrigateURL,
 		streamProbe: options.StreamProbe,
 		liveLimiter: newLiveLimiter(liveMaxConnections),
 	}
@@ -192,6 +196,7 @@ type handler struct {
 	stateRoot   string
 	updates     UpdateService
 	go2rtcURL   string
+	frigateURL  string
 	streamProbe cameraprofile.StreamProbe
 	liveLimiter *liveLimiter
 }
@@ -247,6 +252,7 @@ type pageData struct {
 	UpdateCard             updateView
 	Recovery               *recoveryView
 	Live                   liveView
+	Recordings             recordingsView
 	MockPreview            bool
 	StateOptions           []stateOption
 	CSRFToken              string
@@ -299,8 +305,11 @@ func parseTemplates() (*template.Template, error) {
 		"ptrInt64":                 ptrInt64,
 		"ptrString":                ptrString,
 		"recordingSoftwareLabel":   recordingSoftwareLabel,
+		"safeZoneText":             safeZoneText,
 		"sectionLabel":             sectionLabel,
+		"ariaValueTextAttr":        ariaValueTextAttr,
 		"yesno":                    yesno,
+		"zoneSuffixAttr":           zoneSuffixAttr,
 	}
 	return template.New("bittern").Funcs(functions).ParseFS(assets.UI, "ui/templates/*.html")
 }
@@ -349,7 +358,8 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 // redirect it. Header-only navigation still reaches the auth gate.
 func livePathGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, BasePath+"/live/media/") {
+		if strings.HasPrefix(r.URL.Path, BasePath+"/live/media/") ||
+			strings.HasPrefix(r.URL.Path, BasePath+"/recordings/media/") {
 			if liveRequestUnsafe(r) {
 				writeLiveError(w, http.StatusBadRequest, "Bittern refused a media request that was not a plain local path.")
 				return

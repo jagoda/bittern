@@ -209,6 +209,14 @@ var uiRoutes = []route{
 		Auth: true, Status: http.StatusBadRequest, Handler: routeHandler((*handler).serveLiveMedia),
 	},
 	{
+		Name: "recordings", Method: http.MethodGet, Pattern: "/ui/recordings", Template: "playback",
+		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showRecordings),
+	},
+	{
+		Name: "recordings-media", Method: http.MethodGet, Pattern: "/ui/recordings/media/{camera}/{start}/{end}/{file}",
+		Auth: true, Status: http.StatusBadRequest, Handler: routeHandler((*handler).servePlaybackMedia),
+	},
+	{
 		Name: "status", Method: http.MethodGet, Pattern: "/ui/status", Template: "status",
 		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showStatus),
 	},

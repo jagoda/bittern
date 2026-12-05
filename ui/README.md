@@ -129,6 +129,8 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | POST | `/ui/live/pane` | - | Yes | No |
 | GET | `/ui/live/{camera}/status` | `live-status` | Yes | No |
 | GET | `/ui/live/media/{camera}/{profile}/{kind...}` | - | Yes | No |
+| GET | `/ui/recordings` | `playback` | Yes | Yes |
+| GET | `/ui/recordings/media/{camera}/{start}/{end}/{file}` | - | Yes | No |
 | GET | `/ui/status` | `status` | Yes | Yes |
 | POST | `/ui/status/updates/check` | - | Yes | No |
 | POST | `/ui/status/updates/install` | - | Yes | No |

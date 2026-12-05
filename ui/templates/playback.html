@@ -1,0 +1,80 @@
+{{define "playback"}}{{template "head" .}}
+<h1>Recordings</h1>
+{{with .Recordings}}
+{{if .NoCameras}}
+<section class="card">
+  <h2>No cameras to record</h2>
+  <p>Bittern has no camera in its configuration. Add a camera and its recordings appear here.</p>
+  <div class="form-actions"><a class="button" href="/ui/wizard/camera">Add camera</a></div>
+</section>
+{{else}}
+<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-retention="{{.Retention}}">Times are shown in {{.Zone}} ({{.ZoneSuffix}}). Recordings are kept for {{.Retention}} days.</p>
+<form id="playback-controls" method="get" action="/ui/recordings" class="playback-controls" data-playback-day="{{.Day}}" data-playback-cursor="{{.Cursor}}">
+  <label for="playback-day">Day</label>
+  <select name="day" id="playback-day">
+    {{range .Days}}<option value="{{.Value}}" data-recorded="{{if .Recorded}}true{{else}}false{{end}}"{{if .Selected}} selected="selected"{{end}}{{if .Disabled}} disabled="disabled"{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  {{if .HasRange}}
+  <label for="playback-cursor">Time</label>
+  <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" {{ariaValueTextAttr .Readout}} />
+  <output id="playback-clock" for="playback-cursor" {{zoneSuffixAttr .ZoneSuffix}}>{{safeZoneText .Readout}}</output>
+  <div id="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}">
+    {{range .Timeline}}<div class="playback-hour" data-hour="{{.Hour}}" data-recorded="{{.Recorded}}" data-seconds="{{.Seconds}}"></div>{{end}}
+  </div>
+  <details class="playback-details">
+    <summary>Recorded times</summary>
+    <ul>
+      {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
+    </ul>
+  </details>
+  {{end}}
+  <button type="submit" id="playback-show" class="button secondary">Open</button>
+</form>
+<noscript><p class="hint">Playing a recording needs JavaScript. <a href="/ui/live">Live</a></p></noscript>
+{{if .Unavailable}}
+<section class="card" id="recordings-unavailable">
+  <h2>Recordings are not available</h2>
+  <p>{{.UnavailableMessage}}</p>
+  <div class="form-actions"><a class="button secondary" href="{{.RetryURL}}">Try again</a><a class="button secondary" href="/ui/status">Open status</a></div>
+</section>
+{{else if .NothingRetained}}
+<section class="card" id="recordings-nothing-retained" data-requested-day="{{.Day}}" data-playback-cursor="{{.Cursor}}">
+  <h2>{{.NothingRetainedTitle}}</h2>
+  <p>{{.NothingRetainedMessage}}</p>
+  <div class="form-actions">
+    {{if .NearestDayURL}}<a class="button" href="{{.NearestDayURL}}">Open {{.NearestDayLabel}}</a>{{end}}
+    <a class="button secondary" href="/ui/live">Open live</a>
+  </div>
+</section>
+{{else if .Empty}}
+<section class="card" id="recordings-empty">
+  <h2>{{.EmptyTitle}}</h2>
+  <p>{{.EmptyMessage}}</p>
+  <div class="form-actions"><a class="button secondary" href="/ui/live">Open live</a></div>
+</section>
+{{else if .OutOfDay}}
+<section class="card" id="recordings-out-of-day" data-playback-cursor="{{.Cursor}}" data-out-of-day-target="{{.OutOfDayURL}}">
+  <h2>That time is outside the recordings</h2>
+  <p>{{.OutOfDayMessage}}</p>
+  <div class="form-actions"><a class="button" href="{{.OutOfDayURL}}">Open {{.OutOfDayClock}}</a><a class="button secondary" href="/ui/live">Open live</a></div>
+</section>
+{{else if .HasRange}}
+<div class="recordings-transport" role="group" aria-label="Recording controls">
+  <a id="recordings-back" href="{{.BackURL}}">Back 1 minute</a>
+  <button type="button" id="recordings-play" class="button secondary" hidden="hidden">Pause</button>
+  <a id="recordings-forward" href="{{.ForwardURL}}">Forward 1 minute</a>
+  <a id="recordings-live" href="/ui/live">Live</a>
+</div>
+<div id="playback-grid" class="live-wall playback-grid" data-layout="{{.Layout}}" data-window-start="{{.Cursor}}" data-window-end="{{.WindowEnd}}" data-now="{{.Now}}" role="group" aria-label="Recorded cameras">
+  {{range .Tiles}}
+  <article class="live-pane {{.Area}} playback-pane" data-playback-camera="{{.CameraID}}" data-playback-state="{{.State}}">
+    {{if .MediaURL}}<video class="playback-video" muted="muted" playsinline="playsinline" preload="none" aria-label="Recorded video from {{.CameraName}}" src="{{.MediaURL}}"></video>{{end}}
+    <div class="playback-state" data-playback-state-text>{{.StateText}}</div>
+    <p class="live-pane-name playback-camera-name">{{.CameraName}}</p>
+  </article>
+  {{end}}
+</div>
+{{end}}
+{{end}}
+{{end}}
+{{template "foot" .}}{{end}}

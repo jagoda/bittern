@@ -127,6 +127,8 @@ func routeRequestPath(route route) string {
 		return BasePath + "/static/htmx-2.0.11.min.js"
 	case "live-media":
 		return BasePath + "/live/media/front_door/main/not-allowed"
+	case "recordings-media":
+		return BasePath + "/recordings/media/front_door/not-an-epoch/0/master.m3u8"
 	}
 	path := strings.ReplaceAll(route.Pattern, "{id}", "front_door")
 	path = strings.ReplaceAll(path, "{ref}", "c1")
@@ -210,11 +212,11 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 		addCamera(t, client, server.URL, cameraFormValues("Front door", "10.77.0.20"))
 		disableRedirects(client)
 		return postPage(t, client, server.URL+path, url.Values{})
-	case "camera-edit", "camera-remove", "camera-picture", "live", "live-camera", "live-status":
+	case "camera-edit", "camera-remove", "camera-picture", "live", "live-camera", "live-status", "recordings":
 		configPath, secretsPath := writeCameraFixture(t)
 		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, MockPreview: true})
 		return getPage(t, client, server.URL+path)
-	case "live-media":
+	case "live-media", "recordings-media":
 		configPath, secretsPath := writeCameraFixture(t)
 		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, MockPreview: true})
 		return getPage(t, client, server.URL+path)
@@ -277,6 +279,7 @@ func disableRedirects(client *http.Client) {
 
 type parsedForm struct {
 	action string
+	method string
 	csrf   bool
 }
 
@@ -358,7 +361,10 @@ func checkPageMarkup(t *testing.T, name, body string) {
 					t.Errorf("%s: table is not inside .table-wrap", name)
 				}
 			case "form":
-				forms = append(forms, parsedForm{action: strings.TrimSpace(attributes["action"])})
+				forms = append(forms, parsedForm{
+					action: strings.TrimSpace(attributes["action"]),
+					method: strings.ToUpper(strings.TrimSpace(attributes["method"])),
+				})
 			case "input":
 				if len(forms) != 0 && attributes["name"] == auth.CSRFFormField {
 					forms[len(forms)-1].csrf = true
@@ -377,8 +383,8 @@ func checkPageMarkup(t *testing.T, name, body string) {
 					if form.action == "" {
 						t.Errorf("%s: form has no explicit action", name)
 					}
-					if !form.csrf {
-						t.Errorf("%s: form %q has no CSRF field", name, form.action)
+					if form.method != http.MethodGet && !form.csrf {
+						t.Errorf("%s: %s form %q has no CSRF field", name, form.method, form.action)
 					}
 				}
 			}

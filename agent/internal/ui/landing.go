@@ -108,7 +108,7 @@ func navSection(path string) string {
 		path == BasePath+"/setup" {
 		return "setup"
 	}
-	for _, section := range []string{"live", "cameras", "status"} {
+	for _, section := range []string{"live", "recordings", "cameras", "status"} {
 		prefix := BasePath + "/" + section
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return section

@@ -111,7 +111,8 @@ func isHXRequest(r *http.Request) bool {
 }
 
 func isPartialMediaRequest(r *http.Request) bool {
-	if strings.HasPrefix(r.URL.Path, BasePath+"/live/media/") {
+	if strings.HasPrefix(r.URL.Path, BasePath+"/live/media/") ||
+		strings.HasPrefix(r.URL.Path, BasePath+"/recordings/media/") {
 		return true
 	}
 	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json")

@@ -68,7 +68,7 @@
   },
   {
     "route": "cameras",
-    "path": "/ui/cameras?flash=picture-ok&picture=front_door&at=preview",
+    "path": "/ui/cameras?flash=picture-ok\u0026picture=front_door\u0026at=preview",
     "flow": "auth",
     "variant": "picture"
   },
@@ -108,6 +108,11 @@
   {
     "route": "live-camera",
     "path": "/ui/live/front_door",
+    "flow": "auth"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings",
     "flow": "auth"
   },
   {
@@ -167,7 +172,7 @@
   },
   {
     "route": "status",
-    "path": "/ui/status?state=failed&update=installing",
+    "path": "/ui/status?state=failed\u0026update=installing",
     "flow": "auth",
     "variant": "live-refresh"
   },
@@ -250,22 +255,6 @@
     "variant": "update-start-source-read"
   },
   {
-    "route": "update-recovery",
-    "path": "/ui/status/updates/recovery",
-    "flow": "auth"
-  },
-  {
-    "route": "update-rollback",
-    "path": "/ui/status/updates/rollback",
-    "flow": "auth"
-  },
-  {
-    "route": "update-rollback",
-    "path": "/ui/status/updates/rollback?update=failed",
-    "flow": "auth",
-    "variant": "confirm"
-  },
-  {
     "route": "status",
     "path": "/ui/status?update=recovery-request-pending",
     "flow": "auth",
@@ -320,12 +309,6 @@
     "variant": "update-recovery-unknown"
   },
   {
-    "route": "update-recovery",
-    "path": "/ui/status/updates/recovery?update=recovery-request-failed",
-    "flow": "auth",
-    "variant": "confirm"
-  },
-  {
     "route": "status",
     "path": "/ui/status?update=recovery-result-recovered",
     "flow": "auth",
@@ -342,6 +325,28 @@
     "path": "/ui/status?update=recovery-result-failed",
     "flow": "auth",
     "variant": "update-recovery-result-failed"
+  },
+  {
+    "route": "update-recovery",
+    "path": "/ui/status/updates/recovery",
+    "flow": "auth"
+  },
+  {
+    "route": "update-recovery",
+    "path": "/ui/status/updates/recovery?update=recovery-request-failed",
+    "flow": "auth",
+    "variant": "confirm"
+  },
+  {
+    "route": "update-rollback",
+    "path": "/ui/status/updates/rollback",
+    "flow": "auth"
+  },
+  {
+    "route": "update-rollback",
+    "path": "/ui/status/updates/rollback?update=failed",
+    "flow": "auth",
+    "variant": "confirm"
   },
   {
     "route": "not-found",
