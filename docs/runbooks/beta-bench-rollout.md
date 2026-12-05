@@ -250,6 +250,60 @@ After the reboot, first boot writes the rendered configuration and prints the se
 local console. That block contains the QR, the grouped token, and the short code. Do not put any of
 them in the run record.
 
+### Reinstall the kit over an already-updated box
+
+A box that already updated can still run the old kit baseline at `/usr/bin/bittern` when its active
+bundle predates the launcher change. The CLI then disagrees with the agent: `sudo bittern update
+check` can fail `config.invalid` with `schema_version value must be 2` while `sudo bittern update
+status` reports a later generation as available. The
+[ADR 0042](../adr/0042-declare-an-installer-compatibility-floor.md) refusal names the remedy:
+reinstall from the current preparation kit, then check for updates again.
+
+`install.sh` is the checked-in idempotent installer inside the kit. This runbook invokes it; it does
+not restate the script's steps or hand-edit the installed files. Download the kit and `SHA256SUMS`
+from the current published release and replace `<tag>` below with that release tag.
+
+```sh
+mkdir -p ~/bittern-bench
+cd ~/bittern-bench
+curl -fLO https://github.com/jagoda/bittern/releases/download/<tag>/bittern-beta-kit.tar.gz
+curl -fLO https://github.com/jagoda/bittern/releases/download/<tag>/SHA256SUMS
+sha256sum -c SHA256SUMS
+tar -xzf bittern-beta-kit.tar.gz
+cd bittern-beta-kit
+cat VERSION
+sudo ./install.sh --dry-run
+sudo ./install.sh
+sudo reboot
+```
+
+Expected: `sha256sum -c SHA256SUMS` prints `bittern-beta-kit.tar.gz: OK`, the dry run changes
+nothing, the install completes, and the box asks for the reboot. `VERSION` has `baseline: true`, the
+channel, generation 0, the baseline version, the source commit, and the payload digest. A kit built
+at or after `78bc0cb` also has `installer_level: 2`; a kit that predates that commit, such as
+`app-beta-00000c`, has no such line and still installs correctly.
+
+On an already-updated box, the generation 12 kit's installer has these effects:
+
+- It creates `/etc/bittern` and `/var/lib/bittern` if absent, root-owned mode 0750.
+- It never overwrites an existing `/etc/bittern/appliance.yaml`. It reads that file only to exclude
+  camera MACs from the management link choice.
+- It installs the CI test anchor into `/etc/bittern/trust/release-keys` and leaves other anchors
+  there in place.
+- It writes `/etc/bittern/install-channel` from the kit `VERSION` channel. First boot consumes that
+  file only when it creates a new `appliance.yaml`.
+- It does not touch `/var/lib/bittern/app/current`, `app/bundles/`, `update/request.json`,
+  `update/journal.json`, `update/state.json`, or `update/history/`.
+
+Acceptance checks:
+
+| Check | Expected |
+| --- | --- |
+| `sudo test -x /usr/libexec/bittern/bittern-baseline` | exits 0 |
+| `sudo bittern update check` | completes without `config.invalid` or a schema refusal |
+| `sudo bittern update status` | `committed` and `running` name the running generation |
+| Check for updates, then install | the update to the current release installs and commits |
+
 ## Open the UI and install generation 1
 
 Scan the console QR for `https://<lan0-address>/ui/setup#token=<token>`, or open
@@ -443,6 +497,13 @@ open the Updates card and use the action it names. For this state it reads "Run 
 another way"; the confirmation states that the installed version, settings, recordings, and history
 are not changed. A device whose active bundle predates that release cannot show the action, so it
 needs the bridge below for one update only.
+
+The durable remedy is
+[reinstalling the kit over an already-updated box](#reinstall-the-kit-over-an-already-updated-box),
+the reinstall from the current preparation kit that the refusal names. It replaces the fixed unit and
+launcher without touching `appliance.yaml`, the bundles, request, journal, state, or history. The
+bridge below remains for a device that cannot download and run the kit, and for one whose active
+bundle predates the recovery action.
 
 The bridge runs the same helper binary from the active verified bundle against the request the card
 already wrote. The bundle was verified against the signed manifest before it was activated, and the

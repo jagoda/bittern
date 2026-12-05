@@ -85,8 +85,11 @@ The cleanup test fixture also carries the baseline and all three launcher paths,
 
 A device whose kit predates this change still has the old baseline at `/usr/bin/bittern`, and a
 bundle cannot replace it: the update transaction's allowlist does not include `/usr/bin`. The fix
-therefore reaches that device through the current preparation kit or a new image once. Until then,
-the active bundle's CLI can be run directly from the pointer path, or through the helper launcher:
+therefore reaches that device through the current preparation kit or a new image once. The bench box
+took that one-time kit install on 2026-12-05 with the `app-beta-00000c` kit and now runs the launcher
+([the bench kit reinstall](2026-12-05-bench-kit-reinstall.md)). The general statement above still
+applies to every other device whose kit predates this change. Until then, the active bundle's CLI
+can be run directly from the pointer path, or through the helper launcher:
 
 ```sh
 sudo /usr/libexec/bittern/bittern-update update status

@@ -164,6 +164,12 @@ Findings:
 
 ## What remains
 
+- The bench box now runs a level 2 baseline in behavior through the `app-beta-00000c` kit installed
+  on 2026-12-05. The bundle at that tag predates `78bc0cb`, so the visible stamp does not appear yet:
+  `bittern update status` prints no installer level line, and `check.json` has no `updater_level` or
+  `required_updater_min`. Both appear when a bundle built at or after `78bc0cb` is installed, and a
+  kit built at or after that commit includes `installer_level: 2` in `VERSION`
+  ([the bench kit reinstall](2026-12-05-bench-kit-reinstall.md)).
 - The OS image delivers the baseline and the application together, so this class does not exist
   there: there is no separately aged installer to declare a floor against. That is the durable fix,
   and it is not part of this change.
