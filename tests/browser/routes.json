@@ -112,8 +112,53 @@
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings",
-    "flow": "auth"
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "playing"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "paused",
+    "actions": [
+      {
+        "action": "pause",
+        "selector": "#recordings-play"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_GAP_AT__",
+    "flow": "auth",
+    "variant": "gap"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_EARLY_AT__",
+    "flow": "auth",
+    "variant": "out-of-day"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_OLD_DAY__",
+    "flow": "auth",
+    "variant": "nothing-retained"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "media-unavailable",
+    "frigate": "stopped"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "no-javascript",
+    "javaScript": false
   },
   {
     "route": "status",

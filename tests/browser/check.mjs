@@ -16,6 +16,12 @@ import { fileURLToPath } from "node:url";
 
 import { checkLayout } from "./assertions.mjs";
 import { LIVE_CHECK_COUNT, runLivePlayerChecks } from "./live.mjs";
+import {
+  checkRecordingsPage,
+  expandPlaybackPath,
+  pauseRecordings,
+  waitForRecordingsState,
+} from "./recordings.mjs";
 import { ROUTING_CHECK_COUNT, runRoutingChecks } from "./routing.mjs";
 import { LIVE_APPLIANCE_YAML, startBitternd } from "./server.mjs";
 
@@ -58,6 +64,10 @@ const ACTIONS = {
   click: async (page, action) => {
     await page.locator(action.selector).first().click();
   },
+  pause: async (page, action, result) => {
+    await page.locator(action.selector).first();
+    await pauseRecordings(page, result);
+  },
   wait: async (page, action) => {
     const state = action.state ?? "visible";
     if (!WAIT_STATES.has(state)) {
@@ -99,7 +109,7 @@ async function waitForPage(page) {
   await page.evaluate(() => document.fonts.ready.then(() => true));
 }
 
-async function runActions(page, entry) {
+async function runActions(page, entry, result) {
   const actions = entry.actions ?? [];
   if (!Array.isArray(actions)) {
     throw new Error(`entry ${slugFor(entry)} actions must be a list`);
@@ -119,7 +129,7 @@ async function runActions(page, entry) {
       );
     }
     try {
-      await run(page, action);
+      await run(page, action, result);
     } catch (error) {
       throw new Error(
         `entry ${slugFor(entry)} action ${index + 1} (${name} ${action.selector}) ` +
@@ -434,10 +444,11 @@ async function runUpdateInstallCheck({ page, width, baseURL, results }) {
   results.push(result);
 }
 
-async function runEntry({ page, entry, width, baseURL, results }) {
+async function runEntry({ page, entry, width, baseURL, results, server }) {
   const slug = slugFor(entry);
-  const label = `${width.name} ${slug} (${entry.path})`;
-  const target = `${baseURL}${entry.path}`;
+  const entryPath = expandPlaybackPath(entry.path);
+  const label = `${width.name} ${slug} (${entryPath})`;
+  const target = `${baseURL}${entryPath}`;
   const screenshot = path.join(
     SCREENSHOT_DIR,
     `${slug}-${width.width}x${width.height}.png`,
@@ -453,10 +464,28 @@ async function runEntry({ page, entry, width, baseURL, results }) {
     expanded: false,
   };
 
+  const stopFrigate = entry.frigate === "stopped" && server && server.frigate;
   try {
+    if (stopFrigate) {
+      await server.frigate.stop();
+    }
+    if (server && server.frigate) {
+      server.frigate.clearRequests();
+    }
+    if (
+      entry.route === "recordings" &&
+      entry.variant === "paused" &&
+      page.clock &&
+      typeof page.clock.install === "function"
+    ) {
+      await page.clock.install({ time: new Date() });
+    }
     await page.goto(target, { waitUntil: "load", timeout: 15_000 });
     await waitForPage(page);
-    await runActions(page, entry);
+    await runActions(page, entry, result);
+    if (entry.route === "recordings") {
+      await waitForRecordingsState(page, entry, result, server ? server.frigate : null);
+    }
     // Full-page capture is a review artifact, not a measurement change: the
     // layout assertions below still measure the viewport. Write the image
     // before any assertion so a failing screen still produces its screenshot.
@@ -472,6 +501,14 @@ async function runEntry({ page, entry, width, baseURL, results }) {
     const layout = await checkLayout(page);
     result.failures.push(...layout.failures);
     result.warnings.push(...layout.warnings);
+    if (entry.route === "recordings") {
+      await checkRecordingsPage(
+        page,
+        entry,
+        result,
+        server ? server.frigate : null,
+      );
+    }
     if (entry.live === "refresh") {
       try {
         await runLiveRefreshCheck({ page, width, result });
@@ -482,6 +519,10 @@ async function runEntry({ page, entry, width, baseURL, results }) {
     await captureExpandedDisclosures({ page, screenshot, result });
   } catch (error) {
     result.failures.push(`could not load the page: ${error.message}`);
+  } finally {
+    if (stopFrigate && server.frigate && !server.frigate.running) {
+      await server.frigate.start();
+    }
   }
 
   results.push(result);
@@ -726,7 +767,7 @@ async function main() {
       const context = await browser.newContext({ viewport });
       const page = await context.newPage();
       for (const entry of setupEntries) {
-        await runEntry({ page, entry, width, baseURL: server.baseURL, results });
+        await runEntry({ page, entry, width, baseURL: server.baseURL, results, server });
       }
       setupPages.push({ width, page, context });
     }
@@ -743,19 +784,21 @@ async function main() {
       const context = await browser.newContext({ viewport });
       const page = await context.newPage();
       for (const entry of guestEntries) {
-        await runEntry({ page, entry, width, baseURL: server.baseURL, results });
+        await runEntry({ page, entry, width, baseURL: server.baseURL, results, server });
       }
       await signIn(page, server.adminPassword);
 
       const state = { cameras: false, review: false, started: false, applied: false };
-      for (const entry of authEntries) {
+      const loginEntries = authEntries.filter((entry) => entry.javaScript !== false);
+      const noScriptEntries = authEntries.filter((entry) => entry.javaScript === false);
+      for (const entry of loginEntries) {
         try {
           await prepareEntry(page, entry, server.baseURL, state);
-          await runEntry({ page, entry, width, baseURL: server.baseURL, results });
+          await runEntry({ page, entry, width, baseURL: server.baseURL, results, server });
         } catch (error) {
           results.push({
             index: entry.index,
-            label: `${width.name} ${slugFor(entry)} (${entry.path})`,
+            label: `${width.name} ${slugFor(entry)} (${expandPlaybackPath(entry.path)})`,
             slug: slugFor(entry),
             width: width.name,
             failures: [error.message],
@@ -766,6 +809,46 @@ async function main() {
         }
       }
       await context.close();
+
+      if (noScriptEntries.length > 0) {
+        const noScriptContext = await browser.newContext({
+          viewport,
+          javaScriptEnabled: false,
+        });
+        try {
+          const noScriptPage = await noScriptContext.newPage();
+          await noScriptPage.goto(`${server.baseURL}/ui/login`, {
+            waitUntil: "load",
+            timeout: 15_000,
+          });
+          await signIn(noScriptPage, server.adminPassword);
+          for (const entry of noScriptEntries) {
+            try {
+              await runEntry({
+                page: noScriptPage,
+                entry,
+                width,
+                baseURL: server.baseURL,
+                results,
+                server,
+              });
+            } catch (error) {
+              results.push({
+                index: entry.index,
+                label: `${width.name} ${slugFor(entry)} (${expandPlaybackPath(entry.path)})`,
+                slug: slugFor(entry),
+                width: width.name,
+                failures: [error.message],
+                warnings: [],
+                screenshot: false,
+                expanded: false,
+              });
+            }
+          }
+        } finally {
+          await noScriptContext.close();
+        }
+      }
     }
 
     // The install check changes the mock update service's progress for the

@@ -417,3 +417,80 @@ func TestResponseRecorderForwardsHijackForTheLiveSocket(t *testing.T) {
 		t.Fatalf("hijacked response status = %d, want 101", response.StatusCode)
 	}
 }
+
+func TestUIFrigateURLFlagDefaultsToLoopbackFrigate(t *testing.T) {
+	options, err := parseFlags(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.uiFrigateURL != "http://127.0.0.1:5000" {
+		t.Fatalf("default --ui-frigate-url = %q, want http://127.0.0.1:5000", options.uiFrigateURL)
+	}
+
+	options, err = parseFlags([]string{"--ui-frigate-url", "http://127.0.0.1:43210"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.uiFrigateURL != "http://127.0.0.1:43210" {
+		t.Fatalf("--ui-frigate-url = %q, want http://127.0.0.1:43210", options.uiFrigateURL)
+	}
+}
+
+func TestUIFrigateURLFlagReachesRecordingsHandler(t *testing.T) {
+	requests := make(chan string, 32)
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requests <- r.URL.RequestURI():
+		default:
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/api/recordings/summary"):
+			fmt.Fprint(w, `{"2026-11-14":true}`)
+		case strings.HasSuffix(r.URL.Path, "/recordings/summary"):
+			fmt.Fprint(w, `[{"day":"2026-11-14","hours":[{"hour":"08","duration":3600}]}]`)
+		case strings.HasSuffix(r.URL.Path, "/recordings"):
+			fmt.Fprint(w, `[{"start_time":1763107200,"end_time":1763110800}]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer stub.Close()
+
+	options, err := parseFlags([]string{"--ui-frigate-url", stub.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := ui.NewHandler(ui.Options{
+		Status:     ui.MockStatusProvider{},
+		Checks:     ui.MockChecks{},
+		Applier:    ui.StubApplier{},
+		ConfigPath: filepath.Join("..", "..", "internal", "status", "testdata", "config.yaml"),
+		Now:        func() time.Time { return time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC) },
+		FrigateURL: options.uiFrigateURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	response, err := server.Client().Get(server.URL + "/ui/recordings?day=2026-11-14")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /ui/recordings returned %d", response.StatusCode)
+	}
+
+	close(requests)
+	seen := false
+	for request := range requests {
+		if strings.HasPrefix(request, "/api/recordings/summary?") {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatal("the recordings page did not ask the stub set by --ui-frigate-url")
+	}
+}

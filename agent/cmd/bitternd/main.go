@@ -43,6 +43,7 @@ const (
 	defaultCertificatePath = "/etc/bittern/tls/server.crt"
 	defaultSecretsPath     = "/etc/bittern/secrets.yaml"
 	defaultAuthPath        = "/var/lib/bittern/auth.json"
+	defaultUIFrigateURL    = "http://127.0.0.1:5000"
 	statusTimeout          = 6 * time.Second
 )
 
@@ -91,26 +92,66 @@ func main() {
 	}
 }
 
-func run() error {
+// cliOptions is the daemon's command line after parsing. It is separate from
+// run so a test can prove the defaults and the test-facing overrides without
+// starting a listener.
+type cliOptions struct {
+	listen         string
+	stateRoot      string
+	configPath     string
+	uiEnabled      bool
+	uiMock         bool
+	uiMockApply    bool
+	uiListen       string
+	uiInsecureHTTP bool
+	uiCertificate  string
+	uiSecrets      string
+	uiAuthState    string
+	uiFrigateURL   string
+}
+
+func parseFlags(args []string) (*cliOptions, error) {
 	flags := flag.NewFlagSet("bitternd", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	listen := flags.String("listen", defaultListen, "loopback address for the status API")
-	stateRoot := flags.String("state-root", "/var/lib/bittern", "state root for update state and the pending migration record")
-	configPath := flags.String("config", defaultConfigPath, "appliance.yaml path to load and validate")
-	uiEnabled := flags.Bool("ui", false, "serve the first-run wizard and status pages")
-	uiMock := flags.Bool("ui-mock", false, "serve mock status states and setup checks (requires --ui)")
-	uiMockApply := flags.Bool("ui-mock-apply", false, "let --ui-mock complete an apply without writing files")
-	uiListen := flags.String("ui-listen", defaultUIListen, "address for the TLS UI listener")
-	uiInsecureHTTP := flags.Bool("ui-insecure-http", false, "serve the UI over plain HTTP; local development only")
-	uiCertificate := flags.String("ui-certificate", defaultCertificatePath, "TLS certificate for the UI")
-	uiSecrets := flags.String("ui-secrets", defaultSecretsPath, "secrets.yaml holding tls.private_key_pem")
-	uiAuthState := flags.String("ui-auth-state", defaultAuthPath, "authentication state file for the administrator password")
-	if err := flags.Parse(os.Args[1:]); err != nil {
-		return err
+	options := &cliOptions{}
+	flags.StringVar(&options.listen, "listen", defaultListen, "loopback address for the status API")
+	flags.StringVar(&options.stateRoot, "state-root", "/var/lib/bittern", "state root for update state and the pending migration record")
+	flags.StringVar(&options.configPath, "config", defaultConfigPath, "appliance.yaml path to load and validate")
+	flags.BoolVar(&options.uiEnabled, "ui", false, "serve the first-run wizard and status pages")
+	flags.BoolVar(&options.uiMock, "ui-mock", false, "serve mock status states and setup checks (requires --ui)")
+	flags.BoolVar(&options.uiMockApply, "ui-mock-apply", false, "let --ui-mock complete an apply without writing files")
+	flags.StringVar(&options.uiListen, "ui-listen", defaultUIListen, "address for the TLS UI listener")
+	flags.BoolVar(&options.uiInsecureHTTP, "ui-insecure-http", false, "serve the UI over plain HTTP; local development only")
+	flags.StringVar(&options.uiCertificate, "ui-certificate", defaultCertificatePath, "TLS certificate for the UI")
+	flags.StringVar(&options.uiSecrets, "ui-secrets", defaultSecretsPath, "secrets.yaml holding tls.private_key_pem")
+	flags.StringVar(&options.uiAuthState, "ui-auth-state", defaultAuthPath, "authentication state file for the administrator password")
+	flags.StringVar(&options.uiFrigateURL, "ui-frigate-url", defaultUIFrigateURL, "loopback Frigate API and VOD base for the recordings page")
+	if err := flags.Parse(args); err != nil {
+		return nil, err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+		return nil, fmt.Errorf("unexpected arguments: %v", flags.Args())
 	}
+	return options, nil
+}
+
+func run() error {
+	options, err := parseFlags(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	listen := &options.listen
+	stateRoot := &options.stateRoot
+	configPath := &options.configPath
+	uiEnabled := &options.uiEnabled
+	uiMock := &options.uiMock
+	uiMockApply := &options.uiMockApply
+	uiListen := &options.uiListen
+	uiInsecureHTTP := &options.uiInsecureHTTP
+	uiCertificate := &options.uiCertificate
+	uiSecrets := &options.uiSecrets
+	uiAuthState := &options.uiAuthState
+	uiFrigateURL := &options.uiFrigateURL
 	if *uiMock && !*uiEnabled {
 		return fmt.Errorf("--ui-mock requires --ui")
 	}
@@ -217,6 +258,7 @@ func run() error {
 			Updates:                updateService,
 			ConfigPath:             *configPath,
 			StateRoot:              *stateRoot,
+			FrigateURL:             *uiFrigateURL,
 			Now:                    time.Now,
 			MockPreview:            *uiMock,
 			Auth:                   authStore,
@@ -264,6 +306,7 @@ func run() error {
 			"ui_tls", !*uiInsecureHTTP,
 			"ui_certificate", *uiCertificate,
 			"ui_certificate_fingerprint", tlsMaterial.Fingerprint,
+			"ui_frigate_url", *uiFrigateURL,
 		)
 	}
 	logger.Info("daemon.start", startAttributes...)
