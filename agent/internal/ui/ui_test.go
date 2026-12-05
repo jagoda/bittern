@@ -1327,6 +1327,25 @@ func TestVendoredHTMXIsPinned(t *testing.T) {
 	}
 }
 
+func TestVendoredHLSIsPinned(t *testing.T) {
+	const want = "cfc70cc9e9fc63d071919e087670abc760c8fd1bc889b88588026e4d22193bbe"
+	data, err := assets.UI.ReadFile("ui/static/hls-1.7.4.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != want {
+		t.Fatalf("hls.js checksum drift: got %s, want %s", got, want)
+	}
+	license, err := assets.UI.ReadFile("ui/static/hls-1.7.4.LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(license), "Apache License") {
+		t.Fatal("hls.js license file does not identify the Apache License")
+	}
+}
+
 func TestNoTemplateReferencesAnExternalURL(t *testing.T) {
 	err := fs.WalkDir(assets.UI, "ui/templates", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

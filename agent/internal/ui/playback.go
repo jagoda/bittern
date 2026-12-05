@@ -3,8 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"html"
-	"html/template"
 	"math"
 	"net/http"
 	"net/url"
@@ -34,6 +32,7 @@ type recordingTile struct {
 	Area       string
 	State      string
 	StateText  string
+	GapText    string
 	MediaURL   string
 }
 
@@ -312,12 +311,14 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 
 	areas := recordingAreas(grid)
 	for _, recording := range recordings {
+		gapText := fmt.Sprintf("No recording at %s.", localCursor.Format("15:04"))
 		tile := recordingTile{
 			CameraID:   recording.camera.ID,
 			CameraName: recording.camera.Name,
 			Area:       areas[recording.camera.ID],
 			State:      "gap",
-			StateText:  fmt.Sprintf("No recording at %s.", localCursor.Format("15:04")),
+			StateText:  gapText,
+			GapText:    gapText,
 		}
 		switch {
 		case !recording.available:
@@ -693,20 +694,6 @@ func playbackZoneSuffix(value time.Time, location *time.Location) string {
 		offset = -offset
 	}
 	return fmt.Sprintf("%s (UTC%s%02d:%02d)", zone, sign, offset/3600, offset%3600/60)
-}
-
-// zoneSuffixAttr keeps the human zone suffix readable in the DOM. The value
-// is server-generated from an IANA abbreviation and offset, never owner input.
-func zoneSuffixAttr(value string) template.HTMLAttr {
-	return template.HTMLAttr(`data-zone-suffix="` + html.EscapeString(value) + `"`)
-}
-
-func ariaValueTextAttr(value string) template.HTMLAttr {
-	return template.HTMLAttr(`aria-valuetext="` + html.EscapeString(value) + `"`)
-}
-
-func safeZoneText(value string) template.HTML {
-	return template.HTML(html.EscapeString(value))
 }
 
 // playbackSetCursor keeps the shared minute, readout and zone offset together.

@@ -10,25 +10,36 @@
 {{else}}
 <p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-retention="{{.Retention}}">Times are shown in {{.Zone}} ({{.ZoneSuffix}}). Recordings are kept for {{.Retention}} days.</p>
 <form id="playback-controls" method="get" action="/ui/recordings" class="playback-controls" data-playback-day="{{.Day}}" data-playback-cursor="{{.Cursor}}">
-  <label for="playback-day">Day</label>
-  <select name="day" id="playback-day">
-    {{range .Days}}<option value="{{.Value}}" data-recorded="{{if .Recorded}}true{{else}}false{{end}}"{{if .Selected}} selected="selected"{{end}}{{if .Disabled}} disabled="disabled"{{end}}>{{.Label}}</option>{{end}}
-  </select>
-  {{if .HasRange}}
-  <label for="playback-cursor">Time</label>
-  <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" {{ariaValueTextAttr .Readout}} />
-  <output id="playback-clock" for="playback-cursor" {{zoneSuffixAttr .ZoneSuffix}}>{{safeZoneText .Readout}}</output>
-  <div id="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}">
-    {{range .Timeline}}<div class="playback-hour" data-hour="{{.Hour}}" data-recorded="{{.Recorded}}" data-seconds="{{.Seconds}}"></div>{{end}}
+  <div class="playback-day-row">
+    <div class="playback-day-field">
+      <label for="playback-day">Day</label>
+      <select name="day" id="playback-day">
+        {{range .Days}}<option value="{{.Value}}" data-recorded="{{if .Recorded}}true{{else}}false{{end}}"{{if .Selected}} selected="selected"{{end}}{{if .Disabled}} disabled="disabled"{{end}}>{{.Label}}</option>{{end}}
+      </select>
+    </div>
+    <button type="submit" id="playback-show" class="button secondary">Open</button>
   </div>
-  <details class="playback-details">
-    <summary>Recorded times</summary>
-    <ul>
-      {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
-    </ul>
-  </details>
+  {{if .HasRange}}
+  <div class="playback-readout">
+    <p id="playback-transport-state" class="playback-transport-word" role="status" aria-live="polite">Opening</p>
+    <output id="playback-clock" class="playback-clock" for="playback-cursor" data-zone-suffix="{{.ZoneSuffix}}">{{.Readout}}</output>
+  </div>
+  <div class="playback-range">
+    <label for="playback-cursor" class="playback-range-label">Time</label>
+    <div class="playback-rail">
+      <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" aria-valuetext="{{.Readout}}" />
+      <div id="playback-timeline" class="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" aria-hidden="true">
+        {{range .Timeline}}<div class="playback-hour" data-hour="{{.Hour}}" data-recorded="{{.Recorded}}" data-seconds="{{.Seconds}}"></div>{{end}}
+      </div>
+    </div>
+    <details class="playback-details">
+      <summary>Recorded times</summary>
+      <ul>
+        {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
+      </ul>
+    </details>
+  </div>
   {{end}}
-  <button type="submit" id="playback-show" class="button secondary">Open</button>
 </form>
 <noscript><p class="hint">Playing a recording needs JavaScript. <a href="/ui/live">Live</a></p></noscript>
 {{if .Unavailable}}
@@ -67,14 +78,18 @@
 </div>
 <div id="playback-grid" class="live-wall playback-grid" data-layout="{{.Layout}}" data-window-start="{{.Cursor}}" data-window-end="{{.WindowEnd}}" data-now="{{.Now}}" role="group" aria-label="Recorded cameras">
   {{range .Tiles}}
-  <article class="live-pane {{.Area}} playback-pane" data-playback-camera="{{.CameraID}}" data-playback-state="{{.State}}">
+  <article class="live-pane {{.Area}} playback-pane" data-playback-camera="{{.CameraID}}" data-playback-state="{{.State}}" data-playback-gap="{{.GapText}}">
     {{if .MediaURL}}<video class="playback-video" muted="muted" playsinline="playsinline" preload="none" aria-label="Recorded video from {{.CameraName}}" src="{{.MediaURL}}"></video>{{end}}
     <div class="playback-state" data-playback-state-text>{{.StateText}}</div>
-    <p class="live-pane-name playback-camera-name">{{.CameraName}}</p>
+    <div class="live-pane-content">
+      <p class="live-pane-name playback-camera-name">{{.CameraName}}</p>
+    </div>
   </article>
   {{end}}
 </div>
 {{end}}
 {{end}}
 {{end}}
+{{if .Recordings.HasRange}}<script src="/ui/static/hls-1.7.4.min.js" defer="defer"></script>{{end}}
+<script src="/ui/static/playback.js" defer="defer"></script>
 {{template "foot" .}}{{end}}

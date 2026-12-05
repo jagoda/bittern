@@ -305,11 +305,8 @@ func parseTemplates() (*template.Template, error) {
 		"ptrInt64":                 ptrInt64,
 		"ptrString":                ptrString,
 		"recordingSoftwareLabel":   recordingSoftwareLabel,
-		"safeZoneText":             safeZoneText,
 		"sectionLabel":             sectionLabel,
-		"ariaValueTextAttr":        ariaValueTextAttr,
 		"yesno":                    yesno,
-		"zoneSuffixAttr":           zoneSuffixAttr,
 	}
 	return template.New("bittern").Funcs(functions).ParseFS(assets.UI, "ui/templates/*.html")
 }

@@ -244,6 +244,7 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`data-hour="9" data-recorded="none" data-seconds="0"`,
 		`data-hour="11" data-recorded="partial" data-seconds="1800"`,
 		`data-playback-camera="front_door" data-playback-state="loading"`,
+		`data-playback-gap="No recording at 11:59."`,
 		`/ui/recordings/media/front_door/`+strconv.FormatInt(wantCursor, 10)+`/`+strconv.FormatInt(testNow.Unix(), 10)+`/master.m3u8`,
 		`<summary>Recorded times</summary>`,
 		`08:00 to 09:00, 1 hour recorded`,
@@ -318,7 +319,7 @@ func TestRecordingsPageTimezoneAndDaylightSaving(t *testing.T) {
 		t.Fatalf("spring-forward day = %s, want 23h", dayEnd.Sub(dayStart))
 	}
 	assertContains(t, body,
-		`data-zone-suffix="CEST (UTC+02:00)"`,
+		`data-zone-suffix="CEST (UTC&#43;02:00)"`,
 		`data-day-start="`+strconv.FormatInt(dayStart.Unix(), 10)+`"`,
 		`data-day-end="`+strconv.FormatInt(dayEnd.Unix(), 10)+`"`,
 	)
@@ -360,11 +361,11 @@ func TestRecordingsPageZoneSuffixFollowsTheCursorNotTheLoadTime(t *testing.T) {
 	})
 	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-07-01")
 	assertContains(t, body,
-		`data-zone-suffix="CEST (UTC+02:00)"`,
-		`aria-valuetext="10:30 CEST (UTC+02:00)"`,
-		`>10:30 CEST (UTC+02:00)</output>`,
+		`data-zone-suffix="CEST (UTC&#43;02:00)"`,
+		`aria-valuetext="10:30 CEST (UTC&#43;02:00)"`,
+		`>10:30 CEST (UTC&#43;02:00)</output>`,
 	)
-	if strings.Contains(body, "CET (UTC+01:00)") {
+	if strings.Contains(body, "CET (UTC&#43;01:00)") {
 		t.Fatal("the page used the load-time winter offset for a summer cursor")
 	}
 }
