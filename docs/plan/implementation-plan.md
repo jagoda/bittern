@@ -1858,6 +1858,12 @@ the UI.
 **Depends on.** BIT-008, BIT-020, BIT-023. **Size.** M.
 
 ### BIT-025 Playback and recording timeline
+**Status.** In progress from 2026-12-05 as a recordings-first slice: the wall at one retained minute,
+the shared time cursor, HLS playback through the agent, and the gap and unavailable states land first.
+Event clips, thumbnails from recordings, export and audio are deferred. Design evidence:
+[ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md),
+[ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md), and
+[the slice note](../notes/2026-12-05-recordings-first-slice.md).
 **Goal.** Let the owner browse recordings and play them on a retention-aware timeline in the Bittern
 UI, using the same authenticated media path as live view and event review.
 **Scope.**
@@ -1888,7 +1894,45 @@ UI, using the same authenticated media path as live view and event review.
 - The timeline and player pass the BIT-020 checks at phone and desktop widths and are keyboard and
   touch usable.
 - `make check` passes, with tests for segment selection, gaps, time zones, auth, and redaction.
+**Scope split, 2026-12-05.** The scope above is kept as written, and this slice delivers part of it. In:
+the recordings wall at one retained minute, one shared cursor for every pane, play and pause, one
+minute back and one minute forward, the day control limited to days that have a recording
+inside the retained window, HLS playback through the agent, the no-recording, out-of-window, camera and
+media unavailable states, the retained-window copy, and the no-JavaScript form. Out, and deferred to a
+later BIT-025 slice: event clips and event playback, thumbnails from recordings, export, audio, a
+per-pane recorded quality choice, full screen, a camera-scoped recordings destination, and the
+nearest-recording jump that [BIT-047](#bit-047-nearest-recording-lookup) specifies.
+
+The dependency on [BIT-024](#bit-024-event-list-and-review) does not block this slice. Clips sit inside
+event review, and the wall at a minute needs no event. The deviation is deliberate: the P4 criterion
+names playback on its own, the owner's first question about a recorder is what happened, and holding
+the one surface that answers it behind the event list would leave the appliance without the answer for
+another release. The dependency line below stays as written for the remainder of BIT-025, and the
+clips, thumbnails and export work keeps it.
 **Depends on.** BIT-012, BIT-023, BIT-024. **Size.** L.
+
+### BIT-047 Nearest-recording lookup
+**Status.** New on 2026-12-05 from the recordings-first slice. Proposed, not started. It is the follow-up
+that lets the gap state name the nearest recorded minute; until it lands the copy states the gap and
+nothing more ([PB4](../design/patterns.md#recordings)).
+**Goal.** Answer "when is the nearest recording to this minute" for one camera inside the retained
+window, so the page can offer a real jump and name a real minute without guessing.
+**Scope.**
+- Add one bounded lookup per camera: the nearest recorded minute before and after an asked minute inside
+  the retained window, answered by the agent from the same bounded recording queries the timeline
+  already uses, and never by scanning a whole day.
+- Return nothing rather than a nearest value when the answer is not proven, and keep the answer inside
+  the picture precision the media has, which is a minute and never a second.
+- Extend the gap state and the rail to use the answer, add the copy sentence that names the nearest
+  minute, and keep the no-recording sentence for the case where nothing is near.
+- Add tests for a minute before the first recording, after the last, between two recordings, and in a
+  day with none, plus the refusal when a camera is unavailable.
+**Acceptance.**
+- The gap state names a minute only when the lookup proved one, and the old sentence remains for a day
+  with no recordings at all.
+- The lookup is bounded per camera and does not open a second full-day scan.
+- `make check` covers the four positions above, and the browser case reads the gap state at four widths.
+**Depends on.** BIT-025. **Size.** S.
 
 ### BIT-026 Camera and detector configuration
 **Goal.** Move camera, detector, recording, retention, notification, and zone settings beyond

@@ -89,6 +89,8 @@ need an ADR. When in doubt, write a short one.
 | 0040 | [Start the update in a transient unit from the active bundle](./0040-update-starts-from-the-active-bundle.md) | Accepted | 2026-11-28 | Transient start from the verified bundle; kit unit is compatibility. |
 | 0041 | [Keep the app bundle manifest at version 1](./0041-keep-the-app-bundle-manifest-at-version-1.md) | Accepted | 2026-11-29 | Declarations move to a signed payload file; manifest stays version 1. |
 | 0042 | [Declare an installer compatibility floor and refuse with the remedy](./0042-declare-an-installer-compatibility-floor.md) | Proposed | 2026-11-29 | Installer level declared once; packer derives the floor; refusal names the kit reinstall. |
+| 0043 | [Recorded playback uses Frigate HLS through the agent](./0043-recorded-playback-uses-frigate-hls-through-the-agent.md) | Proposed | 2026-12-05 | HLS VOD proxied under the session; pinned hls.js; no CSP change. |
+| 0044 | [Recordings is one wall with one time cursor](./0044-recordings-is-one-wall-with-one-time-cursor.md) | Proposed | 2026-12-05 | One wall, one minute cursor in the URL, one transport, no clips. |
 
 ## Related documents
 

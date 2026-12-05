@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-11-29
-- Status: Accepted; v0.27 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-12-05
+- Status: Accepted; v0.28 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,40 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.28: 2026-12-05
+
+- Class: component variant
+- What changed: added the [time range and marked spans](components.md#time-range-and-marked-spans)
+  component for [BIT-025](../plan/implementation-plan.md#bit-025-playback-and-recording-timeline): a
+  labelled native range with a readout, a marker layer for the spans inside the range, a named
+  disclosure that repeats those spans as text, a 44 band with a 24 thumb, and tabular numerals on the
+  readout. The readout is the only precise value the page shows, the bounds are the data's bounds, and
+  the step is the finest step the data proves.
+- Why: the recordings page cannot promise a minute without a control that is honest about what a day of
+  minutes can resolve, and no existing component carries a continuous axis. A plain slider restyled in
+  the template would have hidden the two rules that matter, the real bounds and the readout, in one
+  screen's markup.
+- Evidence: [the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md), the
+  decided media path in [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md),
+  and the page decision in [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md). The
+  component has no template yet, so its browser cases land with the frontend change.
+
+- Class: pattern
+- What changed: added the [Recordings](patterns.md#recordings) pattern with rules PB1 to PB12, and the
+  destination, entry, exit and `?day=&at=` linkability row in [flows.md](flows.md). The page is one
+  wall with one time cursor, one transport, a day control limited to days that have recordings inside
+  the retained window, and a rail that spans the day's first to last recorded minute. The glossary
+  gains "Recording" with "Playback" recorded as an internal word
+  ([copy.md](copy.md#glossary)).
+- Why: the first recordings slice is a job no existing pattern covers, and the live view's rules
+  describe live state and recovery, not a retained minute. The new pattern changes the route set and
+  the agent's media contract, which is why it carries an ADR.
+- Evidence: [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md), which quotes the
+  [evolution](evolution.md#change-classes) decider rule that requires it, and
+  [the slice note](../notes/2026-12-05-recordings-first-slice.md) for the scope split and the known
+  limits. PB4's nearest-minute sentence and PB5's stream glyphs are deliberately not promised in this
+  slice; [BIT-047](../plan/implementation-plan.md#bit-047-nearest-recording-lookup) owns the first.
 
 ## v0.27: 2026-11-29
 

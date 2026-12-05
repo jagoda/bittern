@@ -1,6 +1,6 @@
 # Flows
 
-- Date: 2026-11-21; updated 2026-11-22
+- Date: 2026-11-21; updated 2026-12-05
 - Status: Accepted as design system v0.3 on 2026-11-21
   ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)), with amendments P1 and P3; the acceptance
   is recorded as v0.6 in [CHANGELOG.md](CHANGELOG.md). The token, component and fact-row layer is
@@ -81,6 +81,8 @@ appear in [the transition contract](#the-transition-contract).
 |   `-- {id}/remove       object scoped, destructive
 |-- live                  persistent, signed in
 |   `-- {camera}          one camera, full width
+|-- recordings            persistent, signed in, one wall
+|   `-- media             media proxy, session required
 `-- error                 any failure or unknown path
 ```
 
@@ -116,6 +118,7 @@ without that session is not the state it names.
 | `/ui/status` | Answer "is it working, and what do I do next" from the current status document. | Header; the device landing when no camera is configured; done; camera list; refresh link; the update card's 15 second fragment, or 2 seconds while an update or rollback runs. | Cameras; setup today; refresh; update-card fragment. | Persistent |
 | `/ui/cameras` | Show every managed camera, its state, and the path to edit, test, or remove it. | Header; status "Manage cameras"; done "Manage cameras"; edit save; remove confirm; edit and remove cancel. | Camera edit; remove; snapshot action; status; setup today. | Persistent |
 | `/ui/live` and `/ui/live/{camera}` | Show one camera live, or the latest snapshot when the stream cannot start, with a picker when more than one camera exists and one line of camera state. | Header when at least one camera is configured; the device landing when a camera is configured; live picker; a camera name from another live destination; direct. | Another camera; the main or sub profile; status; sign-in when the session ends. | Persistent |
+| `/ui/recordings` | Show the camera wall at one retained minute, move that single minute, and leave for live. | Header when at least one camera is configured; a bookmark or pasted `?day=&at=`; the session `next` after a sign-in that interrupted playback; direct. | Live; the day control; status when the recordings cannot be read; the camera list when a camera is unavailable; sign-in when the session ends. | Persistent; the minute and the day are the query string. |
 | `/ui/status/updates/recovery` | Confirm one recovery action for a stuck update, name its effect, and state what is not touched. | Status update card's recovery action when a stuck state exists; direct. | Status on confirm or cancel; status when the state cleared. | Transient to the current status document. |
 | `/ui/status/updates/rollback` | Confirm one manual rollback, name its target, and state that configuration and recordings are not reverted. | Status update card "Roll back" when a target exists; direct. | Status on confirm or cancel; status when no target exists. | Persistent while the target exists; the confirmation is transient to the current status document. |
 | `/ui/cameras/{id}/edit` | Change one camera with its current values and one apply action. | Camera card "Edit". | Camera list on save or cancel; the same destination on a validation or apply failure. | Transient, object scoped |
@@ -266,7 +269,7 @@ map, not a stepper, and not a set of shortcuts to a flow that has already finish
 | Setup required | Brand, Set up | `/ui/setup` is the only served destination until the administrator exists. |
 | Signed in, setup incomplete | Brand, Setup, Cameras, Status, Sign out | The first run is the current job, and the camera list shows what has been entered. `Setup` points at the current step. Live is absent because no applied camera exists yet. |
 | Signed in, complete, no camera | Brand, Cameras, Status, Sign out | There is no live view to open and no first-run work left. |
-| Signed in, complete, at least one camera | Brand, Cameras, Live, Status, Sign out | Setup is gone permanently. Camera changes go through the list; reconfiguration is a reset. |
+| Signed in, complete, at least one camera | Brand, Cameras, Live, Recordings, Status, Sign out | Setup is gone permanently. Camera changes go through the list; reconfiguration is a reset. Recordings is offered with Live because its empty and unavailable states are the page's job, the same reading of N1 the status page takes for a missing drive. |
 
 The current destination is marked with `aria-current="page"` on its header link, and the current
 link gains weight and a stronger underline. The header is rendered only for an authenticated
@@ -488,6 +491,7 @@ rendered for the owner who copied it.
 | --- | --- | --- | --- |
 | Status, current | `/ui/status` | Yes | Renders the current status document. `?state=` is a preview-only switch and is not a product state. |
 | Camera list, current | `/ui/cameras` | Yes | Renders the current camera inventory. |
+| Recordings, current or linked minute | `/ui/recordings?day=YYYY-MM-DD&at=HH:MM` | Yes, persistent | Renders from appliance state plus the route: the day and the minute are the query string, so a reload, a bookmark and a second tab render the same minute. An absent `day` or `at` resolves to the newest retained minute. A minute the day has no recording for renders the named no-recording state and is never clamped silently. The media path under it is a read of the same state and is not a product destination. |
 | Camera edit | `/ui/cameras/{id}/edit` | Yes, object scoped | Stable while the camera exists. After removal it names the missing camera and the next step. |
 | Camera remove | `/ui/cameras/{id}/remove` | Yes, object scoped | Same, and the effect statement names the camera. |
 | Update recovery confirmation | `/ui/status/updates/recovery` | Yes while a stuck state exists | Renders the detected state and one action; when nothing is stuck it says so and offers status, without inventing an action. |

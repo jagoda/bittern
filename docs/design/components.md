@@ -1,6 +1,6 @@
 # Components
 
-- Date: 2026-11-18; updated 2026-11-27
+- Date: 2026-11-18; updated 2026-12-05
 - Status: Accepted. The token layer and the component variants recorded through v0.4 are implemented
   in `ui/static/bittern.css` and the templates, and `make design-check` enforces the mechanical
   rules. The remaining extend and retire items are still targets; the v0.3 flow layer in
@@ -38,6 +38,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
+| Time range and marked spans | No template yet; the target recorded in the Recordings pattern | Extend |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
 | Inline alert and notice | `.alert`, `.notice` | Extend |
@@ -762,6 +763,62 @@ Current evidence for the list:
 - Check: Q5, Q6, Q8 and Q11 in [the professional test](professional-test.md); the template guard
   and runtime `closest()` check; the four-width screenshots; the browser state walk; the layout area,
   quality, capacity, overlay, full-screen, focus and snapshot-interval checks.
+
+## Time range and marked spans
+
+- Class: extend. New component for [BIT-025](../plan/implementation-plan.md#bit-025-playback-and-recording-timeline).
+  No template renders it yet, so this entry is the target the implementation must meet, and the
+  `Extend` class records that it is not yet a shipped fragment.
+- Purpose: choose one value from a continuous range and see, in the same control, where values exist
+  inside that range and where they do not.
+- Anatomy, in order: a visible label; the readout, in a `<output>` or an equivalent value line; the
+  marker layer that draws the marked spans and the gaps between them; a native `input type="range"`
+  carrying the cursor; an optional legend line naming what a mark means; a named `details` disclosure
+  that repeats the spans as text. The marker layer sits behind the input and takes no pointer events.
+- Variants: one continuous span; several spans with gaps; no spans, which is the unavailable state;
+  read-only, where the value is shown and the input is absent.
+- States: at rest, focus, held (pointer down or key held), settling, unavailable with a visible reason,
+  value outside the marked spans.
+- Target: the control floor is 24 by 24 CSS pixels (`--touch-target-min`, the "every other interactive
+  control" row); the draggable band is 44 tall (`--touch-target`) and the visible thumb stays 24, the
+  same split the candidate row uses, because hit area counts and visual size does not.
+- Tokens: `--color-surface`, `--color-page`, `--color-border-control` (trough and boundary, 3.64:1 on
+  a surface), `--color-text` (marked spans), `--color-text-muted` (gaps and legend), `--color-focus`,
+  `--focus-ring`, `--radius-control`, `--space-4`, `--space-8`, `--space-12`, `--space-16`,
+  `--touch-target`, `--touch-target-min`, `--type-label`, `--type-body`, `--type-meta`, `--border-width`.
+- Do: label the control above the input and tie it with `for` and `id`; keep the bounds at the real
+  first and last marked value rather than a round clock, so a mark is never drawn where there is no
+  data; set the readout as the input's `aria-valuetext`, so a screen reader announces a time and not
+  an index; hide the marker layer from assistive technology and repeat its spans as text in the named
+  disclosure; announce the settled value once, not every step of a drag; use native range semantics
+  and no custom key handler, so arrows, Home/End and the page keys behave as the platform defines;
+  set `font-variant-numeric: tabular-nums` on the readout, so the value does not change width and
+  shift its neighbours while the cursor moves; keep the band 44 and the thumb 24.
+- Don't: draw a marked span where the data has none, or round a bound outwards to make the rail look
+  tidier; use a state colour for a mark, which would turn presence into a health state; promise a
+  finer step than the data supports, which at a day of minutes is one minute and never a second;
+  steal arrow keys from a second arrow-key scope on the same page; add a second thumb or a range
+  selection in v1; use a shadow or a floating tooltip; make the control's only affordance a hover;
+  sit the control over media so it covers the picture, which the 30 percent overlay budget in
+  [the live player island](#live-player-island) forbids at every width.
+- Accessibility: visible label, `for` and `id`, `aria-valuetext` in the owner's time format with its
+  zone and offset, a focus ring on the input and not on the marker layer, marks conveyed by position
+  and a text equivalent rather than by colour, and one announcement per settled value.
+- Check: Q5, Q6 and Q8 in [the professional test](professional-test.md); the keyboard pass; the
+  greyscale read of the marked spans; the browser check's warning list read by role; and the fixture
+  that draws a day with one span, several spans, and none.
+
+The component is new because nothing in the template set carries a range. The nearest shapes are a
+native radio group, which has no cursor, and the table, which has no continuous axis. Two rules make it
+a design-system asset rather than a one-off: the bounds are the data's bounds, and the readout is the
+only precise value the owner is shown. A rail of 1,440 minutes is about 0.23 pixels per minute at 360 CSS
+pixels and about 0.86 at 1280, so the rail is a coarse control at every acceptance width, never only on
+a phone. Minute precision at the ends is a data question, not a rendering question: the page may name a
+minute only where the bounded queries returned one, and a page that cannot prove a bound does not
+render a bound.
+
+Playback's own copy of the anatomy, the copy strings and the state sentences are in
+[the Recordings pattern](patterns.md#recordings); this entry owns the control, not the page.
 
 ## Component checks
 

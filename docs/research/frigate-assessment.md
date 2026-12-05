@@ -8,10 +8,17 @@ Re-checked for live view on 2026-11-26 against the 0.18.2 release and its bundle
 1.9.14. The quoted facts, URLs and access dates are in
 [the live view verification note](../notes/2026-11-26-live-view-upstream-verification.md). The pin
 moved to 0.18.3 on 2026-11-26; the release-note review and digest are in
-[the 0.18.3 pin note](../notes/2026-11-26-frigate-0.18.3-pin.md). Two statements below are now
-stale: 8971 binds loopback, not the LAN, under
-[ADR 0016](../adr/0016-bittern-owns-frigate-config.md), and live video is decided by
-[ADR 0034](../adr/0034-live-view-owned-by-bittern.md), not by the 0.18.2 WebRTC recommendation.
+[the 0.18.3 pin note](../notes/2026-11-26-frigate-0.18.3-pin.md). Re-checked for recordings and
+playback on 2026-12-05 against the pinned 0.18.3; those facts are in
+[the section below](#recordings-and-playback-verified-2026-12-05) and in
+[the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md).
+
+Two claims in the original assessment were out of date and were corrected on 2026-12-05. Port 8971
+binds loopback and is not a LAN service, and port 5000 is a loopback support path for `bitternd`;
+both follow [ADR 0016](../adr/0016-bittern-owns-frigate-config.md) and `defaults/frigate.yaml`, not
+the 0.18.2 exposure table. Live video is decided by
+[ADR 0034](../adr/0034-live-view-owned-by-bittern.md), not by the 0.18.2 WebRTC recommendation, and
+recorded video by [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md).
 The rest of the assessment remains dated 2026-11-14.
 
 Verdict: adopt Frigate as the NVR engine, do not fork it, pin the image by digest, and gate every
@@ -22,7 +29,7 @@ Bittern release on upstream advisories and on config-migration tests for the pin
 | Use Frigate as the engine? | Yes, see [ADR 0003](../adr/0003-frigate-as-nvr-engine.md). |
 | Fork or vendor the source? | No. Use the public API, UI and config as shipped. |
 | Which version? | Latest stable at build time, pinned by digest, never `latest`. v1 floor is 0.18.3, the current stable release that fixes CVE-2026-123007. |
-| Exposed to the LAN? | Only 8971, authenticated and TLS. 5000 and 1984 stay on loopback. |
+| Exposed to the LAN? | Nothing, since [ADR 0016](../adr/0016-bittern-owns-frigate-config.md): 8971 and 5000 both bind loopback, 1984 stays loopback and is dropped at the firewall, and the only LAN listener is the Bittern UI on 443. |
 
 ## Provenance and project health
 
@@ -56,6 +63,39 @@ Bittern release on upstream advisories and on config-migration tests for the pin
   `cam0` as the reliable path, then DHCP reservations after adoption. A camera at a static vendor
   fallback address such as `192.168.1.64` uses the manual URL fallback.
 
+## Recordings and playback (verified 2026-12-05)
+
+Rechecked 2026-12-05 against the source of the pinned Frigate 0.18.3, its API schema, its nginx
+config and its recordings documentation. No image was run for this section, so every row cites the
+file or the page it came from. The VOD paths below are read from that release and are part of every
+digest review. The decision they support is
+[ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md), and the screen decision
+is [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md). The evidence trail, including
+the slice scope, is in [the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md).
+
+| Claim | Detail as verified on 2026-12-05 | Source |
+| --- | --- | --- |
+| Recordings are served as HLS VOD for an arbitrary range. | `GET /vod/{camera}/start/{s}/end/{e}/master.m3u8` returns a playlist for the range. A seek is a new playlist for a new range, not a byte range in one body. | Frigate 0.18.3 API schema and nginx config |
+| The VOD media is fMP4. | The playlist references an initialisation segment and `.m4s` media segments, so a browser needs MSE or native fMP4 HLS, not a progressive download. | Frigate 0.18.3 API schema |
+| Segments are keyframe aligned. | A segment starts on a keyframe, so the picture is accurate to the segment boundary and not to an arbitrary second. | Frigate 0.18.3 recordings docs |
+| A range with no media answers 502 in 0.18.3. | The 502-to-404 mapping that used to sit in front of the VOD route is removed in 0.18.3, so the playlist request's 502 reaches the caller. The caller must treat it as "no recording in that range", not as an internal error. | Frigate 0.18.3 nginx config |
+| Recordings summaries are available per camera and per day. | The recordings summary endpoints return recorded seconds per day, which is what lets a day control list only days that have recordings. | Frigate 0.18.3 API schema |
+| Bounded segment queries answer a window. | `GET /api/{camera}/recordings` with a start and an end returns the segments in that window, which is the bounded query behind the rail's first and last recorded minute. A whole-day scan is not needed and is not used. | Frigate 0.18.3 API schema |
+| The clip endpoint cannot back a scrubber. | `GET /api/{camera}/start/{s}/end/{e}/clip.mp4` returns one MP4 for the whole range and does not honour `Range`, so a player cannot seek inside it. | Frigate 0.18.3 API schema and media handler |
+| Frigate sends no CORS headers on media. | Neither the VOD responses nor the clip response carries `Access-Control-Allow-Origin`, so a browser on Bittern's 443 origin cannot fetch them cross-origin. A proxy is a requirement, not a convenience. | Frigate 0.18.3 nginx config and API handlers |
+| `/vod` is behind the same auth check as the API. | nginx applies the API's auth rule to `/vod`, so 8971 refuses an unauthenticated request. On the loopback 5000 surface the route is reachable unauthenticated, which is how `bitternd` uses it, as it already does for the rest of the API under [ADR 0016](../adr/0016-bittern-owns-frigate-config.md). | Frigate 0.18.3 nginx config |
+| Frigate's own multi-camera history does not open one full HLS session per camera. | It plays a preview MP4 built from recording preview frames instead. That is the upstream acknowledgement that N simultaneous sessions is the expensive shape, and it is why the recordings wall inherits the live layout ceiling. | Frigate 0.18.3 recordings docs |
+| The recorded stream is one per camera. | Bittern's renderer emits one FFmpeg input per camera with the roles `detect` and `record` on the main profile path, and the schema has no per-stream recording choice, so there is no recorded sub stream to offer. | `agent/internal/render/frigate.go`, `agent/internal/render/live_test.go`, `schema/README.md` |
+
+Two consequences for the plan are recorded rather than assumed. A page may name a minute only where
+the bounded queries returned one, because a range outside the data answers 502 rather than an empty
+list. And the browser gets no Frigate URL, so the agent rewrites every playlist URI to its own media
+path; the player never learns the upstream shape.
+
+The preview-MP4 path is upstream's answer, not Bittern's. Bittern does not use it for playback, because
+a preview stream is not the recording, and copying it would make the page claim a lower fidelity than
+the disk holds. It is recorded here as the cost evidence it is.
+
 ## Config environment substitution
 
 Rechecked 2026-11-29 against the pinned Frigate 0.18.3 source and the go2rtc 1.9.14 it bundles.
@@ -72,12 +112,14 @@ rejects the `${VAR}` form in a restricted source.
 ## Security posture
 
 Frigate assumes a trusted LAN and an operator who understands its ports. A non-technical owner
-provides neither, so each exposure becomes a control or an accepted risk with an owner.
+provides neither, so each exposure becomes a control or an accepted risk with an owner. The 8971 and
+5000 rows were corrected on 2026-12-05 against [ADR 0016](../adr/0016-bittern-owns-frigate-config.md)
+and `defaults/frigate.yaml`; the remaining rows are dated 2026-11-14.
 
-| Exposure | Reality (2026-11-14) | Bittern control | Owner |
+| Exposure | Reality | Bittern control | Owner |
 | --- | --- | --- | --- |
-| 8971/tcp | Authenticated UI and API over TLS | Only ingress allowed, from LAN and tailnet | network |
-| 5000/tcp | Unauthenticated admin by design | Bind 127.0.0.1, never publish, firewall drop | runtime |
+| 8971/tcp | Authenticated UI and API over TLS, bound to loopback by `defaults/frigate.yaml` under ADR 0016 | Loopback bind only; no LAN ingress; firewall drop | network |
+| 5000/tcp | Unauthenticated admin by design, bound to loopback by `defaults/frigate.yaml`, used by `bitternd` | Loopback bind only, never published, firewall drop; the browser reaches media through the 443 proxy | runtime |
 | 1984/tcp | go2rtc, unauthenticated | Loopback only, firewall drop, absent from templates | runtime |
 | Container user | Runs as root | Accepted risk; minimal mounts, no Docker socket | runtime |
 | Admin password | Printed in logs at start | Redact in log views and support bundles | agent |
@@ -155,9 +197,12 @@ inheriting whatever upstream ships. Local-first is not offline, so the appliance
 1. Advisory gate: block releases with an open high or critical advisory against the pinned version,
    and record any exception.
 2. Pin 0.18.3 or later by digest, mirror images, and treat tracking the latest minor as a release gate.
-3. Never publish 5000 or 1984. Template `listen.internal: 127.0.0.1:5000` and
-   `listen.external: <lan-ip>:8971`, and drop both at the host firewall.
-4. Allow only 8971, plus 8555 where WebRTC needs it, from LAN and tailnet; default-deny elsewhere.
+3. Never publish 5000, 8971 or 1984. Template `listen.internal: 127.0.0.1:5000` and
+   `listen.external: 127.0.0.1:8971`, as `defaults/frigate.yaml` does, and drop them at the host
+   firewall.
+4. Allow only 443 from LAN and tailnet; default-deny everywhere else. Port 8555 is not allowed because
+   live view does not use WebRTC ([ADR 0034](../adr/0034-live-view-owned-by-bittern.md)), and 8971 is
+   not a LAN service under [ADR 0016](../adr/0016-bittern-owns-frigate-config.md).
 5. Decide version check explicitly (OQ-12), default off unless updates need it, and show it in the UI.
 6. Disable analytics, Frigate+, GenAI and push in default templates; each is opt-in with a written
    data-flow note.
@@ -201,5 +246,15 @@ Upstream pages relied on, with the caveat that specific URLs were not re-checked
 - Frigate+ terms of service and model license (URL not confirmed), and the Frigate trademark policy,
   linked from the project site and repository.
 
-All figures, dates and defaults are as recorded on 2026-11-14 and were not re-verified here; where a
-public URL could not be confirmed, the source is described rather than invented.
+Sources added on 2026-12-05, all accessed that day:
+
+- Frigate 0.18.3 API schema, recordings, VOD and clip paths:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/docs/static/frigate-api.yaml>
+- Frigate 0.18.3 recordings documentation:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/docs/docs/configuration/record.md>
+- Frigate 0.18.3 nginx config, the `/vod` auth rule:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/docker/main/rootfs/usr/local/nginx/conf/nginx.conf>
+
+All figures, dates and defaults are as recorded on 2026-11-14 except where a row names a later
+verification date, and were not re-verified here; where a public URL could not be confirmed, the source
+is described rather than invented.
