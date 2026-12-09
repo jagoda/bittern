@@ -295,7 +295,8 @@ action either.
    visible pane follows the same minute.
 4. Play, pause, or step. A gap in one camera does not stop the others, and a gap in all of them is the
    page's no-recording state.
-5. Choose another day from the days that have recordings inside the retained window.
+5. Choose another day from the days that have recordings inside the retained window, or type a wall
+   time in the native time entry and press the same "Open" action.
 6. When the wall cannot play, read the reason and take the one repair action: status for the media, the
    camera list for a camera.
 7. Leave for live with "Live", or follow the header.
@@ -310,38 +311,42 @@ one next action.
 
 | State | Where | What the owner sees and reads | Next action |
 | --- | --- | --- | --- |
-| Opening | page | Reserved boxes and camera names, then an indicator after 250 ms. "Opening the recording from 21:53." | wait; after about 10 seconds "Open 21:53 again" |
+| Opening | page | Reserved boxes and camera names, then an indicator after 250 ms. "Opening the recording from 21:53." | wait; after about 12 seconds the pane names that the recording did not start |
 | Playing | page | Pictures and readout run, overlays hide after three seconds. "Playing from 21:53." | pause, step, Live |
 | Paused | page | One held frame per pane, readout static. "Paused at 21:53." | play, step, Live |
 | Scrubbing | page and panes | The readout follows the cursor, the picture still shows the last settled minute. "To 21:47." and the pane line "Showing 21:53". | release the rail, or step one minute |
 | No recording for this camera at this minute | one pane | The camera name, no picture, the rail shows the gap. "No recording at 21:53." | one minute back or forward, or the rail |
-| Nothing retained for the day | page | No rail, no player, the day control keeps the day. "Bittern kept no recording on 27 Nov 2026. Recordings are kept for 14 days." | "Open 26 Nov 2026" |
+| No recordings on a retained day | page | No rail, no player, the day control keeps the day. "No recordings on this day. Bittern has no recording on 7 Dec 2026." | "Open 6 Dec 2026" or Live |
+| A day outside the retention window | page | No rail, no player, the day control keeps the asked day. "7 Nov 2026 is outside the 14-day retention window." | "Open 8 Dec 2026" or Live |
 | The asked minute is outside the day | page | The readout shows the asked minute, no rail. "There is no recording at 22:10 on 27 Nov 2026. The last recording that day ends at 18:20." | "Open 18:20" |
 | Camera unavailable | one pane | Name and one line, no media request. "Front door is not available. It was disabled in Bittern's configuration." | "Open cameras" |
+| Recording cannot play | one pane | The camera name, no picture, a named sentence. "The recording from Front door cannot play." | step, the rail, or Live |
 | Media unavailable | page | No player at all, a failed badge. "Bittern cannot read the recordings. The recording drive is not connected." | "Open status" |
 | Degraded section | page band | An amber band above the wall that names what still works. "Three cameras can play. Front door has no recording at 21:53." | the transport, or "Open status" |
 | Session ended | page and player | The player stops, one top-level sign-in replaces the page, and the minute survives the round trip in `next`. | sign in |
-| No JavaScript | page | The day control, the readout, one "Open" submit, the JavaScript sentence, and Live. | "Open" |
+| No JavaScript | page | The day and time controls, the readout, one "Open" submit, the JavaScript sentence, and Live. | "Open" |
 
 Two rules carry a limit in this slice: PB5's glyph half is deferred with the schema reason, and PB9
 is `n/a` because the timeline never overlays. PB11 is implemented by the no-JavaScript browser case.
 A rule marked as a limit states why, so the next reader does not read the gap as a pass. The first
-slice landed on 2026-12-05; its browser cases are in `tests/browser/recordings.mjs`.
+slice landed on 2026-12-05; the 2026-12-09 correction added the newest-recorded-day landing, the
+retained empty-day copy, the minute rail, the time entry and the named player failures. Its browser
+cases are in `tests/browser/recordings.mjs`.
 
 **Rules.**
 
 | ID | Rule | Check |
 | --- | --- | --- |
 | PB1 | One cursor per screen. One `day` and one `at` are shared by every pane; a pane never has its own cursor, and no pane moves the cursor on its own. | Q1 and Q11; a four-pane walk where only one pane has a gap. |
-| PB2 | The cursor is persistent state under F8: `?day=&at=` renders the same minute after a reload, a bookmark, or a second tab, and the ask is never clamped silently. | Q11, Q13 and Q14; the reload, bookmark and out-of-window cases. |
+| PB2 | The cursor is persistent state under F8: `?day=&at=` renders the same minute after a reload, a bookmark, or a second tab, and the ask is never clamped silently. An absent day lands on the newest retained day with footage; an explicitly asked day stays asked even when it is empty. | Q11, Q13 and Q14; the reload, bookmark, default-day, out-of-window and empty-day cases. |
 | PB3 | No false playback. A pane never presents a frame as the cursor minute when it is the previous one, and it says which minute it shows. | Q5; the scrubbing state read at four widths. |
 | PB4 | A gap is a fact, not an instruction. The pane keeps its camera name, says "No recording at HH:MM.", and the rail shows where footage is. This slice does not name a nearest recorded minute, and no copy may imply one; [BIT-047](../plan/implementation-plan.md#bit-047-nearest-recording-lookup) adds the lookup and the sentence that may follow it. | Q5 and Q9; the gap state and a string read against [copy.md](copy.md#glossary). |
 | PB5 | One transport for the wall. A pane overlay carries the camera name and that pane's state only, and no stream glyphs, because the recorded stream is the main profile and there is nothing to choose. A per-pane recorded-quality choice is deferred until the schema records a second stream. | Q1 and Q9; template read; `n/a` for the glyph half, with the schema and renderer reason. |
 | PB6 | Transport state is a word beside the readout, in sentence case, and never colour alone. The page adds no badge variant for playing, paused or opening; a badge appears only for a real failure or degraded state. | Q5 and Q9; the greyscale read and the component inventory. |
-| PB7 | The day control offers only days inside the retained window that have at least one recording, and the window is stated in words with its unit. | Q5 and Q9; the day fixture with a pruned day. |
+| PB7 | The day control offers only days inside the retained window that have at least one recording, and the window is stated in words with its unit. Retention is a maximum, not a promise of continuous coverage: a retained day with no footage says so and is never described as outside the window. | Q5 and Q9; the day fixture with a pruned day and a retained empty day. |
 | PB8 | When the recordings cannot be read, the page renders no player, names the reason, and offers one repair action that lands on status. | Q5 and Q7; the media-unavailable state at four widths. |
 | PB9 | The timeline sits in normal flow and never overlays the panes. If a later slice overlays it, the 30 percent budget in LV16 decides. | `n/a`: the rule is satisfied by not overlaying, so no overlay case exists to check. Reopen it if an overlay is proposed. |
-| PB10 | The cursor is a native range: arrows move one minute, Home and End go to the first and last recorded minute, and the page adds no second arrow-key scope. The pane wall's arrow geometry applies only while the wall has focus. | Q6; the keyboard pass with the rail focused and then the wall focused. |
+| PB10 | The cursor is a native range: arrows move one minute, Home and End go to the first and last recorded minute, and the page adds no second arrow-key scope. The day row's native time entry resolves to the same `at` minute through the same "Open" action. The pane wall's arrow geometry applies only while the wall has focus. | Q6; the keyboard pass with the rail focused and then the wall focused, and the time-entry case. |
 | PB11 | Without JavaScript the page renders the day control, the readout, one "Open" submit, the sentence that playing a recording needs JavaScript, and the Live exit. It does not promise a still frame. | Q5 and Q14; the no-JavaScript browser case, which also checks that the rail, transport and wall are not visible. |
 | PB12 | The media box is reserved before the first frame, so changing the cursor never moves the layout and the transport stays usable while a pane opens. | Q4; the reserved-box check at four widths. |
 

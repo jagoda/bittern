@@ -19,7 +19,7 @@ separate change switches the harness to renderer output.
 | --- | --- |
 | `compose.yaml` | Hardware-oriented fixture: host networking, `/dev/dri`, `/dev/bus/usb`, numeric `group_add` GIDs, `shm_size`, restart policy, log rotation. |
 | `compose.qemu.yaml` | QEMU fixture: same image and runtime policy without GPU or USB devices, because the harness guest has no passthrough devices. |
-| `config/config.yml` | Hand-written one-camera Frigate config. Deliberately not rendered. |
+| `config/config.yml` | Hand-written one-camera Frigate config. Deliberately not rendered. It records continuously and by motion for 14 days, matching the product retention, so playback acceptance sees continuous footage rather than an event-only day. |
 | `manifest.json` | Tag plus digest, resolution command, config-check command, smoke status, and SBOM source. |
 | `check.py` | Static bundle check: missing or floating digests, host networking, no published ports, loopback listeners, and the renderer firewall contract. |
 | `check-config.sh` | Runs the upstream `python3 -m frigate --validate-config` invocation in the pinned image. |

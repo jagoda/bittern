@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,12 +46,17 @@ type recordingDayOption struct {
 	Disabled bool
 }
 
-// recordingHourCell is one cell of the aggregated timeline.
-type recordingHourCell struct {
-	Hour     int
+// recordingRailSpan is one positioned mark on the day rail. A gap is drawn as
+// well as a recorded span, so the rail shows where footage exists and where it
+// does not.
+type recordingRailSpan struct {
+	Start    int64
+	End      int64
 	Recorded string
-	Seconds  int64
+	Label    string
 	Text     string
+	Left     float64
+	Width    float64
 }
 
 // recordingsView is the whole recordings page data.
@@ -58,11 +64,12 @@ type recordingsView struct {
 	Cameras  []config.Camera
 	Tiles    []recordingTile
 	Days     []recordingDayOption
-	Timeline []recordingHourCell
+	Timeline []recordingRailSpan
 
 	Day           string
 	Cursor        int64
 	Clock         string
+	TimeValue     string
 	Readout       string
 	RecordedStart int64
 	RecordedEnd   int64
@@ -86,11 +93,14 @@ type recordingsView struct {
 	EmptyMessage       string
 	UnavailableMessage string
 
-	NothingRetained        bool
-	NothingRetainedTitle   string
-	NothingRetainedMessage string
-	NearestDayLabel        string
-	NearestDayURL          string
+	NoRecordings            bool
+	NoRecordingsTitle       string
+	NoRecordingsMessage     string
+	OutsideRetention        bool
+	OutsideRetentionTitle   string
+	OutsideRetentionMessage string
+	NearestDayLabel         string
+	NearestDayURL           string
 
 	OutOfDay        bool
 	OutOfDayMessage string
@@ -103,11 +113,19 @@ type recordingsView struct {
 	HasUnavailable bool
 }
 
-// cameraRecording is one displayed camera's summary for the selected day.
+// cameraRecording is one displayed camera's segments for the selected day.
 type cameraRecording struct {
 	camera    config.Camera
-	hours     map[int]float64
+	segments  []playbackSegment
 	available bool
+}
+
+// playbackInterval is one coverage interval in epoch seconds. The segment
+// times are floating point in Frigate's answer, so the rail keeps them as
+// floats until it rounds the range bounds to whole minutes.
+type playbackInterval struct {
+	Start float64
+	End   float64
 }
 
 // showRecordings renders the recorded wall for one local day and one shared
@@ -138,10 +156,13 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	displayed := displayedRecordingCameras(grid, cameras)
 	query := r.URL.Query()
 
-	day, dayStart, dayEnd, dayOK := playbackDay(query.Get("day"), now, location)
+	requestedDay := strings.TrimSpace(query.Get("day"))
+	dayGiven := requestedDay != ""
+	day, dayStart, dayEnd, dayOK := playbackDay(requestedDay, now, location)
 	if !dayOK {
 		// An unreadable date cannot be named in the picker, so the page falls
 		// back to today rather than inventing a day.
+		dayGiven = false
 		day, dayStart, dayEnd, _ = playbackDay("", now, location)
 	}
 	today := playbackDayStart(now, location)
@@ -161,7 +182,6 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		Layout:      grid.Layout,
 		LayoutValue: grid.LayoutValue,
 	}
-	view.Days = playbackIncludeAskedDay(view.Days, dayStart)
 	if len(displayed) == 0 {
 		view.Empty = true
 		view.EmptyTitle = "No cameras on this wall"
@@ -179,6 +199,19 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		h.renderRecordingsUnavailable(w, r, view, "Bittern cannot read the recordings right now. Nothing was changed.")
 		return
 	}
+	if !dayGiven {
+		// The landing day is the newest retained day with footage, not simply
+		// today. A day the owner asked for stays asked for, even when it is
+		// empty (PB2, ADR 0044 decision 5).
+		if newest, ok := playbackNewestRecordedDay(earliest, today, days); ok {
+			day = newest.Format("2006-01-02")
+			day, dayStart, dayEnd, _ = playbackDay(day, now, location)
+			retained = !dayStart.Before(earliest) && !dayStart.After(today)
+		}
+	}
+	view.Day = day
+	view.DayStart = dayStart.Unix()
+	view.DayEnd = dayEnd.Unix()
 	view.Days = playbackDayOptions(now, location, retention, days, day)
 	view.Days = playbackIncludeAskedDay(view.Days, dayStart)
 	if nearest, ok := playbackNearestRecordedDay(dayStart, earliest, today, days); ok {
@@ -186,27 +219,45 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		view.NearestDayURL = playbackDayURL(nearest.Format("2006-01-02"))
 	}
 
+	// A wall-clock time from the native time entry is resolved against the
+	// chosen day, then redirected to the canonical day and at URL. The page
+	// keeps one persistent contract, with no second time form in the URL.
+	if requestedTime, ok := playbackRequestedTime(query, dayStart); ok {
+		if _, atGiven := playbackRequestedAt(query); !atGiven {
+			http.Redirect(w, r, playbackSeekURL(day, requestedTime), http.StatusSeeOther)
+			return
+		}
+	}
+
 	requestedAt, atGiven := playbackRequestedAt(query)
 	if !retained {
-		view.NothingRetained = true
-		view.NothingRetainedTitle = "Nothing retained for this day"
-		view.NothingRetainedMessage = fmt.Sprintf(
-			"%s is outside the %d days of recordings Bittern keeps.",
+		view.OutsideRetention = true
+		view.OutsideRetentionTitle = "That day is outside the retention window"
+		view.OutsideRetentionMessage = fmt.Sprintf(
+			"%s is outside the %d-day retention window.",
 			playbackDayLabel(dayStart), retention,
 		)
 		cursor := playbackRoundMinute(now.Unix())
 		if atGiven {
 			cursor = requestedAt
 		}
-		playbackSetCursor(&view, cursor, location)
+		local := playbackSetCursor(&view, cursor, location)
+		if atGiven {
+			view.TimeValue = local.Format("15:04")
+		}
 		h.renderRecordingsPage(w, r, view)
 		return
 	}
 
+	lower := dayStart.Unix()
+	upper := dayEnd.Unix()
+	if nowUnix := now.Unix(); nowUnix < upper {
+		upper = nowUnix
+	}
 	recordings := make([]cameraRecording, 0, len(displayed))
 	anyUnavailable := false
 	for _, camera := range displayed {
-		summaries, err := client.cameraSummary(ctx, camera.ID, zone)
+		segments, err := client.recordingsBetween(ctx, camera.ID, lower, upper)
 		if err != nil {
 			recordings = append(recordings, cameraRecording{camera: camera})
 			anyUnavailable = true
@@ -214,63 +265,42 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		}
 		recordings = append(recordings, cameraRecording{
 			camera:    camera,
-			hours:     playbackHoursForDay(summaries, day),
+			segments:  segments,
 			available: true,
 		})
 	}
 
-	aggregated := aggregatePlaybackHours(recordings)
-	firstHour, lastHour, hasFootage := playbackHourSpan(aggregated)
-	if !hasFootage {
+	intervals, minStart, maxEnd, haveFootage := playbackAggregateSegments(recordings, lower, upper)
+	if !haveFootage {
 		if anyUnavailable {
 			h.renderRecordingsUnavailable(w, r, view, "Bittern cannot read every recording for this day. Nothing was changed.")
 			return
 		}
-		view.NothingRetained = true
-		view.NothingRetainedTitle = "Nothing retained for this day"
-		view.NothingRetainedMessage = fmt.Sprintf(
-			"Bittern has no recording for %s on these cameras.",
+		view.NoRecordings = true
+		view.NoRecordingsTitle = "No recordings on this day"
+		view.NoRecordingsMessage = fmt.Sprintf(
+			"Bittern has no recording on %s.",
 			playbackDayLabel(dayStart),
 		)
 		cursor := playbackRoundMinute(now.Unix())
 		if atGiven {
 			cursor = requestedAt
 		}
-		playbackSetCursor(&view, cursor, location)
-		h.renderRecordingsPage(w, r, view)
-		return
-	}
-	view.Timeline = buildPlaybackTimeline(aggregated, firstHour, lastHour)
-
-	lower := dayStart.Unix()
-	upper := dayEnd.Unix()
-	if nowUnix := now.Unix(); nowUnix < upper {
-		upper = nowUnix
-	}
-	minStart, maxEnd, haveBounds, err := recordingBounds(ctx, client, recordings, dayStart, lower, upper)
-	if err != nil {
-		h.renderRecordingsUnavailable(w, r, view, "Bittern cannot read the recordings for this day right now. Nothing was changed.")
-		return
-	}
-	if !haveBounds || maxEnd <= minStart {
-		view.NothingRetained = true
-		view.NothingRetainedTitle = "Nothing retained for this day"
-		view.NothingRetainedMessage = fmt.Sprintf(
-			"Bittern has no recording for %s on these cameras.",
-			playbackDayLabel(dayStart),
-		)
-		cursor := playbackRoundMinute(now.Unix())
+		local := playbackSetCursor(&view, cursor, location)
 		if atGiven {
-			cursor = requestedAt
+			view.TimeValue = local.Format("15:04")
 		}
-		playbackSetCursor(&view, cursor, location)
 		h.renderRecordingsPage(w, r, view)
 		return
 	}
 
 	firstMinute := playbackRoundMinute(minStart)
-	lastMinute := playbackRoundMinute(maxEnd)
-	if lastMinute < minStart {
+	recordedEnd := playbackCeilMinute(maxEnd)
+	if recordedEnd <= firstMinute {
+		recordedEnd = firstMinute + 60
+	}
+	lastMinute := playbackLastRecordedMinute(maxEnd)
+	if lastMinute < firstMinute {
 		lastMinute = firstMinute
 	}
 	cursor := lastMinute
@@ -278,13 +308,16 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		cursor = requestedAt
 	}
 	localCursor := playbackSetCursor(&view, cursor, location)
-	view.RecordedStart = minStart
-	view.RecordedEnd = maxEnd
-	if cursor < minStart || cursor > maxEnd {
+	if atGiven {
+		view.TimeValue = localCursor.Format("15:04")
+	}
+	view.RecordedStart = firstMinute
+	view.RecordedEnd = recordedEnd
+	if cursor < firstMinute || cursor > lastMinute {
 		view.OutOfDay = true
 		targetMinute := lastMinute
 		targetLocal := time.Unix(lastMinute, 0).In(location)
-		if cursor < minStart {
+		if cursor < firstMinute {
 			targetMinute = firstMinute
 			targetLocal = time.Unix(firstMinute, 0).In(location)
 			view.OutOfDayMessage = fmt.Sprintf(
@@ -299,9 +332,11 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		}
 		view.OutOfDayClock = targetLocal.Format("15:04")
 		view.OutOfDayURL = playbackSeekURL(day, targetMinute)
+		view.TimeValue = localCursor.Format("15:04")
 		h.renderRecordingsPage(w, r, view)
 		return
 	}
+	view.Timeline = buildPlaybackRailSpans(intervals, firstMinute, recordedEnd, dayStart)
 
 	windowEnd := playbackWindowEnd(cursor, now.Unix())
 	view.HasRange = true
@@ -324,7 +359,10 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		case !recording.available:
 			tile.State = "unavailable"
 			tile.StateText = fmt.Sprintf("%s is not available.", recording.camera.Name)
-		case recording.hours[localCursor.Hour()] > 0:
+		case playbackSegmentsCoverMinute(recording.segments, cursor):
+			// The selected minute must carry media for this camera. An hour
+			// summary is too coarse: a gap inside a recorded hour is still a
+			// gap, and the page must not render an Opening player for it.
 			tile.State = "loading"
 			tile.StateText = fmt.Sprintf("Loading recording at %s.", localCursor.Format("15:04"))
 			tile.MediaURL = playbackMediaURL(recording.camera.ID, cursor, windowEnd)
@@ -388,83 +426,131 @@ func recordingAreas(grid liveGrid) map[string]string {
 	return areas
 }
 
-// playbackHoursForDay returns the selected day's duration per local hour. A
-// daylight-saving day can carry the same hour twice in Frigate's answer; the
-// two durations describe the same wall-clock cell and are added.
-func playbackHoursForDay(summaries []playbackDaySummary, day string) map[int]float64 {
-	hours := make(map[int]float64)
-	for _, summary := range summaries {
-		if summary.Day != day {
-			continue
-		}
-		for _, hour := range summary.Hours {
-			value, err := strconv.Atoi(strings.TrimSpace(hour.Hour))
-			if err != nil || value < 0 || value > 23 || hour.Duration <= 0 {
-				continue
-			}
-			hours[value] += hour.Duration
-		}
-	}
-	return hours
-}
-
-func aggregatePlaybackHours(recordings []cameraRecording) map[int]float64 {
-	hours := make(map[int]float64)
+// playbackAggregateSegments merges the displayed cameras' segments into one
+// union of coverage intervals. The rail is the wall's footage, so a minute one
+// camera recorded is drawn even when another camera has a gap.
+func playbackAggregateSegments(recordings []cameraRecording, lower, upper int64) ([]playbackInterval, int64, int64, bool) {
+	intervals := make([]playbackInterval, 0, len(recordings))
 	for _, recording := range recordings {
 		if !recording.available {
 			continue
 		}
-		for hour, seconds := range recording.hours {
-			hours[hour] += seconds
+		for _, segment := range recording.segments {
+			start := segment.StartTime
+			end := segment.EndTime
+			if end <= start {
+				continue
+			}
+			if start < float64(lower) {
+				start = float64(lower)
+			}
+			if end > float64(upper) {
+				end = float64(upper)
+			}
+			if end <= start {
+				continue
+			}
+			intervals = append(intervals, playbackInterval{Start: start, End: end})
 		}
 	}
-	return hours
-}
-
-func playbackHourSpan(hours map[int]float64) (int, int, bool) {
-	first := 24
-	last := -1
-	for hour, seconds := range hours {
-		if seconds <= 0 {
+	if len(intervals) == 0 {
+		return nil, 0, 0, false
+	}
+	sort.Slice(intervals, func(first, second int) bool {
+		if intervals[first].Start != intervals[second].Start {
+			return intervals[first].Start < intervals[second].Start
+		}
+		return intervals[first].End < intervals[second].End
+	})
+	merged := make([]playbackInterval, 0, len(intervals))
+	for _, interval := range intervals {
+		if len(merged) == 0 || interval.Start > merged[len(merged)-1].End {
+			merged = append(merged, interval)
 			continue
 		}
-		if hour < first {
-			first = hour
-		}
-		if hour > last {
-			last = hour
+		if interval.End > merged[len(merged)-1].End {
+			merged[len(merged)-1].End = interval.End
 		}
 	}
-	if last < first {
-		return 0, 0, false
+	minStart := int64(math.Floor(merged[0].Start))
+	maxEnd := int64(math.Ceil(merged[len(merged)-1].End))
+	if maxEnd <= minStart {
+		return nil, 0, 0, false
 	}
-	return first, last, true
+	return merged, minStart, maxEnd, true
 }
 
-// buildPlaybackTimeline makes one equal cell per recorded hour span. The map
-// is keyed by local hour, so it can never exceed the 24 wall-clock hours even
-// on a 25-hour fall-back day.
-func buildPlaybackTimeline(hours map[int]float64, first, last int) []recordingHourCell {
-	if last < first {
+// buildPlaybackRailSpans positions the recorded intervals and the gaps
+// between them by their real time, not by one equal cell per recorded hour.
+func buildPlaybackRailSpans(intervals []playbackInterval, start, end int64, dayStart time.Time) []recordingRailSpan {
+	if end <= start || len(intervals) == 0 {
 		return nil
 	}
-	cells := make([]recordingHourCell, 0, last-first+1)
-	for hour := first; hour <= last; hour++ {
-		seconds := math.Round(hours[hour])
-		cell := recordingHourCell{Hour: hour, Seconds: int64(seconds), Recorded: "none"}
-		switch {
-		case seconds <= 0:
-		case seconds >= 3600:
-			cell.Recorded = "full"
-		default:
-			cell.Recorded = "partial"
+	location := dayStart.Location()
+	total := float64(end - start)
+	spans := make([]recordingRailSpan, 0, len(intervals)*2)
+	cursor := start
+	appendSpan := func(from, to int64, recorded string) {
+		if to <= from {
+			return
 		}
-		if cell.Recorded != "none" {
-			cell.Text = fmt.Sprintf("%02d:00 to %02d:00, %s recorded", hour, hour+1, playbackDurationLabel(cell.Seconds))
+		label := fmt.Sprintf(
+			"%s to %s",
+			time.Unix(from, 0).In(location).Format("15:04"),
+			time.Unix(to, 0).In(location).Format("15:04"),
+		)
+		span := recordingRailSpan{
+			Start:    from,
+			End:      to,
+			Recorded: recorded,
+			Label:    label,
+			Left:     float64(from-start) / total * 100,
+			Width:    float64(to-from) / total * 100,
 		}
-		cells = append(cells, cell)
+		if recorded == "recorded" {
+			span.Text = fmt.Sprintf("%s, %s recorded", label, playbackDurationLabel(to-from))
+		}
+		spans = append(spans, span)
 	}
-	return cells
+	for _, interval := range intervals {
+		from := int64(math.Floor(interval.Start))
+		to := int64(math.Ceil(interval.End))
+		if from < start {
+			from = start
+		}
+		if to > end {
+			to = end
+		}
+		if to <= from || to <= cursor {
+			continue
+		}
+		if from < cursor {
+			from = cursor
+		}
+		if from > cursor {
+			appendSpan(cursor, from, "gap")
+		}
+		appendSpan(from, to, "recorded")
+		cursor = to
+	}
+	if cursor < end {
+		appendSpan(cursor, end, "gap")
+	}
+	return spans
+}
+
+// playbackSegmentsCoverMinute reports whether any segment overlaps the
+// selected minute. A segment that ends exactly at the minute is not coverage.
+func playbackSegmentsCoverMinute(segments []playbackSegment, minute int64) bool {
+	end := minute + 60
+	for _, segment := range segments {
+		start := int64(math.Floor(segment.StartTime))
+		finish := int64(math.Ceil(segment.EndTime))
+		if start < end && finish > minute {
+			return true
+		}
+	}
+	return false
 }
 
 func playbackDurationLabel(seconds int64) string {
@@ -543,56 +629,6 @@ func playbackNameList(names []string) (string, bool) {
 	default:
 		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1], true
 	}
-}
-
-// recordingBounds queries only each camera's first and last recorded hour.
-func recordingBounds(ctx context.Context, client *playbackFrigateClient, recordings []cameraRecording, dayStart time.Time, lower, upper int64) (int64, int64, bool, error) {
-	minStart := int64(0)
-	maxEnd := int64(0)
-	have := false
-	for _, recording := range recordings {
-		if !recording.available {
-			continue
-		}
-		first, last, ok := playbackHourSpan(recording.hours)
-		if !ok {
-			continue
-		}
-		hours := []int{first}
-		if last != first {
-			hours = append(hours, last)
-		}
-		for _, hour := range hours {
-			// Rebuilding the hour from the selected day's start keeps that
-			// day's DST offset without consulting the process locale.
-			hourStart := playbackHourStart(dayStart, hour)
-			segments, err := client.recordingsBetween(ctx, recording.camera.ID, hourStart.Unix(), hourStart.Add(time.Hour).Unix())
-			if err != nil {
-				return 0, 0, false, err
-			}
-			for _, segment := range segments {
-				start := int64(math.Floor(segment.StartTime))
-				end := int64(math.Ceil(segment.EndTime))
-				if start < lower {
-					start = lower
-				}
-				if end > upper {
-					end = upper
-				}
-				if end <= start {
-					continue
-				}
-				if !have || start < minStart {
-					minStart = start
-				}
-				if !have || end > maxEnd {
-					maxEnd = end
-				}
-				have = true
-			}
-		}
-	}
-	return minStart, maxEnd, have, nil
 }
 
 // playbackDay parses the requested local date. An absent value is today; a
@@ -685,6 +721,16 @@ func playbackNearestRecordedDay(asked, earliest, today time.Time, recorded map[s
 	return best, !best.IsZero()
 }
 
+// playbackNewestRecordedDay is the landing day when the URL carries no day.
+func playbackNewestRecordedDay(earliest, today time.Time, recorded map[string]bool) (time.Time, bool) {
+	for day := today; !day.Before(earliest); day = day.AddDate(0, 0, -1) {
+		if recorded[day.Format("2006-01-02")] {
+			return day, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func playbackRequestedAt(query url.Values) (int64, bool) {
 	values, ok := query["at"]
 	if !ok || len(values) == 0 {
@@ -695,6 +741,28 @@ func playbackRequestedAt(query url.Values) (int64, bool) {
 		return 0, false
 	}
 	return playbackRoundMinute(parsed), true
+}
+
+// playbackRequestedTime resolves the native time entry's HH:MM against the
+// selected local day. The result is the epoch minute the canonical at
+// parameter carries.
+func playbackRequestedTime(query url.Values, dayStart time.Time) (int64, bool) {
+	values, ok := query["time"]
+	if !ok || len(values) == 0 {
+		return 0, false
+	}
+	value := strings.TrimSpace(values[0])
+	parts := strings.Split(value, ":")
+	if len(parts) != 2 || len(parts[0]) != 2 || len(parts[1]) != 2 {
+		return 0, false
+	}
+	hour, hourErr := strconv.Atoi(parts[0])
+	minute, minuteErr := strconv.Atoi(parts[1])
+	if hourErr != nil || minuteErr != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return 0, false
+	}
+	local := time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), hour, minute, 0, 0, dayStart.Location())
+	return local.Unix(), true
 }
 
 func playbackDayURL(day string) string {
@@ -721,6 +789,24 @@ func playbackRoundMinute(epoch int64) int64 {
 	return epoch - epoch%60
 }
 
+func playbackCeilMinute(epoch int64) int64 {
+	if epoch <= 0 {
+		return epoch
+	}
+	if epoch%60 == 0 {
+		return epoch
+	}
+	return epoch + (60 - epoch%60)
+}
+
+func playbackLastRecordedMinute(end int64) int64 {
+	ceiling := playbackCeilMinute(end)
+	if ceiling <= 0 {
+		return 0
+	}
+	return ceiling - 60
+}
+
 func playbackWindowEnd(cursor, now int64) int64 {
 	end := cursor + playbackWindowSize
 	if end > now {
@@ -730,10 +816,6 @@ func playbackWindowEnd(cursor, now int64) int64 {
 		end = cursor + 1
 	}
 	return end
-}
-
-func playbackHourStart(dayStart time.Time, hour int) time.Time {
-	return time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), hour, 0, 0, 0, dayStart.Location())
 }
 
 // playbackZoneSuffix is the short zone label the player appends to its clock,

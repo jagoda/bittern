@@ -2078,7 +2078,8 @@ body.recordings-page h1 {
   margin: 0;
 }
 
-.playback-day-field {
+.playback-day-field,
+.playback-time-field {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -2088,12 +2089,14 @@ body.recordings-page h1 {
 }
 
 .playback-day-field label,
+.playback-time-field label,
 .playback-range-label {
   display: block;
   font: var(--type-label);
 }
 
-.playback-day-field select {
+.playback-day-field select,
+.playback-time-field input {
   inline-size: 100%;
   min-block-size: var(--touch-target);
   max-inline-size: var(--measure-control);
@@ -2103,6 +2106,11 @@ body.recordings-page h1 {
   background: var(--color-surface);
   color: var(--color-text);
   font: var(--type-body);
+}
+
+.playback-time-hint {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .playback-day-row .button {
@@ -2189,46 +2197,44 @@ body.recordings-page h1 {
 }
 
 .playback-timeline {
-  display: flex;
-  align-items: stretch;
-  gap: var(--border-width);
+  position: relative;
+  display: block;
+  inline-size: 100%;
   block-size: var(--touch-target-min);
   min-inline-size: 0;
-  padding: var(--border-width);
   overflow: hidden;
   border: var(--border-width) solid var(--color-border-subtle);
   border-radius: var(--radius-control);
   background: var(--color-surface);
 }
 
-.playback-hour {
-  flex: 1 1 0;
+.playback-timeline-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.playback-span {
   min-inline-size: 0;
-  background: var(--color-surface);
 }
 
-.playback-hour[data-recorded="full"] {
-  background: var(--color-text);
+.playback-span[data-recorded="recorded"] {
+  fill: var(--color-text);
 }
 
-.playback-hour[data-recorded="partial"] {
-  background-image: repeating-linear-gradient(
-    90deg,
-    var(--color-text-muted) 0,
-    var(--color-text-muted) var(--space-4),
-    var(--color-surface) var(--space-4),
-    var(--color-surface) var(--space-8)
-  );
+.playback-span[data-recorded="gap"] {
+  fill: var(--color-surface);
+  stroke: var(--color-border-control);
+  stroke-width: var(--border-width);
+  stroke-dasharray: var(--space-4) var(--space-4);
+  vector-effect: non-scaling-stroke;
 }
 
-.playback-hour[data-recorded="none"] {
-  border-block: var(--border-width) dashed var(--color-border-control);
-}
-
-.playback-hour[data-current="true"] {
-  border: calc(var(--border-width) * 2) solid var(--color-surface);
-  outline: calc(var(--border-width) * 2) solid var(--color-text);
-  outline-offset: calc(-1 * var(--border-width) * 2);
+.playback-playhead {
+  fill: var(--color-text);
+  stroke: var(--color-surface);
+  stroke-width: calc(var(--border-width) * 2);
+  vector-effect: non-scaling-stroke;
 }
 
 .playback-details {
@@ -2321,6 +2327,13 @@ body.recordings-page h1 {
 
 .playback-state[hidden] {
   display: none;
+}
+
+@media (max-width: 44rem) {
+  .playback-day-field {
+    flex-basis: 100%;
+    max-inline-size: none;
+  }
 }
 
 @media (min-width: 64rem) {

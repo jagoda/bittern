@@ -68,7 +68,7 @@
   },
   {
     "route": "cameras",
-    "path": "/ui/cameras?flash=picture-ok\u0026picture=front_door\u0026at=preview",
+    "path": "/ui/cameras?flash=picture-ok&picture=front_door&at=preview",
     "flow": "auth",
     "variant": "picture"
   },
@@ -112,13 +112,48 @@
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "path": "/ui/recordings",
+    "flow": "auth",
+    "variant": "default-day"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_DAY__",
+    "flow": "auth",
+    "variant": "no-recordings"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__",
+    "flow": "auth",
+    "variant": "time-entry",
+    "actions": [
+      {
+        "action": "fill",
+        "selector": "#playback-time",
+        "value": "09:15"
+      },
+      {
+        "action": "click",
+        "selector": "#playback-show"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_STALL_AT__",
+    "flow": "auth",
+    "variant": "stalled"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
     "variant": "playing"
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
     "variant": "paused",
     "actions": [
@@ -130,7 +165,7 @@
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
     "variant": "scrubbing",
     "actions": [
@@ -147,13 +182,13 @@
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_GAP_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_GAP_AT__",
     "flow": "auth",
     "variant": "gap"
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_GAP_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_GAP_AT__",
     "flow": "auth",
     "variant": "layout-gap",
     "actions": [
@@ -168,7 +203,22 @@
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_EARLY_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_GAP_AT__",
+    "flow": "auth",
+    "variant": "minute-gap",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=1&t=back_garden&q=",
+        "path": "/ui"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_EARLY_AT__",
     "flow": "auth",
     "variant": "out-of-day"
   },
@@ -176,18 +226,18 @@
     "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_OLD_DAY__",
     "flow": "auth",
-    "variant": "nothing-retained"
+    "variant": "outside-retention"
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
     "variant": "media-unavailable",
     "frigate": "stopped"
   },
   {
     "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
     "variant": "no-javascript",
     "javaScript": false
@@ -249,7 +299,7 @@
   },
   {
     "route": "status",
-    "path": "/ui/status?state=failed\u0026update=installing",
+    "path": "/ui/status?state=failed&update=installing",
     "flow": "auth",
     "variant": "live-refresh"
   },
@@ -429,5 +479,20 @@
     "route": "not-found",
     "path": "/ui/missing",
     "flow": "auth"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "player-failure",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=4&t=front_door&t=driveway&t=side_gate&t=back_garden&q=&q=&q=&q=",
+        "path": "/ui"
+      }
+    ]
   }
 ]

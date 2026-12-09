@@ -98,6 +98,8 @@ def validate(base: Path = BASE) -> list[str]:
         "version_check: false",
         "auth:",
         "reset_admin_password: true",
+        "continuous:\n    days: 14",
+        "motion:\n    days: 14",
     ):
         require(required in config, f"config/config.yml is missing {required}")
     require("0.0.0.0:8971" not in config, "config/config.yml exposes the Frigate UI on all addresses")
@@ -155,7 +157,7 @@ def validate(base: Path = BASE) -> list[str]:
     return [
         f"image {reference}",
         "compose files use host networking and pin the digest",
-        "config fixture has one camera and loopback-only Frigate listeners",
+        "config fixture has one camera, continuous retention and loopback-only Frigate listeners",
         "firewall is the renderer golden and allows the Bittern UI on 443, not 8971",
         "SBOM is explicitly not generated",
     ]

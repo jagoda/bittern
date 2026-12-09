@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,6 +31,7 @@ type playbackFrigateStub struct {
 	recordingsStatus int
 
 	playlist       string
+	playlists      map[string]string
 	playlistStatus int
 	segmentBody    string
 	segmentStatus  int
@@ -72,6 +74,17 @@ func (s *playbackFrigateStub) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		_ = json.NewEncoder(w).Encode(s.segments[camera])
 	case strings.HasPrefix(path, "/vod/"):
+		file := path[strings.LastIndex(path, "/")+1:]
+		if body, ok := s.playlists[file]; ok {
+			status := s.playlistStatus
+			if status == 0 {
+				status = http.StatusOK
+			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
 		if s.playlist != "" {
 			status := s.playlistStatus
 			if status == 0 {
@@ -168,12 +181,6 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
 	stub := &playbackFrigateStub{
 		days: map[string]bool{"2026-11-14": true},
-		summaries: map[string][]playbackDaySummary{
-			"front_door": {{Day: "2026-11-14", Hours: []playbackHourSummary{
-				{Hour: "08", Duration: 3600},
-				{Hour: "11", Duration: 1800},
-			}}},
-		},
 		segments: map[string][]playbackSegment{
 			"front_door": {{StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 10)), EndTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 11, 59))}},
 		},
@@ -196,16 +203,18 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`href="/ui/live"`,
 		`id="recordings-back"`,
 		`<form id="playback-controls" method="get" action="/ui/recordings"`,
+		`<label for="playback-time">Time</label>`,
+		`<input type="time" id="playback-time" name="time" step="60"`,
 		`<button type="submit" id="playback-show" class="button secondary">Open</button>`,
 		`id="playback-clock"`,
 		`data-zone-suffix="UTC"`,
-		`aria-valuetext="11:59 UTC"`,
-		`>11:59 UTC</output>`,
+		`aria-valuetext="11:58 UTC"`,
+		`>11:58 UTC</output>`,
 		`<noscript><p class="hint">Playing a recording needs JavaScript.</p><div class="action-links"><a href="/ui/live">Live</a></div></noscript>`,
 		`data-day-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
 		`aria-label="Recording controls"`,
 	)
-	if strings.Contains(body, "11:59:00") {
+	if strings.Contains(body, "11:58:00") {
 		t.Fatal("the visible readout still shows seconds")
 	}
 	if strings.Contains(body, "Recorded playback") {
@@ -232,7 +241,7 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	min, max, cursor := playbackCursorValues(t, body)
 	recordMin := playbackStart(t, time.UTC, 2026, 11, 14, 8, 10)
 	recordMax := playbackStart(t, time.UTC, 2026, 11, 14, 11, 59)
-	wantCursor := recordMax
+	wantCursor := playbackStart(t, time.UTC, 2026, 11, 14, 11, 58)
 	if min != recordMin || max != recordMax {
 		t.Fatalf("range bounds = %d..%d, want %d..%d", min, max, recordMin, recordMax)
 	}
@@ -240,14 +249,12 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		t.Fatalf("default cursor = %d, want %d", cursor, wantCursor)
 	}
 	assertContains(t, body,
-		`data-hour="8" data-recorded="full" data-seconds="3600"`,
-		`data-hour="9" data-recorded="none" data-seconds="0"`,
-		`data-hour="11" data-recorded="partial" data-seconds="1800"`,
 		`data-playback-camera="front_door" data-playback-state="loading"`,
-		`data-playback-gap="No recording at 11:59."`,
+		`data-playback-gap="No recording at 11:58."`,
+		`data-recorded="recorded" data-start="`+strconv.FormatInt(recordMin, 10)+`" data-end="`+strconv.FormatInt(recordMax, 10)+`"`,
 		`/ui/recordings/media/front_door/`+strconv.FormatInt(wantCursor, 10)+`/`+strconv.FormatInt(testNow.Unix(), 10)+`/master.m3u8`,
 		`<summary>Recorded times</summary>`,
-		`08:00 to 09:00, 1 hour recorded`,
+		`08:10 to 11:59, 3 hours 49 minutes recorded`,
 	)
 
 	asked := playbackStart(t, time.UTC, 2026, 11, 14, 8, 30)
@@ -272,17 +279,18 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	assertContains(t, body,
 		`id="recordings-out-of-day"`,
 		"No recording at ",
-		"The last recording that day is at 11:59.",
-		`Open 11:59`,
+		"The last recording that day is at 11:58.",
+		`Open 11:58`,
 	)
 
 	for _, asked := range []string{"2020-01-01", "2030-01-01"} {
 		body = getPageBody(t, client, server.URL+"/ui/recordings?day="+asked)
 		assertContains(t, body,
 			`value="`+asked+`" data-recorded="false" selected="selected" disabled="disabled"`,
-			`id="recordings-nothing-retained"`,
+			`id="recordings-outside-retention"`,
 			`data-requested-day="`+asked+`"`,
-			"Nothing retained for this day",
+			"That day is outside the retention window",
+			`is outside the 14-day retention window.`,
 			`href="/ui/recordings?day=2026-11-14"`,
 		)
 		if strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, `id="playback-timeline"`) || strings.Contains(body, `<video`) {
@@ -348,7 +356,7 @@ func TestRecordingsPageZoneSuffixFollowsTheCursorNotTheLoadTime(t *testing.T) {
 			"front_door": {{Day: "2026-07-01", Hours: []playbackHourSummary{{Hour: "10", Duration: 1800}}}},
 		},
 		segments: map[string][]playbackSegment{
-			"front_door": {{StartTime: float64(playbackStart(t, location, 2026, 7, 1, 10, 0)), EndTime: float64(playbackStart(t, location, 2026, 7, 1, 10, 30))}},
+			"front_door": {{StartTime: float64(playbackStart(t, location, 2026, 7, 1, 10, 0)), EndTime: float64(playbackStart(t, location, 2026, 7, 1, 10, 31))}},
 		},
 	}
 	frigate := httptest.NewServer(stub)
@@ -408,10 +416,8 @@ func TestRecordingsPageTimelineAggregatesDisplayedCameras(t *testing.T) {
 		`data-layout="4"`,
 		`data-playback-camera="front_door"`,
 		`data-playback-camera="back_yard"`,
-		`data-hour="9" data-recorded="full" data-seconds="3600"`,
-		`data-hour="10" data-recorded="partial" data-seconds="900"`,
-		`09:00 to 10:00, 1 hour recorded`,
-		`10:00 to 11:00, 15 minutes recorded`,
+		`data-recorded="recorded" data-start="`+strconv.FormatInt(start, 10)+`" data-end="`+strconv.FormatInt(end, 10)+`"`,
+		`08:00 to 12:00, 4 hours recorded`,
 	)
 	if count := strings.Count(body, `data-playback-camera=`); count != 2 {
 		t.Fatalf("recorded wall has %d cameras, want 2", count)
@@ -427,8 +433,9 @@ func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 
 	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-13")
 	assertContains(t, body,
-		`id="recordings-nothing-retained"`,
-		"Nothing retained for this day",
+		`id="recordings-no-recordings"`,
+		"No recordings on this day",
+		"Bittern has no recording on 13 Nov 2026.",
 		`id="playback-day"`,
 		`href="/ui/recordings?day=2026-11-14"`,
 	)
@@ -460,12 +467,161 @@ func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 	}
 }
 
-func TestRecordingTimelineHasNoCellsWithoutFootage(t *testing.T) {
-	first, last, ok := playbackHourSpan(map[int]float64{})
-	if ok {
-		t.Fatalf("empty hours returned span %d..%d", first, last)
+func TestPlaybackRailSpansAreMinutePrecise(t *testing.T) {
+	dayStart := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	start := playbackStart(t, time.UTC, 2026, 11, 14, 8, 0)
+	end := playbackStart(t, time.UTC, 2026, 11, 14, 10, 45)
+	intervals := []playbackInterval{
+		{Start: float64(start), End: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 45))},
+		{Start: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)), End: float64(end)},
 	}
-	if cells := buildPlaybackTimeline(map[int]float64{}, 24, -1); len(cells) != 0 {
-		t.Fatalf("empty hours returned %d timeline cells", len(cells))
+	spans := buildPlaybackRailSpans(intervals, start, end, dayStart)
+	if len(spans) != 3 {
+		t.Fatalf("spans = %d, want recorded, gap, recorded", len(spans))
+	}
+	if spans[0].Recorded != "recorded" || spans[0].Label != "08:00 to 08:45" {
+		t.Fatalf("first span = %+v", spans[0])
+	}
+	if spans[1].Recorded != "gap" || spans[1].Label != "08:45 to 10:00" {
+		t.Fatalf("gap span = %+v", spans[1])
+	}
+	if spans[2].Recorded != "recorded" || spans[2].Label != "10:00 to 10:45" {
+		t.Fatalf("last span = %+v", spans[2])
+	}
+	if spans[1].Width <= spans[0].Width {
+		t.Fatalf("gap width %.2f is not wider than a 45 minute span %.2f", spans[1].Width, spans[0].Width)
+	}
+	if spans := buildPlaybackRailSpans(nil, start, end, dayStart); len(spans) != 0 {
+		t.Fatalf("empty intervals returned %d spans", len(spans))
+	}
+}
+
+func TestPlaybackMinuteBoundsAlign(t *testing.T) {
+	start := playbackStart(t, time.UTC, 2026, 11, 14, 8, 10) + 30
+	end := playbackStart(t, time.UTC, 2026, 11, 14, 11, 59) + 30
+	if floor := playbackRoundMinute(start); floor != playbackStart(t, time.UTC, 2026, 11, 14, 8, 10) {
+		t.Fatalf("floor minute = %d", floor)
+	}
+	if ceiling := playbackCeilMinute(end); ceiling != playbackStart(t, time.UTC, 2026, 11, 14, 12, 0) {
+		t.Fatalf("ceil minute = %d", ceiling)
+	}
+	if last := playbackLastRecordedMinute(end); last != playbackStart(t, time.UTC, 2026, 11, 14, 11, 59) {
+		t.Fatalf("last recorded minute = %d", last)
+	}
+	if last := playbackLastRecordedMinute(end - 30); last != playbackStart(t, time.UTC, 2026, 11, 14, 11, 58) {
+		t.Fatalf("last recorded minute at an exact boundary = %d", last)
+	}
+}
+
+func TestRecordingsPageDefaultsToTheNewestRecordedDay(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	recordedDay := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	stub := &playbackFrigateStub{
+		days: map[string]bool{"2026-12-07": true},
+		segments: map[string][]playbackSegment{
+			"front_door": {{
+				StartTime: float64(recordedDay.Add(20 * time.Hour).Unix()),
+				EndTime:   float64(recordedDay.Add(20*time.Hour + 10*time.Minute).Unix()),
+			}},
+		},
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		FrigateURL:  frigate.URL,
+		Now:         func() time.Time { return now },
+	})
+
+	body := getPageBody(t, client, server.URL+"/ui/recordings")
+	assertContains(t, body,
+		`data-playback-day="2026-12-07"`,
+		`value="2026-12-07" data-recorded="true" selected="selected"`,
+		`aria-valuetext="20:09 UTC"`,
+		`id="playback-grid"`,
+	)
+	if strings.Contains(body, `id="recordings-no-recordings"`) || strings.Contains(body, `id="recordings-outside-retention"`) {
+		t.Fatal("the default page landed on an empty day instead of the newest recorded day")
+	}
+}
+
+func TestRecordingsPageTimeEntryUsesTheCanonicalAtURL(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	start := playbackStart(t, time.UTC, 2026, 11, 14, 8, 0)
+	end := playbackStart(t, time.UTC, 2026, 11, 14, 12, 0)
+	stub := &playbackFrigateStub{
+		days: map[string]bool{"2026-11-14": true},
+		segments: map[string][]playbackSegment{
+			"front_door": {{StartTime: float64(start), EndTime: float64(end)}},
+		},
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		FrigateURL:  frigate.URL,
+	})
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	defer func() { client.CheckRedirect = nil }()
+
+	response, err := client.Get(server.URL + "/ui/recordings?day=2026-11-14&time=09%3A15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("time entry status = %d, want 303", response.StatusCode)
+	}
+	want := `?day=2026-11-14&at=` + strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 9, 15), 10)
+	if location := response.Header.Get("Location"); !strings.HasSuffix(location, want) {
+		t.Fatalf("time entry Location = %q, want suffix %q", location, want)
+	}
+
+	client.CheckRedirect = nil
+	body := getPageBody(t, client, server.URL+response.Header.Get("Location"))
+	assertContains(t, body,
+		`aria-valuetext="09:15 UTC"`,
+		`>09:15 UTC</output>`,
+		`id="playback-time" name="time" step="60" value="09:15"`,
+		`<label for="playback-cursor" class="playback-range-label">Recorded time</label>`,
+	)
+}
+
+func TestRecordingsPageGapInsideARecordedHour(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	stub := &playbackFrigateStub{
+		days: map[string]bool{"2026-11-14": true},
+		segments: map[string][]playbackSegment{
+			"front_door": {
+				{
+					StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)),
+					EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 20)),
+				},
+				{
+					StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 40)),
+					EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 11, 0)),
+				},
+			},
+		},
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		FrigateURL:  frigate.URL,
+	})
+
+	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 10, 30), 10))
+	assertContains(t, body,
+		`data-playback-camera="front_door" data-playback-state="gap"`,
+		`data-playback-gap="No recording at 10:30."`,
+	)
+	if strings.Contains(body, `<video`) {
+		t.Fatal("a minute without media still rendered a player")
 	}
 }

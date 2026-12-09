@@ -64,6 +64,12 @@ const ACTIONS = {
   click: async (page, action) => {
     await page.locator(action.selector).first().click();
   },
+  fill: async (page, action) => {
+    if (typeof action.value !== "string") {
+      throw new Error("fill action needs a string value");
+    }
+    await page.locator(action.selector).first().fill(action.value);
+  },
   pause: async (page, action, result) => {
     await page.locator(action.selector).first();
     await pauseRecordings(page, result);
@@ -492,6 +498,15 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
       typeof page.clock.install === "function"
     ) {
       await page.clock.install({ time: new Date() });
+    }
+    if (entry.route === "recordings" && entry.variant === "player-failure") {
+      await page.addInitScript(() => {
+        HTMLMediaElement.prototype.play = function () {
+          return Promise.reject(
+            new DOMException("Playback blocked by the browser check", "NotAllowedError"),
+          );
+        };
+      });
     }
     await page.goto(target, { waitUntil: "load", timeout: 15_000 });
     await waitForPage(page);

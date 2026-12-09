@@ -66,21 +66,23 @@ Bittern release on upstream advisories and on config-migration tests for the pin
 ## Recordings and playback (verified 2026-12-05)
 
 Rechecked 2026-12-05 against the source of the pinned Frigate 0.18.3, its API schema, its nginx
-config and its recordings documentation. No image was run for this section, so every row cites the
-file or the page it came from. The VOD paths below are read from that release and are part of every
-digest review. The decision they support is
+config and its recordings documentation, and rechecked the media names and the no-media answer on
+2026-12-09 against the same pin. No image was run for this section, so every row cites the file or
+the page it came from. The VOD paths below are read from that release and are part of every digest
+review. The decision they support is
 [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md), and the screen decision
 is [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md). The evidence trail, including
 the slice scope, is in [the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md).
 
-| Claim | Detail as verified on 2026-12-05 | Source |
+| Claim | Detail as verified on 2026-12-05 and rechecked on 2026-12-09 | Source |
 | --- | --- | --- |
 | Recordings are served as HLS VOD for an arbitrary range. | `GET /vod/{camera}/start/{s}/end/{e}/master.m3u8` returns a playlist for the range. A seek is a new playlist for a new range, not a byte range in one body. | Frigate 0.18.3 API schema and nginx config |
 | The VOD media is fMP4. | The playlist references an initialisation segment and `.m4s` media segments, so a browser needs MSE or native fMP4 HLS, not a progressive download. | Frigate 0.18.3 API schema |
 | Segments are keyframe aligned. | A segment starts on a keyframe, so the picture is accurate to the segment boundary and not to an arbitrary second. | Frigate 0.18.3 recordings docs |
-| A range with no media answers 502 in 0.18.3. | The 502-to-404 mapping that used to sit in front of the VOD route is removed in 0.18.3, so the playlist request's 502 reaches the caller. The caller must treat it as "no recording in that range", not as an internal error. | Frigate 0.18.3 nginx config |
+| A range with no media answers 404 in 0.18.3. | The pinned nginx-vod route answers 404 for a range it cannot map. Older builds answered 502, so the agent maps both to "no recording in that range", never to an internal error. | Frigate 0.18.3 nginx config, rechecked 2026-12-09 |
+| The fMP4 artifact names carry the nginx-vod suffixes. | Video-only playlists reference `index-v1.m3u8`, `init-v1-x3.mp4` and `seg-N-v1-x3.m4s`; an AAC variant uses `index-v1-a1.m3u8`, `init-v1-a1-x3.mp4` and `seg-N-v1-a1-x3.m4s`. The `-x3` suffix is specific to the nginx 1.30.7 and nginx-vod v1.9.1 build in 0.18.3; pre-0.18.3 names omit it. The master is `master.m3u8`. | Frigate 0.18.3 nginx config and nginx-vod v1.9.1, verified 2026-12-09 |
 | Recordings summaries are available per camera and per day. | The recordings summary endpoints return recorded seconds per day, which is what lets a day control list only days that have recordings. | Frigate 0.18.3 API schema |
-| Bounded segment queries answer a window. | `GET /api/{camera}/recordings` with a start and an end returns the segments in that window, which is the bounded query behind the rail's first and last recorded minute. A whole-day scan is not needed and is not used. | Frigate 0.18.3 API schema |
+| Bounded segment queries answer a window. | `GET /api/{camera}/recordings` with a start and an end returns the segments in that window. The day control uses the summary; the rail queries the selected day once per displayed camera so its marks are positioned by minute. | Frigate 0.18.3 API schema |
 | The clip endpoint cannot back a scrubber. | `GET /api/{camera}/start/{s}/end/{e}/clip.mp4` returns one MP4 for the whole range and does not honour `Range`, so a player cannot seek inside it. | Frigate 0.18.3 API schema and media handler |
 | Frigate sends no CORS headers on media. | Neither the VOD responses nor the clip response carries `Access-Control-Allow-Origin`, so a browser on Bittern's 443 origin cannot fetch them cross-origin. A proxy is a requirement, not a convenience. | Frigate 0.18.3 nginx config and API handlers |
 | `/vod` is behind the same auth check as the API. | nginx applies the API's auth rule to `/vod`, so 8971 refuses an unauthenticated request. On the loopback 5000 surface the route is reachable unauthenticated, which is how `bitternd` uses it, as it already does for the rest of the API under [ADR 0016](../adr/0016-bittern-owns-frigate-config.md). | Frigate 0.18.3 nginx config |
@@ -88,7 +90,7 @@ the slice scope, is in [the recordings-first slice note](../notes/2026-12-05-rec
 | The recorded stream is one per camera. | Bittern's renderer emits one FFmpeg input per camera with the roles `detect` and `record` on the main profile path, and the schema has no per-stream recording choice, so there is no recorded sub stream to offer. | `agent/internal/render/frigate.go`, `agent/internal/render/live_test.go`, `schema/README.md` |
 
 Two consequences for the plan are recorded rather than assumed. A page may name a minute only where
-the bounded queries returned one, because a range outside the data answers 502 rather than an empty
+the bounded queries returned one, because a range outside the data answers 404 rather than an empty
 list. And the browser gets no Frigate URL, so the agent rewrites every playlist URI to its own media
 path; the player never learns the upstream shape.
 

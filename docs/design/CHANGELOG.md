@@ -19,6 +19,28 @@ Versions are internal to the design documents. Bittern does not publish a packag
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
 
+## v0.29: 2026-12-09
+
+- Class: component and pattern implementation, corrected field behaviour
+- What changed: the [time range and marked spans](components.md#time-range-and-marked-spans) draws
+  recorded spans and gaps at their real minute positions from the selected day's segments, with the
+  range floor and ceiling aligned to whole minutes. The Recordings page adds a native time entry
+  beside the day control, a retained empty-day state that is distinct from the outside-retention
+  state, and a copied "up to" retention promise. The [Recordings](patterns.md#recordings) rules PB2,
+  PB7 and PB10 record the newest-recorded-day landing, the day picker limit, and the time entry. The
+  [live player island](components.md#live-player-island) recorded path keeps its loading line until
+  real media readiness, retries a rejected muted play once, and names an opening or stalled failure
+  rather than leaving a black pane.
+- Why: a page that opened today and said "nothing retained" made a normal retention gap look like an
+  empty appliance; a rail of equal hour cells could not show a minute-level span; and a manifest or a
+  rejected play could leave "Opening" on a pane with no frame. Retention is a maximum, and the page
+  must say that rather than imply continuous coverage.
+- Evidence: [the recordings playback fixes note](../notes/2026-12-09-recordings-playback-fixes.md), the
+  four-width browser run, the Go page and media tests, and the rechecked Frigate 0.18.3 media names in
+  [the assessment](../research/frigate-assessment.md#recordings-and-playback-verified-2026-12-05).
+  The browser cases now include the default recorded day, a retained empty day, a typed minute, a
+  minute-level rail, a stalled segment and a rejected play.
+
 ## v0.28: 2026-12-05
 
 - Class: component variant

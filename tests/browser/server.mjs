@@ -84,58 +84,65 @@ tls: {}
 `;
 
 // The recordings fixture is anchored to the harness clock, captured once so a
-// run that crosses midnight still asks the same day. The recorded hours and
-// the gap are fixed relative to that day, so the browser walk never depends on
-// a real Frigate, a camera, or the wall clock moving during a case.
+// run that crosses midnight still asks the same day. The recorded day is two
+// days back, so the default page has to choose it instead of today. Today has
+// no footage and is the retained empty-day case. The recorded intervals are
+// not whole hours: the one-pane rail case proves the marks are positioned by
+// minute rather than by one equal cell per hour.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLAYBACK_FIXTURE_DIR = path.join(HERE, "fixtures", "playback");
 export const PLAYBACK_CLOCK = new Date();
-export const PLAYBACK_DAY = PLAYBACK_CLOCK.toISOString().slice(0, 10);
-const playbackDayStart = Date.UTC(
-  PLAYBACK_CLOCK.getUTCFullYear(),
-  PLAYBACK_CLOCK.getUTCMonth(),
-  PLAYBACK_CLOCK.getUTCDate(),
-) / 1000;
-const playbackEpoch = (hour, minute = 0) => playbackDayStart + hour * 3600 + minute * 60;
-export const PLAYBACK_PLAY_AT = String(playbackEpoch(10, 30));
-export const PLAYBACK_GAP_AT = String(playbackEpoch(9, 30));
-export const PLAYBACK_EARLY_AT = String(playbackEpoch(6, 0));
-export const PLAYBACK_OLD_DAY = new Date(
+const playbackTodayStart =
   Date.UTC(
     PLAYBACK_CLOCK.getUTCFullYear(),
     PLAYBACK_CLOCK.getUTCMonth(),
-    PLAYBACK_CLOCK.getUTCDate() - 30,
-  ),
+    PLAYBACK_CLOCK.getUTCDate(),
+  ) / 1000;
+export const PLAYBACK_DAY = PLAYBACK_CLOCK.toISOString().slice(0, 10);
+export const PLAYBACK_RECORDED_DAY = new Date(
+  (playbackTodayStart - 2 * 24 * 3600) * 1000,
+).toISOString().slice(0, 10);
+const playbackRecordedStart = playbackTodayStart - 2 * 24 * 3600;
+const playbackEpoch = (hour, minute = 0) =>
+  playbackRecordedStart + hour * 3600 + minute * 60;
+export const PLAYBACK_PLAY_AT = String(playbackEpoch(10, 30));
+export const PLAYBACK_GAP_AT = String(playbackEpoch(9, 30));
+export const PLAYBACK_EARLY_AT = String(playbackEpoch(6, 0));
+export const PLAYBACK_STALL_AT = String(playbackEpoch(10, 15));
+export const PLAYBACK_OLD_DAY = new Date(
+  (playbackTodayStart - 30 * 24 * 3600) * 1000,
 ).toISOString().slice(0, 10);
 
 // side_gate answers the day summary but then fails its camera summary, so the
 // page can show one pane's unavailable state next to cameras that can play.
-// driveway records the first and last hour but not the middle, which is the
-// deliberate gap at PLAYBACK_GAP_AT. Every other camera records all three
-// hours. A disabled camera is not in liveCameras at all, so it cannot produce
-// the unavailable pane; the stub failure is the state the page can render.
+// driveway records 08:00 to 08:45 and 10:00 to 10:45, which is the deliberate
+// minute-level gap across 09:30 and the one-pane rail's two unequal spans.
+// back_garden stops at 10:30 so the play minute is a gap inside a recorded hour.
+// A disabled camera is not in liveCameras at all, so it cannot produce the
+// unavailable pane; the stub failure is the state the page can render.
 const PLAYBACK_CAMERAS = {
-  front_door: { hours: { 8: 3600, 9: 3600, 10: 3600 } },
-  driveway: { hours: { 8: 3600, 10: 3600 } },
+  front_door: {
+    segments: [
+      [8, 0, 9, 0],
+      [9, 0, 10, 0],
+      [10, 0, 11, 0],
+    ],
+  },
+  driveway: {
+    segments: [
+      [8, 0, 8, 45],
+      [10, 0, 10, 45],
+    ],
+  },
   side_gate: { unavailable: true },
-  back_garden: { hours: { 8: 1800, 9: 1800, 10: 1800 } },
+  back_garden: {
+    segments: [
+      [8, 0, 8, 30],
+      [9, 0, 9, 30],
+      [10, 0, 10, 30],
+    ],
+  },
 };
-
-function playbackSummary(camera) {
-  const fixture = PLAYBACK_CAMERAS[camera];
-  if (!fixture || fixture.unavailable) {
-    return null;
-  }
-  return [
-    {
-      day: PLAYBACK_DAY,
-      hours: Object.entries(fixture.hours).map(([hour, duration]) => ({
-        hour: String(hour).padStart(2, "0"),
-        duration,
-      })),
-    },
-  ];
-}
 
 function playbackSegmentsFor(camera, after, before) {
   const fixture = PLAYBACK_CAMERAS[camera];
@@ -143,9 +150,9 @@ function playbackSegmentsFor(camera, after, before) {
     return [];
   }
   const segments = [];
-  for (const [hour, duration] of Object.entries(fixture.hours)) {
-    const start = playbackEpoch(Number(hour));
-    const end = start + duration;
+  for (const [startHour, startMinute, endHour, endMinute] of fixture.segments) {
+    const start = playbackEpoch(startHour, startMinute);
+    const end = playbackEpoch(endHour, endMinute);
     if (start < before && end > after) {
       segments.push({ start_time: start, end_time: end });
     }
@@ -154,12 +161,13 @@ function playbackSegmentsFor(camera, after, before) {
 }
 
 async function loadPlaybackFixture() {
-  const [playlist, init, segment] = await Promise.all([
+  const [master, index, init, segment] = await Promise.all([
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "master.m3u8")),
+    readFile(path.join(PLAYBACK_FIXTURE_DIR, "index-v1-a1.m3u8")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "init.mp4")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "segment-0.m4s")),
   ]);
-  return { playlist, init, segment };
+  return { master, index, init, segment };
 }
 
 // A tiny Frigate stand-in for the recordings page and media proxy. It answers
@@ -192,25 +200,37 @@ export async function startFrigateStub() {
       send(200, "application/json; charset=utf-8", JSON.stringify(value));
 
     if (url.pathname === "/api/recordings/summary") {
-      json({ [PLAYBACK_DAY]: true });
+      json({ [PLAYBACK_RECORDED_DAY]: true });
       return;
     }
     const summaryMatch = url.pathname.match(/^\/api\/([^/]+)\/recordings\/summary$/);
     if (summaryMatch) {
       const camera = decodeURIComponent(summaryMatch[1]);
-      const summary = playbackSummary(camera);
-      if (summary === null) {
+      const fixture = PLAYBACK_CAMERAS[camera];
+      if (!fixture || fixture.unavailable) {
         send(500, "application/json; charset=utf-8", JSON.stringify({ error: "summary failed" }));
         return;
       }
-      json(summary);
+      json([{ day: PLAYBACK_RECORDED_DAY, hours: [] }]);
       return;
     }
     const recordingsMatch = url.pathname.match(/^\/api\/([^/]+)\/recordings$/);
     if (recordingsMatch) {
       const camera = decodeURIComponent(recordingsMatch[1]);
+      const fixture = PLAYBACK_CAMERAS[camera];
+      if (!fixture) {
+        send(500, "application/json; charset=utf-8", JSON.stringify({ error: "recordings failed" }));
+        return;
+      }
       const after = Number(url.searchParams.get("after"));
       const before = Number(url.searchParams.get("before"));
+      // The unavailable camera fails on the recorded day, where a degraded
+      // pane belongs, and is merely empty on today, so the retained empty-day
+      // case is not promoted to a whole-page media failure.
+      if (fixture.unavailable && after === playbackRecordedStart) {
+        send(500, "application/json; charset=utf-8", JSON.stringify({ error: "recordings failed" }));
+        return;
+      }
       json(playbackSegmentsFor(camera, after, before));
       return;
     }
@@ -219,15 +239,30 @@ export async function startFrigateStub() {
     );
     if (vodMatch) {
       const file = decodeURIComponent(vodMatch[4]);
-      if (file === "master.m3u8" || file === "index.m3u8") {
-        send(200, "application/vnd.apple.mpegurl", fixtures.playlist);
+      const stalled = Number(vodMatch[2]) === Number(PLAYBACK_STALL_AT);
+      if (file === "master.m3u8") {
+        send(200, "application/vnd.apple.mpegurl", fixtures.master);
         return;
       }
-      if (file === "init.mp4") {
+      if (/^index(?:-v1(?:-a1)?)?\.m3u8$/.test(file)) {
+        send(200, "application/vnd.apple.mpegurl", fixtures.index);
+        return;
+      }
+      if (stalled && /^(?:init\.mp4|init-v1(?:-a1)?(?:-x3)?\.mp4)$/.test(file)) {
+        const timer = setTimeout(() => send(200, "video/mp4", fixtures.init), 20_000);
+        timer.unref();
+        return;
+      }
+      if (/^(?:init\.mp4|init-v1(?:-a1)?(?:-x3)?\.mp4)$/.test(file)) {
         send(200, "video/mp4", fixtures.init);
         return;
       }
-      if (/^segment-\d+\.m4s$/.test(file)) {
+      if (stalled && /^seg-\d+-v1(?:-a1)?(?:-x3)?\.m4s$/.test(file)) {
+        const timer = setTimeout(() => send(200, "video/mp4", fixtures.segment), 20_000);
+        timer.unref();
+        return;
+      }
+      if (/^(?:segment-\d+\.m4s|seg-\d+-v1(?:-a1)?(?:-x3)?\.m4s)$/.test(file)) {
         send(200, "video/mp4", fixtures.segment);
         return;
       }

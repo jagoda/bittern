@@ -8,7 +8,7 @@
   <div class="form-actions"><a class="button" href="/ui/wizard/camera">Add camera</a></div>
 </section>
 {{else}}
-<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-retention="{{.Retention}}">Times are shown in {{.ZoneSuffix}}. Recordings are kept for {{.Retention}} days.</p>
+<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-retention="{{.Retention}}">Times are shown in {{.ZoneSuffix}}. Recordings are kept for up to {{.Retention}} days.</p>
 <div class="playback-controls">
   <form id="playback-day-form" method="get" action="/ui/recordings" class="playback-day-row">
     <div class="playback-day-field">
@@ -17,7 +17,12 @@
         {{range .Days}}<option value="{{.Value}}" data-recorded="{{if .Recorded}}true{{else}}false{{end}}"{{if .Selected}} selected="selected"{{end}}{{if .Disabled}} disabled="disabled"{{end}}>{{.Label}}</option>{{end}}
       </select>
     </div>
+    <div class="playback-time-field">
+      <label for="playback-time">Time</label>
+      <input type="time" id="playback-time" name="time" step="60" value="{{.TimeValue}}" aria-describedby="playback-time-hint" />
+    </div>
     <button type="submit" id="playback-show" class="button secondary">Open</button>
+    <p class="hint playback-time-hint" id="playback-time-hint">Leave the time blank to open the latest recording.</p>
   </form>
   {{if or .HasRange .OutOfDay}}
   <div class="playback-readout">
@@ -29,11 +34,14 @@
   <form id="playback-controls" method="get" action="/ui/recordings" class="playback-range-form" data-playback-day="{{.Day}}" data-playback-cursor="{{.Cursor}}" hidden="hidden">
     <input type="hidden" name="day" value="{{.Day}}" />
     <div class="playback-range">
-      <label for="playback-cursor" class="playback-range-label">Time</label>
+      <label for="playback-cursor" class="playback-range-label">Recorded time</label>
       <div class="playback-rail">
         <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" aria-valuetext="{{.Readout}}" />
-        <div id="playback-timeline" class="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" aria-hidden="true">
-          {{range .Timeline}}<div class="playback-hour" data-hour="{{.Hour}}" data-recorded="{{.Recorded}}" data-seconds="{{.Seconds}}"></div>{{end}}
+        <div id="playback-timeline" class="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" data-start="{{.RecordedStart}}" data-end="{{.RecordedEnd}}" aria-hidden="true">
+          <svg class="playback-timeline-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
+            {{range .Timeline}}<rect class="playback-span" data-recorded="{{.Recorded}}" data-start="{{.Start}}" data-end="{{.End}}" data-label="{{.Label}}" x="{{printf "%.6f" .Left}}" y="0" width="{{printf "%.6f" .Width}}" height="100"></rect>{{end}}
+            <rect id="playback-playhead" class="playback-playhead" x="0" y="0" width="0.6" height="100"></rect>
+          </svg>
         </div>
       </div>
       <details class="disclosure playback-details">
@@ -56,10 +64,19 @@
   <p>{{.UnavailableMessage}}</p>
   <div class="form-actions"><a class="button secondary" href="/ui/status">Open status</a></div>
 </section>
-{{else if .NothingRetained}}
-<section class="card" id="recordings-nothing-retained" data-requested-day="{{.Day}}" data-playback-cursor="{{.Cursor}}">
-  <h2>{{.NothingRetainedTitle}}</h2>
-  <p>{{.NothingRetainedMessage}}</p>
+{{else if .OutsideRetention}}
+<section class="card" id="recordings-outside-retention" data-requested-day="{{.Day}}" data-playback-cursor="{{.Cursor}}">
+  <h2>{{.OutsideRetentionTitle}}</h2>
+  <p>{{.OutsideRetentionMessage}}</p>
+  <div class="form-actions">
+    {{if .NearestDayURL}}<a class="button" href="{{.NearestDayURL}}">Open {{.NearestDayLabel}}</a>{{end}}
+    <a class="button secondary" href="/ui/live">Open live</a>
+  </div>
+</section>
+{{else if .NoRecordings}}
+<section class="card" id="recordings-no-recordings" data-requested-day="{{.Day}}" data-playback-cursor="{{.Cursor}}">
+  <h2>{{.NoRecordingsTitle}}</h2>
+  <p>{{.NoRecordingsMessage}}</p>
   <div class="form-actions">
     {{if .NearestDayURL}}<a class="button" href="{{.NearestDayURL}}">Open {{.NearestDayLabel}}</a>{{end}}
     <a class="button secondary" href="/ui/live">Open live</a>
