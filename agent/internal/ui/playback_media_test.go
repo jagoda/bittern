@@ -186,6 +186,20 @@ func TestPlaybackMediaAcceptsABoundedQueryOnMedia(t *testing.T) {
 	}
 }
 
+func TestPlaybackMediaAcceptsALongAuthSignatureValue(t *testing.T) {
+	stub := &playbackFrigateStub{segmentBody: "x"}
+	server, client, start, end := playbackMediaFixture(t, stub, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	token := strings.Repeat("a", 400)
+	query := "authSig=" + token
+	status, body := getPage(t, client, server.URL+playbackMediaPath(start, end, "seg-1-v1-a1-x3.m4s")+"?"+query)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d\n%s", status, body)
+	}
+	if stub.lastQuery != query {
+		t.Fatalf("upstream query = %q, want the 400-byte auth signature", stub.lastQuery)
+	}
+}
+
 func TestPlaybackPlaylistRewritesUriAttributes(t *testing.T) {
 	body := "#EXTM3U\n" +
 		"#EXT-X-MAP:URI=\"/vod/front_door/start/100/end/200/init-v1.mp4?token=a\"\n" +

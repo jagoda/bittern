@@ -54,6 +54,24 @@
 | Fixtures | The browser fixture is a realistic 0.18.3-shaped master and index with `index-v1-a1.m3u8`, `init-v1-a1-x3.mp4` and `seg-1-v1-a1-x3.m4s`. The QEMU fixture records continuously and by motion for 14 days, and `check.py` asserts both values. |
 | Tests | Go covers the newest-recorded-day landing, the explicit empty day, the outside-retention copy, minute alignment, minute spans, the time-entry redirect, the per-minute gap, the Frigate file family, bounded and invalid queries, URI-attribute rewriting, same-origin and foreign absolute URIs, CRLF and idempotence. The browser walk covers the default day, the retained empty day, a typed minute, the minute rail, a stalled segment and a rejected play. |
 
+## Follow-up review fixes
+
+A second review of commit `17d00e7` found four regressions, fixed in the follow-up commit:
+
+- Native HLS now starts from a one-time `loadedmetadata`/`canplay` handler through the same
+  `playVideo` path as hls.js. `markOpened` still requires readyState 2 or `playing`, a per-player
+  `playRequested` flag prevents a late native event from starting an element twice, and a paused
+  element stays paused when its metadata arrives. Chromium does not expose native HLS, so the browser
+  walk does not play that branch; it shares the same `playVideo` and paused path as the hls.js cases.
+- Pausing clears every opening timer. Resuming restarts the timer only for players that have not
+  opened and have not failed, so a paused opening does not later become "did not start" and a resumed
+  one cannot hang forever. The browser walk has an `opening-pause` case that holds a delayed segment
+  paused past the 12-second timeout and asserts no pane becomes unavailable.
+- Query values now have their own 512-byte cap while the total query stays at 512 bytes and keys stay
+  at 256. A 400-byte auth-signature value is tested.
+- Scrubbing the rail keeps the time entry in sync with the preview minute. The entry stays blank on a
+  load with no `at`, and the range form still submits the existing `day` and `at` URL.
+
 ## Verification
 
 Run on 2026-12-09 in the worktree:
@@ -65,14 +83,14 @@ Run on 2026-12-09 in the worktree:
 | `make render` | pass |
 | `make design-check` | pass |
 | `make check` | pass |
-| `make ui-browser-check` | pass: 0 failures, 8 warnings; 300 of 300 route-width screens, 304 screenshots (244 with expanded disclosures), 22 routes. All 8 warnings are the pre-existing live-view camera `select` advisory. |
+| `make ui-browser-check` | pass: 0 failures, 8 warnings; 304 of 304 route-width screens, 308 screenshots (248 with expanded disclosures), 22 routes. All 8 warnings are the pre-existing live-view camera `select` advisory. |
 
 The browser run used Playwright 1.65.1 and Chromium 1255. The recordings player used hls.js on every
 player-bearing case; the native HLS path was not accepted by Chromium and was not exercised as a
 successful path. The stalled case delays the init/segment response past the opening timeout; the
 player-failure case rejects `play()` for the whole case.
 
-The four-width images read in colour were `recordings-{default-day,time-entry,playing,paused,scrubbing,gap,layout-gap,minute-gap,stalled,player-failure,no-recordings,outside-retention,out-of-day,media-unavailable,no-javascript}-{360x800,390x844,1280x800,1920x1080}.png`.
+The four-width images read in colour were `recordings-{default-day,time-entry,playing,paused,scrubbing,gap,layout-gap,minute-gap,stalled,opening-pause,player-failure,no-recordings,outside-retention,out-of-day,media-unavailable,no-javascript}-{360x800,390x844,1280x800,1920x1080}.png`.
 The 360 and 1280 images for default-day, layout-gap, stalled, player-failure, no-recordings,
 outside-retention and media-unavailable were read again in greyscale. The rail's recorded spans and
 dashed gaps, the playhead, the filled next action and the failed badge all survive without colour. A

@@ -51,6 +51,7 @@ async function readRecordingsState(page) {
     const form = document.getElementById("playback-controls");
     const range = document.getElementById("playback-cursor");
     const clock = document.getElementById("playback-clock");
+    const time = document.getElementById("playback-time");
     const word = document.getElementById("playback-transport-state");
     const wall = document.getElementById("playback-grid");
     const timeline = document.getElementById("playback-timeline");
@@ -61,6 +62,7 @@ async function readRecordingsState(page) {
       selectedDay: selected ? selected.value : "",
       value: range ? range.value : "",
       clock: clock ? clock.textContent.trim() : "",
+      timeValue: time ? time.value : "",
       zoneSuffix: clock ? clock.getAttribute("data-zone-suffix") || "" : "",
       word: word ? word.textContent.trim() : "",
       wordVisible: Boolean(
@@ -361,6 +363,11 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if (url.searchParams.has("time")) {
       result.failures.push("the time entry left the transient time parameter in the URL");
     }
+    if (state.timeValue !== "09:15") {
+      result.failures.push(
+        `the time entry shows ${JSON.stringify(state.timeValue)} instead of 09:15`,
+      );
+    }
   }
 
   if (variant === "scrubbing") {
@@ -373,6 +380,11 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if (urlAt !== state.cursor) {
       result.failures.push(
         `scrubbing changed the URL to at=${urlAt} before the minute settled`,
+      );
+    }
+    if (state.timeValue !== "10:00") {
+      result.failures.push(
+        `scrubbing left the time entry at ${JSON.stringify(state.timeValue)} instead of 10:00`,
       );
     }
     const showing = await page.evaluate(() =>
@@ -529,6 +541,29 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
     if (state.wordVisible) {
       result.failures.push("the minute gap still shows a transport word");
+    }
+  }
+
+  if (variant === "opening-pause") {
+    const before = await readRecordingsState(page);
+    const loading = before.wallStates.filter((pane) => pane.state === "loading");
+    if (loading.length === 0) {
+      result.failures.push("the opening-pause case had no loading pane to hold");
+    }
+    await page.waitForTimeout(13_000);
+    const held = await readRecordingsState(page);
+    if (held.word !== "Paused") {
+      result.failures.push(
+        `the opening-pause case left the transport at ${JSON.stringify(held.word)}`,
+      );
+    }
+    for (const pane of loading) {
+      const after = held.wallStates.find((candidate) => candidate.camera === pane.camera);
+      if (!after || after.state === "unavailable") {
+        result.failures.push(
+          `pausing during opening let the opening timer mark ${pane.camera} unavailable`,
+        );
+      }
     }
   }
 

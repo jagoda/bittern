@@ -14,6 +14,7 @@
 
   var range = document.getElementById("playback-cursor");
   var clock = document.getElementById("playback-clock");
+  var timeInput = document.getElementById("playback-time");
   var stateWord = document.getElementById("playback-transport-state");
   var playButton = document.getElementById("recordings-play");
   var transportRow = document.querySelector(".recordings-transport");
@@ -83,6 +84,12 @@
 
   function readout(epoch) {
     return timeText(epoch) + (zoneSuffix ? " " + zoneSuffix : "");
+  }
+
+  function syncTimeEntry(epoch) {
+    if (!timeInput) return;
+    var parts = timeParts(epoch);
+    timeInput.value = parts.hour + ":" + parts.minute;
   }
 
   function minuteEpoch(epoch) {
@@ -323,6 +330,7 @@
       return;
     }
     seekTo(player, typeof epoch === "number" ? epoch : currentEpoch());
+    player.playRequested = true;
     var play;
     try {
       play = player.video.play();
@@ -396,6 +404,7 @@
     transport.state = "paused";
     stopTicker();
     for (var index = 0; index < players.length; index += 1) {
+      clearOpeningTimer(players[index]);
       if (players[index].video) players[index].video.pause();
     }
     setStateWord("Paused");
@@ -429,7 +438,9 @@
     setStateWord("Playing");
     if (playButton) playButton.textContent = "Pause";
     for (var index = 0; index < players.length; index += 1) {
-      playVideo(players[index], transport.frozen);
+      var player = players[index];
+      if (!player.failed && !player.opened) startOpeningTimer(player);
+      playVideo(player, transport.frozen);
     }
     startTicker();
     tick();
@@ -483,6 +494,7 @@
       progressTick: 0,
       playRetryUsed: false,
       pendingRetry: false,
+      playRequested: false,
     };
     pane.setAttribute("data-playback-engine", "none");
     if (!source) {
@@ -565,6 +577,19 @@
     player.usesNative = true;
     pane.setAttribute("data-playback-engine", "native");
     video.preload = "auto";
+    var nativeStartRequested = false;
+    var startNative = function () {
+      if (nativeStartRequested || player.failed) return;
+      if (player.playRequested || player.pendingRetry) {
+        // A resume or the retry path already asked this element to play.
+        nativeStartRequested = true;
+        return;
+      }
+      nativeStartRequested = true;
+      playVideo(player);
+    };
+    video.addEventListener("loadedmetadata", startNative);
+    video.addEventListener("canplay", startNative);
     video.load();
     return player;
   }
@@ -638,9 +663,11 @@
       clock.textContent = preview;
       range.setAttribute("aria-valuetext", preview);
       markPlayhead(epoch);
+      syncTimeEntry(epoch);
     });
     range.addEventListener("change", function () {
       clearScrubbing();
+      syncTimeEntry(number(range.value, cursor));
       // The browser's ordinary GET carries day and at. The server owns the new
       // minute and the new playlist window.
       form.submit();

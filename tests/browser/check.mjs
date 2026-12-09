@@ -74,6 +74,16 @@ const ACTIONS = {
     await page.locator(action.selector).first();
     await pauseRecordings(page, result);
   },
+  "pause-opening": async (page, action) => {
+    await page.locator(action.selector).first().click();
+    await page.waitForFunction(
+      () =>
+        document.getElementById("playback-transport-state")?.textContent.trim() ===
+        "Paused",
+      null,
+      { timeout: ACTION_TIMEOUT },
+    );
+  },
   // Move the cursor without settling it: the page keeps the last picture and
   // the readout says where the drag is going, which is the scrubbing state.
   scrub: async (page, action) => {

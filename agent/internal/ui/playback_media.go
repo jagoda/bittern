@@ -21,6 +21,7 @@ const (
 	playbackPlaylistContentType = "application/vnd.apple.mpegurl"
 	playbackMediaMaxQueryBytes  = 512
 	playbackMediaMaxKeyBytes    = 256
+	playbackMediaMaxValueBytes  = 512
 	playbackMediaMaxFileBytes   = 64
 )
 
@@ -278,7 +279,7 @@ func playbackMediaQueryAllowed(raw string) bool {
 			return false
 		}
 		for _, value := range list {
-			if len(value) > playbackMediaMaxKeyBytes || playbackMediaControl(value) {
+			if len(value) > playbackMediaMaxValueBytes || playbackMediaControl(value) {
 				return false
 			}
 		}
