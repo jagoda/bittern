@@ -77,6 +77,11 @@ const (
 	StatusRolledBack  = "rolled-back"
 	StatusInterrupted = "interrupted"
 	StatusFailed      = "failed"
+
+	// The operation failure kinds persisted in the terminal outcome so the
+	// status page can name the same kind the operation record uses.
+	failureKindRecordingConfig = "recording-config"
+	failureKindRecordingImage  = "recording-image"
 )
 
 // Logger is the small logging surface the transaction and first boot use.
@@ -314,11 +319,26 @@ type Result struct {
 	LiveTouched        bool          `json:"live_touched,omitempty"`
 }
 
+// Outcome is the durable terminal result of the latest apply attempt. Exactly
+// one record exists under the state root; it is overwritten by the next attempt
+// rather than stored per generation. A successful attempt is written with no
+// failure, so an older failure cannot survive a repair. The file is written
+// atomically and is read tolerantly, because the active journal is removed at a
+// terminal state and a power cut can leave a truncated temporary file.
+type Outcome struct {
+	SchemaVersion int       `json:"schema_version"`
+	Status        string    `json:"status"`
+	Failure       string    `json:"failure,omitempty"`
+	FailureKind   string    `json:"failure_kind,omitempty"`
+	FinishedAt    time.Time `json:"finished_at"`
+}
+
 // State is the read-only summary a future status API can consume.
 type State struct {
 	CurrentGeneration int       `json:"current_generation"`
 	Journal           *Journal  `json:"journal,omitempty"`
 	LastManifest      *Manifest `json:"last_manifest,omitempty"`
+	Outcome           *Outcome  `json:"outcome,omitempty"`
 }
 
 // Options configures one apply. A zero StateRoot, LiveRoot, System, Render,

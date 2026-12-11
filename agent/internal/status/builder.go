@@ -221,6 +221,14 @@ func (b *Builder) buildRender(configValid bool, cfg *config.Config, reasons *[]s
 			section.Generation = &generation
 		}
 		section.ApplyState = applyStateName(applyState)
+		if outcome := applyState.Outcome; outcome != nil && outcome.Status != apply.StatusApplied {
+			section.ApplyFailure = outcome.Failure
+			section.ApplyFailureKind = outcome.FailureKind
+			if !outcome.FinishedAt.IsZero() {
+				finished := outcome.FinishedAt
+				section.ApplyFinishedAt = &finished
+			}
+		}
 	}
 
 	if !configValid {
@@ -655,6 +663,8 @@ func (b *Builder) redactDocument(document *Document) {
 		entry.Rule = redactor.String(entry.Rule)
 		entry.Message = redactor.String(entry.Message)
 	}
+	document.Sections.Render.ApplyFailure = redactor.String(document.Sections.Render.ApplyFailure)
+	document.Sections.Render.ApplyFailureKind = redactor.String(document.Sections.Render.ApplyFailureKind)
 	for index := range document.Sections.Render.Validation {
 		entry := &document.Sections.Render.Validation[index]
 		entry.Name = redactor.String(entry.Name)

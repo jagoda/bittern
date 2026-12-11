@@ -92,7 +92,7 @@ It is omitted only when the probe fails.
 | Section | Fields | Unknown or absent data |
 | --- | --- | --- |
 | `config` | `path`, `present`, `schema_version`, `valid`, `errors[]` with `path`, `rule`, `message` | `schema_version` is null when the document cannot be parsed far enough to read it |
-| `render` | `generation`, `apply_state`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run |
+| `render` | `generation`, `apply_state`, `apply_failure`, `apply_failure_kind`, `apply_finished_at`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run; `apply_failure`, `apply_failure_kind` and `apply_finished_at` are absent when the latest terminal apply attempt succeeded or no attempt has completed |
 | `time` | `state`, `synchronised`, `source`, `stratum`, `offset_milliseconds`, `last_sync`, `zone`, `local_now`, `last_error` | `state` is `ok`, `never-synchronised`, `drifted`, or `unknown`; `source` is null when no upstream source is selected; `last_sync`, `stratum`, and `offset_milliseconds` are null until a first observation; `local_now` is the build time in the configured zone |
 | `frigate` | `configured`, `reachable`, `version`, `camera_count`, `image.state`, `image.digest`, `image.last_error`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers; `image` is always present and its `digest` is the pinned sha256 value |
 | `cameras` | `items[]` with `id`, `name`, `address`, `mac`, `vendor`, `model`, `enabled`, `stream`, `snapshot`, `recording`, `time`, `profiles`, `distinct_qualities`, `last_seen`, `detail`, `snapshot_at`, `snapshot_bytes` | The list comes from `appliance.yaml` and the camera health cache, not a live camera call. `snapshot` and `stream` are `unknown` until the wizard or an explicit test has run; `last_seen` is null until a check records it; `recording` follows the Frigate section; `time` is the camera clock state below; `profiles` is the stream-profile result below; `distinct_qualities` names the live qualities that render to different streams, so the UI can show one stream instead of offering a false main and sub choice |
@@ -239,15 +239,29 @@ count, and total memory come from `/proc/cpuinfo` and `/proc/meminfo`.
 `render.apply_state` reports the last apply transaction, read by
 `internal/apply.Inspect` from `<state-root>/current`, `journal.json`, and the
 latest generation manifest. It is one of `not-applied`, `applied`, `applying`,
-`rolling-back`, `failed`, or `rolled-back`, and is always present. It is
-independent of the overall state: a failed or rolled-back attempt leaves the
-previous applied generation running, so the overall state still reflects the
-current configuration and runtime. `render.generation` names the applied
-generation only; it does not advance until the transaction commits. An update transaction runs the
-same apply pipeline inside its own transaction, so `render.generation` and `render.apply_state` can
-advance to the applied configuration generation while `updates.committed_generation` still names the
-previous bundle. The update's own commit point is `updates.committed_generation`; the applied
-configuration generation is `last_operation.apply.generation`.
+`rolling-back`, `failed`, or `rolled-back`, and is always present. It is independent of the overall state: a
+failed or rolled-back attempt leaves the previous applied generation running, so
+the overall state still reflects the current configuration and runtime.
+`render.generation` names the applied generation only; it does not advance until
+the transaction commits. An update transaction runs the same apply pipeline
+inside its own transaction, so `render.generation` and `render.apply_state` can
+advance to the applied configuration generation while
+`updates.committed_generation` still names the previous bundle. The update's own
+commit point is `updates.committed_generation`; the applied configuration
+generation is `last_operation.apply.generation`.
+
+`render.apply_failure`, `render.apply_failure_kind` and
+`render.apply_finished_at` describe the latest terminal apply attempt. They are
+absent when that attempt succeeded or when no attempt has completed. A failed
+or rolled-back attempt keeps the redacted, owner-facing reason, the operation
+failure kind (for example `recording-config`), and the UTC time the attempt
+ended. The three fields come from `<state-root>/apply-outcome.json` (mode 0600)
+through `apply.Inspect`; the record is overwritten by each terminal attempt and never
+carries a camera URL, credential, token, or rendered secret. `apply_state` stays
+the outcome field described above; these fields do not change its values or its
+independence from the overall state. An interrupted transaction that can resume
+keeps its journal and is reported as `applying` or `rolling-back`; it is not
+terminal and does not replace the latest outcome.
 
 `render.validation` reports only checks the daemon can run in memory: file
 count, sorted and unique relative paths, and the generated file header. The

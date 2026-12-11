@@ -340,10 +340,12 @@ reboot to recover the stock names. A completed rollback is retained as
 `<state-root>/apply/rollback-<timestamp>-g<generation>.json`; only the active journal is removed, so
 the next run can start a new transaction while the failure stays inspectable. The result names the
 failing step. `nft -c` netlink permission failures are recorded as skipped with the environment
-reason. A syntax error in the ruleset is still a failure. `internal/apply.Inspect`
-is the read-only state hook used by the status builder. The render section reports the applied
-generation from `<state-root>/current` and the last transaction state from the latest manifest and
-journal, including a failed or rolled-back attempt.
+reason. A syntax error in the ruleset is still a failure. The latest terminal outcome is written to
+`<state-root>/apply-outcome.json` before the active journal is removed; a successful attempt
+overwrites an earlier failure. `internal/apply.Inspect` is the read-only state hook used by the
+status builder. The render section reports the applied generation from `<state-root>/current`, the
+last transaction state from the latest manifest and journal, and the durable outcome's redacted
+failure reason, kind and finish time.
 
 ## Update CLI
 

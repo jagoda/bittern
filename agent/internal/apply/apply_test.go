@@ -16,6 +16,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/frigateimage"
 	"bittern.invalid/agent/internal/oplock"
+	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
 )
 
@@ -1238,6 +1239,25 @@ func TestApplyFailsWhenRunningRecordStillDiffers(t *testing.T) {
 	if result.RollbackFailedStep != "" {
 		t.Fatalf("rollback did not restore a verifiable engine: %+v", result)
 	}
+	state, inspectErr := Inspect(options.StateRoot)
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
+	}
+	if state.Outcome == nil {
+		t.Fatal("a rolled-back apply left no durable outcome")
+	}
+	if state.Outcome.Status != StatusRolledBack {
+		t.Fatalf("outcome status = %q, want %q", state.Outcome.Status, StatusRolledBack)
+	}
+	if state.Outcome.FailureKind != failureKindRecordingConfig {
+		t.Fatalf("outcome failure kind = %q, want %q", state.Outcome.FailureKind, failureKindRecordingConfig)
+	}
+	if !strings.Contains(state.Outcome.Failure, "record.continuous.days") {
+		t.Fatalf("outcome failure does not name the field: %s", state.Outcome.Failure)
+	}
+	if !state.Outcome.FinishedAt.Equal(options.Now()) {
+		t.Fatalf("outcome finished at %s, want %s", state.Outcome.FinishedAt, options.Now())
+	}
 }
 
 // renderWithContinuousDays changes only the continuous-retention scalar in the
@@ -2026,6 +2046,19 @@ func TestApplyFailsAtTheImageStepWhenTheDownloadFails(t *testing.T) {
 			if len(system.files) != 0 {
 				t.Fatalf("failed image step wrote live files: %v", system.files)
 			}
+			state, inspectErr := Inspect(options.StateRoot)
+			if inspectErr != nil {
+				t.Fatal(inspectErr)
+			}
+			if state.Outcome == nil || state.Outcome.Status != StatusFailed {
+				t.Fatalf("image failure outcome = %+v", state.Outcome)
+			}
+			if state.Outcome.FailureKind != failureKindRecordingImage {
+				t.Fatalf("image failure kind = %q, want %q", state.Outcome.FailureKind, failureKindRecordingImage)
+			}
+			if strings.Contains(state.Outcome.Failure, "network is unreachable") {
+				t.Fatalf("outcome leaked the technical cause: %s", state.Outcome.Failure)
+			}
 		})
 	}
 }
@@ -2071,5 +2104,169 @@ func TestApplyRefusesWhenTheSharedOperationLockIsHeld(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(root, "journal.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("contended apply wrote a journal: %v", statErr)
+	}
+}
+
+func TestApplyOutcomeRecordsFailureBeforeLiveWrites(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Render = func(*config.Config) ([]render.File, error) {
+		return nil, errors.New("render broke before any generation")
+	}
+
+	if _, err := Apply(testConfig(t, "10.77.0.1/24"), options); err == nil {
+		t.Fatal("a render failure was reported as success")
+	}
+	state, err := Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Outcome == nil {
+		t.Fatal("an aborted apply left no durable outcome")
+	}
+	if state.Outcome.SchemaVersion != SchemaVersion {
+		t.Fatalf("outcome schema = %d, want %d", state.Outcome.SchemaVersion, SchemaVersion)
+	}
+	if state.Outcome.Status != StatusFailed {
+		t.Fatalf("outcome status = %q, want %q", state.Outcome.Status, StatusFailed)
+	}
+	if !strings.Contains(state.Outcome.Failure, "render broke before any generation") {
+		t.Fatalf("outcome failure = %q", state.Outcome.Failure)
+	}
+	if state.Outcome.FailureKind != "" {
+		t.Fatalf("outcome kind = %q, want empty for an unclassified step", state.Outcome.FailureKind)
+	}
+	if !state.Outcome.FinishedAt.Equal(options.Now()) {
+		t.Fatalf("outcome finished at %s, want %s", state.Outcome.FinishedAt, options.Now())
+	}
+}
+
+func TestApplyOutcomeClearsAPreviousFailureOnSuccess(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	cfg := testConfig(t, "10.77.0.1/24")
+	options.Render = func(*config.Config) ([]render.File, error) {
+		return nil, errors.New("the first attempt failed")
+	}
+	if _, err := Apply(cfg, options); err == nil {
+		t.Fatal("the first attempt was reported as success")
+	}
+	state, err := Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Outcome == nil || state.Outcome.Status != StatusFailed || state.Outcome.Failure == "" {
+		t.Fatalf("first attempt outcome = %+v, want a failure", state.Outcome)
+	}
+
+	options.Render = nil
+	applySucceeds(t, cfg, options)
+	state, err = Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Outcome == nil {
+		t.Fatal("a successful apply left no outcome record")
+	}
+	if state.Outcome.Status != StatusApplied {
+		t.Fatalf("outcome status = %q, want %q", state.Outcome.Status, StatusApplied)
+	}
+	if state.Outcome.Failure != "" || state.Outcome.FailureKind != "" {
+		t.Fatalf("success kept a previous failure: %+v", state.Outcome)
+	}
+	if !state.Outcome.FinishedAt.Equal(options.Now()) {
+		t.Fatalf("outcome finished at %s, want %s", state.Outcome.FinishedAt, options.Now())
+	}
+}
+
+func TestApplyOutcomeIsRedacted(t *testing.T) {
+	const secret = "super-secret-outcome-value"
+	const cameraURL = "rtsp://viewer:hunter2@10.77.0.20:554/stream1"
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Secrets = []string{secret}
+	options.Render = func(*config.Config) ([]render.File, error) {
+		return nil, fmt.Errorf("render failed at %s and %s", secret, cameraURL)
+	}
+
+	if _, err := Apply(testConfig(t, "10.77.0.1/24"), options); err == nil {
+		t.Fatal("a secret-bearing render failure was reported as success")
+	}
+	state, err := Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Outcome == nil {
+		t.Fatal("the failed apply left no durable outcome")
+	}
+	for _, value := range []string{secret, "hunter2", cameraURL} {
+		if strings.Contains(state.Outcome.Failure, value) {
+			t.Fatalf("outcome leaked %q: %s", value, state.Outcome.Failure)
+		}
+	}
+	if !strings.Contains(state.Outcome.Failure, redact.Placeholder) {
+		t.Fatalf("outcome failure was not redacted: %s", state.Outcome.Failure)
+	}
+}
+
+func TestApplyInspectToleratesAnAbsentOrTruncatedOutcome(t *testing.T) {
+	absent, err := Inspect(t.TempDir())
+	if err != nil {
+		t.Fatalf("absent outcome made Inspect fail: %v", err)
+	}
+	if absent.Outcome != nil {
+		t.Fatalf("absent outcome = %+v, want nil", absent.Outcome)
+	}
+
+	root := t.TempDir()
+	path := filepath.Join(root, "apply-outcome.json")
+	if err := os.WriteFile(path, []byte(`{"schema_version":1,"status":"failed"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	truncated, err := Inspect(root)
+	if err != nil {
+		t.Fatalf("truncated outcome made Inspect fail: %v", err)
+	}
+	if truncated.Outcome != nil {
+		t.Fatalf("truncated outcome = %+v, want nil", truncated.Outcome)
+	}
+}
+
+func TestApplyStagedOutcomeClearsAFailureAndRollsBack(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	cfg := testConfig(t, "10.77.0.1/24")
+	if err := writeOutcome(options.StateRoot, &Outcome{
+		SchemaVersion: SchemaVersion,
+		Status:        StatusFailed,
+		Failure:       "the previous manual attempt failed",
+		FinishedAt:    options.Now().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := ApplyStaged(cfg, options); err != nil {
+		t.Fatalf("staged apply failed: %v", err)
+	}
+	state, err := Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Outcome == nil || state.Outcome.Status != StatusApplied || state.Outcome.Failure != "" {
+		t.Fatalf("staged success outcome = %+v, want applied with no failure", state.Outcome)
+	}
+
+	if _, err := RollbackStaged(options, 0); err != nil {
+		t.Fatalf("staged rollback failed: %v", err)
+	}
+	state, err = Inspect(options.StateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Outcome == nil || state.Outcome.Status != StatusRolledBack {
+		t.Fatalf("staged rollback outcome = %+v, want rolled back", state.Outcome)
+	}
+	if state.Outcome.Failure != "" {
+		t.Fatalf("staged rollback of a successful apply named a failure: %+v", state.Outcome)
 	}
 }
