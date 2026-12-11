@@ -3377,7 +3377,7 @@ print("reply " + str(len(response)))
             raise HarnessError(f"plain HTTP answered on the TLS UI port: {outcome}")
         return f"TLS UI redirects to setup; plain HTTP rejected ({outcome})"
 
-    def drive_wizard(self) -> str:
+    def drive_wizard(self, second_camera: bool = True) -> str:
         self.admin_password = "Bittern-QEMU-" + hashlib.sha256(
             (self.token + time.strftime("%s")).encode("utf-8")
         ).hexdigest()[:20]
@@ -3471,16 +3471,17 @@ print("reply " + str(len(response)))
                 "credentials_ref": "",
             },
         )
-        client.post(
-            "/ui/wizard/camera",
-            {
-                "name": "Virtual camera two",
-                "address": self.second_camera_address,
-                "rtsp_port": str(self.camera_port),
-                "rtsp_path": self.second_camera_path,
-                "credentials_ref": "",
-            },
-        )
+        if second_camera:
+            client.post(
+                "/ui/wizard/camera",
+                {
+                    "name": "Virtual camera two",
+                    "address": self.second_camera_address,
+                    "rtsp_port": str(self.camera_port),
+                    "rtsp_path": self.second_camera_path,
+                    "credentials_ref": "",
+                },
+            )
         body = client.get_page("/ui/wizard/review")
         require_data(body, "data-step-name", "review", "review page")
         require_data(body, "data-camera-address", self.camera_address, "review page")
@@ -6587,8 +6588,17 @@ class UpdateScenario(FirstbootScenario):
         camera: Vm,
         config: dict[str, Any],
         accelerator: str,
+        *,
+        with_camera: bool = False,
     ) -> None:
-        super().__init__(appliance, camera, config, accelerator, scenario_name="update")
+        super().__init__(
+            appliance,
+            camera,
+            config,
+            accelerator,
+            scenario_name="update-camera" if with_camera else "update",
+        )
+        self.with_camera = with_camera
         self.work = BUILD / "update"
         self.key_id = ""
         self.commit = ""
@@ -6606,6 +6616,8 @@ class UpdateScenario(FirstbootScenario):
         self.run_phase("platform", self.assert_platform_and_anchor)
         self.run_phase("first-boot", self.run_first_boot)
         self.run_phase("agent-baseline", self.assert_baseline_agent)
+        if self.with_camera:
+            self.run_phase("camera", self.configure_camera)
         self.run_phase("install-generation-1", self.install_generation_1)
         self.run_phase("update-generation-2", self.update_generation_2)
         self.run_phase("rollback-generation-3", self.rollback_generation_3)
@@ -6876,6 +6888,22 @@ class UpdateScenario(FirstbootScenario):
             raise HarnessError(
                 f"the kit install channel is {channel!r}, expected beta"
             )
+        digest, stamp = self.record_appliance_config()
+        self.capture("appliance-channel.txt", config)
+        return (
+            f"first boot recorded the kit channel beta (sha256 {digest}, stamp {stamp}) "
+            "without an owner edit"
+        )
+
+    def record_appliance_config(self) -> tuple[str, str]:
+        """Record the applied appliance.yaml digest and stamp as the anchor.
+
+        The scenario fails if the file changes after this point. First boot records
+        it once; the camera variant records it again after the camera apply, which
+        is a legitimate owner edit. The update transaction itself must never change
+        it.
+        """
+        path = "/etc/bittern/appliance.yaml"
         digest = self.appliance.ssh(
             f"sudo -n sha256sum {path}", timeout=30
         ).stdout.split()[0]
@@ -6886,11 +6914,7 @@ class UpdateScenario(FirstbootScenario):
             raise HarnessError("cannot record the appliance.yaml digest and timestamp")
         self.appliance_config_sha256 = digest
         self.appliance_config_mtime = stamp
-        self.capture("appliance-channel.txt", config)
-        return (
-            f"first boot recorded the kit channel beta (sha256 {digest}, stamp {stamp}) "
-            "without an owner edit"
-        )
+        return digest, stamp
 
     def run_first_boot(self) -> str:
         detail = super().run_first_boot()
@@ -6934,6 +6958,27 @@ class UpdateScenario(FirstbootScenario):
             f"factory baseline reports {version} with baseline=true, generation 1 bundle "
             f"is {self.versions[1]}, no activation pointer and no committed update state"
         )
+
+    def configure_camera(self) -> str:
+        """Configure one fixture camera through the real setup wizard.
+
+        The camera variant exists so the update transaction has a rendered Frigate
+        config and a running engine to question after each generation. The wizard
+        is the path qemu-firstboot already uses, so no step writes appliance.yaml
+        by hand, and the camera apply is what moves the digest anchor that
+        assert_update_state compares against.
+        """
+        self.read_setup_token()
+        wait_for_tcp(int(self.config["network"]["lan"]["hostfwd"]["ui"]), 120)
+        detail = self.drive_wizard(second_camera=False)
+        digest, stamp = self.record_appliance_config()
+        self.capture(
+            "camera-anchor.txt",
+            f"$ sha256sum /etc/bittern/appliance.yaml\n"
+            f"{digest}  /etc/bittern/appliance.yaml\n"
+            f"$ stat -c '%Y:%s' /etc/bittern/appliance.yaml\n{stamp}\n",
+        )
+        return f"{detail}; the camera apply moved the config anchor to {digest[:12]}"
 
     def stage_update_source(self, name: str) -> None:
         archive = self.staged[name]
@@ -7056,9 +7101,14 @@ class UpdateScenario(FirstbootScenario):
         record = self.assert_running_generation(1)
         if record.get("from") is not None:
             raise HarnessError("the generation 1 history record has a previous bundle")
+        retention = ""
+        if self.with_camera:
+            rendered = self.assert_rendered_record_block("after the first install")
+            live = self.assert_frigate_record_retention()
+            retention = f"; {rendered}; {live}"
         return (
             f"generation 1 {self.versions[1]} committed from no previous bundle; "
-            "the daemon execs the bundle binary"
+            f"the daemon execs the bundle binary{retention}"
         )
 
     def update_generation_2(self) -> str:
@@ -7085,29 +7135,37 @@ class UpdateScenario(FirstbootScenario):
             raise HarnessError(f"the generation 2 record did not apply configuration: {applied}")
         if not applied.get("generation"):
             raise HarnessError(f"the generation 2 record has no configuration generation: {applied}")
-        # A configuration with no camera renders no Frigate config, compose file
-        # or unit (agent/internal/render/frigate.go, frigateFiles), so there is no
-        # rendered record block to assert after this update. Assert that premise,
-        # then record the gap: the update scenario keeps its declared baseline of
-        # no camera, and qemu-firstboot and qemu-adoption assert the rendered and
-        # the live record block after an apply.
-        frigate_config_present = self.appliance.ssh(
-            "sudo -n test -e /var/lib/bittern/frigate/config.yml && echo present || echo absent",
-            timeout=15,
-            check=False,
-        ).stdout.strip()
-        if frigate_config_present != "absent":
-            raise HarnessError(
-                "this update scenario configures no camera and still applied a Frigate "
-                f"control file ({frigate_config_present!r}); the retention assertions it "
-                "skips because no camera exists must now run here"
+        if self.with_camera:
+            rendered = self.assert_rendered_record_block("after the update")
+            live = self.assert_frigate_record_retention()
+            retention = f"; {rendered}; {live}"
+        else:
+            # A configuration with no camera renders no Frigate config, compose
+            # file or unit (agent/internal/render/frigate.go, frigateFiles), so the
+            # default scenario has no record block to assert after an update.
+            # Assert that premise and record the gap; qemu-update-camera runs both
+            # checks on the same device, and qemu-firstboot and qemu-adoption run
+            # them after an apply.
+            frigate_config_present = self.appliance.ssh(
+                "sudo -n test -e /var/lib/bittern/frigate/config.yml && echo present || echo absent",
+                timeout=15,
+                check=False,
+            ).stdout.strip()
+            if frigate_config_present != "absent":
+                raise HarnessError(
+                    "this update scenario configures no camera and still applied a Frigate "
+                    f"control file ({frigate_config_present!r}); the retention assertions it "
+                    "skips because no camera exists must now run here"
+                )
+            self.skip(
+                "the Frigate record block is not asserted after an update: this scenario "
+                "configures no camera, so no Frigate config is rendered and no container runs. "
+                "qemu-update-camera asserts the rendered and live block on the same device; "
+                "qemu-firstboot and qemu-adoption assert them after an apply"
             )
-        self.skip(
-            "the Frigate record block is not asserted after an update: this scenario "
-            "configures no camera, so no Frigate config is rendered and no container runs. "
-            "qemu-firstboot and qemu-adoption assert the rendered and live block after an "
-            "apply"
-        )
+            retention = (
+                "; the zero-camera tree carried no Frigate config, recorded as a skip"
+            )
         after = self.appliance.ssh(f"sudo -n cat {chrony_config}", timeout=30).stdout
         if GENERATION_2_CHRONY_MARKER not in after:
             raise HarnessError(
@@ -7124,8 +7182,7 @@ class UpdateScenario(FirstbootScenario):
         return (
             f"generation 2 {self.versions[2]} committed; the running version changed from "
             f"{self.versions[1]} to {self.versions[2]}; the candidate renderer's chrony marker "
-            "reached the live configuration; the zero-camera tree carried no Frigate config, "
-            "recorded as a skip"
+            f"reached the live configuration{retention}"
         )
 
     def rollback_generation_3(self) -> str:
@@ -7361,7 +7418,7 @@ class UpdateScenario(FirstbootScenario):
             or config_stamp != self.appliance_config_mtime
         ):
             raise HarnessError(
-                "appliance.yaml changed after the kit recorded its channel: "
+                "appliance.yaml changed after the scenario recorded its digest: "
                 f"{self.appliance_config_sha256}/{self.appliance_config_mtime} -> "
                 f"{config_digest}/{config_stamp}"
             )
@@ -7396,17 +7453,23 @@ def update(args: argparse.Namespace) -> int:
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
     with guest_lifecycle(args, appliance, camera, config):
-        return run_update_scenario(config, appliance, camera)
+        return run_update_scenario(
+            config, appliance, camera, with_camera=getattr(args, "camera", False)
+        )
 
 
 def run_update_scenario(
     config: dict[str, Any],
     appliance: Vm,
     camera: Vm,
+    *,
+    with_camera: bool = False,
 ) -> int:
     accelerator, reason = choose_accelerator(config)
     log(f"accelerator: {accelerator} ({reason})")
-    scenario = UpdateScenario(appliance, camera, config, accelerator)
+    scenario = UpdateScenario(
+        appliance, camera, config, accelerator, with_camera=with_camera
+    )
     try:
         return scenario.run()
     except Exception as exc:
@@ -7963,6 +8026,15 @@ def main() -> int:
     )
     update_parser.add_argument(
         "--keep", action="store_true", help="leave the guests running for inspection"
+    )
+    update_parser.add_argument(
+        "--camera",
+        action="store_true",
+        help=(
+            "configure one fixture camera so the Frigate record block is asserted after the "
+            "first install and again after the update; slow, because it pulls the image and "
+            "restarts Frigate"
+        ),
     )
     update_parser.set_defaults(function=update)
 
