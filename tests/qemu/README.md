@@ -327,6 +327,45 @@ A payload without the networkd-first order and the address gate fails this scena
 older firstboot scenario still passes, because that scenario starts the oneshot after the guest has
 finished booting.
 
+## Recording retention and coverage
+
+Three post-apply checks read the `record` block back, because a healthy container and a working
+snapshot do not prove that the engine keeps footage. All three run from `assert_applied`, so
+`firstboot` and `adoption` both carry them, and none of them assumes a camera count: the scenario
+declares how many cameras its wizard adds.
+
+| Check | Source | Failure it catches |
+| --- | --- | --- |
+| Rendered `record` block | `/var/lib/bittern/frigate/config.yml` on the guest, exact rendered text for `enabled`, `continuous.days`, `motion.days`, `alerts.retain.days` and `detections.retain.days` | A renderer change that drops a retention key or writes a day count other than `storage.recording.retention_days` |
+| Live `record` block | `GET http://127.0.0.1:5000/api/config` from the guest, JSON parsed by the harness | An engine that does not accept the rendered block, or keeps a different retention than the applied file |
+| Segment coverage | `GET http://127.0.0.1:5000/api/camera_1/recordings?after=&before=` from the guest | Event-only recording: the container is healthy, the snapshot works, the status is ready, and no segments are written |
+
+`storage.recording.retention_days` is read from `/etc/bittern/appliance.yaml` in the guest and not
+hardcoded. The schema makes the line required, so its absence fails. The guest has `curl` but no
+`jq`; port 5000 is Frigate's unauthenticated internal API, bound to loopback by
+`defaults/frigate.yaml` and used by `bitternd` under [ADR 0016](../../docs/adr/0016-bittern-owns-frigate-config.md),
+so no login is needed. The live check waits up to 120 s for `/api/config` to carry a `record` block,
+because a restarted container answers before Frigate has loaded its configuration, and it fails at
+once on a block whose values differ. Evidence is in `frigate-record-retention.txt` and
+`recording-coverage.txt` in the scenario log, and the phase detail in `summary.json` carries the
+compared days and the covered seconds.
+
+The coverage check never claims "one hour of footage". A QEMU run has a few minutes, so it judges
+the window the current engine process has actually been up, starting no earlier than the apply and
+trimming 15 s at each edge for the stream open and the segment still being written. The window must
+reach 120 s; the harness waits up to 180 s for that, which adds about a minute and a half to the
+assertions phase after the Docker restart. Coverage below 90 percent of the window fails:
+
+```text
+continuous recording covers 41% of the 120s the engine was up (49s in 5 segments), expected at
+least 90%. Frigate is healthy and the snapshot works, so the engine runs; coverage this low means
+it is not writing segments for the whole window: event-only recording, a camera input without the
+record role, or a media path that cannot take writes.
+```
+
+When the window cannot be reached in time, the check is skipped loudly and never passes silently:
+`qemu-harness: skip: ...` is printed and the reason is listed under `skips` in `summary.json`.
+
 ## Adoption scenario
 
 `run.py adoption` proves the BIT-008 POC slice on the same two guests. It runs the installer, first
@@ -449,6 +488,12 @@ differences:
 - It configures no camera. `frigateConfigured` is false, so the plan has no Frigate stop, image or
   start step, `backup-data` records `not-configured`, and the Frigate health probe is not run. The
   Frigate database snapshot and restore are not covered.
+- It does not assert the Frigate `record` retention block, rendered or live. With no camera the
+  renderer emits no Frigate config, compose file or unit, so neither exists. The phase asserts that
+  absence and records the gap under `skips` in `summary.json`; `firstboot` and `adoption` run both
+  checks after an apply, and the mapping itself is covered by the golden renders in
+  `tests/render/*/expected/frigate/`. See
+  [the record retention note](../../docs/notes/2026-12-09-qemu-record-retention.md).
 - It uses the kit's install path alone for the trust store and channel. The scenario fails if the
   image trust store exists or if `appliance.yaml` changes after first boot, so either former
   workaround cannot be reintroduced silently.
