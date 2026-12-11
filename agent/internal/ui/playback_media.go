@@ -19,9 +19,22 @@ const (
 	playbackMediaMaxWindow      = 7200
 	playbackPlaylistMaxBytes    = 1 << 20
 	playbackPlaylistContentType = "application/vnd.apple.mpegurl"
+	playbackMediaMaxQueryBytes  = 512
+	playbackMediaMaxKeyBytes    = 256
+	playbackMediaMaxValueBytes  = 512
+	playbackMediaMaxFileBytes   = 64
 )
 
-var playbackSegmentFile = regexp.MustCompile(`^segment-[0-9]+\.(m4s|ts)$`)
+var (
+	// Frigate's nginx-vod module writes index-v1.m3u8, init-v1.mp4 and
+	// seg-N-v1.m4s for video-only fMP4, with -a1 inserted when audio is
+	// present. The fixture below still writes the plain names, so both
+	// families are accepted. Every pattern is anchored and contains no slash.
+	playbackPlaylistFile = regexp.MustCompile(`^(?:master|index(?:-f[0-9]{1,3})?(?:-v[0-9]{1,2})?(?:-a[0-9]{1,2})*)\.m3u8$`)
+	playbackInitFile     = regexp.MustCompile(`^(?:init\.mp4|init(?:-c[0-9]{1,3})?(?:-f[0-9]{1,3})?-v[0-9]{1,2}(?:-a[0-9]{1,2})*(?:-x[0-9]{1,2})?\.mp4)$`)
+	playbackSegmentFile  = regexp.MustCompile(`^(?:segment-[0-9]+\.(?:m4s|ts)|seg-[0-9]{1,6}(?:-f[0-9]{1,3})?-v[0-9]{1,2}(?:-a[0-9]{1,2})*(?:-x[0-9]{1,2})?\.(?:m4s|ts))$`)
+	playbackURIAttribute = regexp.MustCompile(`URI="([^"]*)"`)
+)
 
 // servePlaybackMedia is the recorded media proxy. The browser names a
 // configured camera, a bounded epoch window, and one file from a strict
@@ -34,13 +47,13 @@ func (h *handler) servePlaybackMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	cameraID := strings.TrimSpace(r.PathValue("camera"))
 	file := strings.TrimSpace(r.PathValue("file"))
-	playlist := file == "master.m3u8" || file == "index.m3u8"
-	if file != "init.mp4" && !playlist && !playbackSegmentFile.MatchString(file) {
+	playlist, allowed := playbackMediaKind(file)
+	if !allowed {
 		writePlaybackMediaError(w, http.StatusBadRequest, "That recorded media file is not allowed.")
 		return
 	}
-	if !playlist && r.URL.RawQuery != "" {
-		writePlaybackMediaError(w, http.StatusBadRequest, "Recorded media segments do not accept a query.")
+	if !playbackMediaQueryAllowed(r.URL.RawQuery) {
+		writePlaybackMediaError(w, http.StatusBadRequest, "That recorded media query is not allowed.")
 		return
 	}
 	start, ok := playbackEpoch(r.PathValue("start"))
@@ -94,8 +107,9 @@ func (h *handler) servePlaybackMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusBadGateway {
-		// Frigate 0.18.3 answers 502 when the VOD mapping has no media. Both
-		// are the same owner-facing result: no recording here.
+		// Frigate 0.18.3 answers 404 when the VOD mapping has no media, and
+		// older builds answered 502. Both are the same owner-facing result:
+		// no recording here.
 		writePlaybackMediaError(w, http.StatusNotFound, "")
 		return
 	}
@@ -118,7 +132,7 @@ func (h *handler) servePlaybackMedia(w http.ResponseWriter, r *http.Request) {
 			writePlaybackMediaError(w, http.StatusBadGateway, "The recording playlist is too large.")
 			return
 		}
-		rewritten := rewritePlaybackPlaylist(string(body))
+		rewritten := rewritePlaybackPlaylist(string(body), playbackMediaOrigin(h.frigateURL))
 		w.Header().Set("Content-Type", playbackPlaylistContentType)
 		w.Header().Set("Content-Length", strconv.Itoa(len(rewritten)))
 		status := http.StatusOK
@@ -133,6 +147,21 @@ func (h *handler) servePlaybackMedia(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, response.Body)
 }
 
+func playbackMediaKind(file string) (playlist bool, ok bool) {
+	if len(file) > playbackMediaMaxFileBytes || strings.ContainsAny(file, "/\\%") || strings.Contains(file, "..") {
+		return false, false
+	}
+	switch {
+	case playbackPlaylistFile.MatchString(file):
+		return true, true
+	case playbackInitFile.MatchString(file):
+		return false, true
+	case playbackSegmentFile.MatchString(file):
+		return false, true
+	}
+	return false, false
+}
+
 func copyPlaybackMediaHeaders(destination, source http.Header) {
 	for _, name := range []string{"Accept-Ranges", "Content-Range", "Content-Length", "Content-Type"} {
 		if value := source.Get(name); value != "" {
@@ -143,8 +172,9 @@ func copyPlaybackMediaHeaders(destination, source http.Header) {
 
 // rewritePlaybackPlaylist points upstream absolute VOD URIs back at Bittern's
 // authenticated proxy. Relative URIs already resolve against the current media
-// directory and are left alone.
-func rewritePlaybackPlaylist(body string) string {
+// directory and are left alone. URI attributes on playlist tags are rewritten
+// in place as well as the standalone URI lines.
+func rewritePlaybackPlaylist(body, allowedOrigin string) string {
 	lines := strings.Split(body, "\n")
 	for index, line := range lines {
 		ending := ""
@@ -152,16 +182,130 @@ func rewritePlaybackPlaylist(body string) string {
 			line = strings.TrimSuffix(line, "\r")
 			ending = "\r"
 		}
-		if strings.HasPrefix(line, "/vod/") && !strings.HasPrefix(line, "#") {
-			path, query := line, ""
-			if position := strings.IndexAny(path, "?#"); position >= 0 {
-				path, query = path[:position], path[position:]
-			}
-			line = BasePath + "/recordings/media" + strings.TrimPrefix(path, "/vod") + query
+		if strings.HasPrefix(line, "#") {
+			line = playbackURIAttribute.ReplaceAllStringFunc(line, func(match string) string {
+				value := strings.TrimSuffix(strings.TrimPrefix(match, `URI="`), `"`)
+				return `URI="` + rewritePlaybackPlaylistURI(value, allowedOrigin) + `"`
+			})
+		} else if line != "" {
+			line = rewritePlaybackPlaylistURI(line, allowedOrigin)
 		}
 		lines[index] = line + ending
 	}
 	return strings.Join(lines, "\n")
+}
+
+func playbackMediaOrigin(base string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = defaultFrigateURL
+	}
+	parsed, err := url.Parse(base)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+// rewritePlaybackPlaylistURI rewrites only the configured recording service's
+// /vod path, and refuses a foreign origin or a data URI rather than passing it
+// to the browser. Relative child URIs already resolve under the media route.
+func rewritePlaybackPlaylistURI(value, allowedOrigin string) string {
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return value
+	}
+	absolute := parsed.Scheme != "" || parsed.Host != ""
+	if absolute {
+		if parsed.Scheme == "data" {
+			return ""
+		}
+		if allowedOrigin == "" || !strings.EqualFold(parsed.Scheme+"://"+parsed.Host, allowedOrigin) {
+			return ""
+		}
+	}
+	rewritten, ok := playbackProxyMediaPath(parsed.Path)
+	if !ok {
+		if absolute {
+			return ""
+		}
+		return value
+	}
+	suffix := ""
+	if parsed.RawQuery != "" {
+		suffix += "?" + parsed.RawQuery
+	}
+	if fragment := parsed.EscapedFragment(); fragment != "" {
+		suffix += "#" + fragment
+	}
+	return rewritten + suffix
+}
+
+func playbackProxyMediaPath(path string) (string, bool) {
+	if !strings.HasPrefix(path, "/vod/") {
+		return "", false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/vod/"), "/")
+	if len(parts) != 6 || parts[1] != "start" || parts[3] != "end" {
+		return "", false
+	}
+	return BasePath + "/recordings/media/" + parts[0] + "/" + parts[2] + "/" + parts[4] + "/" + parts[5], true
+}
+
+// playbackMediaQueryAllowed bounds and validates the query Frigate's own
+// playlist passes to its children. The query never names a host or path, and
+// control characters are refused after decoding as well as before.
+func playbackMediaQueryAllowed(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	if len(raw) > playbackMediaMaxQueryBytes {
+		return false
+	}
+	for index := 0; index < len(raw); index++ {
+		if !playbackMediaQueryByte(raw[index]) {
+			return false
+		}
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return false
+	}
+	for key, list := range values {
+		if len(key) > playbackMediaMaxKeyBytes || playbackMediaControl(key) {
+			return false
+		}
+		for _, value := range list {
+			if len(value) > playbackMediaMaxValueBytes || playbackMediaControl(value) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func playbackMediaQueryByte(value byte) bool {
+	switch {
+	case value >= 'a' && value <= 'z':
+		return true
+	case value >= 'A' && value <= 'Z':
+		return true
+	case value >= '0' && value <= '9':
+		return true
+	}
+	return strings.ContainsRune("-._~%!$&'()*+,;=:@/?", rune(value))
+}
+
+func playbackMediaControl(value string) bool {
+	for _, character := range value {
+		if character < 0x20 || character == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func playbackMediaTarget(base, camera string, start, end int64, file, rawQuery string) (*url.URL, error) {

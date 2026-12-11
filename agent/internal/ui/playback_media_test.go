@@ -3,6 +3,7 @@ package ui
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func TestPlaybackMediaRewritesAbsolutePlaylistUrisAndKeepsRelativeUris(t *testin
 		t.Fatalf("playlist status = %d\n%s", status, body)
 	}
 	assertContains(t, body,
-		"/ui/recordings/media/front_door/start/100/end/200/index.m3u8?token=abc",
+		"/ui/recordings/media/front_door/100/200/index.m3u8?token=abc",
 		"index-relative.m3u8",
 	)
 	if strings.Contains(body, "/vod/front_door") {
@@ -64,6 +65,189 @@ func TestPlaybackMediaRewritesAbsolutePlaylistUrisAndKeepsRelativeUris(t *testin
 	}
 }
 
+func TestPlaybackMediaServesFrigateFmp4Playlists(t *testing.T) {
+	stub := &playbackFrigateStub{segmentBody: "x"}
+	server, client, start, end := playbackMediaFixture(t, stub, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	base := "/vod/front_door/start/" + strconv.FormatInt(start, 10) + "/end/" + strconv.FormatInt(end, 10)
+	stub.playlists = map[string]string{
+		"master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n" + base + "/index-v1-a1.m3u8?token=abc\n",
+		"index-v1-a1.m3u8": "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n" +
+			"#EXT-X-MAP:URI=\"" + base + "/init-v1-a1-x3.mp4?token=abc\"\n" +
+			"#EXTINF:2.000000,\nseg-1-v1-a1-x3.m4s?token=abc\n#EXT-X-ENDLIST\n",
+	}
+
+	status, master := getPage(t, client, server.URL+playbackMediaPath(start, end, "master.m3u8"))
+	if status != http.StatusOK {
+		t.Fatalf("master status = %d\n%s", status, master)
+	}
+	if strings.Contains(master, "/vod/") {
+		t.Fatalf("master leaked an upstream path:\n%s", master)
+	}
+	indexPath := ""
+	for _, line := range strings.Split(master, "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			indexPath = strings.TrimSpace(line)
+		}
+	}
+	if indexPath == "" {
+		t.Fatalf("master has no index URI:\n%s", master)
+	}
+	status, index := getPage(t, client, server.URL+indexPath)
+	if status != http.StatusOK {
+		t.Fatalf("index status = %d\n%s", status, index)
+	}
+	if strings.Contains(index, "/vod/") {
+		t.Fatalf("index leaked an upstream path:\n%s", index)
+	}
+
+	children := make([]string, 0, 2)
+	for _, line := range strings.Split(index, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#EXT-X-MAP:") {
+			match := playbackURIAttribute.FindStringSubmatch(line)
+			if len(match) != 2 {
+				t.Fatalf("map tag has no URI: %s", line)
+			}
+			children = append(children, match[1])
+			continue
+		}
+		if !strings.HasPrefix(line, "#") {
+			children = append(children, line)
+		}
+	}
+	if len(children) != 2 {
+		t.Fatalf("index children = %v, want init and segment", children)
+	}
+	indexURL, err := url.Parse(server.URL + indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range children {
+		reference, err := url.Parse(child)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reference = indexURL.ResolveReference(reference)
+		status, body := getPage(t, client, reference.String())
+		if status != http.StatusOK {
+			t.Fatalf("child %s status = %d\n%s", child, status, body)
+		}
+		if body != "x" {
+			t.Fatalf("child %s body = %q", child, body)
+		}
+	}
+	if stub.lastQuery != "token=abc" {
+		t.Fatalf("child upstream query = %q", stub.lastQuery)
+	}
+}
+
+func TestPlaybackMediaAcceptsTheFrigateFileFamily(t *testing.T) {
+	stub := &playbackFrigateStub{playlist: "#EXTM3U\n", segmentBody: "x"}
+	server, client, start, end := playbackMediaFixture(t, stub, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	for _, file := range []string{
+		"master.m3u8",
+		"index.m3u8",
+		"index-v1.m3u8",
+		"index-v1-a1.m3u8",
+		"init.mp4",
+		"init-v1.mp4",
+		"init-v1-a1.mp4",
+		"init-v1-x3.mp4",
+		"init-v1-a1-x3.mp4",
+		"segment-0.m4s",
+		"segment-0.ts",
+		"seg-1-v1.m4s",
+		"seg-1-v1-a1.m4s",
+		"seg-1-v1-x3.m4s",
+		"seg-1-v1-a1-x3.m4s",
+	} {
+		t.Run(file, func(t *testing.T) {
+			status, body := getPage(t, client, server.URL+playbackMediaPath(start, end, file))
+			if status != http.StatusOK {
+				t.Fatalf("status = %d\n%s", status, body)
+			}
+		})
+	}
+}
+
+func TestPlaybackMediaAcceptsABoundedQueryOnMedia(t *testing.T) {
+	stub := &playbackFrigateStub{segmentBody: "x"}
+	server, client, start, end := playbackMediaFixture(t, stub, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	query := "token=abc%20def&authSig=eyJhbGciOiJIUzI1NiJ9.payload.signature"
+	status, body := getPage(t, client, server.URL+playbackMediaPath(start, end, "seg-1-v1.m4s")+"?"+query)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d\n%s", status, body)
+	}
+	if stub.lastQuery != query {
+		t.Fatalf("upstream query = %q, want %q", stub.lastQuery, query)
+	}
+}
+
+func TestPlaybackMediaAcceptsALongAuthSignatureValue(t *testing.T) {
+	stub := &playbackFrigateStub{segmentBody: "x"}
+	server, client, start, end := playbackMediaFixture(t, stub, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	token := strings.Repeat("a", 400)
+	query := "authSig=" + token
+	status, body := getPage(t, client, server.URL+playbackMediaPath(start, end, "seg-1-v1-a1-x3.m4s")+"?"+query)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d\n%s", status, body)
+	}
+	if stub.lastQuery != query {
+		t.Fatalf("upstream query = %q, want the 400-byte auth signature", stub.lastQuery)
+	}
+}
+
+func TestPlaybackPlaylistRewritesUriAttributes(t *testing.T) {
+	body := "#EXTM3U\n" +
+		"#EXT-X-MAP:URI=\"/vod/front_door/start/100/end/200/init-v1.mp4?token=a\"\n" +
+		"#EXT-X-KEY:METHOD=AES-128,URI=\"/vod/front_door/start/100/end/200/key-v1.bin?token=b\"\n" +
+		"#EXT-X-MEDIA:TYPE=AUDIO,URI=\"/vod/front_door/start/100/end/200/index-v1-a1.m3u8?token=c\"\n" +
+		"#EXTINF:2.000000,\nseg-1-v1.m4s\n"
+	rewritten := rewritePlaybackPlaylist(body, "http://127.0.0.1:5000")
+	for _, forbidden := range []string{"/vod/", `URI="/vod/`} {
+		if strings.Contains(rewritten, forbidden) {
+			t.Fatalf("rewritten playlist still contains %q:\n%s", forbidden, rewritten)
+		}
+	}
+	assertContains(t, rewritten,
+		`#EXT-X-MAP:URI="/ui/recordings/media/front_door/100/200/init-v1.mp4?token=a"`,
+		`#EXT-X-KEY:METHOD=AES-128,URI="/ui/recordings/media/front_door/100/200/key-v1.bin?token=b"`,
+		`#EXT-X-MEDIA:TYPE=AUDIO,URI="/ui/recordings/media/front_door/100/200/index-v1-a1.m3u8?token=c"`,
+		"seg-1-v1.m4s",
+	)
+}
+
+func TestPlaybackPlaylistRewritesAbsoluteSameOriginAndRejectsForeignUris(t *testing.T) {
+	body := "#EXTM3U\r\n" +
+		"#EXT-X-MAP:URI=\"http://127.0.0.1:5000/vod/front_door/start/100/end/200/init-v1-a1-x3.mp4?token=a#frag\"\r\n" +
+		"#EXT-X-KEY:METHOD=AES-128,URI=\"https://foreign.example/vod/front_door/start/100/end/200/key\"\r\n" +
+		"#EXT-X-MEDIA:TYPE=AUDIO,URI=\"data:text/plain,no\"\r\n" +
+		"#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1,URI=\"/vod/front_door/start/100/end/200/index-v1.m3u8?token=c\"\r\n" +
+		"#EXTINF:2.000000,\r\nseg-1-v1-a1-x3.m4s\r\n"
+	rewritten := rewritePlaybackPlaylist(body, "http://127.0.0.1:5000")
+	assertContains(t, rewritten,
+		`#EXT-X-MAP:URI="/ui/recordings/media/front_door/100/200/init-v1-a1-x3.mp4?token=a#frag"`,
+		`#EXT-X-KEY:METHOD=AES-128,URI=""`,
+		`#EXT-X-MEDIA:TYPE=AUDIO,URI=""`,
+		`#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=1,URI="/ui/recordings/media/front_door/100/200/index-v1.m3u8?token=c"`,
+		"seg-1-v1-a1-x3.m4s",
+	)
+	for _, forbidden := range []string{"foreign.example", "data:text", "http://127.0.0.1:5000"} {
+		if strings.Contains(rewritten, forbidden) {
+			t.Fatalf("rewritten playlist leaked %q:\n%s", forbidden, rewritten)
+		}
+	}
+	if strings.Count(rewritten, "\r\n") != strings.Count(body, "\r\n") {
+		t.Fatalf("rewriter changed the CRLF line count:\n%q", rewritten)
+	}
+	if again := rewritePlaybackPlaylist(rewritten, "http://127.0.0.1:5000"); again != rewritten {
+		t.Fatalf("rewriter is not idempotent:\nfirst:  %q\nsecond: %q", rewritten, again)
+	}
+}
+
 func TestPlaybackMediaValidationRejectsBadPathsAndWindows(t *testing.T) {
 	stub := &playbackFrigateStub{segmentBody: "x"}
 	server, client, start, end := playbackMediaFixture(t, stub, playbackCameraSeed{ID: "front_door", Name: "Front door"})
@@ -73,8 +257,9 @@ func TestPlaybackMediaValidationRejectsBadPathsAndWindows(t *testing.T) {
 	}{
 		{name: "unknown file", path: playbackMediaPath(start, end, "master.mp4")},
 		{name: "bad segment", path: playbackMediaPath(start, end, "segment-abc.m4s")},
-		{name: "query on segment", path: playbackMediaPath(start, end, "segment-1.m4s") + "?token=x"},
-		{name: "query on init", path: playbackMediaPath(start, end, "init.mp4") + "?token=x"},
+		{name: "control in query", path: playbackMediaPath(start, end, "segment-1.m4s") + "?token=%0d%0aX-Test:%20bad"},
+		{name: "unknown query byte", path: playbackMediaPath(start, end, "segment-1.m4s") + "?token=<script>"},
+		{name: "overlong query", path: playbackMediaPath(start, end, "segment-1.m4s") + "?token=" + strings.Repeat("a", playbackMediaMaxQueryBytes)},
 		{name: "non numeric start", path: "/ui/recordings/media/front_door/not-an-epoch/" + strconv.FormatInt(end, 10) + "/master.m3u8"},
 		{name: "reversed window", path: "/ui/recordings/media/front_door/" + strconv.FormatInt(end, 10) + "/" + strconv.FormatInt(start, 10) + "/master.m3u8"},
 		{name: "too long window", path: playbackMediaPath(start, start+playbackMediaMaxWindow+1, "master.m3u8")},

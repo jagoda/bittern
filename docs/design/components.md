@@ -725,8 +725,10 @@ Current evidence for the list:
   no-JavaScript snapshot, and a pane at main, sub or snapshot quality. The sub stream is the
   automatic multi-pane choice and main the single-pane choice.
 - States: connecting, playing, switching, stalled, reconnecting, idle (not started on this screen),
-  capacity snapshot, offline, unsupported, session ended, device limit, above the tested capacity and
-  player error.
+  capacity snapshot, offline, unsupported, session ended, device limit, above the tested capacity,
+  player error. The recorded use adds loading, a bounded opening timeout of about 12 seconds, a
+  stalled timer of about 10 seconds, a no-recording gap, and a named "cannot play" state. The loading
+  line stays until the video reaches readyState 2 or fires playing; parsing a manifest is not a frame.
 - Tokens: `--color-surface`, `--color-text`, `--color-text-muted`, `--color-border-control`,
   `--color-action`, `--color-on-action`, `--color-focus`, `--color-scrim`, `--color-on-scrim`,
   `--focus-ring`, `--focus-ring-width`, `--radius-control`, `--border-width`, `--space-4`,
@@ -734,7 +736,9 @@ Current evidence for the list:
   `--type-body`, `--type-meta`, `--type-label`.
 - Do: render the player once. Keep the video and the pane overlay as siblings, with the overlay inside
   the pane and outside the player node. Keep the state sentence and the next action in that pane's
-  overlay or content. Expose the class prior, the live count and the current capacity as data
+  overlay or content. On the recorded path, clear the loading line only on real media readiness or the
+  playing event, retry a rejected muted autoplay once on loadeddata or canplay, then name the failure;
+  treat an empty manifest as a gap, and handle the video element's own error on the HLS path. Expose the class prior, the live count and the current capacity as data
   attributes. Give every pane its own island; the wall owns the prior, the capacity, the selected
   pane and the visible set, never a shared player or a shared media source. Size the media box from
   the space it is given, not from the stream's native dimensions. Apply a layout choice in place,
@@ -754,7 +758,9 @@ Current evidence for the list:
   camera address or credential in the DOM; use a spinner with no state sentence; wrap a pane in a
   border, radius, padding, surface or card; add a persistent toolbar in full screen; use a hover-only
   control; restore a text select, hint and submit stack in the pane overlay; make the shown overlay
-  larger than the 30 percent budget; or tear down every island to replace or remove one pane.
+  larger than the 30 percent budget; tear down every island to replace or remove one pane; mark a
+  recorded pane playing when only its manifest has parsed; or leave a black video box behind an
+  "Opening" line after a failed play or a timed-out segment.
 - Accessibility: one labelled video per island, a labelled pane group, a labelled pane overlay, a
   polite status region in the overlay, a retry control with a verb, a native icon radio group for the
   layout with accessible names, a native icon radio group for the stream with accessible names and
@@ -768,7 +774,7 @@ Current evidence for the list:
 
 - Class: extend. New component for [BIT-025](../plan/implementation-plan.md#bit-025-playback-and-recording-timeline).
   Implemented by the recordings page in `ui/templates/playback.html` and `ui/static/playback.js`;
-  the browser cases are in `tests/browser/recordings.mjs`, and the 2026-12-05 browser run wrote the
+  the browser cases are in `tests/browser/recordings.mjs`, and the 2026-12-09 browser run wrote the
   four-width screenshots. The `Extend` class records that the component is still evolving, not that
   it is unimplemented.
 - Purpose: choose one value from a continuous range and see, in the same control, where values exist
@@ -790,18 +796,22 @@ Current evidence for the list:
   `--touch-target`, `--touch-target-min`, `--type-label`, `--type-body`, `--type-meta`, `--border-width`.
 - Do: label the control above the input and tie it with `for` and `id`; keep the bounds at the real
   first and last marked value rather than a round clock, so a mark is never drawn where there is no
-  data; set the readout as the input's `aria-valuetext`, so a screen reader announces a time and not
-  an index; hide the marker layer from assistive technology and repeat its spans as text in the named
-  disclosure; announce the settled value once, not every step of a drag; use native range semantics
-  and no custom key handler, so arrows, Home/End and the page keys behave as the platform defines;
-  set `font-variant-numeric: tabular-nums` on the readout, so the value does not change width and
-  shift its neighbours while the cursor moves; keep the band 44 and the thumb 24.
+  data; floor the first bound and ceil the last to whole minutes so the cursor and the range agree;
+  position each recorded span and each gap from the selected day's segment times, never as one equal
+  cell per hour; set the readout as the input's `aria-valuetext`, so a screen reader announces a time
+  and not an index; hide the marker layer from assistive technology and repeat its recorded spans as
+  text in the named disclosure; announce the settled value once, not every step of a drag; use native
+  range semantics and no custom key handler, so arrows, Home/End and the page keys behave as the
+  platform defines; set `font-variant-numeric: tabular-nums` on the readout, so the value does not
+  change width and shift its neighbours while the cursor moves; keep the band 44 and the thumb 24.
 - Don't: draw a marked span where the data has none, or round a bound outwards to make the rail look
   tidier; use a state colour for a mark, which would turn presence into a health state; promise a
   finer step than the data supports, which at a day of minutes is one minute and never a second;
-  steal arrow keys from a second arrow-key scope on the same page; add a second thumb or a range
-  selection in v1; use a shadow or a floating tooltip; make the control's only affordance a hover;
-  sit the control over media so it covers the picture, which the 30 percent overlay budget in
+  render marks as one flexed cell per hour, which loses the minute where a span starts or ends;
+  position marks with an inline style, which the content security policy blocks; steal arrow keys
+  from a second arrow-key scope on the same page; add a second thumb or a range selection in v1; use
+  a shadow or a floating tooltip; make the control's only affordance a hover; sit the control over
+  media so it covers the picture, which the 30 percent overlay budget in
   [the live player island](#live-player-island) forbids at every width.
 - Accessibility: visible label, `for` and `id`, `aria-valuetext` in the owner's time format with its
   zone and offset, a focus ring on the input and not on the marker layer, marks conveyed by position

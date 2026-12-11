@@ -92,7 +92,8 @@ func (c *playbackFrigateClient) cameraSummary(ctx context.Context, camera, zone 
 }
 
 // recordingsBetween returns the recording rows that overlap the bounded window.
-// The caller only asks for the first and last recorded hour of a day.
+// The recordings page asks for the selected day, bounded by the retention day
+// and by now, so the rail and the per-minute playable check share one query.
 func (c *playbackFrigateClient) recordingsBetween(ctx context.Context, camera string, after, before int64) ([]playbackSegment, error) {
 	query := url.Values{
 		"after":  {strconv.FormatInt(after, 10)},

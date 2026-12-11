@@ -41,16 +41,19 @@ snapshots:
 
 record:
   enabled: true
+  # Playback acceptance needs the same continuous coverage the product
+  # renderer emits. Both retention values follow the product default of 14
+  # days; an event-only fixture is not this fixture's job.
   continuous:
-    days: 0
+    days: 14
   motion:
-    days: 0
+    days: 14
   alerts:
     retain:
-      days: 3
+      days: 14
   detections:
     retain:
-      days: 3
+      days: 14
 
 objects:
   track:

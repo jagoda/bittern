@@ -5,12 +5,16 @@
 (function () {
   "use strict";
 
+  var OPENING_TIMEOUT = 12000;
+  var STALL_TIMEOUT = 10000;
+
   var form = document.getElementById("playback-controls");
   var grid = document.getElementById("playback-grid");
   if (!form || !grid) return;
 
   var range = document.getElementById("playback-cursor");
   var clock = document.getElementById("playback-clock");
+  var timeInput = document.getElementById("playback-time");
   var stateWord = document.getElementById("playback-transport-state");
   var playButton = document.getElementById("recordings-play");
   var transportRow = document.querySelector(".recordings-transport");
@@ -82,6 +86,12 @@
     return timeText(epoch) + (zoneSuffix ? " " + zoneSuffix : "");
   }
 
+  function syncTimeEntry(epoch) {
+    if (!timeInput) return;
+    var parts = timeParts(epoch);
+    timeInput.value = parts.hour + ":" + parts.minute;
+  }
+
   function minuteEpoch(epoch) {
     return epoch - (epoch % 60);
   }
@@ -118,18 +128,21 @@
     settleIfNothingPlays();
   }
 
-  function showUnavailable(player) {
+  function showUnavailable(player, message) {
     player.failed = true;
     var name = player.cameraName;
-    var text = name
+    var text = message || (name
       ? "The recording from " + name + " cannot be shown in this browser."
-      : "This recording cannot be shown in this browser.";
+      : "This recording cannot be shown in this browser.");
     setPaneState(player, "unavailable", text);
     stopPlayer(player);
     settleIfNothingPlays();
   }
 
   function stopPlayer(player) {
+    clearOpeningTimer(player);
+    stopProgressWatch(player);
+    player.pendingRetry = false;
     if (player.hls) {
       player.hls.destroy();
       player.hls = null;
@@ -142,6 +155,78 @@
     }
   }
 
+  function startOpeningTimer(player) {
+    clearOpeningTimer(player);
+    player.openingTimer = window.setTimeout(function () {
+      player.openingTimer = null;
+      if (player.failed || player.opened) return;
+      showUnavailable(
+        player,
+        player.cameraName
+          ? "The recording from " + player.cameraName + " did not start."
+          : "The recording did not start.",
+      );
+    }, OPENING_TIMEOUT);
+  }
+
+  function clearOpeningTimer(player) {
+    if (player.openingTimer === null) return;
+    window.clearTimeout(player.openingTimer);
+    player.openingTimer = null;
+  }
+
+  function markOpened(player) {
+    if (player.failed || player.opened) return;
+    player.opened = true;
+    clearOpeningTimer(player);
+    setPlaying(player);
+  }
+
+  function startProgressWatch(player) {
+    stopProgressWatch(player);
+    if (!player.video) return;
+    player.lastProgress = player.video.currentTime;
+    player.progressSince = Date.now();
+    player.progressTick = Date.now();
+    player.progressTimer = window.setInterval(function () {
+      if (player.failed || !player.video) return;
+      var now = Date.now();
+      var elapsed = now - player.progressTick;
+      player.progressTick = now;
+      // A suspended or throttled page can jump the wall clock without
+      // advancing the video. That is not evidence of a stalled segment, so
+      // the window restarts instead of raising a false failure.
+      if (elapsed > 3000) {
+        player.lastProgress = player.video.currentTime;
+        player.progressSince = now;
+        return;
+      }
+      if (player.video.paused || player.video.ended) {
+        player.lastProgress = player.video.currentTime;
+        player.progressSince = now;
+        return;
+      }
+      if (player.video.currentTime > player.lastProgress + 0.05) {
+        player.lastProgress = player.video.currentTime;
+        player.progressSince = now;
+        return;
+      }
+      if (now - player.progressSince < STALL_TIMEOUT) return;
+      showUnavailable(
+        player,
+        player.cameraName
+          ? "The recording from " + player.cameraName + " stopped playing."
+          : "The recording stopped playing.",
+      );
+    }, 1000);
+  }
+
+  function stopProgressWatch(player) {
+    if (player.progressTimer === null) return;
+    window.clearInterval(player.progressTimer);
+    player.progressTimer = null;
+  }
+
   function settleIfNothingPlays() {
     if (!players.length) return;
     for (var index = 0; index < players.length; index += 1) {
@@ -150,9 +235,11 @@
     if (transport.state === "playing") transport.frozen = currentEpoch();
     stopTicker();
     transport.state = "paused";
-    // No pane can play. The panes carry the reason; a transport word would
-    // claim a player the page does not have.
+    // No pane can play. The panes carry the reason; a transport word or a
+    // server-side "cameras can play" band would claim a player the page does
+    // not have.
     if (stateWord) stateWord.hidden = true;
+    if (degraded) degraded.hidden = true;
     if (playButton) {
       playButton.textContent = "Play";
       playButton.hidden = true;
@@ -173,19 +260,21 @@
       range.setAttribute("aria-valuetext", text);
       range.value = String(minuteEpoch(epoch));
     }
-    markCurrentHour(timeParts(epoch).hour);
+    markPlayhead(epoch);
   }
 
-  function markCurrentHour(hour) {
-    var cells = document.querySelectorAll("#playback-timeline .playback-hour");
-    for (var index = 0; index < cells.length; index += 1) {
-      var cell = cells[index];
-      if (cell.getAttribute("data-hour") === String(Number(hour))) {
-        cell.setAttribute("data-current", "true");
-      } else {
-        cell.removeAttribute("data-current");
-      }
-    }
+  function markPlayhead(epoch) {
+    var timeline = document.getElementById("playback-timeline");
+    var playhead = document.getElementById("playback-playhead");
+    if (!timeline || !playhead) return;
+    var start = number(timeline.getAttribute("data-start"), cursor);
+    var end = number(timeline.getAttribute("data-end"), start + 1);
+    if (end <= start) return;
+    var bounded = Math.min(Math.max(epoch, start), end);
+    playhead.setAttribute(
+      "x",
+      String(((bounded - start) / (end - start)) * 100),
+    );
   }
 
   function startTicker() {
@@ -241,13 +330,71 @@
       return;
     }
     seekTo(player, typeof epoch === "number" ? epoch : currentEpoch());
-    var play = player.video.play();
+    player.playRequested = true;
+    var play;
+    try {
+      play = player.video.play();
+    } catch (error) {
+      handlePlayRejection(player);
+      return;
+    }
     if (play && play.catch) {
       play.catch(function () {
-        // A rejected play leaves the pane's state line in place; it is not a
-        // recording failure and does not become a false "gap".
+        handlePlayRejection(player);
       });
     }
+  }
+
+  function handlePlayRejection(player) {
+    if (player.failed) return;
+    if (player.playRetryUsed) {
+      showUnavailable(
+        player,
+        player.cameraName
+          ? "The recording from " + player.cameraName + " cannot play."
+          : "This recording cannot play.",
+      );
+      return;
+    }
+    player.playRetryUsed = true;
+    player.pendingRetry = true;
+    if (!player.video) return;
+    if (player.video.readyState >= 2) retryMutedPlay(player);
+  }
+
+  function retryMutedPlay(player) {
+    if (player.failed || !player.pendingRetry || !player.video) return;
+    player.pendingRetry = false;
+    player.video.muted = true;
+    player.video.defaultMuted = true;
+    var retry;
+    try {
+      retry = player.video.play();
+    } catch (error) {
+      showUnavailable(
+        player,
+        player.cameraName
+          ? "The recording from " + player.cameraName + " cannot play."
+          : "This recording cannot play.",
+      );
+      return;
+    }
+    if (retry && retry.catch) {
+      retry.catch(function () {
+        showUnavailable(
+          player,
+          player.cameraName
+            ? "The recording from " + player.cameraName + " cannot play."
+            : "This recording cannot play.",
+        );
+      });
+    }
+  }
+
+  function mediaReady(player) {
+    if (player.failed || !player.video) return;
+    if (player.video.readyState >= 2) markOpened(player);
+    if (player.pendingRetry) retryMutedPlay(player);
   }
 
   function pauseTransport() {
@@ -257,6 +404,7 @@
     transport.state = "paused";
     stopTicker();
     for (var index = 0; index < players.length; index += 1) {
+      clearOpeningTimer(players[index]);
       if (players[index].video) players[index].video.pause();
     }
     setStateWord("Paused");
@@ -290,7 +438,9 @@
     setStateWord("Playing");
     if (playButton) playButton.textContent = "Pause";
     for (var index = 0; index < players.length; index += 1) {
-      playVideo(players[index], transport.frozen);
+      var player = players[index];
+      if (!player.failed && !player.opened) startOpeningTimer(player);
+      playVideo(player, transport.frozen);
     }
     startTicker();
     tick();
@@ -334,8 +484,17 @@
       source: source,
       hls: null,
       failed: false,
+      opened: false,
       usesNative: false,
       probing: false,
+      openingTimer: null,
+      progressTimer: null,
+      lastProgress: 0,
+      progressSince: 0,
+      progressTick: 0,
+      playRetryUsed: false,
+      pendingRetry: false,
+      playRequested: false,
     };
     pane.setAttribute("data-playback-engine", "none");
     if (!source) {
@@ -346,6 +505,27 @@
     video.muted = true;
     video.defaultMuted = true;
     video.playsInline = true;
+    video.addEventListener("loadeddata", function () {
+      mediaReady(player);
+    });
+    video.addEventListener("canplay", function () {
+      mediaReady(player);
+    });
+    video.addEventListener("playing", function () {
+      markOpened(player);
+      startTransport();
+      startProgressWatch(player);
+    });
+    video.addEventListener("error", function () {
+      if (player.failed) return;
+      var code = video.error ? video.error.code : 0;
+      if (player.usesNative && code === 4) {
+        probeNativeError(player);
+        return;
+      }
+      showUnavailable(player);
+    });
+    startOpeningTimer(player);
 
     // Desktop Chromium answers "maybe" for native HLS but cannot play it.
     // hls.js wins whenever it is supported; native HLS is the Safari fallback.
@@ -362,8 +542,14 @@
       hls.on(HlsClass.Events.MEDIA_ATTACHED, function () {
         hls.loadSource(source);
       });
-      hls.on(HlsClass.Events.MANIFEST_PARSED, function () {
-        setPlaying(player);
+      hls.on(HlsClass.Events.MANIFEST_PARSED, function (event, data) {
+        var levels = data && data.levels ? data.levels : hls.levels;
+        if (!levels || levels.length === 0) {
+          showGap(player);
+          return;
+        }
+        // Parsing a manifest is not a frame. The loading line stays until
+        // mediaReady or the playing event proves the video has data.
         playVideo(player);
       });
       hls.on(HlsClass.Events.ERROR, function (event, data) {
@@ -379,10 +565,6 @@
         }
         showUnavailable(player);
       });
-      video.addEventListener("playing", function () {
-        setPlaying(player);
-        startTransport();
-      });
       return player;
     }
 
@@ -395,24 +577,19 @@
     player.usesNative = true;
     pane.setAttribute("data-playback-engine", "native");
     video.preload = "auto";
-    var ready = function () {
-      setPlaying(player);
-      playVideo(player);
-    };
-    video.addEventListener("loadedmetadata", ready, { once: true });
-    video.addEventListener("canplay", ready, { once: true });
-    video.addEventListener("playing", function () {
-      setPlaying(player);
-      startTransport();
-    });
-    video.addEventListener("error", function () {
-      var code = video.error ? video.error.code : 0;
-      if (code === 4) {
-        probeNativeError(player);
+    var nativeStartRequested = false;
+    var startNative = function () {
+      if (nativeStartRequested || player.failed) return;
+      if (player.playRequested || player.pendingRetry) {
+        // A resume or the retry path already asked this element to play.
+        nativeStartRequested = true;
         return;
       }
-      showUnavailable(player);
-    });
+      nativeStartRequested = true;
+      playVideo(player);
+    };
+    video.addEventListener("loadedmetadata", startNative);
+    video.addEventListener("canplay", startNative);
     video.load();
     return player;
   }
@@ -485,10 +662,12 @@
       var preview = "To " + parts.hour + ":" + parts.minute + (zoneSuffix ? " " + zoneSuffix : "");
       clock.textContent = preview;
       range.setAttribute("aria-valuetext", preview);
-      markCurrentHour(parts.hour);
+      markPlayhead(epoch);
+      syncTimeEntry(epoch);
     });
     range.addEventListener("change", function () {
       clearScrubbing();
+      syncTimeEntry(number(range.value, cursor));
       // The browser's ordinary GET carries day and at. The server owns the new
       // minute and the new playlist window.
       form.submit();
@@ -538,6 +717,8 @@
     stopTicker();
     for (var index = 0; index < players.length; index += 1) {
       var player = players[index];
+      clearOpeningTimer(player);
+      stopProgressWatch(player);
       if (player.hls) {
         player.hls.destroy();
         player.hls = null;
@@ -545,7 +726,7 @@
     }
   });
 
-  markCurrentHour(timeParts(cursor).hour);
+  markPlayhead(cursor);
   form.hidden = false;
   if (transportRow) transportRow.hidden = false;
   if (degraded) degraded.hidden = false;

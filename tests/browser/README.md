@@ -77,8 +77,10 @@ element:
 | Action | Fields | Effect |
 | --- | --- | --- |
 | `click` | `selector` | Clicks the first element matching the selector. |
+| `fill` | `selector`; `value` | Fills the first matching input with the string value, used by the recordings time-entry case. |
 | `wait` | `selector`; optional `state`; optional `decoded` | Waits for the first element to reach `state` (`attached`, `detached`, `visible`, or `hidden`; default `visible`). With `decoded: true` it then waits for the element to be an `img` that is `complete` with `naturalWidth > 0`. |
 | `pause` | `selector` | Runs the recordings pause check: it waits for a pane to settle, clicks Pause and records the held cursor for the entry's assertions. |
+| `pause-opening` | `selector` (the Pause button) | Clicks Pause while the recorded panes are still opening, then waits for the transport word "Paused"; used by the opening-pause case. |
 | `scrub` | `selector`; `offset` | Moves the range by `offset` seconds and dispatches `input` without settling it, so the screenshot is the scrubbing state. |
 | `cookie` | `selector` (validated but unused); `name`; `value`; optional `path` | Sets a first-party cookie and reloads, used to read a saved wall layout. |
 
@@ -95,14 +97,18 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 
 ## Recordings checks
 
-`tests/browser/recordings.mjs` walks nine recordings variants at the four widths: playing, paused,
-scrubbing, a four-camera gap, a one-camera gap from the saved layout, out-of-day, nothing retained,
-media unavailable and no JavaScript. It checks the day, rail, transport and wall order; that no pane
-carries a control; the readout's zone suffix; the gap and camera-unavailable pane sentences; the
-degraded band and its Open cameras action; the no-JavaScript surface (day, readout, one Open, the
-JavaScript sentence, Live; no rail, transport or wall); the saved one-pane layout and its rail gap;
-and the pause URL. Each player-bearing case also reads `data-playback-engine` and prints a `NOTE`
-line with the recorded player paths, so the run states whether Chromium used hls.js or native HLS.
+`tests/browser/recordings.mjs` walks sixteen recordings variants at the four widths: the default
+recorded day, a retained empty day, a typed minute, playing, paused, scrubbing, a four-camera gap, a
+one-camera gap from the saved layout, a minute gap, a stalled segment, a pause during opening, a
+rejected play, out-of-day, outside retention, media unavailable and no JavaScript. It checks the
+day, rail, transport and wall order; that no pane carries a control; the readout's zone suffix; the default-day landing and the
+empty-day copy; the typed minute's canonical `at` redirect; the minute-level rail spans and their
+positions; the gap and camera-unavailable pane sentences; the degraded band and its Open cameras
+action; the stalled and rejected-play named states, with no black video box and no "Opening" word;
+the no-JavaScript surface (day and time controls, readout, one Open, the JavaScript sentence, Live;
+no rail, transport or wall); the saved one-pane layout and its rail gap; and the pause URL. Each
+player-bearing case also reads `data-playback-engine` and prints a `NOTE` line with the recorded
+player paths, so the run states whether Chromium used hls.js or native HLS.
 
 ## Live wall checks
 

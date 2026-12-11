@@ -1,10 +1,9 @@
 // Browser assertions for the recordings wall. The server fixture supplies a
-// fixed day, a camera with a gap at the cursor, a camera whose summary fails,
-// and a tiny HLS VOD playlist. These checks prove the page around the player:
-// one cursor, one transport, the zone readout, the pane states, and the media
-// requests the player actually made. They do not claim the browser decoded the
-// frame; H.264 is not guaranteed in Playwright's Chromium, so a pane may settle
-// on its unavailable state instead.
+// fixed recorded day two days back, an empty today, a camera with a gap at the
+// cursor, a camera whose summary fails, and a tiny Frigate-shaped HLS VOD
+// playlist. These checks prove the page around the player: one cursor, one
+// transport, the zone readout, the pane states, the minute rail, and the media
+// requests the player actually made.
 
 import {
   PLAYBACK_DAY,
@@ -12,6 +11,8 @@ import {
   PLAYBACK_GAP_AT,
   PLAYBACK_OLD_DAY,
   PLAYBACK_PLAY_AT,
+  PLAYBACK_RECORDED_DAY,
+  PLAYBACK_STALL_AT,
 } from "./server.mjs";
 
 const PLAYBACK_TOKENS = {
@@ -20,6 +21,8 @@ const PLAYBACK_TOKENS = {
   PLAYBACK_GAP_AT,
   PLAYBACK_OLD_DAY,
   PLAYBACK_PLAY_AT,
+  PLAYBACK_RECORDED_DAY,
+  PLAYBACK_STALL_AT,
 };
 
 const PLAYER_SCRIPT = /playback\.js(?:\?|$)/;
@@ -48,14 +51,39 @@ async function readRecordingsState(page) {
     const form = document.getElementById("playback-controls");
     const range = document.getElementById("playback-cursor");
     const clock = document.getElementById("playback-clock");
+    const time = document.getElementById("playback-time");
     const word = document.getElementById("playback-transport-state");
     const wall = document.getElementById("playback-grid");
+    const timeline = document.getElementById("playback-timeline");
+    const selected = document.getElementById("playback-day");
     return {
       cursor: form ? form.getAttribute("data-playback-cursor") : "",
+      day: form ? form.getAttribute("data-playback-day") : "",
+      selectedDay: selected ? selected.value : "",
       value: range ? range.value : "",
       clock: clock ? clock.textContent.trim() : "",
+      timeValue: time ? time.value : "",
       zoneSuffix: clock ? clock.getAttribute("data-zone-suffix") || "" : "",
       word: word ? word.textContent.trim() : "",
+      wordVisible: Boolean(
+        word &&
+          word.getClientRects().length > 0 &&
+          window.getComputedStyle(word).visibility !== "hidden",
+      ),
+      spans: timeline
+        ? Array.from(timeline.querySelectorAll(".playback-span")).map((span) => {
+            const rect = span.getBoundingClientRect();
+            const rail = timeline.getBoundingClientRect();
+            return {
+              recorded: span.getAttribute("data-recorded"),
+              start: span.getAttribute("data-start"),
+              end: span.getAttribute("data-end"),
+              label: span.getAttribute("data-label"),
+              width: rect.width,
+              railWidth: rail.width,
+            };
+          })
+        : [],
       wallStates: wall
         ? Array.from(wall.querySelectorAll("[data-playback-camera]")).map((pane) => ({
             camera: pane.getAttribute("data-playback-camera"),
@@ -110,9 +138,15 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
     await page.locator("#recordings-out-of-day").waitFor({ state: "visible", timeout: 15_000 });
     return;
   }
-  if (variant === "nothing-retained") {
+  if (variant === "outside-retention") {
     await page
-      .locator("#recordings-nothing-retained")
+      .locator("#recordings-outside-retention")
+      .waitFor({ state: "visible", timeout: 15_000 });
+    return;
+  }
+  if (variant === "no-recordings") {
+    await page
+      .locator("#recordings-no-recordings")
       .waitFor({ state: "visible", timeout: 15_000 });
     return;
   }
@@ -133,7 +167,25 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
     );
     return;
   }
-  await waitForAnyPlaybackState(page);
+  await waitForAnyPlaybackState(
+    page,
+    variant === "stalled" || variant === "player-failure" ? 20_000 : 15_000,
+  );
+  if (variant === "playing") {
+    await page.waitForFunction(
+      () => {
+        const word = document.getElementById("playback-transport-state");
+        const videos = Array.from(document.querySelectorAll("video"));
+        return (
+          word &&
+          word.textContent.trim() === "Playing" &&
+          videos.some((video) => video.readyState >= 3 || video.currentTime > 0)
+        );
+      },
+      null,
+      { timeout: 20_000 },
+    );
+  }
   if (variant === "playing" || variant === "paused") {
     const playlist = await waitForMediaRequest(
       frigate,
@@ -212,10 +264,20 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
     return;
   }
-  if (variant === "nothing-retained") {
-    const text = await page.locator("#recordings-nothing-retained").innerText();
-    if (!text.includes("Nothing retained for this day")) {
-      result.failures.push("the nothing-retained card does not name the state");
+  if (variant === "outside-retention") {
+    const text = await page.locator("#recordings-outside-retention").innerText();
+    if (!text.includes("outside the retention window")) {
+      result.failures.push("the outside-retention card does not name the retention limit");
+    }
+    return;
+  }
+  if (variant === "no-recordings") {
+    const text = await page.locator("#recordings-no-recordings").innerText();
+    if (!text.includes("No recordings on this day")) {
+      result.failures.push("the empty retained day does not say there are no recordings");
+    }
+    if (text.includes("outside the retention window")) {
+      result.failures.push("the empty retained day claims to be outside retention");
     }
     return;
   }
@@ -272,6 +334,42 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     return;
   }
 
+  if (variant === "default-day") {
+    if (state.day !== PLAYBACK_RECORDED_DAY || state.selectedDay !== PLAYBACK_RECORDED_DAY) {
+      result.failures.push(
+        `the default day is ${state.day || "missing"} and the selected option is ` +
+          `${state.selectedDay || "missing"} instead of ${PLAYBACK_RECORDED_DAY}`,
+      );
+    }
+    if (new URL(page.url()).search !== "") {
+      result.failures.push("the default recordings URL gained a query instead of staying bare");
+    }
+    if ((await page.locator("#recordings-no-recordings").count()) !== 0) {
+      result.failures.push("the default page rendered the empty day state");
+    }
+  }
+
+  if (variant === "time-entry") {
+    if (!state.clock.startsWith("09:15")) {
+      result.failures.push(`the time entry readout is ${JSON.stringify(state.clock)} instead of 09:15`);
+    }
+    if (!state.cursor || state.value !== state.cursor) {
+      result.failures.push("the time entry did not settle the rail at one minute");
+    }
+    const url = new URL(page.url());
+    if (url.searchParams.get("at") !== state.cursor) {
+      result.failures.push("the time entry did not redirect to the canonical at URL");
+    }
+    if (url.searchParams.has("time")) {
+      result.failures.push("the time entry left the transient time parameter in the URL");
+    }
+    if (state.timeValue !== "09:15") {
+      result.failures.push(
+        `the time entry shows ${JSON.stringify(state.timeValue)} instead of 09:15`,
+      );
+    }
+  }
+
   if (variant === "scrubbing") {
     if (!state.clock.startsWith("To ")) {
       result.failures.push(
@@ -282,6 +380,11 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if (urlAt !== state.cursor) {
       result.failures.push(
         `scrubbing changed the URL to at=${urlAt} before the minute settled`,
+      );
+    }
+    if (state.timeValue !== "10:00") {
+      result.failures.push(
+        `scrubbing left the time entry at ${JSON.stringify(state.timeValue)} instead of 10:00`,
       );
     }
     const showing = await page.evaluate(() =>
@@ -375,15 +478,32 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
           `${gapPane ? gapPane.state : "missing"} instead of one gap`,
       );
     }
-    const marks = await page.evaluate(() =>
-      Array.from(document.querySelectorAll("#playback-timeline .playback-hour")).map(
-        (cell) => `${cell.getAttribute("data-hour")}:${cell.getAttribute("data-recorded")}`,
-      ),
-    );
-    if (!marks.includes("9:none") || !marks.includes("8:full") || !marks.includes("10:full")) {
-      result.failures.push(
-        `the one-camera rail marks are ${JSON.stringify(marks)} instead of 8 full, 9 none, 10 full`,
-      );
+    const marks = state.spans.map((span) => `${span.recorded}:${span.label}`);
+    for (const expected of [
+      "recorded:08:00 to 08:45",
+      "gap:08:45 to 10:00",
+      "recorded:10:00 to 10:45",
+    ]) {
+      if (!marks.includes(expected)) {
+        result.failures.push(
+          `the one-camera minute rail marks are ${JSON.stringify(marks)} without ${expected}`,
+        );
+      }
+    }
+    const expectedWidths = {
+      "08:00 to 08:45": 45 / 165,
+      "08:45 to 10:00": 75 / 165,
+      "10:00 to 10:45": 45 / 165,
+    };
+    for (const span of state.spans) {
+      const expected = expectedWidths[span.label];
+      if (!expected || !span.railWidth) continue;
+      const actual = span.width / span.railWidth;
+      if (Math.abs(actual - expected) > 0.06) {
+        result.failures.push(
+          `the ${span.label} span covers ${actual.toFixed(2)} of the rail instead of ${expected.toFixed(2)}`,
+        );
+      }
     }
     const pauseVisible = await page.locator("#recordings-play").isVisible();
     if (pauseVisible) {
@@ -408,19 +528,87 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
   }
 
+  if (variant === "minute-gap") {
+    if (state.wallStates.length !== 1 || state.wallStates[0].state !== "gap") {
+      result.failures.push(
+        `the minute gap is ${JSON.stringify(state.wallStates)} instead of one gap pane`,
+      );
+    } else if (!state.wallStates[0].text.includes("No recording at 09:30.")) {
+      result.failures.push("the minute gap does not name the missing minute");
+    }
+    if ((await page.locator("video").count()) !== 0) {
+      result.failures.push("the minute gap still rendered a player");
+    }
+    if (state.wordVisible) {
+      result.failures.push("the minute gap still shows a transport word");
+    }
+  }
+
+  if (variant === "opening-pause") {
+    const before = await readRecordingsState(page);
+    const loading = before.wallStates.filter((pane) => pane.state === "loading");
+    if (loading.length === 0) {
+      result.failures.push("the opening-pause case had no loading pane to hold");
+    }
+    await page.waitForTimeout(13_000);
+    const held = await readRecordingsState(page);
+    if (held.word !== "Paused") {
+      result.failures.push(
+        `the opening-pause case left the transport at ${JSON.stringify(held.word)}`,
+      );
+    }
+    for (const pane of loading) {
+      const after = held.wallStates.find((candidate) => candidate.camera === pane.camera);
+      if (!after || after.state === "unavailable") {
+        result.failures.push(
+          `pausing during opening let the opening timer mark ${pane.camera} unavailable`,
+        );
+      }
+    }
+  }
+
+  if (variant === "stalled" || variant === "player-failure") {
+    if (state.wallStates.length === 0) {
+      result.failures.push("the failing player case rendered no panes");
+    } else if (
+      !state.wallStates.every(
+        (pane) => pane.state === "unavailable" || pane.state === "gap",
+      )
+    ) {
+      result.failures.push(
+        `the failing player case stayed ${JSON.stringify(state.wallStates)} instead of a named unavailable or gap state`,
+      );
+    }
+    const visibleVideos = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("video")).filter((video) => {
+        const style = window.getComputedStyle(video);
+        return (
+          video.getClientRects().length > 0 &&
+          style.visibility !== "hidden" &&
+          style.display !== "none"
+        );
+      }).length,
+    );
+    if (visibleVideos !== 0) {
+      result.failures.push(`the failing player case still shows ${visibleVideos} black video box(es)`);
+    }
+    if (state.wordVisible && state.word === "Opening") {
+      result.failures.push("the failing player case still says Opening");
+    }
+    if (await page.locator("#recordings-degraded").isVisible()) {
+      result.failures.push("the failing player case still claims cameras can play");
+    }
+  }
+
   if (variant === "playing" && hasPlayer) {
     const playing = state.wallStates.filter((pane) => pane.state === "playing");
     if (playing.length === 0) {
-      if (state.wallStates.every((pane) => pane.state === "unavailable")) {
-        result.warnings.push(
-          "no pane reached playing; the decoder rejected the HLS fixture and every pane showed unavailable",
-        );
-      } else {
-        result.failures.push("no recorded pane reached playing");
-      }
+      result.failures.push("no recorded pane reached playing");
     }
-    if (state.word && !["Playing", "Opening", "Paused"].includes(state.word)) {
-      result.failures.push(`the transport word is ${JSON.stringify(state.word)}`);
+    if (state.word !== "Playing") {
+      result.failures.push(
+        `the transport word is ${JSON.stringify(state.word)} beside a pane state of playing`,
+      );
     }
   }
 
@@ -496,7 +684,12 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
   }
 
-  if (hasPlayer && ["playing", "paused", "gap", "scrubbing"].includes(variant)) {
+  if (
+    hasPlayer &&
+    ["playing", "paused", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure"].includes(
+      variant,
+    )
+  ) {
     const engines = await page.evaluate(() => ({
       nativeSupport: document.createElement("video").canPlayType(
         "application/vnd.apple.mpegurl",
@@ -526,7 +719,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
       const child = await waitForMediaRequest(
         frigate,
         (request) =>
-          request.path.endsWith("/init.mp4") || request.path.endsWith("/segment-0.m4s"),
+          request.path.endsWith("/init-v1-a1-x3.mp4") || request.path.endsWith("/seg-1-v1-a1-x3.m4s"),
       );
       if (!master) {
         result.failures.push("the player did not request the HLS playlist");
