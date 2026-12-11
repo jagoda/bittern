@@ -4,7 +4,8 @@
 - Status: implemented in `tests/qemu/run.py` and **unverified by execution**. This container has no
   QEMU, `/dev/kvm`, or guest image cache, so no scenario was run. `python3 -m py_compile` passes, the
   pure helpers were exercised directly, and the rendered block strings were checked against
-  `tests/render/four-cameras/expected/frigate/config.yml`.
+  `tests/render/four-cameras/expected/frigate/config.yml`. The update-path half ships as the new
+  `run.py update --camera` variant, which is equally unrun.
 - Type: harness change note.
 - Related: [harness README](../../tests/qemu/README.md#recording-retention-and-coverage),
   [ADR 0016](../adr/0016-bittern-owns-frigate-config.md),
@@ -56,19 +57,31 @@ The check costs time. In `firstboot` the Docker restart immediately precedes the
 coverage window has to grow from a few seconds to 120 s, which adds about a minute and a half to the
 `assertions` phase. `adoption` pays less because it does not reboot after the apply.
 
-## The update-scenario gap
+## The update-scenario gap, closed by a variant
 
-The update scenario configures no camera, and a zero-camera configuration renders no Frigate config,
-compose file or unit (`agent/internal/render/frigate.go`, covered by
+The default update scenario configures no camera, and a zero-camera configuration renders no Frigate
+config, compose file or unit (`agent/internal/render/frigate.go`, covered by
 `TestFrigateNoCamerasProducesNoOutput`). So after an update there is no rendered `record` block and
-no container to query, and the scenario cannot carry either retention check without adding a camera,
-which would change its declared baseline and its 80 s runtime.
+no container to query. `update_generation_2` asserts that premise and records the gap as a skip, and
+the default scenario and its 80 s runtime are unchanged.
 
-`update_generation_2` therefore asserts the premise (no `/var/lib/bittern/frigate/config.yml`) and
-records the gap as a skip. The mapping on the update path stays covered by the golden renders in
-`tests/render/*/expected/frigate/` and by the applied `appliance.yaml` digest equality that the
-scenario already asserts. Item 4 of the review is covered after an apply, by `firstboot` and
-`adoption`, and is **not** covered after an update.
+`run.py update --camera` (`make qemu-update-camera`) closes the gap without touching that baseline.
+It inserts one phase after the baseline agent: `read_setup_token` reads the token first boot already
+wrote, `wait_for_tcp` waits for the TLS UI, and `drive_wizard(second_camera=False)` configures one
+fixture camera through the same wizard `firstboot` uses, so no step writes `appliance.yaml` by hand.
+The camera apply moves the config, so `record_appliance_config` re-records the digest anchor that
+`assert_update_state` compares against; the update transaction must never move it again.
+
+With a camera configured, the first install renders the Frigate files and starts the engine, and the
+scenario asserts both the rendered block and `GET /api/config` after the first install and again
+after generation 2 stops and restarts Frigate with the candidate renderer. That is item 4 after an
+apply and after an update on the same device. The variant also reaches the Frigate database backup
+and restore, the image step, and the Frigate health probe inside the update transaction, which the
+default scenario declares out of scope.
+
+Cost: the pinned image is pulled, Frigate starts in the camera apply, and it restarts in the stop,
+image, apply and start steps of generations 1 and 2 and of the generation 3 rollback. Expect roughly
+6 to 8 minutes on KVM. The variant is opt-in for that reason.
 
 ## Separate bug fixed
 
@@ -91,9 +104,15 @@ Nothing in this change has run against a real guest. The risks that need the fir
   run shows the real numbers in `recording-coverage.txt`.
 - The 90 percent threshold and the 15 s edges are chosen from the segment length and the keyframe
   interval, not from a measured run.
+- The camera variant has never run. Its new phase depends on the update scenario reaching the wizard
+  with the setup token still pending and `bitternd` already listening on 443 after `agent-baseline`.
+  `read_setup_token` and `wait_for_tcp` fail loudly if either is not true.
+- With a camera configured, the generation 3 health rollback now stops and restarts Frigate, and its
+  health gate includes the Frigate probe. If that changes which step fails, the phase names it.
 
 Next concrete step: run `make qemu-firstboot` on a KVM host, then `make qemu-adoption` (the
-`assertions` phase is the one that carries the new checks), then `make qemu-update` (to see the
-recorded skip), and record the observed coverage numbers in this note. If the live `record` block
-differs from the rendered one, decide whether the renderer or the assertion is wrong before changing
-the threshold.
+`assertions` phase carries the new checks), then `make qemu-update` (to see the recorded skip), then
+`make qemu-update-camera` (to see the rendered and live block after the install and after the
+update). Record the observed coverage numbers and the variant's wall time in this note. If the live
+`record` block differs from the rendered one, decide whether the renderer or the assertion is wrong
+before changing the threshold.

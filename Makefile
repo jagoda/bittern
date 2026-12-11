@@ -46,7 +46,7 @@ SCHEMA_MAX ?= 3
 # schema_max. A hand-maintained number is what let a bundle that needed the
 # tolerant helper read ship with a floor of 1. See internal/release/capability.go.
 
-.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check version-check release-preflight qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-update qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd bittern-release apply-test first-boot-poc beta-payload
+.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check version-check release-preflight qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-update qemu-update-camera qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd bittern-release apply-test first-boot-poc beta-payload
 
 help:
 	@printf '%s\n' \
@@ -70,6 +70,7 @@ help:
 		'  make qemu-firstboot-late-camera  Reboot with cam0 absent and assert first boot commits' \
 		'  make qemu-adoption  Adopt a DHCP camera through discovery in QEMU' \
 		'  make qemu-update  Install, update, roll back and reject bundles in QEMU' \
+		'  make qemu-update-camera  The same update with a camera and live Frigate retention checks' \
 		'  make qemu-stop   Stop the QEMU guests, including ones with missing pidfiles' \
 		'  make test        Run the Go tests offline (go test ./...)' \
 		'  make render      Run the golden render suite' \
@@ -185,6 +186,9 @@ qemu-adoption:
 
 qemu-update:
 	@$(PYTHON) tests/qemu/run.py update
+
+qemu-update-camera:
+	@$(PYTHON) tests/qemu/run.py update --camera
 
 qemu-stop:
 	@$(PYTHON) tests/qemu/run.py stop
