@@ -40,6 +40,40 @@ func statePaths(root string) (generations, journal, current string) {
 	return filepath.Join(root, "generations"), filepath.Join(root, "journal.json"), filepath.Join(root, "current")
 }
 
+// outcomePath is the one durable terminal-outcome record under the state root.
+// It is deliberately outside the generation tree: the status page needs the
+// latest attempt, not a history, and a successful attempt overwrites a failure
+// with an applied record.
+func outcomePath(root string) string {
+	return filepath.Join(root, "apply-outcome.json")
+}
+
+// readOutcome reads the latest terminal outcome. An absent file is no outcome.
+// Invalid JSON is treated as no outcome because a power cut can leave a
+// truncated record, and the manifest and journal still decide apply_state. An
+// unsupported schema is returned as an error instead of being guessed.
+func readOutcome(root string) (*Outcome, error) {
+	data, err := os.ReadFile(outcomePath(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var outcome Outcome
+	if err := json.Unmarshal(data, &outcome); err != nil {
+		return nil, nil
+	}
+	if outcome.SchemaVersion != SchemaVersion {
+		return nil, fmt.Errorf("apply: outcome has unsupported schema version %d", outcome.SchemaVersion)
+	}
+	return &outcome, nil
+}
+
+func writeOutcome(root string, outcome *Outcome) error {
+	return writeJSON(outcomePath(root), outcome, 0o600)
+}
+
 func generationDir(root string, generation int) string {
 	return filepath.Join(root, "generations", strconv.Itoa(generation))
 }

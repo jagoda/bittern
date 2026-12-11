@@ -142,7 +142,10 @@ drive that is not attached, is attached but not mounted, or is mounted but fails
 the storage detail state and degrades the appliance, because nothing is recording and the fault needs
 the owner. Storage faults never resolve into a healthy-looking page. The render section also
 reports the applied generation and the last apply state from `apply.Inspect`, so a failed or
-rolled-back transaction stays visible without inventing a new current generation. Update and reset
+rolled-back transaction stays visible without inventing a new current generation. A durable
+`apply-outcome.json` record keeps the latest terminal attempt's redacted failure reason, failure kind
+and finish time, so the status page can name why the attempt failed after the active journal is
+removed; a successful attempt overwrites that failure. Update and reset
 data are explicitly unknown until BIT-009 and BIT-010 implement their records. Hardware detection
 adds CPU, memory, and accelerator evidence when the probe succeeds. The `time` section reports the
 appliance clock state, source, offset, last successful update, and zone from read-only `chronyc`

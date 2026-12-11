@@ -106,13 +106,21 @@ const (
 // RenderSection reports the in-memory render and the last apply transaction.
 // Generation is the applied generation and is null before the first successful
 // apply. LastRender is the last successful in-memory render.
+//
+// ApplyFailure, ApplyFailureKind and ApplyFinishedAt describe the latest
+// terminal apply attempt. They are absent when that attempt succeeded or when
+// no attempt has reached a terminal state. ApplyState remains the outcome field
+// and its values are unchanged.
 type RenderSection struct {
-	State      SectionState  `json:"state"`
-	Generation *string       `json:"generation"`
-	ApplyState ApplyState    `json:"apply_state"`
-	FileCount  int           `json:"file_count"`
-	LastRender *time.Time    `json:"last_render"`
-	Validation []RenderCheck `json:"validation"`
+	State            SectionState  `json:"state"`
+	Generation       *string       `json:"generation"`
+	ApplyState       ApplyState    `json:"apply_state"`
+	ApplyFailure     string        `json:"apply_failure,omitempty"`
+	ApplyFailureKind string        `json:"apply_failure_kind,omitempty"`
+	ApplyFinishedAt  *time.Time    `json:"apply_finished_at,omitempty"`
+	FileCount        int           `json:"file_count"`
+	LastRender       *time.Time    `json:"last_render"`
+	Validation       []RenderCheck `json:"validation"`
 }
 
 // RenderCheck is one in-memory render validation result. Native checker

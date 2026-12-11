@@ -68,7 +68,11 @@ func ApplyStaged(cfg *config.Config, options Options) (StagedApply, error) {
 	return result, err
 }
 
-func applyStaged(cfg *config.Config, options Options, redactor, secretRedactor *redact.Redactor) (StagedApply, error) {
+func applyStaged(cfg *config.Config, options Options, redactor, secretRedactor *redact.Redactor) (result StagedApply, runErr error) {
+	defer func() {
+		recordStagedOutcome(options, redactor, result, runErr)
+	}()
+
 	if err := os.MkdirAll(options.StateRoot, 0o755); err != nil {
 		return StagedApply{}, fmt.Errorf("apply: create state root: %w", err)
 	}
@@ -142,7 +146,7 @@ func applyStaged(cfg *config.Config, options Options, redactor, secretRedactor *
 		files:    renderedFiles(rendered, options.ExtraFiles),
 		modes:    inputModes(options.ExtraFiles),
 	}
-	result := StagedApply{Generation: generation, PreviousGeneration: previous}
+	result = StagedApply{Generation: generation, PreviousGeneration: previous}
 	for _, step := range steps {
 		// The update owns the health gate and the agent and Frigate units. The
 		// apply must not run a second health gate, and it must not start or stop
@@ -179,6 +183,61 @@ func applyStaged(cfg *config.Config, options Options, redactor, secretRedactor *
 	return result, nil
 }
 
+// recordStagedOutcome keeps the durable latest apply outcome in step with an
+// update's staged apply. The update owns the transaction and its own history,
+// but the result status section still names the latest apply attempt, so a
+// successful staged apply must clear an older failure and a failed one must
+// leave its redacted reason.
+func recordStagedOutcome(options Options, redactor *redact.Redactor, result StagedApply, runErr error) {
+	outcome := Outcome{
+		SchemaVersion: SchemaVersion,
+		Status:        StatusApplied,
+		FinishedAt:    options.Now().UTC(),
+	}
+	if runErr != nil {
+		outcome.Status = StatusFailed
+		outcome.Failure = result.Failure
+		if outcome.Failure == "" {
+			outcome.Failure = runErr.Error()
+		}
+		outcome.FailureKind = failureKindForStep(result.FailedStep)
+		if outcome.FailureKind == "" {
+			outcome.FailureKind = failureKindForError(runErr)
+		}
+	}
+	outcome.Failure = redactor.String(outcome.Failure)
+	if err := writeOutcome(options.StateRoot, &outcome); err != nil && options.Logger != nil {
+		options.Logger.Printf("%s", redactor.String("apply: record the staged terminal outcome: "+err.Error()))
+	}
+}
+
+// recordStagedRollbackOutcome records a staged rollback as the latest apply
+// attempt. A rollback that follows an apply failure keeps that failure; a
+// rollback of an apply that succeeded has no apply failure to name.
+func recordStagedRollbackOutcome(options Options, redactor *redact.Redactor, result StagedApply, runErr error) {
+	outcome := Outcome{
+		SchemaVersion: SchemaVersion,
+		Status:        StatusRolledBack,
+		FinishedAt:    options.Now().UTC(),
+	}
+	if previous, err := readOutcome(options.StateRoot); err == nil && previous != nil && previous.Status != StatusApplied {
+		outcome.Failure = previous.Failure
+		outcome.FailureKind = previous.FailureKind
+	}
+	if runErr != nil {
+		outcome.Status = StatusFailed
+		outcome.Failure = result.Failure
+		if outcome.Failure == "" {
+			outcome.Failure = runErr.Error()
+		}
+		outcome.FailureKind = failureKindForStep(result.FailedStep)
+	}
+	outcome.Failure = redactor.String(outcome.Failure)
+	if err := writeOutcome(options.StateRoot, &outcome); err != nil && options.Logger != nil {
+		options.Logger.Printf("%s", redactor.String("apply: record the staged rollback outcome: "+err.Error()))
+	}
+}
+
 // isUpdateOwnedUnitControl reports a unit action the update transaction's own
 // start steps own. The apply may still write, enable, or remove the unit file.
 func isUpdateOwnedUnitControl(step Step) bool {
@@ -209,12 +268,16 @@ func appendUnique(values []string, value string) []string {
 // units the manual apply's rollback plan restarts, and moves the apply pointer
 // back. The caller holds the shared operation lock. The update's own agent and
 // Frigate start steps own those two units.
-func RollbackStaged(options Options, previousGeneration int) (StagedApply, error) {
+func RollbackStaged(options Options, previousGeneration int) (result StagedApply, runErr error) {
 	options = normalizeOptions(options)
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	result := StagedApply{PreviousGeneration: previousGeneration}
+	redactor := redact.New(append(append([]string(nil), options.Secrets...), options.LogValues...)...)
+	defer func() {
+		recordStagedRollbackOutcome(options, redactor, result, runErr)
+	}()
+	result = StagedApply{PreviousGeneration: previousGeneration}
 	latest, err := latestGeneration(options.StateRoot)
 	if err != nil {
 		return result, err
