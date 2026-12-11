@@ -1959,6 +1959,9 @@ class FirstbootScenario:
         self.camera_path = config["camera"]["rtsp_path"]
         self.second_camera_path = config["camera"]["second_rtsp_path"]
         self.camera_url = f"rtsp://{self.camera_address}:{self.camera_port}{self.camera_path}"
+        # The wizard in this scenario adds two cameras. A scenario that adds a
+        # different number overrides it, because the count is asserted below.
+        self.expected_cameras = 2
         self.marker: dict[str, Any] = {}
         self.rendered_tree: list[str] = []
         self.snapshot: dict[str, Any] = {}
@@ -4060,8 +4063,11 @@ print("reply " + str(len(response)))
         if render.get("apply_state") != "applied" or not render.get("generation"):
             raise HarnessError(f"render is not applied: {json.dumps(render, sort_keys=True)}")
         frigate = sections.get("frigate", {})
-        if not frigate.get("configured") or frigate.get("camera_count") != 2:
-            raise HarnessError(f"Frigate/camera inventory is wrong: {json.dumps(frigate, sort_keys=True)}")
+        if not frigate.get("configured") or frigate.get("camera_count") != self.expected_cameras:
+            raise HarnessError(
+                f"Frigate/camera inventory is wrong for {self.expected_cameras} configured "
+                f"cameras: {json.dumps(frigate, sort_keys=True)}"
+            )
         if frigate.get("state") != "ok":
             raise HarnessError(f"Frigate is not healthy in status: {json.dumps(frigate, sort_keys=True)}")
         storage = sections.get("storage", {})
@@ -5440,6 +5446,8 @@ class AdoptionScenario(FirstbootScenario):
         accelerator: str,
     ) -> None:
         super().__init__(appliance, camera, config, accelerator, scenario_name="adoption")
+        # The adoption wizard adds the one camera it discovered.
+        self.expected_cameras = 1
         self.camera_mac = ""
         self.camera_username = "bittern"
         self.camera_password = ""
