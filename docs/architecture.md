@@ -162,8 +162,19 @@ The UI and CLI never write rendered system files; they write `appliance.yaml` an
 4. Output is validated: `nft -c` and `dnsmasq --test` for network services, `docker compose config`
    for the container definition, and the Frigate config check for managed Frigate fragments.
 5. Apply atomically, reload services in dependency order, and health-check links, DHCP, firewall
-   policy, the agent API, the UI, and the Frigate API. Commit on success; otherwise restore the
-   previous generation and surface the reason in the UI.
+   policy, the agent API, the UI, and the Frigate API. A transaction that changes or restarts the
+   recording service also verifies the running engine's record block against the rendered
+   `config.yml`. Commit on success; otherwise restore the previous generation and surface the reason
+   in the UI.
+
+Every apply compares each generated file with the live file before it builds the plan. A missing or
+different live file is drift: the file is rewritten and its unit restarted even when the committed
+generation is unchanged. When the live files match, `bitternd` asks the running engine for
+`record.enabled`, `record.continuous.days` and `record.motion.days`; a difference restarts the
+recording service, and a difference that survives the restart fails the transaction with the field,
+the live value and the expected value. A truly converged appliance stays a no-op. The contract and
+the dated Frigate facts are in [ADR 0045](adr/0045-apply-verifies-live-engine-config.md) and
+[the Frigate assessment](research/frigate-assessment.md#live-config-verification-verified-2026-12-09).
 
 On a fresh install, `bittern first-boot` runs as a root oneshot after local filesystems and before
 `bitternd`. It detects hardware, reuses or generates identity and secrets, creates the TLS
@@ -316,6 +327,7 @@ The Frigate container is root-equivalent because it runs as root, uses host netw
 | Failure | Detection | Recovery |
 | --- | --- | --- |
 | Invalid or unhealthy config | Validation or health gate | Reject before apply, or roll back to the last committed generation |
+| Stale running Frigate config | Live file comparison, pre-plan `/api/config` read, and the record probe after restart | Rewrite and restart the unit; a persistent mismatch rolls back and names the field, live value and expected value |
 | Failed application update | Health gate, Frigate API, migration error | Restore previous bundle, config, and database backup |
 | Failed OS update | Boot health check or watchdog deadline | Boot the previous slot |
 | Dead camera | Frigate API and RTSP probe | UI warning, retry, optional per-port PoE power cycle |

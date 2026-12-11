@@ -91,6 +91,7 @@ need an ADR. When in doubt, write a short one.
 | 0042 | [Declare an installer compatibility floor and refuse with the remedy](./0042-declare-an-installer-compatibility-floor.md) | Proposed | 2026-11-29 | Installer level declared once; packer derives the floor; refusal names the kit reinstall. |
 | 0043 | [Recorded playback uses Frigate HLS through the agent](./0043-recorded-playback-uses-frigate-hls-through-the-agent.md) | Proposed | 2026-12-05 | HLS VOD proxied under the session; pinned hls.js; no CSP change. |
 | 0044 | [Recordings is one wall with one time cursor](./0044-recordings-is-one-wall-with-one-time-cursor.md) | Proposed | 2026-12-05 | One wall, one minute cursor in the URL, one transport, no clips. |
+| 0045 | [Apply verifies the running engine and reconciles live drift](./0045-apply-verifies-live-engine-config.md) | Proposed | 2026-12-09 | Live files and the running record block are reconciled on every apply. |
 
 ## Related documents
 

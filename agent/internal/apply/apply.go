@@ -68,10 +68,28 @@ func DefaultHealthProbes() []Probe {
 // an administrator user existed, so it is not a health gate.
 const FrigateHealthURL = "http://127.0.0.1:5000/api/version"
 
+// FrigateConfigURL returns the running engine's resolved configuration on the
+// same unauthenticated internal listener. The record block is verified here
+// after a restart because a container can keep answering /api/version while
+// still reading the config.yml inode it started with.
+const FrigateConfigURL = "http://127.0.0.1:5000/api/config"
+
+// FrigateRecordingProbeName is the health probe that verifies the running
+// record block against the generated config. It is part of the operation
+// record contract: a failure names this step.
+const FrigateRecordingProbeName = "frigate-recording"
+
 // FrigateHealthProbe is the health gate added when the Frigate unit is part of
 // the transaction. A failed start or an unreachable UI rolls the apply back.
 func FrigateHealthProbe() Probe {
 	return Probe{Name: "frigate-api", Kind: ProbeHTTP, Target: FrigateHealthURL}
+}
+
+// FrigateRecordProbe verifies the record block the running engine loaded. It
+// runs after the API liveness probe, so an engine that is still starting is
+// given the same bounded window before its values are compared.
+func FrigateRecordProbe(expect FrigateRecord) Probe {
+	return Probe{Name: FrigateRecordingProbeName, Kind: ProbeFrigateRecording, Target: FrigateConfigURL, Expect: &expect}
 }
 
 // Apply validates and applies one configuration as a transaction.
@@ -816,6 +834,15 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		Files:              records,
 	}
 
+	expectedRecord, err := frigateRecordExpectation(targets, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	drifted, err := liveFileDrift(options, records)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	steps := []Step{{Key: "generation", Kind: stepGeneration}}
 	if manifestHasUnit(manifest, "bittern-frigate.service") {
 		// The image is prepared after the generation is staged and before the
@@ -868,6 +895,14 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		previousRecord, existed := previousByDestination[record.Destination]
 		changed := !existed || previousRecord.SHA256 != record.SHA256 ||
 			previousRecord.Mode != record.Mode || previousRecord.Unit != record.Unit
+		if drifted[record.Destination] {
+			changed = true
+			if options.Logger != nil {
+				options.Logger.Printf("%s", redactor.String(
+					"apply: live file "+record.Destination+" differs from the generated file; rewriting it",
+				))
+			}
+		}
 		if !changed {
 			continue
 		}
@@ -882,6 +917,28 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		})
 		if record.Unit != "" {
 			changedUnits[record.Unit] = true
+		}
+	}
+
+	// A converged generation can still run a stale engine. The running
+	// container keeps the config.yml inode it started with after an atomic
+	// rename, and docker compose up does not recreate on host file content.
+	// Ask the engine what it loaded; a difference needs only a restart when the
+	// live file already matches the render. An unreachable engine is not
+	// evidence of drift and must not turn a no-op apply into a restart.
+	if expectedRecord != nil && !changedUnits["bittern-frigate.service"] && currentUnits["bittern-frigate.service"] {
+		if reader, ok := options.System.(RecordingConfigReader); ok {
+			if view, evidence := reader.ReadRecordingConfig(); evidence {
+				if mismatches := view.Mismatches(*expectedRecord); len(mismatches) > 0 {
+					changedUnits["bittern-frigate.service"] = true
+					if options.Logger != nil {
+						options.Logger.Printf("%s", redactor.String(
+							"apply: the running Frigate record block differs from the generated configuration; restarting the recording service: "+
+								strings.Join(mismatches, "; "),
+						))
+					}
+				}
+			}
 		}
 	}
 
@@ -968,7 +1025,11 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	// before the first apply, including dnsmasq and chrony.
 	steps = appendUnitRestarts(steps, "", units)
 
-	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service")) {
+	var recordExpectation *FrigateRecord
+	if changedUnits["bittern-frigate.service"] {
+		recordExpectation = expectedRecord
+	}
+	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service"), recordExpectation) {
 		steps = append(steps, Step{Key: "health:" + probe.Name, Kind: stepHealth, Probe: probe})
 	}
 	steps = append(steps, Step{Key: "commit", Kind: stepCommit})
@@ -991,6 +1052,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	newManaged := manifestManagedUnits(newManifest)
 	previousHasLinks := manifestHasLinkFiles(previous)
 	newHasLinks := manifestHasLinkFiles(newManifest)
+	previousRecord := frigateRecordFromGeneration(root, previousGeneration, previous)
 	var previousLinkNames []string
 	if previousHasLinks {
 		previousLinkNames, err = linkInterfaceNames(previous.Files, func(source string) ([]byte, error) {
@@ -1076,7 +1138,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	sortUnits(units)
 	steps = appendUnitRestarts(steps, "rollback:", units)
 
-	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"]) {
+	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"], previousRecord) {
 		if previousGeneration == 0 {
 			// Generation zero restores an empty live tree. Link and address
 			// probes would fail on the interface names that the failed first
@@ -1116,17 +1178,31 @@ func manifestHasUnit(manifest *Manifest, unit string) bool {
 	return manifestUnits(manifest)[unit]
 }
 
-func healthProbes(health []Probe, frigate bool) []Probe {
+func healthProbes(health []Probe, frigate bool, expectedRecord *FrigateRecord) []Probe {
 	probes := append([]Probe(nil), health...)
 	if !frigate {
 		return probes
 	}
+	hasAPI := false
+	hasRecord := false
 	for _, probe := range probes {
 		if probe.Kind == ProbeHTTP && strings.HasPrefix(probe.Target, FrigateHealthURL) {
-			return probes
+			hasAPI = true
+		}
+		if probe.Kind == ProbeFrigateRecording {
+			hasRecord = true
 		}
 	}
-	return append(probes, FrigateHealthProbe())
+	if !hasAPI {
+		probes = append(probes, FrigateHealthProbe())
+	}
+	// The record verification is not a liveness check and is added only when
+	// this transaction changed or restarted the engine. A converged appliance
+	// that writes nothing must stay a no-op.
+	if expectedRecord != nil && !hasRecord {
+		probes = append(probes, FrigateRecordProbe(*expectedRecord))
+	}
+	return probes
 }
 
 // cam0BoundUnit reports whether a unit reads cam0 while it starts. dnsmasq

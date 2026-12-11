@@ -59,6 +59,15 @@ type fakeSystem struct {
 
 	failUnits map[string]error
 
+	// recordingConfig is what the fake running engine reports. Evidence false
+	// means the engine did not answer; the apply must treat that as no
+	// planning evidence and must not restart on it.
+	recordingConfig         FrigateRecordView
+	recordingConfigEvidence bool
+	// afterRestart runs after a successful restart. A test uses it to model a
+	// container that loads the newly written config on restart.
+	afterRestart func(unit string)
+
 	ensureRecordingImage func(reference, digest string, timeout time.Duration) (string, error)
 	ensureCalls          int
 	ensureReference      string
@@ -94,6 +103,21 @@ func (f *fakeSystem) RemoveFile(path string) error {
 	return nil
 }
 
+func (f *fakeSystem) ReadLiveFile(path string) ([]byte, fs.FileMode, error) {
+	data, ok := f.files[path]
+	if !ok {
+		return nil, 0, fs.ErrNotExist
+	}
+	return append([]byte(nil), data...), f.modes[path], nil
+}
+
+// ReadRecordingConfig reports the fake engine's record block. No evidence is
+// the default: most tests never start a container, and an unreachable engine
+// must not be mistaken for a drifted one.
+func (f *fakeSystem) ReadRecordingConfig() (FrigateRecordView, bool) {
+	return f.recordingConfig, f.recordingConfigEvidence
+}
+
 func (f *fakeSystem) EnableUnit(unit string) error {
 	f.calls = append(f.calls, "enable:"+unit)
 	if f.enableErr != nil {
@@ -122,6 +146,9 @@ func (f *fakeSystem) RestartUnit(unit string) error {
 		return err
 	}
 	f.active[unit] = true
+	if f.afterRestart != nil {
+		f.afterRestart(unit)
+	}
 	return nil
 }
 
@@ -195,6 +222,16 @@ func (f *fakeSystem) ProbeHealth(probe Probe) ProbeResult {
 	}
 	if result, ok := f.probes[probe.Name]; ok {
 		return result
+	}
+	if probe.Kind == ProbeFrigateRecording && f.recordingConfigEvidence {
+		// Model the running engine instead of accepting every record probe. A
+		// test that marks evidence also gets the real comparison verdict.
+		if probe.Expect == nil {
+			return ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: ProbeFailed, Reason: "no expected record block"}
+		}
+		if mismatches := f.recordingConfig.Mismatches(*probe.Expect); len(mismatches) > 0 {
+			return ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: ProbeFailed, Reason: frigateRecordMismatchReason(mismatches)}
+		}
 	}
 	return ProbeResult{Name: probe.Name, Kind: probe.Kind, Status: ProbePassed}
 }
@@ -969,7 +1006,7 @@ func TestApplyRestartsOnlyChangedUnits(t *testing.T) {
 	}
 }
 
-func TestApplyUnchangedGenerationWritesNothing(t *testing.T) {
+func TestApplyConvergedGenerationWritesNothing(t *testing.T) {
 	system := newFakeSystem()
 	options := testOptions(t, system)
 	cfg := testConfig(t, "10.77.0.1/24")
@@ -982,8 +1019,330 @@ func TestApplyUnchangedGenerationWritesNothing(t *testing.T) {
 	}
 	for _, call := range system.calls {
 		if strings.HasPrefix(call, "write:") || strings.HasPrefix(call, "start:") || strings.HasPrefix(call, "restart:") {
-			t.Fatalf("unchanged generation performed a live change: %v", system.calls)
+			t.Fatalf("converged generation performed a live change: %v", system.calls)
 		}
+	}
+}
+
+// frigateApplyFixture returns the options and configuration for one camera,
+// with the camera sign-in in a real secrets file. The generated config is the
+// product renderer's output; tests that need a different render replace
+// options.Render.
+func frigateApplyFixture(t *testing.T, system *fakeSystem) (Options, *config.Config) {
+	t.Helper()
+	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
+	options := testOptions(t, system)
+	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))
+	cfg := testCameraConfig(t, "10.77.0.1/24", testCameraDocument("front_door", "10.77.0.20"))
+	return options, cfg
+}
+
+// recordView turns the expected record into the engine's pointer view for a
+// fake that reports evidence. A generated value is always present.
+func recordView(record FrigateRecord) FrigateRecordView {
+	enabled := record.Enabled
+	continuous := record.ContinuousDays
+	motion := record.MotionDays
+	return FrigateRecordView{Enabled: &enabled, ContinuousDays: &continuous, MotionDays: &motion}
+}
+
+func TestApplyConvergedRecordingApplianceWritesNothing(t *testing.T) {
+	system := newFakeSystem()
+	options, cfg := frigateApplyFixture(t, system)
+	applySucceeds(t, cfg, options)
+
+	// The running engine reports the generated record block. The pre-plan
+	// engine check has evidence and finds no drift, so a re-apply is a no-op.
+	system.recordingConfigEvidence = true
+	system.recordingConfig = recordView(FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14})
+	system.calls = nil
+	result := applySucceeds(t, cfg, options)
+	if result.Generation != 2 {
+		t.Fatalf("generation = %d, want 2", result.Generation)
+	}
+	for _, call := range system.calls {
+		if strings.HasPrefix(call, "write:") || strings.HasPrefix(call, "start:") || strings.HasPrefix(call, "restart:") {
+			t.Fatalf("converged recording appliance performed a live change: %v", system.calls)
+		}
+	}
+	if contains(system.calls, "health:"+FrigateRecordingProbeName) {
+		t.Fatalf("a no-op apply verified a record block it never restarted: %v", system.calls)
+	}
+}
+
+func TestApplyReconcilesDriftedLiveFile(t *testing.T) {
+	cases := []struct {
+		name  string
+		drift func(*fakeSystem, string)
+	}{
+		{
+			name: "different content",
+			drift: func(system *fakeSystem, path string) {
+				system.files[path] = []byte("record:\n    enabled: false\n")
+			},
+		},
+		{
+			name: "different mode",
+			drift: func(system *fakeSystem, path string) {
+				system.modes[path] = 0o600
+			},
+		},
+		{
+			name: "missing file",
+			drift: func(system *fakeSystem, path string) {
+				delete(system.files, path)
+				delete(system.modes, path)
+			},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			system := newFakeSystem()
+			options, cfg := frigateApplyFixture(t, system)
+			applySucceeds(t, cfg, options)
+
+			path := filepath.Join(options.LiveRoot, filepath.FromSlash(frigateConfigDestination))
+			want := string(system.files[path])
+			// The manifest still records the generated hash, so only a live
+			// comparison can notice content, mode or a missing file.
+			testCase.drift(system, path)
+
+			system.calls = nil
+			applySucceeds(t, cfg, options)
+			if !contains(system.calls, "write:"+path) {
+				t.Fatalf("a drifted live file was not rewritten: %v", system.calls)
+			}
+			if !contains(system.calls, "restart:bittern-frigate.service") {
+				t.Fatalf("a drifted live file did not restart its unit: %v", system.calls)
+			}
+			if contains(system.calls, "start:bittern-frigate.service") {
+				t.Fatalf("a drifted live file started instead of restarting the unit: %v", system.calls)
+			}
+			if got := string(system.files[path]); got != want {
+				t.Fatalf("live file was not restored\nwant:\n%s\ngot:\n%s", want, got)
+			}
+			if got := system.modes[path]; got != 0o644 {
+				t.Fatalf("restored live file mode = %04o, want 0644", got)
+			}
+			if !contains(system.calls, "health:"+FrigateRecordingProbeName) {
+				t.Fatalf("the repaired engine was not verified: %v", system.calls)
+			}
+		})
+	}
+}
+
+func TestApplyReconcilesDriftedNonFrigateLiveFile(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	cfg := testConfig(t, "10.77.0.1/24")
+	applySucceeds(t, cfg, options)
+
+	path := filepath.Join(options.LiveRoot, "etc/systemd/network/10-cam0.network")
+	want := string(system.files[path])
+	system.files[path] = []byte("[Match]\nName=cam0\n\n[Network]\nAddress=10.77.0.99/24\n")
+
+	system.calls = nil
+	applySucceeds(t, cfg, options)
+	if !contains(system.calls, "write:"+path) {
+		t.Fatalf("a drifted network file was not rewritten: %v", system.calls)
+	}
+	if !contains(system.calls, "restart:systemd-networkd.service") {
+		t.Fatalf("a drifted network file did not restart networkd: %v", system.calls)
+	}
+	if got := string(system.files[path]); got != want {
+		t.Fatalf("network file was not restored\nwant:\n%s\ngot:\n%s", want, got)
+	}
+}
+
+func TestApplyReconcilesStaleRunningRecord(t *testing.T) {
+	system := newFakeSystem()
+	options, cfg := frigateApplyFixture(t, system)
+	applySucceeds(t, cfg, options)
+
+	expected := FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14}
+	system.recordingConfigEvidence = true
+	system.recordingConfig = recordView(FrigateRecord{Enabled: true, ContinuousDays: 0, MotionDays: 14})
+	system.afterRestart = func(unit string) {
+		if unit == "bittern-frigate.service" {
+			system.recordingConfig = recordView(expected)
+		}
+	}
+	path := filepath.Join(options.LiveRoot, filepath.FromSlash(frigateConfigDestination))
+
+	system.calls = nil
+	applySucceeds(t, cfg, options)
+	if contains(system.calls, "write:"+path) {
+		t.Fatalf("a matching live config was rewritten to repair the engine: %v", system.calls)
+	}
+	if !contains(system.calls, "restart:bittern-frigate.service") {
+		t.Fatalf("a stale running record did not restart the unit: %v", system.calls)
+	}
+	if !contains(system.calls, "health:"+FrigateRecordingProbeName) {
+		t.Fatalf("the restarted engine was not verified: %v", system.calls)
+	}
+
+	// The restart loaded the generated file. The next apply has no drift and
+	// must stay a no-op.
+	system.afterRestart = nil
+	system.calls = nil
+	applySucceeds(t, cfg, options)
+	for _, call := range system.calls {
+		if strings.HasPrefix(call, "write:") || strings.HasPrefix(call, "start:") || strings.HasPrefix(call, "restart:") {
+			t.Fatalf("a healed engine still performed a live change: %v", system.calls)
+		}
+	}
+}
+
+func TestApplyFailsWhenRunningRecordStillDiffers(t *testing.T) {
+	system := newFakeSystem()
+	options, cfg := frigateApplyFixture(t, system)
+	applySucceeds(t, cfg, options)
+
+	expected := FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14}
+	system.recordingConfigEvidence = true
+	system.recordingConfig = recordView(FrigateRecord{Enabled: true, ContinuousDays: 0, MotionDays: 14})
+	restarts := 0
+	system.afterRestart = func(unit string) {
+		if unit != "bittern-frigate.service" {
+			return
+		}
+		restarts++
+		// The forward restart leaves the container stale; the rollback restart
+		// loads the previous (correct) file, so the rollback verification can
+		// pass and the failure stays attributable to the new transaction.
+		if restarts >= 2 {
+			system.recordingConfig = recordView(expected)
+		}
+	}
+
+	result, err := Apply(cfg, options)
+	if err == nil {
+		t.Fatal("a stale running record was reported as success")
+	}
+	if result.Status != StatusRolledBack {
+		t.Fatalf("status = %q, want rolled back: %+v", result.Status, result)
+	}
+	if result.FailingStep != "health:"+FrigateRecordingProbeName {
+		t.Fatalf("failing step = %q, want the record probe: %+v", result.FailingStep, result)
+	}
+	for _, want := range []string{
+		"health check " + FrigateRecordingProbeName + " failed",
+		"record.continuous.days",
+		"the running Frigate reports 0",
+		"the generated configuration expects 14",
+	} {
+		if !strings.Contains(result.Failure, want) {
+			t.Errorf("failure does not name %q:\n%s", want, result.Failure)
+		}
+	}
+	if result.RollbackFailedStep != "" {
+		t.Fatalf("rollback did not restore a verifiable engine: %+v", result)
+	}
+}
+
+// renderWithContinuousDays changes only the continuous-retention scalar in the
+// rendered Frigate config. Every other rendered byte stays identical, so a test
+// using it isolates the record block from the rest of the render.
+func renderWithContinuousDays(t *testing.T, days int) func(*config.Config) ([]render.File, error) {
+	t.Helper()
+	return func(cfg *config.Config) ([]render.File, error) {
+		files, err := render.Render(cfg)
+		if err != nil {
+			return nil, err
+		}
+		from := []byte("    continuous:\n        days: 14\n")
+		to := []byte(fmt.Sprintf("    continuous:\n        days: %d\n", days))
+		for index := range files {
+			if files[index].Path != frigateConfigSource {
+				continue
+			}
+			if !bytes.Contains(files[index].Data, from) {
+				t.Fatalf("generated Frigate config does not contain %q:\n%s", from, files[index].Data)
+			}
+			files[index].Data = bytes.Replace(files[index].Data, from, to, 1)
+			return files, nil
+		}
+		t.Fatal("render did not emit frigate/config.yml")
+		return nil, nil
+	}
+}
+
+func TestFrigateRecordOnlyRenderChangeRestartsTheUnit(t *testing.T) {
+	system := newFakeSystem()
+	options, cfg := frigateApplyFixture(t, system)
+	applySucceeds(t, cfg, options)
+
+	// Change only the continuous retention scalar. Every other byte of the
+	// rendered bundle stays identical, so the transaction's only reason to
+	// touch the appliance is the record block.
+	options.Render = renderWithContinuousDays(t, 30)
+
+	configPath := filepath.Join(options.LiveRoot, filepath.FromSlash(frigateConfigDestination))
+	system.calls = nil
+	applySucceeds(t, cfg, options)
+
+	var writes []string
+	for _, call := range system.calls {
+		if strings.HasPrefix(call, "write:") {
+			writes = append(writes, call)
+		}
+	}
+	if len(writes) != 1 || writes[0] != "write:"+configPath {
+		t.Fatalf("record-only change wrote %v, want only %s", writes, configPath)
+	}
+	if units := system.unitCalls(); len(units) != 1 || units[0] != "restart:bittern-frigate.service" {
+		t.Fatalf("record-only change unit calls = %v, want one Frigate restart", units)
+	}
+	if contains(system.calls, "start:bittern-frigate.service") {
+		t.Fatalf("record-only change started instead of restarting the unit: %v", system.calls)
+	}
+	if !contains(system.calls, "health:"+FrigateRecordingProbeName) {
+		t.Fatalf("record-only change was not verified by the record probe: %v", system.calls)
+	}
+	record, err := frigateRecordFromConfig(system.files[configPath])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.ContinuousDays != 30 {
+		t.Fatalf("live continuous retention = %v, want 30", record.ContinuousDays)
+	}
+}
+
+func TestApplyFailsWhenAChangedRecordDoesNotReachTheEngine(t *testing.T) {
+	system := newFakeSystem()
+	options, cfg := frigateApplyFixture(t, system)
+	applySucceeds(t, cfg, options)
+
+	// The engine keeps the previous record block after the forward restart.
+	// The config file changed, so the pre-plan engine query is skipped and the
+	// post-restart probe is the only thing that can catch it.
+	system.recordingConfigEvidence = true
+	system.recordingConfig = recordView(FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14})
+	options.Render = renderWithContinuousDays(t, 30)
+
+	result, err := Apply(cfg, options)
+	if err == nil {
+		t.Fatal("a changed record that never reached the engine was reported as success")
+	}
+	if result.Status != StatusRolledBack || result.FailingStep != "health:"+FrigateRecordingProbeName {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	for _, want := range []string{
+		"record.continuous.days",
+		"the running Frigate reports 14",
+		"the generated configuration expects 30",
+	} {
+		if !strings.Contains(result.Failure, want) {
+			t.Errorf("failure does not name %q:\n%s", want, result.Failure)
+		}
+	}
+	configPath := filepath.Join(options.LiveRoot, filepath.FromSlash(frigateConfigDestination))
+	record, parseErr := frigateRecordFromConfig(system.files[configPath])
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	if record.ContinuousDays != 14 {
+		t.Fatalf("rollback left continuous retention %v, want the previous 14", record.ContinuousDays)
 	}
 }
 

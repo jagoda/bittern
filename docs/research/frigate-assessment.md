@@ -11,7 +11,10 @@ moved to 0.18.3 on 2026-11-26; the release-note review and digest are in
 [the 0.18.3 pin note](../notes/2026-11-26-frigate-0.18.3-pin.md). Re-checked for recordings and
 playback on 2026-12-05 against the pinned 0.18.3; those facts are in
 [the section below](#recordings-and-playback-verified-2026-12-05) and in
-[the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md).
+[the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md). Live config
+verification was checked on 2026-12-09 against the pinned 0.18.3 source and the Docker Compose
+reference; those facts are in
+[the section below](#live-config-verification-verified-2026-12-09).
 
 Two claims in the original assessment were out of date and were corrected on 2026-12-05. Port 8971
 binds loopback and is not a LAN service, and port 5000 is a loopback support path for `bitternd`;
@@ -108,6 +111,24 @@ substitution source is `frigate/config/env.py`; the go2rtc preprocessing is
 the environment from the mode 0600 `cameras.env` through compose `env_file`, so `config.yml` carries
 placeholders only. go2rtc's `${ENV_VAR}` form is not the path: Frigate formats the braces first and
 rejects the `${VAR}` form in a restricted source.
+
+## Live config verification (verified 2026-12-09)
+
+Rechecked 2026-12-09 against the source of the pinned Frigate 0.18.3 and the Docker Compose
+reference. No image was run for this section, so every row cites the file or page it came from. The
+decision these facts support is [ADR 0045](../adr/0045-apply-verifies-live-engine-config.md).
+
+| Claim | Detail as verified on 2026-12-09 | Source |
+| --- | --- | --- |
+| `GET /api/config` returns the resolved engine config. | The handler dumps the `FrigateConfig` model with `mode="json"`, `warnings="none"`, `exclude_none=True`, then replaces the detector map. The record block is part of that document. | Frigate 0.18.3 `frigate/api/app.py` |
+| The record block field names are `enabled`, `continuous.days` and `motion.days`. | `RecordConfig.enabled` is a bool default `False`. `continuous` and `motion` are `RecordRetainConfig` values whose `days` field is a float default `0`. The product renderer writes all three explicitly. | Frigate 0.18.3 `frigate/config/camera/record.py` |
+| The internal loopback listener answers `/api/config` without a login. | Nginx listens on the configured internal port and proxies to uvicorn on `127.0.0.1:5001`. The `/auth` endpoint treats a request whose `x-server-port` equals the configured internal port as `remote-user: anonymous`, `remote-role: admin`, so `allow_any_authenticated()` accepts it. Bittern pins `listen.internal: 127.0.0.1:5000`. | Frigate 0.18.3 `frigate/api/auth.py`, `docker/main/rootfs/usr/local/nginx/conf/nginx.conf`, and `defaults/frigate.yaml` |
+| `docker compose up -d` does not recreate a container because a bind-mounted file changed. | Compose recreates an existing container when the service configuration or image changed. The content of a bind mount is not service configuration, so an unchanged compose file leaves the container running. | Docker Compose `up` reference, accessed 2026-12-09 |
+| A file bind mount keeps the inode that was mounted. | A bind mount of a file attaches that file's inode. Replacing the host path by atomic rename leaves the container reading the old inode until the container is recreated. The rendered unit restarts with `docker compose down` then `up`, which is why apply uses a service restart. | Linux `mount(2)` bind-mount semantics and the rendered `bittern-frigate.service` template |
+
+Two limits belong with these facts. The `/api/config` document is a resolved model, not the
+generated YAML, so it is not byte-comparable with the host file. And the Compose row is a
+reference review, not a container run; the QEMU assertion is still the integration proof.
 
 ## Security posture
 
@@ -254,6 +275,23 @@ Sources added on 2026-12-05, all accessed that day:
   <https://github.com/blakeblackshear/frigate/blob/v0.18.3/docs/docs/configuration/record.md>
 - Frigate 0.18.3 nginx config, the `/vod` auth rule:
   <https://github.com/blakeblackshear/frigate/blob/v0.18.3/docker/main/rootfs/usr/local/nginx/conf/nginx.conf>
+
+Sources added on 2026-12-09, all accessed that day:
+
+- Frigate 0.18.3 `/api/config` handler:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/api/app.py>
+- Frigate 0.18.3 internal-port authentication and the `/auth` headers:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/api/auth.py>
+- Frigate 0.18.3 record config field definitions:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/config/camera/record.py>
+- Frigate 0.18.3 nginx upstream and `/api` auth rules:
+  <https://github.com/blakeblackshear/frigate/blob/v0.18.3/docker/main/rootfs/usr/local/nginx/conf/nginx.conf>
+- Docker Compose `up` reference, container recreation on configuration change:
+  <https://docs.docker.com/compose/reference/up/>
+- Docker bind mounts:
+  <https://docs.docker.com/engine/storage/bind-mounts/>
+- `mount(2)` manual, bind mount semantics:
+  <https://man7.org/linux/man-pages/man2/mount.2.html>
 
 All figures, dates and defaults are as recorded on 2026-11-14 except where a row names a later
 verification date, and were not re-verified here; where a public URL could not be confirmed, the source

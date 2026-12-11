@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -21,6 +23,20 @@ import (
 const (
 	addressProbeTimeout  = 60 * time.Second
 	addressProbeInterval = time.Second
+
+	// frigateRecordTimeout bounds the record verification after a restart. The
+	// API liveness probe runs first with its own five minute window, so an
+	// engine that is still starting has already been given time. This second
+	// window covers a slow config reload and a container that is recreated.
+	frigateRecordTimeout = 2 * time.Minute
+
+	// frigateRecordInterval is the pause between record verification reads.
+	frigateRecordInterval = 2 * time.Second
+
+	// frigateRecordRequestTimeout bounds one GET /api/config. The health probe
+	// polls until frigateRecordTimeout, so a slow request must not consume the
+	// whole window.
+	frigateRecordRequestTimeout = 2 * time.Second
 
 	// unitCommandTimeout is the floor for a systemctl start, stop, restart or
 	// enable. systemd gives a unit its own TimeoutStartSec before it fails the
@@ -45,6 +61,13 @@ type ExecSystem struct {
 	// AddressProbeInterval is the pause between address reads. Zero means one
 	// second. It is separate so a test can exercise the retry quickly.
 	AddressProbeInterval time.Duration
+	// RecordingProbeTimeout bounds the record verification after a Frigate
+	// restart. Zero means two minutes.
+	RecordingProbeTimeout time.Duration
+	// RecordingProbeInterval is the pause between record verification reads.
+	// Zero means two seconds. It is separate so a test can exercise the retry
+	// quickly.
+	RecordingProbeInterval time.Duration
 	// ChronyConfigDir is the directory the chrony config check copies into.
 	// Empty means /etc/chrony. A test sets a directory it controls so the
 	// check does not depend on being able to write the appliance directory.
@@ -77,6 +100,90 @@ func (s *ExecSystem) EnsureRecordingImage(reference, digest string, timeout time
 
 func (s *ExecSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {
 	return writeFileAtomic(path, data, mode)
+}
+
+// ReadLiveFile returns the live file content and permission bits so the apply
+// planner can compare them with the generation manifest. A missing file is
+// reported as fs.ErrNotExist and is treated as drift by the caller.
+func (s *ExecSystem) ReadLiveFile(path string) ([]byte, fs.FileMode, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, info.Mode().Perm(), nil
+}
+
+// ReadRecordingConfig asks the running engine what record block it loaded. It
+// returns false for an engine that is not running or did not answer with a
+// usable config. False is not evidence of drift: a stopped engine is the
+// status gate's fault to report, not a reason to restart it during a no-op
+// apply.
+func (s *ExecSystem) ReadRecordingConfig() (FrigateRecordView, bool) {
+	if s.Offline {
+		return FrigateRecordView{}, false
+	}
+	view, _, ok := s.readRecordingConfig(FrigateConfigURL)
+	return view, ok
+}
+
+// readRecordingConfig performs one GET /api/config. The reason is recorded by
+// the health probe; the pre-plan reader ignores it. A missing record block is
+// still a usable answer: every field is nil and the comparison reports the
+// missing values.
+func (s *ExecSystem) readRecordingConfig(target string) (FrigateRecordView, string, bool) {
+	response, err := s.httpClient().Get(target)
+	if err != nil {
+		return FrigateRecordView{}, err.Error(), false
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return FrigateRecordView{}, fmt.Sprintf("HTTP %d", response.StatusCode), false
+	}
+	var payload struct {
+		Record *struct {
+			Enabled    *bool `json:"enabled"`
+			Continuous *struct {
+				Days *float64 `json:"days"`
+			} `json:"continuous"`
+			Motion *struct {
+				Days *float64 `json:"days"`
+			} `json:"motion"`
+		} `json:"record"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&payload); err != nil {
+		return FrigateRecordView{}, err.Error(), false
+	}
+	var view FrigateRecordView
+	if payload.Record != nil {
+		view.Enabled = payload.Record.Enabled
+		if payload.Record.Continuous != nil {
+			view.ContinuousDays = payload.Record.Continuous.Days
+		}
+		if payload.Record.Motion != nil {
+			view.MotionDays = payload.Record.Motion.Days
+		}
+	}
+	return view, "", true
+}
+
+// httpClient is the shared client for loopback API probes. The appliance
+// serves a self-signed certificate on its own UI only; Frigate's 5000 listener
+// is plain HTTP. The transport still verifies nothing because the same client
+// serves the TLS UI probe.
+func (s *ExecSystem) httpClient() *http.Client {
+	if s.HTTPClient != nil {
+		return s.HTTPClient
+	}
+	return &http.Client{
+		Timeout: frigateRecordRequestTimeout,
+		Transport: &http.Transport{
+			TLSClientConfig: insecureTLSConfig(),
+		},
+	}
 }
 
 func (s *ExecSystem) RemoveFile(path string) error {
@@ -645,18 +752,7 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 		result.Status = ProbePassed
 		return result
 	case ProbeHTTP:
-		client := s.HTTPClient
-		if client == nil {
-			client = &http.Client{
-				Timeout: 2 * time.Second,
-				Transport: &http.Transport{
-					// The appliance serves a self-signed certificate. TLS is
-					// still the transport; the fingerprint is verified out of
-					// band by the owner.
-					TLSClientConfig: insecureTLSConfig(),
-				},
-			}
-		}
+		client := s.httpClient()
 		// docker compose up returns before the container's application is
 		// ready. Poll for a bounded time so a slow first start is not an
 		// immediate rollback, while a genuinely broken service still fails.
@@ -687,11 +783,81 @@ func (s *ExecSystem) ProbeHealth(probe Probe) ProbeResult {
 			}
 			time.Sleep(2 * time.Second)
 		}
+	case ProbeFrigateRecording:
+		return s.probeFrigateRecording(probe)
 	default:
 		result.Status = ProbeSkipped
 		result.Reason = "no health probe for kind " + probe.Kind
 		return result
 	}
+}
+
+// probeFrigateRecording verifies the record block the running container
+// loaded, not only that the API answers. A container started before an atomic
+// rename of config.yml keeps the old inode and still answers /api/version, so
+// liveness alone cannot prove the new retention is active. The probe polls with
+// a bounded deadline because docker compose up returns before Frigate is ready.
+// An engine that never answers is reported as unreachable, never as a config
+// mismatch, and a reachable engine that keeps reporting other values is
+// reported field by field with the live and expected values.
+func (s *ExecSystem) probeFrigateRecording(probe Probe) ProbeResult {
+	result := ProbeResult{Name: probe.Name, Kind: probe.Kind}
+	if result.Name == "" {
+		result.Name = probe.Kind
+	}
+	if s.Offline {
+		result.Status = ProbeSkipped
+		result.Reason = "offline provisioning mode: the running Frigate config was not checked"
+		return result
+	}
+	if probe.Expect == nil {
+		result.Status = ProbeFailed
+		result.Reason = "the apply did not supply the record block to verify"
+		return result
+	}
+	timeout := s.RecordingProbeTimeout
+	if timeout <= 0 {
+		timeout = frigateRecordTimeout
+	}
+	interval := s.RecordingProbeInterval
+	if interval <= 0 {
+		interval = frigateRecordInterval
+	}
+	target := strings.TrimSpace(probe.Target)
+	if target == "" {
+		target = FrigateConfigURL
+	}
+	deadline := time.Now().Add(timeout)
+	lastReason := "no response"
+	var mismatches []string
+	for {
+		view, reason, ok := s.readRecordingConfig(target)
+		if ok {
+			mismatches = view.Mismatches(*probe.Expect)
+			if len(mismatches) == 0 {
+				result.Status = ProbePassed
+				return result
+			}
+			lastReason = ""
+		} else {
+			mismatches = nil
+			lastReason = reason
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(interval)
+	}
+	result.Status = ProbeFailed
+	if len(mismatches) > 0 {
+		result.Reason = frigateRecordMismatchReason(mismatches)
+		return result
+	}
+	if lastReason == "" {
+		lastReason = "no response"
+	}
+	result.Reason = fmt.Sprintf("the running Frigate API did not answer GET /api/config within %s: %s", timeout, lastReason)
+	return result
 }
 
 // probeAddress waits a bounded time for an IPv4 address. After a .link rename
