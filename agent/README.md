@@ -309,10 +309,10 @@ The apply path is in `internal/apply`. It never edits a live file in place and n
 | --- | --- |
 | Stage | Render into `<state-root>/generations/<n>/files/`, add the mode 0600 camera env file from `secrets.yaml`, and write a manifest |
 | Validate | Run `nft -c`, `dnsmasq --test`, `chronyd -p`, and the pinned Frigate config check with `--env-file` when cameras need URL substitution |
-| Write | Atomically replace only live files whose content, mode or owning unit changed, including the live camera env file |
+| Write | Atomically replace only live files whose content, mode or owning unit changed, plus any live file that is missing or differs from the render (drift), including the live camera env file |
 | Udev | When the generation has `.link` files, run `udevadm control --reload`, trigger an add event for network devices, and wait up to 10 seconds for every parsed `Name=` |
 | Units | Stop units whose files disappear, run `systemctl daemon-reload` when a unit or its config changed, enable every rendered unit and verify `is-enabled`, then restart an active changed unit or start an inactive one in firewall, DHCP, time, network, Frigate order |
-| Health | Probe links, addresses with a bounded wait for the DHCP lease after a rename, the DHCP listener on `cam0`, chrony with the rendered config, the firewall table, the loopback Frigate version API when its unit is present, and any caller-supplied probe |
+| Health | Probe links, addresses with a bounded wait for the DHCP lease after a rename, the DHCP listener on `cam0`, chrony with the rendered config, the firewall table, the loopback Frigate version API when its unit is present, the running Frigate record block after a restart, and any caller-supplied probe |
 | Commit | Mark the generation applied and move `<state-root>/current` |
 
 Unit enablement has two lifecycle owners. The installer enables every unit it installs through one
@@ -321,6 +321,15 @@ verified step. Apply enables a unit whose unit file it renders, which is current
 before it starts the unit and disables the rendered unit when its files disappear. A disabled
 rendered unit fails the apply with the reboot consequence named; it is never made active only for
 the current boot.
+
+Before it builds the plan, apply compares every generated file with the live file. A missing or
+different file is drift and is written even when the generation manifest already records the desired
+hash. When the Frigate config file matches on disk, apply asks the loopback `GET /api/config` for the
+running record block and restarts `bittern-frigate.service` when `record.enabled`,
+`record.continuous.days` or `record.motion.days` differ. The health gate verifies the same three
+values after the restart with a bounded retry; a persistent difference fails at
+`health:frigate-recording` with the field, the live value and the expected value. A converged
+appliance still writes, starts and restarts nothing.
 
 The active journal at `<state-root>/journal.json` records the last completed step. A rerun continues
 from that step. On a live failure the previous generation is written back and its units restarted;

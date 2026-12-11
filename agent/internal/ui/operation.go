@@ -22,6 +22,12 @@ const (
 
 	operationKindApply = "apply"
 
+	// operationFailureRecordingConfig marks an apply that failed because the
+	// running Frigate record block differs from the generated one. The exact
+	// field, live value and expected value stay in Failure and in the
+	// frigate-recording health probe under Result.Health.
+	operationFailureRecordingConfig = "recording-config"
+
 	operationStateRunning    = "running"
 	operationStateSucceeded  = "succeeded"
 	operationStateFailed     = "failed"
@@ -288,6 +294,14 @@ func (m *operationManager) finish(result apply.Result, runErr error, snapshots [
 		next.FailureKind = "camera-settings"
 		next.Failure = validation.ownerMessage()
 		next.FailureDetail = validation.detail()
+	}
+	if result.FailingStep == "health:"+apply.FrigateRecordingProbeName {
+		// The engine answered but loaded a different record block. Failure
+		// already names the field, the live value and the expected value. The
+		// Result health list holds the final probe outcome, which is the
+		// rollback result after a successful restore, so it is not the place
+		// to recover the forward mismatch detail.
+		next.FailureKind = operationFailureRecordingConfig
 	}
 	if next.Failure == "" && runErr != nil {
 		next.Failure = runErr.Error()
@@ -730,6 +744,8 @@ func probeLabel(probe apply.Probe) string {
 	switch probe.Kind {
 	case apply.ProbeHTTP:
 		return "the recording service"
+	case apply.ProbeFrigateRecording:
+		return "the running recording settings"
 	case apply.ProbeLink:
 		switch probe.Target {
 		case "lan0":

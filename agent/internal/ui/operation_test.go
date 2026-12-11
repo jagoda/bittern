@@ -64,6 +64,8 @@ func (a *blockingOperationApplier) callCount() int {
 
 type failingOperationApplier struct {
 	failingStep string
+	failure     string
+	health      []apply.ProbeResult
 }
 
 func (a failingOperationApplier) Apply(ctx context.Context, request ApplyRequest) error {
@@ -73,15 +75,24 @@ func (a failingOperationApplier) Apply(ctx context.Context, request ApplyRequest
 
 func (a failingOperationApplier) ApplyWithProgress(_ context.Context, _ ApplyRequest, progress func(apply.StepProgress)) (apply.Result, error) {
 	step := apply.Step{Key: a.failingStep, Kind: "restart", Unit: "bittern-frigate.service"}
+	if strings.HasPrefix(a.failingStep, "health:") {
+		step.Kind = "health"
+		step.Probe = apply.Probe{Kind: apply.ProbeFrigateRecording}
+	}
 	if progress != nil {
 		progress(apply.StepProgress{Phase: "apply", Index: 5, Total: 9, Completed: 5, Step: step})
+	}
+	failure := a.failure
+	if failure == "" {
+		failure = "health check frigate-api failed: connection refused"
 	}
 	return apply.Result{
 		Status:             apply.StatusRolledBack,
 		Generation:         4,
 		PreviousGeneration: 3,
 		FailingStep:        a.failingStep,
-		Failure:            "health check frigate-api failed: connection refused",
+		Failure:            failure,
+		Health:             append([]apply.ProbeResult(nil), a.health...),
 	}, context.Canceled
 }
 
@@ -233,6 +244,52 @@ func TestFailedApplyResultNamesTheFailingStep(t *testing.T) {
 	}
 	if record.Result == nil || record.Result.PreviousGeneration != 3 {
 		t.Fatalf("operation result did not record the restored generation: %+v", record.Result)
+	}
+}
+
+func TestOperationClassifiesRecordingConfigFailure(t *testing.T) {
+	const detail = "health check frigate-recording failed: the running Frigate record block does not match the generated configuration: record.continuous.days: the running Frigate reports 0, the generated configuration expects 14"
+	stateRoot := t.TempDir()
+	server, client := newTestServer(t, Options{
+		Applier: failingOperationApplier{
+			failingStep: "health:" + apply.FrigateRecordingProbeName,
+			failure:     detail,
+			// A rollback that restored a verifiable engine leaves the final
+			// probe passed; the forward mismatch stays in Failure.
+			health: []apply.ProbeResult{{
+				Name:   apply.FrigateRecordingProbeName,
+				Kind:   apply.ProbeFrigateRecording,
+				Status: apply.ProbePassed,
+			}},
+		},
+		StateRoot: stateRoot,
+	})
+	completeToReview(t, client, server.URL)
+
+	status, body := postPage(t, client, server.URL+"/ui/wizard/apply", url.Values{})
+	if status != http.StatusOK {
+		t.Fatalf("result status = %d\n%s", status, body)
+	}
+	assertContains(t, body, "Checking the running recording settings", "Technical details", "Reported error", "record.continuous.days", "the running Frigate reports 0", "the generated configuration expects 14")
+
+	record, err := readOperation(stateRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record == nil {
+		t.Fatal("no operation record")
+	}
+	if record.FailureKind != operationFailureRecordingConfig {
+		t.Fatalf("failure kind = %q, want %q", record.FailureKind, operationFailureRecordingConfig)
+	}
+	if record.Failure != detail {
+		t.Fatalf("failure = %q, want the field-level detail", record.Failure)
+	}
+	if record.FailingStepLabel != "Checking the running recording settings" {
+		t.Fatalf("failing step label = %q, want the running recording settings", record.FailingStepLabel)
+	}
+	if record.Result == nil || len(record.Result.Health) != 1 || record.Result.Health[0].Name != apply.FrigateRecordingProbeName {
+		t.Fatalf("result health does not carry the record probe: %+v", record.Result)
 	}
 }
 

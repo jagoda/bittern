@@ -285,12 +285,12 @@ func defaultTarget(source string) (Target, error) {
 		return Target{Source: clean, Destination: "etc/dnsmasq.d/bittern-reservation.conf", Unit: "dnsmasq.service", Check: CheckDnsmasq}, nil
 	case clean == "chrony/chrony.conf":
 		return Target{Source: clean, Destination: "etc/chrony/chrony.conf", Unit: "chrony.service", Check: CheckChrony}, nil
-	case clean == "frigate/config.yml":
+	case clean == frigateConfigSource:
 		image, err := render.FrigateImageReference()
 		if err != nil {
 			return Target{}, err
 		}
-		return Target{Source: clean, Destination: "var/lib/bittern/frigate/config.yml", Unit: "bittern-frigate.service", Check: CheckFrigate, Image: image}, nil
+		return Target{Source: clean, Destination: frigateConfigDestination, Unit: "bittern-frigate.service", Check: CheckFrigate, Image: image}, nil
 	case clean == "frigate/cameras.env":
 		return Target{Source: clean, Destination: "var/lib/bittern/frigate/cameras.env", Unit: "bittern-frigate.service"}, nil
 	case clean == "compose/compose.yaml":
