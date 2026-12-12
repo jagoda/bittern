@@ -225,6 +225,18 @@
   },
   {
     "route": "status",
+    "path": "/ui/status?apply=failed",
+    "flow": "auth",
+    "variant": "apply-failed"
+  },
+  {
+    "route": "status",
+    "path": "/ui/status?apply=rolled-back",
+    "flow": "auth",
+    "variant": "apply-rolled-back"
+  },
+  {
+    "route": "status",
     "path": "/ui/status?update=baseline",
     "flow": "auth",
     "variant": "update-baseline"

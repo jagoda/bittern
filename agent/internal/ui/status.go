@@ -63,7 +63,16 @@ func (p MockStatusProvider) Status(_ context.Context, state string) status.Docum
 // MockStatusDocument builds a status document for every documented overall
 // state. Unknown fields stay nil so the page cannot present invented values.
 func MockStatusDocument(state string, now time.Time) status.Document {
-	hint, updateHint, _ := strings.Cut(state, "|")
+	parts := strings.SplitN(state, "|", 3)
+	hint := parts[0]
+	updateHint := ""
+	applyHint := ""
+	if len(parts) > 1 {
+		updateHint = parts[1]
+	}
+	if len(parts) > 2 {
+		applyHint = parts[2]
+	}
 	var document status.Document
 	switch status.State(hint) {
 	case status.StateBooting:
@@ -78,7 +87,31 @@ func MockStatusDocument(state string, now time.Time) status.Document {
 		document = mockReady(now)
 	}
 	applyMockUpdate(&document, updateHint, now)
+	applyMockApply(&document, applyHint, now)
 	return document
+}
+
+// applyMockApply previews the latest terminal apply outcome without inventing
+// an appliance record. It is selected only by the preview apply query in a mock
+// build. The outcome stays independent of the overall state, as the status
+// contract requires.
+func applyMockApply(document *status.Document, hint string, now time.Time) {
+	switch hint {
+	case "failed":
+		document.Sections.Render.ApplyState = status.ApplyFailed
+		document.Sections.Render.ApplyFailureKind = operationFailureRecordingConfig
+		document.Sections.Render.ApplyFailure = "health check frigate-recording failed: the running Frigate record block does not match the generated configuration: record.continuous.days: the running Frigate reports 0, the generated configuration expects 14"
+		finished := now.Add(-3 * time.Minute).UTC()
+		document.Sections.Render.ApplyFinishedAt = &finished
+	case "rolled-back":
+		document.Sections.Render.ApplyState = status.ApplyRolledBack
+		document.Sections.Render.ApplyFailureKind = operationFailureRecordingConfig
+		document.Sections.Render.ApplyFailure = "health check frigate-recording failed: the generated configuration expects 14"
+		finished := now.Add(-3 * time.Minute).UTC()
+		document.Sections.Render.ApplyFinishedAt = &finished
+	case "failed-no-detail":
+		document.Sections.Render.ApplyState = status.ApplyFailed
+	}
 }
 
 // applyMockUpdate previews the update card states without inventing a real
@@ -400,6 +433,7 @@ func mockBase(now time.Time) status.Document {
 			Time: mockTimeOK(now),
 			Render: status.RenderSection{
 				State:      status.SectionOK,
+				ApplyState: status.ApplyApplied,
 				FileCount:  4,
 				LastRender: &lastRender,
 				Validation: []status.RenderCheck{

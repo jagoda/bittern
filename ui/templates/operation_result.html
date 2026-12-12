@@ -99,6 +99,11 @@
   <h2>The new configuration was not applied</h2>
   <p>{{.Operation.Failure}}</p>
   <p>Correct this camera on the review page, then apply again. Nothing on the appliance has changed.</p>
+  {{else if eq .Operation.FailureKind "recording-config"}}
+  <h2>The recording service kept different settings</h2>
+  <p>Bittern saved the new configuration, but the recording service did not load the new recording settings.</p>
+  {{if eq .Operation.State "rolled-back"}}<p>Bittern restored the previous configuration, so recording continues with the settings it had before.</p>{{else}}<p>No restore of the previous configuration is recorded, so the appliance may be running a mix of old and new settings.</p>{{end}}
+  <p>Review the configuration, then apply it again.</p>
   {{else}}
   <h2>The new configuration was not applied</h2>
   {{if .Operation.FailingStepLabel}}<p>The apply stopped at {{.Operation.FailingStepLabel}}. Open status to see what needs attention, then return to review and apply again.</p>{{else}}<p>Open status to see what needs attention, then return to review and apply again.</p>{{end}}

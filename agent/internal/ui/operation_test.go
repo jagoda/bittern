@@ -271,6 +271,7 @@ func TestOperationClassifiesRecordingConfigFailure(t *testing.T) {
 		t.Fatalf("result status = %d\n%s", status, body)
 	}
 	assertContains(t, body, "Checking the running recording settings", "Technical details", "Reported error", "record.continuous.days", "the running Frigate reports 0", "the generated configuration expects 14")
+	assertContains(t, body, "The recording service kept different settings", "did not load the new recording settings", "Bittern restored the previous configuration", "Review the configuration, then apply it again.")
 
 	record, err := readOperation(stateRoot)
 	if err != nil {
