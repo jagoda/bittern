@@ -83,13 +83,15 @@ setup_token: ${SETUP_TOKEN}
 tls: {}
 `;
 
-// The recordings fixture is anchored to the harness clock, captured once so a
-// run that crosses midnight still asks the same day. The recorded hours and
-// the gap are fixed relative to that day, so the browser walk never depends on
-// a real Frigate, a camera, or the wall clock moving during a case.
+// The recordings fixture is anchored to the previous UTC day, captured once so
+// a run that crosses midnight still asks the same day. The previous day keeps
+// the fixture's recorded hours in the past, so the page does not read them as
+// outside today when the check runs before 10:30. The recorded hours and the
+// gap are fixed relative to that day, so the browser walk never depends on a
+// real Frigate, a camera, or the wall clock moving during a case.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLAYBACK_FIXTURE_DIR = path.join(HERE, "fixtures", "playback");
-export const PLAYBACK_CLOCK = new Date();
+export const PLAYBACK_CLOCK = new Date(Date.now() - 24 * 60 * 60 * 1000);
 export const PLAYBACK_DAY = PLAYBACK_CLOCK.toISOString().slice(0, 10);
 const playbackDayStart = Date.UTC(
   PLAYBACK_CLOCK.getUTCFullYear(),
