@@ -169,10 +169,10 @@ The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 | desktop | 1280 by 800 |
 | desktop-wide | 1920 by 1080 |
 
-The manifest has 71 screens from 22 routes, so each run checks 284 route-width screens and writes
-284 default full-page screenshots, plus an `-expanded` copy for each screen with a closed
+The manifest has 78 screens from 22 routes, so each run checks 312 route-width screens and writes
+312 default full-page screenshots, plus an `-expanded` copy for each screen with a closed
 disclosure. Four fresh daemons add one status install-in-progress screenshot per width, so the
-review set is 288 images. The `landing` field on the wizard, live and status entries records which device state
+review set is 316 images. The `landing` field on the wizard, live and status entries records which device state
 treats that screen as its default; the routing checks above use the same three states. Thirty-seven
 status variants cover the five overall states, the update card, the typed update start failures, the
 recovery states, and the failed and rolled-back apply banners: factory baseline with an offered
@@ -238,7 +238,7 @@ the floor, so a control that matches both a 44 role and the floor gets 44. The s
 A failure names the role and the measured size, for example `a "Refresh now" is 99x32, below the
 44x44 navigation target`. A control in the floor role between 24 and 43 warns instead, so an inline
 prose link stays visible as advisory without failing the run. The current templates have no inline
-prose links, so a clean run reports 0 failures and 0 warnings across the 284 route-width screens; the
+prose links, so a clean run reports 0 failures and 0 warnings across the 312 route-width screens; the
 state links and every back link are in a 44 role.
 
 `routes.json` covers every `Responsive` row in `agent/internal/ui/routes.go`, plus all five status
