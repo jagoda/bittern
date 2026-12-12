@@ -15,6 +15,16 @@
   {{end}}
 </section>
 
+{{with applyNotice .Status.Sections.Render .Zone}}
+<section id="status-apply-alert" class="{{.Class}} status-wide" aria-labelledby="status-apply-heading">
+  <h2 id="status-apply-heading">{{.Heading}}</h2>
+  {{range .Paragraphs}}<p>{{.}}</p>
+  {{end}}
+  {{if .Attempt}}<p class="meta">Last attempt {{.Attempt}}.</p>{{end}}
+  <p class="action-links"><a href="/ui/wizard/review">{{.ActionLabel}}</a></p>
+</section>
+{{end}}
+
 <section class="card status-wide" aria-labelledby="status-config">
   <div class="section-heading">
     <h2 id="status-config">Configuration</h2>
@@ -275,6 +285,12 @@
     <dd><code>{{.Status.Sections.Config.State}}</code></dd>
     <dt>Configuration files state</dt>
     <dd><code>{{.Status.Sections.Render.State}}</code></dd>
+    {{if .Status.Sections.Render.ApplyState}}<dt>Last configuration change</dt>
+    <dd><code>{{.Status.Sections.Render.ApplyState}}</code></dd>{{end}}
+    {{if .Status.Sections.Render.ApplyFinishedAt}}<dt>Last attempt finished</dt>
+    <dd>{{localTimePtr .Status.Sections.Render.ApplyFinishedAt .Zone}}</dd>{{end}}
+    {{if .Status.Sections.Render.ApplyFailure}}<dt>Last attempt reported</dt>
+    <dd>{{.Status.Sections.Render.ApplyFailure}}</dd>{{end}}
     <dt>Saved version</dt>
     <dd>{{ptrString .Status.Sections.Render.Generation}}</dd>
     <dt>Files written</dt>

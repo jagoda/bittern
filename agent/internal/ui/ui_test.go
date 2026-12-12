@@ -1136,6 +1136,172 @@ func TestStatusPageDoesNotInventUnknownValues(t *testing.T) {
 	assertContains(t, ready, "192.168.1.50/24", "10.77.0.1/24", "Intel N100")
 }
 
+func statusApplyBanner(body string) string {
+	start := strings.Index(body, `<section id="status-apply-alert"`)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(body[start:], "</section>")
+	if end < 0 {
+		return body[start:]
+	}
+	return body[start : start+end]
+}
+
+func applyOutcomeDocument(applyState status.ApplyState, kind, failure string, finished *time.Time) status.Document {
+	document := MockStatusDocument(string(status.StateReady), testNow)
+	document.Sections.Render.ApplyState = applyState
+	document.Sections.Render.ApplyFailureKind = kind
+	document.Sections.Render.ApplyFailure = failure
+	document.Sections.Render.ApplyFinishedAt = finished
+	return document
+}
+
+func TestStatusPageShowsApplyOutcomeBanner(t *testing.T) {
+	finished := testNow.Add(-3 * time.Minute)
+	const rawFailure = "health check frigate-recording failed: record.continuous.days: the running Frigate reports 0, the generated configuration expects 14"
+
+	tests := []struct {
+		name        string
+		document    status.Document
+		wantClass   string
+		wantHeading string
+		want        []string
+		notWant     []string
+	}{
+		{
+			name:        "failed with no completed restore",
+			document:    applyOutcomeDocument(status.ApplyFailed, operationFailureRecordingConfig, rawFailure, &finished),
+			wantClass:   "alert",
+			wantHeading: "The last configuration change did not finish",
+			want: []string{
+				"recording service did not load the new recording settings",
+				"No restore of the previous configuration is recorded",
+				"Last attempt 14 Nov 2026, 11:57 UTC.",
+				`href="/ui/wizard/review"`,
+				"Review configuration",
+			},
+			notWant: []string{"record.continuous.days", "recording-config"},
+		},
+		{
+			name:        "rolled back",
+			document:    applyOutcomeDocument(status.ApplyRolledBack, operationFailureRecordingConfig, rawFailure, &finished),
+			wantClass:   "notice notice-degraded",
+			wantHeading: "The last configuration change was undone",
+			want: []string{
+				"Bittern restored the previous configuration",
+				"recording continues with the settings the appliance had before",
+				"Last attempt 14 Nov 2026, 11:57 UTC.",
+				`href="/ui/wizard/review"`,
+			},
+			notWant: []string{"record.continuous.days", "recording-config"},
+		},
+		{
+			name:        "older response with no outcome detail",
+			document:    applyOutcomeDocument(status.ApplyFailed, "", "", nil),
+			wantClass:   "alert",
+			wantHeading: "The last configuration change did not finish",
+			want: []string{
+				"Bittern could not confirm the new configuration",
+				"The appliance may be running a mix of old and new settings",
+				"Review configuration",
+			},
+			notWant: []string{"Last attempt", "Last attempt finished", "Last attempt reported", "Not yet"},
+		},
+		{
+			name:        "rolled back with no attempt time",
+			document:    applyOutcomeDocument(status.ApplyRolledBack, "", "", nil),
+			wantClass:   "notice notice-degraded",
+			wantHeading: "The last configuration change was undone",
+			want: []string{
+				"it restored the previous configuration",
+				"The change you asked for is not active",
+				"Review configuration",
+			},
+			notWant: []string{"Last attempt", "Last attempt finished", "Last attempt reported", "Not yet", "Unknown"},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			server, client := newTestServer(t, Options{Status: fixedStatusProvider{document: testCase.document}})
+			statusCode, body := getPage(t, client, server.URL+"/ui/status")
+			if statusCode != http.StatusOK {
+				t.Fatalf("status page: %d", statusCode)
+			}
+			banner := statusApplyBanner(body)
+			if banner == "" {
+				t.Fatal("the apply outcome banner is missing")
+			}
+			if !strings.Contains(banner, `class="`+testCase.wantClass+` status-wide"`) {
+				t.Fatalf("banner class is not %q:\n%s", testCase.wantClass, banner)
+			}
+			assertContains(t, banner, testCase.wantHeading)
+			for _, value := range testCase.want {
+				assertContains(t, banner, value)
+			}
+			for _, value := range testCase.notWant {
+				if strings.Contains(banner, value) {
+					t.Fatalf("banner contains %q:\n%s", value, banner)
+				}
+			}
+		})
+	}
+}
+
+func TestStatusPageKeepsApplyFailureDetailInTechnicalDetails(t *testing.T) {
+	finished := testNow.Add(-3 * time.Minute)
+	const rawFailure = "health check frigate-recording failed: record.continuous.days: the running Frigate reports 0, the generated configuration expects 14"
+	document := applyOutcomeDocument(status.ApplyFailed, operationFailureRecordingConfig, rawFailure, &finished)
+	server, client := newTestServer(t, Options{Status: fixedStatusProvider{document: document}})
+	_, body := getPage(t, client, server.URL+"/ui/status")
+
+	assertContains(t, body,
+		"<dt>Last configuration change</dt>",
+		"<dd><code>failed</code></dd>",
+		"<dt>Last attempt finished</dt>",
+		"<dt>Last attempt reported</dt>",
+		rawFailure,
+	)
+	details := strings.Index(body, `id="status-technical-details"`)
+	failure := strings.Index(body, rawFailure)
+	if details < 0 || failure < details {
+		t.Fatal("the raw apply failure is not inside Technical details")
+	}
+	if strings.Contains(statusApplyBanner(body), rawFailure) {
+		t.Fatal("the raw apply failure leaked into the page banner")
+	}
+}
+
+func TestStatusPageOmitsAnApplyBannerWhenTheAttemptCommitted(t *testing.T) {
+	for _, state := range []status.ApplyState{status.ApplyApplied, status.ApplyNotApplied, status.ApplyApplying, status.ApplyRollingBack} {
+		t.Run(string(state), func(t *testing.T) {
+			document := applyOutcomeDocument(state, operationFailureRecordingConfig, "old detail", nil)
+			server, client := newTestServer(t, Options{Status: fixedStatusProvider{document: document}})
+			_, body := getPage(t, client, server.URL+"/ui/status")
+			if banner := statusApplyBanner(body); banner != "" {
+				t.Fatalf("a non-terminal or committed attempt rendered a banner:\n%s", banner)
+			}
+		})
+	}
+}
+
+func TestStatusPagePreviewPreservesTheApplyHint(t *testing.T) {
+	server, client := newTestServer(t, Options{
+		Status:      MockStatusProvider{Now: func() time.Time { return testNow }},
+		MockPreview: true,
+	})
+	statusCode, body := getPage(t, client, server.URL+"/ui/status?apply=failed")
+	if statusCode != http.StatusOK {
+		t.Fatalf("status page: %d", statusCode)
+	}
+	assertContains(t, body,
+		"The last configuration change did not finish",
+		`id="update-card-live" hx-get="/ui/status/updates/fragment?apply=failed&amp;state=ready"`,
+		`href="/ui/status?apply=failed&amp;state=ready"`,
+	)
+}
+
 func TestStatusPageDescribesEveryStorageDetailState(t *testing.T) {
 	tests := []struct {
 		name        string
