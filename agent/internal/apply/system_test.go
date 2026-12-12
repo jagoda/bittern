@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -231,5 +234,154 @@ func TestChronyCheckFileFailsWhenTheDirectoryIsMissing(t *testing.T) {
 	}
 	if want := "create chrony check file in " + directory; !strings.Contains(err.Error(), want) {
 		t.Fatalf("error = %v, want it to name %q", err, want)
+	}
+}
+
+func TestReadLiveFileReportsContentModeAndMissing(t *testing.T) {
+	system := &ExecSystem{}
+	path := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(path, []byte("record:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, mode, err := system.ReadLiveFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "record:\n" || mode != 0o600 {
+		t.Fatalf("ReadLiveFile = %q mode %04o, want content and 0600", data, mode)
+	}
+	if _, _, err := system.ReadLiveFile(path + ".missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing live file error = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestProbeFrigateRecordingMatchesTheRunningBlock(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		fmt.Fprint(w, `{"record":{"enabled":true,"continuous":{"days":30},"motion":{"days":14}}}`)
+	}))
+	defer server.Close()
+
+	expect := FrigateRecord{Enabled: true, ContinuousDays: 30, MotionDays: 14}
+	system := &ExecSystem{HTTPClient: server.Client(), RecordingProbeTimeout: 200 * time.Millisecond, RecordingProbeInterval: 5 * time.Millisecond}
+	result := system.ProbeHealth(Probe{
+		Name:   FrigateRecordingProbeName,
+		Kind:   ProbeFrigateRecording,
+		Target: server.URL + "/api/config",
+		Expect: &expect,
+	})
+	if result.Status != ProbePassed {
+		t.Fatalf("record probe = %+v, want passed", result)
+	}
+	if len(paths) != 1 || paths[0] != "/api/config" {
+		t.Fatalf("record probe requested %v, want /api/config", paths)
+	}
+}
+
+func TestProbeFrigateRecordingNamesFieldLiveAndExpected(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"record":{"enabled":true,"continuous":{"days":0},"motion":{"days":14}}}`)
+	}))
+	defer server.Close()
+
+	expect := FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14}
+	system := &ExecSystem{HTTPClient: server.Client(), RecordingProbeTimeout: 50 * time.Millisecond, RecordingProbeInterval: 5 * time.Millisecond}
+	result := system.ProbeHealth(Probe{
+		Name:   FrigateRecordingProbeName,
+		Kind:   ProbeFrigateRecording,
+		Target: server.URL + "/api/config",
+		Expect: &expect,
+	})
+	if result.Status != ProbeFailed {
+		t.Fatalf("mismatched record probe = %+v, want failed", result)
+	}
+	for _, want := range []string{
+		"record.continuous.days",
+		"the running Frigate reports 0",
+		"the generated configuration expects 14",
+		"docker inspect frigate",
+	} {
+		if !strings.Contains(result.Reason, want) {
+			t.Errorf("reason does not name %q:\n%s", want, result.Reason)
+		}
+	}
+}
+
+func TestProbeFrigateRecordingRetriesUntilTheEngineLoads(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) < 3 {
+			fmt.Fprint(w, `{"record":{"enabled":true,"continuous":{"days":0},"motion":{"days":14}}}`)
+			return
+		}
+		fmt.Fprint(w, `{"record":{"enabled":true,"continuous":{"days":14},"motion":{"days":14}}}`)
+	}))
+	defer server.Close()
+
+	expect := FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14}
+	system := &ExecSystem{HTTPClient: server.Client(), RecordingProbeTimeout: time.Second, RecordingProbeInterval: 5 * time.Millisecond}
+	result := system.ProbeHealth(Probe{
+		Name:   FrigateRecordingProbeName,
+		Kind:   ProbeFrigateRecording,
+		Target: server.URL + "/api/config",
+		Expect: &expect,
+	})
+	if result.Status != ProbePassed {
+		t.Fatalf("record probe did not wait for the engine to load: %+v", result)
+	}
+	if calls.Load() < 3 {
+		t.Fatalf("record probe read the engine %d times, want at least 3", calls.Load())
+	}
+}
+
+func TestProbeFrigateRecordingDoesNotCallAnUnreachableEngineAConfigMismatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{}`)
+	}))
+	url := server.URL + "/api/config"
+	server.Close()
+
+	expect := FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14}
+	system := &ExecSystem{HTTPClient: &http.Client{Timeout: time.Second}, RecordingProbeTimeout: 50 * time.Millisecond, RecordingProbeInterval: 5 * time.Millisecond}
+	result := system.ProbeHealth(Probe{
+		Name:   FrigateRecordingProbeName,
+		Kind:   ProbeFrigateRecording,
+		Target: url,
+		Expect: &expect,
+	})
+	if result.Status != ProbeFailed {
+		t.Fatalf("unreachable engine probe = %+v, want failed", result)
+	}
+	if !strings.Contains(result.Reason, "did not answer GET /api/config") {
+		t.Fatalf("reason = %q, want an unreachable message", result.Reason)
+	}
+	for _, unwanted := range []string{"does not match the generated configuration", "record.continuous.days"} {
+		if strings.Contains(result.Reason, unwanted) {
+			t.Fatalf("unreachable engine was reported as a config mismatch: %s", result.Reason)
+		}
+	}
+}
+
+func TestReadRecordingConfigDistinguishesNoEvidenceFromAMissingBlock(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/missing" {
+			http.Error(w, "nope", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+
+	system := &ExecSystem{HTTPClient: server.Client()}
+	view, _, ok := system.readRecordingConfig(server.URL)
+	if !ok {
+		t.Fatal("a 200 response without a record block was treated as no evidence")
+	}
+	if view.Matches(FrigateRecord{Enabled: true, ContinuousDays: 14, MotionDays: 14}) {
+		t.Fatal("an empty record block matched the generated record")
+	}
+	if _, _, ok := system.readRecordingConfig(server.URL + "/missing"); ok {
+		t.Fatal("an HTTP error was treated as a usable engine view")
 	}
 }

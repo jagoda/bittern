@@ -111,6 +111,7 @@ python3 tests/qemu/run.py firstboot --stock-names  # first boot from udev stock 
 python3 tests/qemu/run.py firstboot --clean-network  # no network files, empty resolver, external DNS black-holed
 python3 tests/qemu/run.py adoption # adopt a DHCP camera through discovery, credentials and a reservation
 python3 tests/qemu/run.py update  # beta kit, two signed generations, rollback and three rejections
+python3 tests/qemu/run.py update --camera  # the same update with one camera and live Frigate retention
 ```
 
 Add `--keep` to `boot`, `test`, or `firstboot` to leave the guests running after the command.
@@ -327,6 +328,50 @@ A payload without the networkd-first order and the address gate fails this scena
 older firstboot scenario still passes, because that scenario starts the oneshot after the guest has
 finished booting.
 
+## Recording retention and coverage
+
+Three post-apply checks read the `record` block back, because a healthy container and a working
+snapshot do not prove that the engine keeps footage. All three run from `assert_applied`, so
+`firstboot` and `adoption` both carry them, and none of them assumes a camera count: the scenario
+declares how many cameras its wizard adds.
+
+| Check | Source | Failure it catches |
+| --- | --- | --- |
+| Rendered `record` block | `/var/lib/bittern/frigate/config.yml` on the guest, exact rendered text for `enabled`, `continuous.days`, `motion.days`, `alerts.retain.days` and `detections.retain.days` | A renderer change that drops a retention key or writes a day count other than `storage.recording.retention_days` |
+| Live `record` block | `GET http://127.0.0.1:5000/api/config` from the guest, JSON parsed by the harness | An engine that does not accept the rendered block, or keeps a different retention than the applied file |
+| Segment coverage | `GET http://127.0.0.1:5000/api/camera_1/recordings?after=&before=` from the guest | Event-only recording: the container is healthy, the snapshot works, the status is ready, and no segments are written |
+
+`storage.recording.retention_days` is read from `/etc/bittern/appliance.yaml` in the guest and not
+hardcoded. The schema makes the line required, so its absence fails. The guest has `curl` but no
+`jq`; port 5000 is Frigate's unauthenticated internal API, bound to loopback by
+`defaults/frigate.yaml` and used by `bitternd` under [ADR 0016](../../docs/adr/0016-bittern-owns-frigate-config.md),
+so no login is needed. The live check waits up to 120 s for `/api/config` to carry a `record` block,
+because a restarted container answers before Frigate has loaded its configuration, and it fails at
+once on a block whose values differ. Evidence is in `frigate-record-retention.txt` and
+`recording-coverage.txt` in the scenario log, and the phase detail in `summary.json` carries the
+compared days and the covered seconds.
+
+The coverage check never claims "one hour of footage". A QEMU run has a few minutes, so it judges
+the window the current engine process has actually been up, starting no earlier than the apply and
+trimming 15 s at each edge for the stream open and the segment still being written. The window must
+reach 120 s; the harness waits up to 180 s for that, which adds about a minute and a half to the
+assertions phase after the Docker restart. Coverage below 90 percent of the window fails:
+
+```text
+continuous recording covers 41% of the 120s the engine was up (49s in 5 segments), expected at
+least 90%. Frigate is healthy and the snapshot works, so the engine runs; coverage this low means
+it is not writing segments for the whole window: event-only recording, a camera input without the
+record role, or a media path that cannot take writes.
+```
+
+When the window cannot be reached in time, the check is skipped loudly and never passes silently:
+`qemu-harness: skip: ...` is printed and the reason is listed under `skips` in `summary.json`.
+
+The update path runs the same two block checks, not the coverage check, in
+`run.py update --camera`: once after the first install and again after generation 2 restarts Frigate
+with the candidate renderer. The default `run.py update` configures no camera, so it asserts the
+absence of a Frigate config and records a skip. See [the update scenario](#update-scenario).
+
 ## Adoption scenario
 
 `run.py adoption` proves the BIT-008 POC slice on the same two guests. It runs the installer, first
@@ -448,14 +493,38 @@ differences:
 
 - It configures no camera. `frigateConfigured` is false, so the plan has no Frigate stop, image or
   start step, `backup-data` records `not-configured`, and the Frigate health probe is not run. The
-  Frigate database snapshot and restore are not covered.
+  Frigate database snapshot and restore are not covered. The camera variant below covers them.
+- It does not assert the Frigate `record` retention block, rendered or live. With no camera the
+  renderer emits no Frigate config, compose file or unit, so neither exists. The phase asserts that
+  absence and records the gap under `skips` in `summary.json`; `firstboot` and `adoption` run both
+  checks after an apply, and the mapping itself is covered by the golden renders in
+  `tests/render/*/expected/frigate/`. See
+  [the record retention note](../../docs/notes/2026-12-09-qemu-record-retention.md).
 - It uses the kit's install path alone for the trust store and channel. The scenario fails if the
-  image trust store exists or if `appliance.yaml` changes after first boot, so either former
-  workaround cannot be reintroduced silently.
+  image trust store exists or if `appliance.yaml` changes after the scenario records its digest, so
+  either former workaround cannot be reintroduced silently.
 
-The scenario is opt-in and not part of `make check`. On 2026-11-22 the original run passed in the
-development container with KVM in 80.2 s wall time, and the kit-only rerun passed with exit 0. The
-phases and the guest evidence are in
+`run.py update --camera` (`make qemu-update-camera`) is the camera variant. It does the same work
+and inserts one phase after the baseline agent: the setup wizard configures one fixture camera
+through `drive_wizard(second_camera=False)`, the same path `firstboot` uses, so no step writes
+`appliance.yaml` by hand. The scenario then re-records the config digest anchor that the camera apply
+moved. The first install has a rendered Frigate config and a running engine, and both the rendered
+block and `GET /api/config` are asserted after the first install and again after generation 2
+restarts Frigate with the candidate renderer. That is the retention assertion issue #3 item 4 asks
+for, after an apply and after an update on the same device.
+
+The variant is slower. It pulls the pinned image, starts Frigate in the camera apply, and restarts it
+in the stop, image, apply and start steps of generations 1 and 2 and of the generation 3 rollback.
+Expect roughly 6 to 8 minutes on KVM against the 80 s of the default scenario. It has not been run
+yet; see [the record retention note](../../docs/notes/2026-12-09-qemu-record-retention.md).
+
+Because a camera is configured, the variant also reaches paths the default scenario declares out of
+scope: the Frigate database snapshot and restore (`backup-data`), the image step, and the Frigate
+health probe inside the update transaction.
+
+The update targets are opt-in and not part of `make check`. On 2026-11-22 the original run passed in
+the development container with KVM in 80.2 s wall time, and the kit-only rerun passed with exit 0.
+The phases and the guest evidence are in
 [the update scenario note](../../docs/notes/2026-11-22-qemu-update-scenario.md) and
 [the wave three note](../../docs/notes/2026-11-22-beta-kit-wave-three.md).
 
@@ -513,8 +582,10 @@ and snapshot reset without a vendor appliance.
   host container still cannot initialize netlink.
 - The baseline snapshot is taken before the image prewarm, so each `loadvm` discards the pulled
   image and the next run downloads it again during first boot.
-- The update scenario configures no camera, so it does not exercise the Frigate database snapshot or
-  restore, the image step, or the Frigate health probe. Those remain BIT-009 slice three work.
+- The update transaction with a camera is a separate target. `run.py update` configures no camera,
+  so by itself it does not exercise the Frigate database snapshot or restore, the image step, or the
+  Frigate health probe. `run.py update --camera` does, and has not been run yet; see
+  [the record retention note](../../docs/notes/2026-12-09-qemu-record-retention.md).
 - The TCG fallback has never completed a boot.
 
 Related: [tests README](../README.md), [QEMU harness note](../../docs/notes/2026-11-14-qemu-harness.md),

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import html
@@ -1505,6 +1506,26 @@ FRIGATE_MANIFEST = json.loads(
 )
 FRIGATE_IMAGE_REFERENCE = FRIGATE_MANIFEST["image"]["reference"]
 FRIGATE_IMAGE_DIGEST = FRIGATE_MANIFEST["image"]["digest"]
+# Frigate's internal API. defaults/frigate.yaml binds it to loopback and ADR 0016
+# makes it bitternd's support path, so it is unauthenticated and never a LAN
+# service. The harness reads it from the guest, exactly as the agent does.
+FRIGATE_INTERNAL_API = "http://127.0.0.1:5000"
+# The camera the wizard creates first in every scenario that configures one.
+RECORDING_CAMERA = "camera_1"
+# How long /api/config may keep answering without a usable record block. A
+# restarted Docker container answers before Frigate has loaded its config.
+FRIGATE_CONFIG_WAIT_SECONDS = 120
+# A coverage window shorter than this says nothing about continuous recording.
+RECORDING_COVERAGE_MIN_SECONDS = 120
+# The engine needs a moment to open the RTSP stream, and its last segment is
+# still being written, so neither edge is charged to the engine.
+RECORDING_COVERAGE_LEAD_SECONDS = 15
+RECORDING_COVERAGE_TAIL_SECONDS = 15
+# Keyframe-aligned segments leave a second or two at the boundaries; a tenth of
+# the window is the allowance this check accepts.
+RECORDING_COVERAGE_TOLERANCE = 0.9
+# The longest the harness waits for the engine to have been up long enough.
+RECORDING_COVERAGE_WAIT_SECONDS = 180
 FIRSTBOOT_MARKER = "/var/lib/bittern/first-boot.json"
 FIRSTBOOT_TOKEN_PATH = "/var/lib/bittern/setup-token"
 FIRSTBOOT_SECRETS = "/etc/bittern/secrets.yaml"
@@ -1929,6 +1950,73 @@ def build_installer_payload(bittern: Path, bitternd: Path, launcher: Path) -> Pa
     return archive
 
 
+# Frigate's retention mapping. The renderer writes storage.recording.retention_days
+# into record.continuous.days and record.motion.days
+# (agent/internal/render/frigate.go). The harness reads those two back from the
+# running engine instead of assuming the mapping held.
+RECORD_BLOCK_LIVE_FIELDS = (
+    ("continuous.days", ("continuous", "days")),
+    ("motion.days", ("motion", "days")),
+)
+
+
+def record_block_mismatch(record: dict[str, Any], retention_days: int) -> str | None:
+    """Return the first live record field that disagrees with retention_days."""
+    if record.get("enabled") is not True:
+        return f"record.enabled is {record.get('enabled')!r}, expected true"
+    for name, path in RECORD_BLOCK_LIVE_FIELDS:
+        value: Any = record
+        for part in path:
+            value = value.get(part) if isinstance(value, dict) else None
+        if value != retention_days:
+            return f"record.{name} is {value!r}, expected {retention_days}"
+    return None
+
+
+def recording_window_seconds(rows: list[Any], after: float, before: float) -> float:
+    """Sum the segment seconds that overlap the window [after, before].
+
+    Frigate answers with keyframe-aligned rows that overlap the window, so each
+    row is clipped to it and a malformed row is ignored rather than guessed.
+    """
+    covered = 0.0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        start = row.get("start_time")
+        end = row.get("end_time")
+        if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+            continue
+        overlap = min(float(end), before) - max(float(start), after)
+        if overlap > 0:
+            covered += overlap
+    return covered
+
+
+def coverage_window(
+    applied_at: float, engine_started_at: float, now: float
+) -> tuple[float, float]:
+    """Return the window the coverage check judges, which never starts before the apply."""
+    start = max(applied_at, engine_started_at) + RECORDING_COVERAGE_LEAD_SECONDS
+    return start, now - RECORDING_COVERAGE_TAIL_SECONDS
+
+
+def parse_docker_time(value: str) -> float | None:
+    """Parse Docker's RFC 3339 UTC timestamp, for example 2026-12-09T08:18:30.12Z."""
+    text = value.strip()
+    if not text.endswith("Z"):
+        return None
+    seconds, _, fraction = text[:-1].partition(".")
+    try:
+        stamp = datetime.datetime.strptime(seconds, "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    if fraction and not fraction.isdigit():
+        return None
+    micro = int((fraction + "000000")[:6]) if fraction else 0
+    return stamp.replace(tzinfo=datetime.timezone.utc).timestamp() + micro / 1_000_000
+
+
 class FirstbootScenario:
     def __init__(
         self,
@@ -1959,12 +2047,21 @@ class FirstbootScenario:
         self.camera_path = config["camera"]["rtsp_path"]
         self.second_camera_path = config["camera"]["second_rtsp_path"]
         self.camera_url = f"rtsp://{self.camera_address}:{self.camera_port}{self.camera_path}"
+        # The wizard in this scenario adds two cameras. A scenario that adds a
+        # different number overrides it, because the count is asserted below.
+        self.expected_cameras = 2
         self.marker: dict[str, Any] = {}
         self.rendered_tree: list[str] = []
         self.snapshot: dict[str, Any] = {}
         self.status: dict[str, Any] = {}
         self.post_apply_reboot: dict[str, str] = {}
         self.asserted_files: list[str] = []
+        # Wall clock when the wizard's apply returned. The recordings coverage
+        # check never judges a window that starts before it.
+        self.applied_at = 0.0
+        # Checks the harness could not judge, recorded in summary.json instead of
+        # being reported as a pass.
+        self.skips: list[str] = []
         self.installer_path = ""
         self.installer_archive = ""
         self.resolver_dns = ""
@@ -1995,6 +2092,12 @@ class FirstbootScenario:
 
     def capture(self, name: str, text: str) -> None:
         self.captured.append(text)
+
+    def skip(self, message: str) -> str:
+        """Record a check the harness could not judge instead of passing it."""
+        self.skips.append(message)
+        self.note(f"skip: {message}")
+        return f"skipped: {message}"
 
     def run_phase(self, name: str, function: Any) -> Any:
         started = time.monotonic()
@@ -3274,7 +3377,7 @@ print("reply " + str(len(response)))
             raise HarnessError(f"plain HTTP answered on the TLS UI port: {outcome}")
         return f"TLS UI redirects to setup; plain HTTP rejected ({outcome})"
 
-    def drive_wizard(self) -> str:
+    def drive_wizard(self, second_camera: bool = True) -> str:
         self.admin_password = "Bittern-QEMU-" + hashlib.sha256(
             (self.token + time.strftime("%s")).encode("utf-8")
         ).hexdigest()[:20]
@@ -3368,16 +3471,17 @@ print("reply " + str(len(response)))
                 "credentials_ref": "",
             },
         )
-        client.post(
-            "/ui/wizard/camera",
-            {
-                "name": "Virtual camera two",
-                "address": self.second_camera_address,
-                "rtsp_port": str(self.camera_port),
-                "rtsp_path": self.second_camera_path,
-                "credentials_ref": "",
-            },
-        )
+        if second_camera:
+            client.post(
+                "/ui/wizard/camera",
+                {
+                    "name": "Virtual camera two",
+                    "address": self.second_camera_address,
+                    "rtsp_port": str(self.camera_port),
+                    "rtsp_path": self.second_camera_path,
+                    "credentials_ref": "",
+                },
+            )
         body = client.get_page("/ui/wizard/review")
         require_data(body, "data-step-name", "review", "review page")
         require_data(body, "data-camera-address", self.camera_address, "review page")
@@ -3412,6 +3516,7 @@ print("reply " + str(len(response)))
         require_data(body, "data-step-name", "done", "wizard done page")
         require_data(body, "data-result-state", "succeeded", "wizard done page")
         self.capture("wizard-done.html", body)
+        self.applied_at = time.time()
         return "setup token, password, network, storage, camera, review and apply completed"
 
     def restart_docker_with_frigate(self) -> str:
@@ -4060,8 +4165,11 @@ print("reply " + str(len(response)))
         if render.get("apply_state") != "applied" or not render.get("generation"):
             raise HarnessError(f"render is not applied: {json.dumps(render, sort_keys=True)}")
         frigate = sections.get("frigate", {})
-        if not frigate.get("configured") or frigate.get("camera_count") != 2:
-            raise HarnessError(f"Frigate/camera inventory is wrong: {json.dumps(frigate, sort_keys=True)}")
+        if not frigate.get("configured") or frigate.get("camera_count") != self.expected_cameras:
+            raise HarnessError(
+                f"Frigate/camera inventory is wrong for {self.expected_cameras} configured "
+                f"cameras: {json.dumps(frigate, sort_keys=True)}"
+            )
         if frigate.get("state") != "ok":
             raise HarnessError(f"Frigate is not healthy in status: {json.dumps(frigate, sort_keys=True)}")
         storage = sections.get("storage", {})
@@ -4075,11 +4183,13 @@ print("reply " + str(len(response)))
         self.wait_for_frigate_health()
         self.assert_rendered_files()
         self.assert_frigate_mounts()
+        retention = self.assert_frigate_record_retention()
         snapshot = self.fetch_snapshot()
+        coverage = self.assert_recording_coverage()
         return (
             f"config valid, render applied at generation {render['generation']}, "
-            f"Frigate healthy, one camera, snapshot {snapshot['content_type']} "
-            f"{snapshot['bytes']} bytes"
+            f"Frigate healthy, {self.expected_cameras} cameras, snapshot "
+            f"{snapshot['content_type']} {snapshot['bytes']} bytes; {retention}; {coverage}"
         )
 
     def wait_for_frigate_health(self) -> None:
@@ -4107,6 +4217,62 @@ print("reply " + str(len(response)))
             check=False,
         )
         return result.stdout.strip()
+
+    def frigate_config(self) -> dict[str, Any]:
+        """Read Frigate's live configuration from the loopback API.
+
+        The guest has curl but no jq, so the answer is parsed here. Port 5000
+        needs no login: it is the unauthenticated internal API that bitternd
+        already uses on the same loopback binding (ADR 0016).
+        """
+        result = self.appliance.ssh(
+            f"sudo -n curl -fsS --max-time 10 {FRIGATE_INTERNAL_API}/api/config",
+            timeout=30,
+            check=False,
+        )
+        raw = (result.stdout or "").strip()
+        if result.returncode != 0 or not raw:
+            detail = (result.stderr or result.stdout or "no output").strip()
+            raise HarnessError(f"Frigate did not answer GET /api/config: {detail}")
+        try:
+            config = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HarnessError(f"GET /api/config is not JSON: {raw[:800]!r}") from exc
+        if not isinstance(config, dict):
+            raise HarnessError(f"GET /api/config is not an object: {raw[:800]!r}")
+        return config
+
+    def frigate_started_at(self) -> float:
+        raw = self.appliance.ssh(
+            "sudo -n docker inspect --format '{{.State.StartedAt}}' frigate", timeout=30
+        ).stdout.strip()
+        started = parse_docker_time(raw)
+        if started is None:
+            raise HarnessError(f"cannot read the Frigate container start time {raw!r}")
+        return started
+
+    def recordings_coverage(self, after: float, before: float) -> dict[str, Any]:
+        """Ask the live engine for the segments that overlap [after, before]."""
+        url = (
+            f"{FRIGATE_INTERNAL_API}/api/{RECORDING_CAMERA}/recordings"
+            f"?after={int(after)}&before={int(before)}"
+        )
+        result = self.appliance.ssh(
+            f"sudo -n curl -fsS --max-time 15 {shlex.quote(url)}",
+            timeout=45,
+            check=False,
+        )
+        raw = (result.stdout or "").strip()
+        if result.returncode != 0 or not raw:
+            detail = (result.stderr or result.stdout or "no output").strip()
+            raise HarnessError(f"Frigate did not answer the recordings query: {detail}")
+        try:
+            rows = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HarnessError(f"the recordings query is not JSON: {raw[:800]!r}") from exc
+        if not isinstance(rows, list):
+            raise HarnessError(f"the recordings query is not a list: {raw[:800]!r}")
+        return {"rows": rows, "seconds": recording_window_seconds(rows, after, before)}
 
     def fetch_snapshot(self) -> dict[str, Any]:
         camera_id = "camera_1"
@@ -4169,6 +4335,49 @@ rm -f /tmp/bittern-frigate.cookies
             self.capture(f"file-{Path(path).name}.txt", content)
         return content
 
+    def retention_days(self) -> int:
+        """Read storage.recording.retention_days from the applied appliance.yaml.
+
+        The schema makes the line required, so a missing one is a failure and not
+        a reason to assume a default.
+        """
+        content = self.guest_file("/etc/bittern/appliance.yaml")
+        match = re.search(r"^[ \t]+retention_days:[ \t]*(\d+)[ \t]*$", content, re.MULTILINE)
+        if match is None:
+            raise HarnessError(
+                "the applied /etc/bittern/appliance.yaml has no storage.recording."
+                "retention_days line, which the schema requires"
+            )
+        return int(match.group(1))
+
+    def assert_rendered_record_block(self, context: str) -> str:
+        """Assert the applied Frigate config carries the retention mapping.
+
+        The rendered text is asserted exactly, so a renderer change that drops
+        one of the four retention keys or writes a different day count fails
+        without an engine. The update scenario configures no camera and runs no
+        container, so this is the only retention evidence it can carry.
+        """
+        retention = self.retention_days()
+        content = self.guest_file("/var/lib/bittern/frigate/config.yml")
+        for block in (
+            "record:\n    enabled: true\n",
+            f"    continuous:\n        days: {retention}\n",
+            f"    motion:\n        days: {retention}\n",
+            f"    alerts:\n        retain:\n            days: {retention}\n",
+            f"    detections:\n        retain:\n            days: {retention}\n",
+        ):
+            if block not in content:
+                raise HarnessError(
+                    "/var/lib/bittern/frigate/config.yml does not carry the rendered "
+                    f"block {block!r} for storage.recording.retention_days {retention} "
+                    f"{context}"
+                )
+        return (
+            "the rendered Frigate config keeps continuous, motion, alert and detection "
+            f"footage for {retention} days {context}"
+        )
+
     def assert_rendered_files(self) -> None:
         generated = [
             "/etc/nftables.conf",
@@ -4229,6 +4438,7 @@ rm -f /tmp/bittern-frigate.cookies
             self.asserted_files.append(path)
         if self.camera_url in self.guest_file("/var/lib/bittern/frigate/config.yml"):
             raise HarnessError("the rendered Frigate config contains the literal camera URL")
+        self.assert_rendered_record_block("after the apply")
         self.assert_mode("/var/lib/bittern/frigate/cameras.env", "600")
         env = self.guest_file("/var/lib/bittern/frigate/cameras.env", secret=True)
         if "FRIGATE_CAMERA_CAMERA_1_RTSP_URL=" not in env:
@@ -4284,6 +4494,112 @@ rm -f /tmp/bittern-frigate.cookies
         ):
             raise HarnessError(f"Frigate /config/config.yml is not the read-only managed file: {managed_file}")
         self.asserted_files.append("frigate /config rw, /config/config.yml ro")
+
+    def assert_frigate_record_retention(self) -> str:
+        """Assert the running engine keeps footage for storage.recording.retention_days.
+
+        A restarted engine answers /api/config before it has loaded its
+        configuration, so an answer without a record block is retried. A record
+        block that answers and disagrees is a failure: Frigate prunes from the
+        running engine and the recordings page lists retained days from it, so a
+        mismatch means the product reports one retention and keeps another.
+        """
+        retention = self.retention_days()
+        deadline = time.monotonic() + FRIGATE_CONFIG_WAIT_SECONDS
+        last = "no answer yet"
+        while time.monotonic() < deadline:
+            try:
+                config = self.frigate_config()
+            except HarnessError as exc:
+                last = str(exc)
+                time.sleep(3)
+                continue
+            record = config.get("record")
+            if not isinstance(record, dict) or not record:
+                last = "GET /api/config returned no record block"
+                time.sleep(3)
+                continue
+            mismatch = record_block_mismatch(record, retention)
+            self.capture(
+                "frigate-record-retention.txt",
+                f"$ GET {FRIGATE_INTERNAL_API}/api/config\n"
+                f"record: {json.dumps(record, sort_keys=True)}\n"
+                f"$ grep retention_days /etc/bittern/appliance.yaml\n"
+                f"retention_days: {retention}\n",
+            )
+            if mismatch is not None:
+                raise HarnessError(
+                    "the live Frigate record block disagrees with "
+                    f"storage.recording.retention_days: {mismatch}. "
+                    f"/etc/bittern/appliance.yaml has retention_days {retention}, and the "
+                    "renderer maps it into record.continuous.days and record.motion.days "
+                    "(agent/internal/render/frigate.go). Frigate prunes recordings from the "
+                    "running engine and the recordings page lists retained days from it, so a "
+                    "live engine that disagrees keeps a different retention than the product "
+                    "reports."
+                )
+            return (
+                "the live engine keeps continuous and motion footage for "
+                f"{retention} days, matching storage.recording.retention_days"
+            )
+        raise HarnessError(
+            f"Frigate answered GET /api/config for {FRIGATE_CONFIG_WAIT_SECONDS}s without a "
+            f"usable record block; last answer: {last}"
+        )
+
+    def assert_recording_coverage(self) -> str:
+        """Assert the engine wrote footage for the window it has been up.
+
+        This is the check that catches event-only recording. With
+        record.continuous.days or record.motion.days at 0 the container is
+        healthy, the snapshot works because it comes from the detect stream, and
+        the status document is ready, but segments appear only while an object is
+        tracked. The synthetic camera has no tracked object, so coverage
+        collapses while every other post-apply assertion still passes.
+
+        The window starts at the later of the apply and the current engine start,
+        so the post-apply reboot and the Docker restart are not charged to the
+        engine.
+        """
+        if not self.applied_at:
+            return self.skip("recording coverage: the harness recorded no apply time")
+        started = self.frigate_started_at()
+        deadline = time.monotonic() + RECORDING_COVERAGE_WAIT_SECONDS
+        while True:
+            start, before = coverage_window(self.applied_at, started, time.time())
+            if before - start >= RECORDING_COVERAGE_MIN_SECONDS:
+                break
+            if time.monotonic() >= deadline:
+                uptime = time.time() - max(self.applied_at, started)
+                return self.skip(
+                    "recording coverage: the engine had only been up "
+                    f"{uptime:.0f}s, less than the {RECORDING_COVERAGE_MIN_SECONDS}s window "
+                    "this check needs to say anything"
+                )
+            time.sleep(3)
+        answer = self.recordings_coverage(start, before)
+        window = before - start
+        ratio = answer["seconds"] / window
+        self.capture(
+            "recording-coverage.txt",
+            f"$ GET {FRIGATE_INTERNAL_API}/api/{RECORDING_CAMERA}/recordings"
+            f"?after={int(start)}&before={int(before)}\n"
+            f"rows: {json.dumps(answer['rows'], sort_keys=True)}\n"
+            f"covered: {answer['seconds']:.1f}s of {window:.1f}s ({ratio:.1%})\n",
+        )
+        if ratio < RECORDING_COVERAGE_TOLERANCE:
+            raise HarnessError(
+                f"continuous recording covers {ratio:.1%} of the {window:.0f}s the engine "
+                f"was up ({answer['seconds']:.0f}s in {len(answer['rows'])} segments), "
+                f"expected at least {RECORDING_COVERAGE_TOLERANCE:.0%}. Frigate is healthy "
+                "and the snapshot works, so the engine runs; coverage this low means it is "
+                "not writing segments for the whole window: event-only recording, a camera "
+                "input without the record role, or a media path that cannot take writes."
+            )
+        return (
+            f"the engine wrote {answer['seconds']:.0f}s of segments in "
+            f"{len(answer['rows'])} segments over {window:.0f}s ({ratio:.0%}) of uptime"
+        )
 
     def assert_cleanup(self) -> str:
         result = self.appliance.ssh(
@@ -4387,6 +4703,7 @@ rm -f /tmp/bittern-frigate.cookies
             "rendered_tree": self.rendered_tree,
             "snapshot": self.snapshot,
             "asserted_files": sorted(set(self.asserted_files)),
+            "skips": list(self.skips),
             "logs": str(self.log_dir),
         }
         (self.log_dir / "summary.json").write_text(
@@ -5440,6 +5757,8 @@ class AdoptionScenario(FirstbootScenario):
         accelerator: str,
     ) -> None:
         super().__init__(appliance, camera, config, accelerator, scenario_name="adoption")
+        # The adoption wizard adds the one camera it discovered.
+        self.expected_cameras = 1
         self.camera_mac = ""
         self.camera_username = "bittern"
         self.camera_password = ""
@@ -5792,6 +6111,7 @@ systemd-run --on-active=2 --unit=bittern-adoption-netd --collect     /bin/system
         require_data(body, "data-step-name", "done", "wizard done page")
         require_data(body, "data-result-state", "succeeded", "wizard done page")
         require_data(body, "data-camera-picture", "received", "wizard done page")
+        self.applied_at = time.time()
         return (
             "discovery listed the DHCP camera with its MAC and model; the wizard stored "
             "the credentials and reservation, applied, and Frigate returned a picture"
@@ -6268,8 +6588,17 @@ class UpdateScenario(FirstbootScenario):
         camera: Vm,
         config: dict[str, Any],
         accelerator: str,
+        *,
+        with_camera: bool = False,
     ) -> None:
-        super().__init__(appliance, camera, config, accelerator, scenario_name="update")
+        super().__init__(
+            appliance,
+            camera,
+            config,
+            accelerator,
+            scenario_name="update-camera" if with_camera else "update",
+        )
+        self.with_camera = with_camera
         self.work = BUILD / "update"
         self.key_id = ""
         self.commit = ""
@@ -6287,6 +6616,8 @@ class UpdateScenario(FirstbootScenario):
         self.run_phase("platform", self.assert_platform_and_anchor)
         self.run_phase("first-boot", self.run_first_boot)
         self.run_phase("agent-baseline", self.assert_baseline_agent)
+        if self.with_camera:
+            self.run_phase("camera", self.configure_camera)
         self.run_phase("install-generation-1", self.install_generation_1)
         self.run_phase("update-generation-2", self.update_generation_2)
         self.run_phase("rollback-generation-3", self.rollback_generation_3)
@@ -6557,6 +6888,22 @@ class UpdateScenario(FirstbootScenario):
             raise HarnessError(
                 f"the kit install channel is {channel!r}, expected beta"
             )
+        digest, stamp = self.record_appliance_config()
+        self.capture("appliance-channel.txt", config)
+        return (
+            f"first boot recorded the kit channel beta (sha256 {digest}, stamp {stamp}) "
+            "without an owner edit"
+        )
+
+    def record_appliance_config(self) -> tuple[str, str]:
+        """Record the applied appliance.yaml digest and stamp as the anchor.
+
+        The scenario fails if the file changes after this point. First boot records
+        it once; the camera variant records it again after the camera apply, which
+        is a legitimate owner edit. The update transaction itself must never change
+        it.
+        """
+        path = "/etc/bittern/appliance.yaml"
         digest = self.appliance.ssh(
             f"sudo -n sha256sum {path}", timeout=30
         ).stdout.split()[0]
@@ -6567,11 +6914,7 @@ class UpdateScenario(FirstbootScenario):
             raise HarnessError("cannot record the appliance.yaml digest and timestamp")
         self.appliance_config_sha256 = digest
         self.appliance_config_mtime = stamp
-        self.capture("appliance-channel.txt", config)
-        return (
-            f"first boot recorded the kit channel beta (sha256 {digest}, stamp {stamp}) "
-            "without an owner edit"
-        )
+        return digest, stamp
 
     def run_first_boot(self) -> str:
         detail = super().run_first_boot()
@@ -6615,6 +6958,27 @@ class UpdateScenario(FirstbootScenario):
             f"factory baseline reports {version} with baseline=true, generation 1 bundle "
             f"is {self.versions[1]}, no activation pointer and no committed update state"
         )
+
+    def configure_camera(self) -> str:
+        """Configure one fixture camera through the real setup wizard.
+
+        The camera variant exists so the update transaction has a rendered Frigate
+        config and a running engine to question after each generation. The wizard
+        is the path qemu-firstboot already uses, so no step writes appliance.yaml
+        by hand, and the camera apply is what moves the digest anchor that
+        assert_update_state compares against.
+        """
+        self.read_setup_token()
+        wait_for_tcp(int(self.config["network"]["lan"]["hostfwd"]["ui"]), 120)
+        detail = self.drive_wizard(second_camera=False)
+        digest, stamp = self.record_appliance_config()
+        self.capture(
+            "camera-anchor.txt",
+            f"$ sha256sum /etc/bittern/appliance.yaml\n"
+            f"{digest}  /etc/bittern/appliance.yaml\n"
+            f"$ stat -c '%Y:%s' /etc/bittern/appliance.yaml\n{stamp}\n",
+        )
+        return f"{detail}; the camera apply moved the config anchor to {digest[:12]}"
 
     def stage_update_source(self, name: str) -> None:
         archive = self.staged[name]
@@ -6737,9 +7101,14 @@ class UpdateScenario(FirstbootScenario):
         record = self.assert_running_generation(1)
         if record.get("from") is not None:
             raise HarnessError("the generation 1 history record has a previous bundle")
+        retention = ""
+        if self.with_camera:
+            rendered = self.assert_rendered_record_block("after the first install")
+            live = self.assert_frigate_record_retention()
+            retention = f"; {rendered}; {live}"
         return (
             f"generation 1 {self.versions[1]} committed from no previous bundle; "
-            "the daemon execs the bundle binary"
+            f"the daemon execs the bundle binary{retention}"
         )
 
     def update_generation_2(self) -> str:
@@ -6766,6 +7135,37 @@ class UpdateScenario(FirstbootScenario):
             raise HarnessError(f"the generation 2 record did not apply configuration: {applied}")
         if not applied.get("generation"):
             raise HarnessError(f"the generation 2 record has no configuration generation: {applied}")
+        if self.with_camera:
+            rendered = self.assert_rendered_record_block("after the update")
+            live = self.assert_frigate_record_retention()
+            retention = f"; {rendered}; {live}"
+        else:
+            # A configuration with no camera renders no Frigate config, compose
+            # file or unit (agent/internal/render/frigate.go, frigateFiles), so the
+            # default scenario has no record block to assert after an update.
+            # Assert that premise and record the gap; qemu-update-camera runs both
+            # checks on the same device, and qemu-firstboot and qemu-adoption run
+            # them after an apply.
+            frigate_config_present = self.appliance.ssh(
+                "sudo -n test -e /var/lib/bittern/frigate/config.yml && echo present || echo absent",
+                timeout=15,
+                check=False,
+            ).stdout.strip()
+            if frigate_config_present != "absent":
+                raise HarnessError(
+                    "this update scenario configures no camera and still applied a Frigate "
+                    f"control file ({frigate_config_present!r}); the retention assertions it "
+                    "skips because no camera exists must now run here"
+                )
+            self.skip(
+                "the Frigate record block is not asserted after an update: this scenario "
+                "configures no camera, so no Frigate config is rendered and no container runs. "
+                "qemu-update-camera asserts the rendered and live block on the same device; "
+                "qemu-firstboot and qemu-adoption assert them after an apply"
+            )
+            retention = (
+                "; the zero-camera tree carried no Frigate config, recorded as a skip"
+            )
         after = self.appliance.ssh(f"sudo -n cat {chrony_config}", timeout=30).stdout
         if GENERATION_2_CHRONY_MARKER not in after:
             raise HarnessError(
@@ -6782,7 +7182,7 @@ class UpdateScenario(FirstbootScenario):
         return (
             f"generation 2 {self.versions[2]} committed; the running version changed from "
             f"{self.versions[1]} to {self.versions[2]}; the candidate renderer's chrony marker "
-            "reached the live configuration"
+            f"reached the live configuration{retention}"
         )
 
     def rollback_generation_3(self) -> str:
@@ -7018,7 +7418,7 @@ class UpdateScenario(FirstbootScenario):
             or config_stamp != self.appliance_config_mtime
         ):
             raise HarnessError(
-                "appliance.yaml changed after the kit recorded its channel: "
+                "appliance.yaml changed after the scenario recorded its digest: "
                 f"{self.appliance_config_sha256}/{self.appliance_config_mtime} -> "
                 f"{config_digest}/{config_stamp}"
             )
@@ -7053,17 +7453,23 @@ def update(args: argparse.Namespace) -> int:
     appliance = Vm("appliance", config)
     camera = Vm("camera", config)
     with guest_lifecycle(args, appliance, camera, config):
-        return run_update_scenario(config, appliance, camera)
+        return run_update_scenario(
+            config, appliance, camera, with_camera=getattr(args, "camera", False)
+        )
 
 
 def run_update_scenario(
     config: dict[str, Any],
     appliance: Vm,
     camera: Vm,
+    *,
+    with_camera: bool = False,
 ) -> int:
     accelerator, reason = choose_accelerator(config)
     log(f"accelerator: {accelerator} ({reason})")
-    scenario = UpdateScenario(appliance, camera, config, accelerator)
+    scenario = UpdateScenario(
+        appliance, camera, config, accelerator, with_camera=with_camera
+    )
     try:
         return scenario.run()
     except Exception as exc:
@@ -7620,6 +8026,15 @@ def main() -> int:
     )
     update_parser.add_argument(
         "--keep", action="store_true", help="leave the guests running for inspection"
+    )
+    update_parser.add_argument(
+        "--camera",
+        action="store_true",
+        help=(
+            "configure one fixture camera so the Frigate record block is asserted after the "
+            "first install and again after the update; slow, because it pulls the image and "
+            "restarts Frigate"
+        ),
     )
     update_parser.set_defaults(function=update)
 

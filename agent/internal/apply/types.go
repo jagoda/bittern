@@ -50,6 +50,10 @@ const (
 	ProbeHTTP     = "http"
 	ProbeUnit     = "unit"
 	ProbeOffline  = "offline"
+	// ProbeFrigateRecording verifies the running engine's record block, not
+	// only that the API answers. A stale container still answers /api/version
+	// after config.yml was replaced by an atomic rename.
+	ProbeFrigateRecording = "frigate-recording"
 )
 
 // Check status values. A skipped check is recorded with a reason and does not
@@ -73,6 +77,11 @@ const (
 	StatusRolledBack  = "rolled-back"
 	StatusInterrupted = "interrupted"
 	StatusFailed      = "failed"
+
+	// The operation failure kinds persisted in the terminal outcome so the
+	// status page can name the same kind the operation record uses.
+	failureKindRecordingConfig = "recording-config"
+	failureKindRecordingImage  = "recording-image"
 )
 
 // Logger is the small logging surface the transaction and first boot use.
@@ -112,11 +121,24 @@ type CheckResult struct {
 	Command string `json:"command,omitempty"`
 }
 
-// Probe is one post-apply health check.
+// Probe is one post-apply health check. Expect is set only for a
+// ProbeFrigateRecording probe: it is the record block parsed from the
+// generated config, journalled with the step so a resumed transaction verifies
+// the same values.
 type Probe struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
-	Target string `json:"target,omitempty"`
+	Name   string         `json:"name"`
+	Kind   string         `json:"kind"`
+	Target string         `json:"target,omitempty"`
+	Expect *FrigateRecord `json:"expect,omitempty"`
+}
+
+// FrigateRecord is the record block the generated config asks the running
+// engine to use. Days are float64 because Frigate declares retention days as
+// a float; the renderer writes whole days.
+type FrigateRecord struct {
+	Enabled        bool    `json:"enabled"`
+	ContinuousDays float64 `json:"continuous_days"`
+	MotionDays     float64 `json:"motion_days"`
 }
 
 // ProbeResult records a health outcome.
@@ -156,6 +178,25 @@ type System interface {
 // UnitState is the optional active-state query used by the changed-unit rule.
 type UnitState interface {
 	UnitActive(unit string) (bool, error)
+}
+
+// LiveFileReader is the optional live-file query used to detect drift before
+// a plan is built. A missing file is a change: the generated output is not
+// live. A System that does not implement it is treated as converged, so a
+// test double or a future backend without a reader keeps the manifest-only
+// behaviour.
+type LiveFileReader interface {
+	ReadLiveFile(path string) ([]byte, fs.FileMode, error)
+}
+
+// RecordingConfigReader is the optional live-engine query used before a plan
+// is built. The bool reports whether the engine answered with a usable view.
+// False means the engine is not running or did not answer usefully; it is not
+// evidence that the configuration differs, and a no-op apply must not restart
+// a unit on absent evidence. The post-restart health gate still verifies every
+// changed engine and reports an unreachable engine as unreachable.
+type RecordingConfigReader interface {
+	ReadRecordingConfig() (FrigateRecordView, bool)
 }
 
 // RecordingImage is the optional image operation used by the image step. It
@@ -278,11 +319,26 @@ type Result struct {
 	LiveTouched        bool          `json:"live_touched,omitempty"`
 }
 
+// Outcome is the durable terminal result of the latest apply attempt. Exactly
+// one record exists under the state root; it is overwritten by the next attempt
+// rather than stored per generation. A successful attempt is written with no
+// failure, so an older failure cannot survive a repair. The file is written
+// atomically and is read tolerantly, because the active journal is removed at a
+// terminal state and a power cut can leave a truncated temporary file.
+type Outcome struct {
+	SchemaVersion int       `json:"schema_version"`
+	Status        string    `json:"status"`
+	Failure       string    `json:"failure,omitempty"`
+	FailureKind   string    `json:"failure_kind,omitempty"`
+	FinishedAt    time.Time `json:"finished_at"`
+}
+
 // State is the read-only summary a future status API can consume.
 type State struct {
 	CurrentGeneration int       `json:"current_generation"`
 	Journal           *Journal  `json:"journal,omitempty"`
 	LastManifest      *Manifest `json:"last_manifest,omitempty"`
+	Outcome           *Outcome  `json:"outcome,omitempty"`
 }
 
 // Options configures one apply. A zero StateRoot, LiveRoot, System, Render,

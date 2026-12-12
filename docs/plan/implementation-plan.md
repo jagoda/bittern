@@ -587,6 +587,24 @@ install reach the wizard without console input. **Scope.**
   check, `systemctl daemon-reload`, start, restart and stop lifecycle, and health rollback are wired;
   the real container and systemd behavior remains for QEMU, as described in
   [the Frigate apply note](../notes/2026-11-14-frigate-apply.md).
+- **Apply reconciles live state and verifies the running record block.** Since 2026-12-09 a
+  transaction compares every generated file with the live file before planning; a missing or
+  different file is rewritten and its unit restarted even when the generation manifest matches. If
+  the Frigate config file matches but the running engine may be stale, apply asks `GET /api/config`
+  and restarts the unit when the record block differs. A transaction that changes or restarts
+  Frigate verifies `record.enabled`, `record.continuous.days` and `record.motion.days` after the
+  restart with a bounded retry, fails at `health:frigate-recording` with the field, live value and
+  expected value, and rolls back. A converged appliance stays a no-op. See
+  [ADR 0045](../adr/0045-apply-verifies-live-engine-config.md) and
+  [the apply live verification note](../notes/2026-12-09-apply-live-config-verification.md). The
+  update transaction's own health gate still checks liveness only.
+- **QEMU owns the engine-level drift assertion.** The unit suite covers the plan, the live file
+  comparison and the `/api/config` probe, but it does not prove that a real container recreates and
+  loads the new inode. The QEMU firstboot scenario must assert the running record block after a
+  `storage.recording.retention_days` change and after a no-change re-apply: the first recreates the
+  container and `/api/config` matches the render; the second leaves the unit untouched. The harness
+  change owns how it reproduces or observes a stale inode. This assertion is not covered by an
+  existing plan line and was not run on 2026-12-09.
 
 ### BIT-012 Storage selection and preparation
 **Goal.** Select and prepare recording disks through the owner-facing flow, then render and mount

@@ -199,6 +199,166 @@ func writeApplyJournal(t *testing.T, root, phase string) {
 	}
 }
 
+func writeApplyOutcome(t *testing.T, root string, outcome apply.Outcome) {
+	t.Helper()
+	data, err := json.MarshalIndent(outcome, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(filepath.Join(root, "apply-outcome.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenderReportsNoApplyOutcomeWhenAbsent(t *testing.T) {
+	stateRoot := t.TempDir()
+	writeApplyGeneration(t, stateRoot, 3, apply.StatusApplied)
+	writeCurrentGeneration(t, stateRoot, 3)
+
+	render := newTestBuilderAt(t, healthyProbes(t), stateRoot).Build(context.Background()).Sections.Render
+	if render.ApplyState != ApplyApplied {
+		t.Fatalf("apply state = %s, want %s", render.ApplyState, ApplyApplied)
+	}
+	if render.ApplyFailure != "" || render.ApplyFailureKind != "" || render.ApplyFinishedAt != nil {
+		t.Fatalf("no outcome produced failure fields: %+v", render)
+	}
+}
+
+func TestRenderReportsFailedApplyOutcome(t *testing.T) {
+	stateRoot := t.TempDir()
+	writeApplyGeneration(t, stateRoot, 1, apply.StatusFailed)
+	finished := fixedNow.Add(-2 * time.Minute)
+	writeApplyOutcome(t, stateRoot, apply.Outcome{
+		SchemaVersion: apply.SchemaVersion,
+		Status:        apply.StatusFailed,
+		Failure:       "health check frigate-recording failed: record.continuous.days: the running Frigate reports 0, the generated configuration expects 14",
+		FailureKind:   "recording-config",
+		FinishedAt:    finished,
+	})
+
+	render := newTestBuilderAt(t, healthyProbes(t), stateRoot).Build(context.Background()).Sections.Render
+	if render.ApplyState != ApplyFailed {
+		t.Fatalf("apply state = %s, want %s", render.ApplyState, ApplyFailed)
+	}
+	if !strings.Contains(render.ApplyFailure, "record.continuous.days") {
+		t.Fatalf("apply failure = %q", render.ApplyFailure)
+	}
+	if render.ApplyFailureKind != "recording-config" {
+		t.Fatalf("apply failure kind = %q", render.ApplyFailureKind)
+	}
+	if render.ApplyFinishedAt == nil || !render.ApplyFinishedAt.Equal(finished) {
+		t.Fatalf("apply finished at = %v, want %s", render.ApplyFinishedAt, finished)
+	}
+	data, err := json.Marshal(render)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"apply_failure":`, `"apply_failure_kind":`, `"apply_finished_at":`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("render JSON is missing %s: %s", key, data)
+		}
+	}
+}
+
+func TestRenderReportsRolledBackApplyOutcome(t *testing.T) {
+	stateRoot := t.TempDir()
+	writeApplyGeneration(t, stateRoot, 1, apply.StatusApplied)
+	writeCurrentGeneration(t, stateRoot, 1)
+	writeApplyGeneration(t, stateRoot, 2, apply.StatusRolledBack)
+	finished := fixedNow.Add(-time.Minute)
+	writeApplyOutcome(t, stateRoot, apply.Outcome{
+		SchemaVersion: apply.SchemaVersion,
+		Status:        apply.StatusRolledBack,
+		Failure:       "health check frigate-recording failed: the generated configuration expects 14",
+		FailureKind:   "recording-config",
+		FinishedAt:    finished,
+	})
+
+	render := newTestBuilderAt(t, healthyProbes(t), stateRoot).Build(context.Background()).Sections.Render
+	if render.ApplyState != ApplyRolledBack {
+		t.Fatalf("apply state = %s, want %s", render.ApplyState, ApplyRolledBack)
+	}
+	if render.Generation == nil || *render.Generation != "1" {
+		t.Fatalf("generation = %v, want the previous 1", render.Generation)
+	}
+	if !strings.Contains(render.ApplyFailure, "expects 14") || render.ApplyFailureKind != "recording-config" {
+		t.Fatalf("rolled-back outcome = %+v", render)
+	}
+	if render.ApplyFinishedAt == nil || !render.ApplyFinishedAt.Equal(finished) {
+		t.Fatalf("apply finished at = %v, want %s", render.ApplyFinishedAt, finished)
+	}
+}
+
+func TestRenderSuccessClearsAPreviousApplyFailure(t *testing.T) {
+	stateRoot := t.TempDir()
+	writeApplyGeneration(t, stateRoot, 3, apply.StatusApplied)
+	writeCurrentGeneration(t, stateRoot, 3)
+	writeApplyOutcome(t, stateRoot, apply.Outcome{
+		SchemaVersion: apply.SchemaVersion,
+		Status:        apply.StatusFailed,
+		Failure:       "the previous attempt failed",
+		FailureKind:   "recording-config",
+		FinishedAt:    fixedNow.Add(-time.Hour),
+	})
+	builder := newTestBuilderAt(t, healthyProbes(t), stateRoot)
+	render := builder.Build(context.Background()).Sections.Render
+	if render.ApplyFailure == "" || render.ApplyFailureKind == "" || render.ApplyFinishedAt == nil {
+		t.Fatalf("failed outcome was not reported: %+v", render)
+	}
+
+	// A successful apply overwrites the outcome with an applied record. The
+	// status document must omit all three fields, even if a stale failure was
+	// left in some other place.
+	writeApplyOutcome(t, stateRoot, apply.Outcome{
+		SchemaVersion: apply.SchemaVersion,
+		Status:        apply.StatusApplied,
+		FinishedAt:    fixedNow,
+	})
+	render = builder.Build(context.Background()).Sections.Render
+	if render.ApplyState != ApplyApplied {
+		t.Fatalf("apply state = %s, want %s", render.ApplyState, ApplyApplied)
+	}
+	if render.ApplyFailure != "" || render.ApplyFailureKind != "" || render.ApplyFinishedAt != nil {
+		t.Fatalf("success kept failure fields: %+v", render)
+	}
+	data, err := json.Marshal(render)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"apply_failure"`, `"apply_failure_kind"`, `"apply_finished_at"`} {
+		if strings.Contains(string(data), key) {
+			t.Fatalf("success JSON still contains %s: %s", key, data)
+		}
+	}
+}
+
+func TestRenderRedactsApplyFailure(t *testing.T) {
+	const secret = "camera-secret-in-failure"
+	stateRoot := t.TempDir()
+	writeApplyGeneration(t, stateRoot, 1, apply.StatusFailed)
+	writeApplyOutcome(t, stateRoot, apply.Outcome{
+		SchemaVersion: apply.SchemaVersion,
+		Status:        apply.StatusFailed,
+		Failure:       "the engine rejected " + secret,
+		FailureKind:   "recording-config",
+		FinishedAt:    fixedNow,
+	})
+	builder := New("/etc/bittern/appliance.yaml", Options{
+		Probes:    healthyProbes(t),
+		Redactor:  redact.New(secret),
+		Now:       func() time.Time { return fixedNow },
+		StateRoot: stateRoot,
+	})
+	render := builder.Build(context.Background()).Sections.Render
+	if strings.Contains(render.ApplyFailure, secret) {
+		t.Fatalf("apply failure leaked the secret: %s", render.ApplyFailure)
+	}
+	if !strings.Contains(render.ApplyFailure, redact.Placeholder) {
+		t.Fatalf("apply failure was not redacted: %s", render.ApplyFailure)
+	}
+}
+
 func TestRenderReportsAppliedGeneration(t *testing.T) {
 	stateRoot := t.TempDir()
 	writeApplyGeneration(t, stateRoot, 3, apply.StatusApplied)

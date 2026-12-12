@@ -68,10 +68,28 @@ func DefaultHealthProbes() []Probe {
 // an administrator user existed, so it is not a health gate.
 const FrigateHealthURL = "http://127.0.0.1:5000/api/version"
 
+// FrigateConfigURL returns the running engine's resolved configuration on the
+// same unauthenticated internal listener. The record block is verified here
+// after a restart because a container can keep answering /api/version while
+// still reading the config.yml inode it started with.
+const FrigateConfigURL = "http://127.0.0.1:5000/api/config"
+
+// FrigateRecordingProbeName is the health probe that verifies the running
+// record block against the generated config. It is part of the operation
+// record contract: a failure names this step.
+const FrigateRecordingProbeName = "frigate-recording"
+
 // FrigateHealthProbe is the health gate added when the Frigate unit is part of
 // the transaction. A failed start or an unreachable UI rolls the apply back.
 func FrigateHealthProbe() Probe {
 	return Probe{Name: "frigate-api", Kind: ProbeHTTP, Target: FrigateHealthURL}
+}
+
+// FrigateRecordProbe verifies the record block the running engine loaded. It
+// runs after the API liveness probe, so an engine that is still starting is
+// given the same bounded window before its values are compared.
+func FrigateRecordProbe(expect FrigateRecord) Probe {
+	return Probe{Name: FrigateRecordingProbeName, Kind: ProbeFrigateRecording, Target: FrigateConfigURL, Expect: &expect}
 }
 
 // Apply validates and applies one configuration as a transaction.
@@ -106,7 +124,7 @@ func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Unwrap() error { return e.cause }
 
-func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact.Redactor) (Result, error) {
+func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact.Redactor) (result Result, runErr error) {
 	// Apply and update take the same cross-process lock before either writes.
 	// The in-process operation manager cannot exclude a separate helper.
 	lock, err := oplock.Acquire(oplock.Path(options.StateRoot))
@@ -114,6 +132,14 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 		return Result{}, fmt.Errorf("apply: acquire the operation lock: %w", err)
 	}
 	defer func() { _ = lock.Release() }()
+
+	// Write the latest terminal outcome after every return, including the
+	// early refusals that never create a generation. The runner writes the
+	// same record before it removes the active journal; this deferred write is
+	// the fallback for the paths that fail outside a runner step.
+	defer func() {
+		recordTerminalOutcome(options, redactor, result, runErr)
+	}()
 
 	if err := os.MkdirAll(options.StateRoot, 0o755); err != nil {
 		return Result{}, fmt.Errorf("apply: create state root: %w", err)
@@ -504,6 +530,7 @@ func (r *runner) applyFailure(step Step, cause error) (Result, error) {
 		r.journal.RollbackFailedStep = step.Key
 		r.journal.RollbackFailure = cause.Error()
 		_ = writeJournal(r.options.StateRoot, r.journal)
+		r.recordRunnerOutcome(StatusFailed, failureKindForStep(r.journal.FailedStep))
 		err := fmt.Errorf("apply: rollback failed at %s: %w", step.Key, cause)
 		return r.result(StatusFailed, err), err
 	}
@@ -514,6 +541,11 @@ func (r *runner) applyFailure(step Step, cause error) (Result, error) {
 		r.manifest.Status = StatusFailed
 		r.manifest.Checks = r.journal.Checks
 		_ = writeManifest(r.options.StateRoot, r.manifest)
+		kind := failureKindForStep(step.Key)
+		if kind == "" {
+			kind = failureKindForError(cause)
+		}
+		r.recordRunnerOutcome(StatusFailed, kind)
 		_ = removeJournal(r.options.StateRoot)
 		err := fmt.Errorf("apply: %s failed: %w", step.Key, cause)
 		return r.result(StatusFailed, err), err
@@ -523,6 +555,7 @@ func (r *runner) applyFailure(step Step, cause error) (Result, error) {
 	if err != nil {
 		r.journal.Failure = cause.Error() + "; rollback plan failed: " + err.Error()
 		_ = writeJournal(r.options.StateRoot, r.journal)
+		r.recordRunnerOutcome(StatusFailed, failureKindForStep(r.journal.FailedStep))
 		return r.result(StatusFailed, err), err
 	}
 	r.journal.Phase = phaseRollback
@@ -536,7 +569,28 @@ func (r *runner) applyFailure(step Step, cause error) (Result, error) {
 	return r.executeFrom(0)
 }
 
+// recordRunnerOutcome writes the terminal outcome before the active journal is
+// removed. The top-level deferred write is a fallback for a failure that never
+// reaches a runner exit; this one closes the power-cut window between removing
+// the journal and recording the result.
+func (r *runner) recordRunnerOutcome(status, failureKind string) {
+	outcome := Outcome{
+		SchemaVersion: SchemaVersion,
+		Status:        status,
+		FailureKind:   failureKind,
+		FinishedAt:    r.options.Now().UTC(),
+	}
+	if status != StatusApplied {
+		outcome.Failure = r.journal.Failure
+	}
+	outcome.Failure = r.redactor.String(outcome.Failure)
+	if err := writeOutcome(r.options.StateRoot, &outcome); err != nil {
+		r.logf("apply: record the terminal outcome: %v", err)
+	}
+}
+
 func (r *runner) finishApply() error {
+	r.recordRunnerOutcome(StatusApplied, "")
 	if err := removeJournal(r.options.StateRoot); err != nil {
 		return err
 	}
@@ -544,6 +598,7 @@ func (r *runner) finishApply() error {
 }
 
 func (r *runner) finishRollback() error {
+	r.recordRunnerOutcome(StatusRolledBack, failureKindForStep(r.journal.FailedStep))
 	// The current generation never moved during a failed transaction, so there
 	// is no pointer to restore. Mark the abandoned generation for support.
 	r.manifest.Status = StatusRolledBack
@@ -674,6 +729,68 @@ func (r *runner) recordHealth(result ProbeResult) {
 		}
 	}
 	r.journal.Health = append(r.journal.Health, result)
+}
+
+// failureKindForStep maps the failing step to the operation failure kind the
+// status page and the operation record use. A step that is not classified has
+// no kind, so an older operation record or a new failure mode stays readable.
+func failureKindForStep(failingStep string) string {
+	if failingStep == "health:"+FrigateRecordingProbeName {
+		return failureKindRecordingConfig
+	}
+	return ""
+}
+
+// failureKindForError recognizes the typed refusals whose operation record
+// carries a kind. The image error is returned before any live change, so the
+// deferred outcome can classify it even though the step failure text is a
+// plain string.
+func failureKindForError(err error) string {
+	var imageError *RecordingImageError
+	if errors.As(err, &imageError) {
+		return failureKindRecordingImage
+	}
+	return ""
+}
+
+// recordTerminalOutcome stores the latest terminal apply outcome. It is
+// best-effort on purpose: a status record must never turn a completed rollback
+// into another failure. The failure text is redacted with the same redactor as
+// the returned error and the journal.
+func recordTerminalOutcome(options Options, redactor *redact.Redactor, result Result, runErr error) {
+	if errors.Is(runErr, ErrPowerLoss) || result.Status == StatusInterrupted {
+		return
+	}
+	outcome := Outcome{
+		SchemaVersion: SchemaVersion,
+		FinishedAt:    options.Now().UTC(),
+	}
+	switch {
+	case result.Status == StatusApplied && runErr == nil:
+		outcome.Status = StatusApplied
+	case result.Status == StatusRolledBack:
+		outcome.Status = StatusRolledBack
+		outcome.Failure = result.Failure
+	case result.Status == StatusFailed:
+		outcome.Status = StatusFailed
+		outcome.Failure = result.Failure
+	case runErr != nil:
+		outcome.Status = StatusFailed
+		outcome.Failure = runErr.Error()
+	default:
+		return
+	}
+	if outcome.Failure == "" && runErr != nil {
+		outcome.Failure = runErr.Error()
+	}
+	outcome.Failure = redactor.String(outcome.Failure)
+	outcome.FailureKind = failureKindForStep(result.FailingStep)
+	if outcome.FailureKind == "" {
+		outcome.FailureKind = failureKindForError(runErr)
+	}
+	if err := writeOutcome(options.StateRoot, &outcome); err != nil && options.Logger != nil {
+		options.Logger.Printf("%s", redactor.String("apply: record the terminal outcome: "+err.Error()))
+	}
 }
 
 func (r *runner) result(status string, cause error) Result {
@@ -816,6 +933,15 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		Files:              records,
 	}
 
+	expectedRecord, err := frigateRecordExpectation(targets, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	drifted, err := liveFileDrift(options, records)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	steps := []Step{{Key: "generation", Kind: stepGeneration}}
 	if manifestHasUnit(manifest, "bittern-frigate.service") {
 		// The image is prepared after the generation is staged and before the
@@ -868,6 +994,14 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		previousRecord, existed := previousByDestination[record.Destination]
 		changed := !existed || previousRecord.SHA256 != record.SHA256 ||
 			previousRecord.Mode != record.Mode || previousRecord.Unit != record.Unit
+		if drifted[record.Destination] {
+			changed = true
+			if options.Logger != nil {
+				options.Logger.Printf("%s", redactor.String(
+					"apply: live file "+record.Destination+" differs from the generated file; rewriting it",
+				))
+			}
+		}
 		if !changed {
 			continue
 		}
@@ -882,6 +1016,28 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		})
 		if record.Unit != "" {
 			changedUnits[record.Unit] = true
+		}
+	}
+
+	// A converged generation can still run a stale engine. The running
+	// container keeps the config.yml inode it started with after an atomic
+	// rename, and docker compose up does not recreate on host file content.
+	// Ask the engine what it loaded; a difference needs only a restart when the
+	// live file already matches the render. An unreachable engine is not
+	// evidence of drift and must not turn a no-op apply into a restart.
+	if expectedRecord != nil && !changedUnits["bittern-frigate.service"] && currentUnits["bittern-frigate.service"] {
+		if reader, ok := options.System.(RecordingConfigReader); ok {
+			if view, evidence := reader.ReadRecordingConfig(); evidence {
+				if mismatches := view.Mismatches(*expectedRecord); len(mismatches) > 0 {
+					changedUnits["bittern-frigate.service"] = true
+					if options.Logger != nil {
+						options.Logger.Printf("%s", redactor.String(
+							"apply: the running Frigate record block differs from the generated configuration; restarting the recording service: "+
+								strings.Join(mismatches, "; "),
+						))
+					}
+				}
+			}
 		}
 	}
 
@@ -968,7 +1124,11 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	// before the first apply, including dnsmasq and chrony.
 	steps = appendUnitRestarts(steps, "", units)
 
-	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service")) {
+	var recordExpectation *FrigateRecord
+	if changedUnits["bittern-frigate.service"] {
+		recordExpectation = expectedRecord
+	}
+	for _, probe := range healthProbes(options.Health, manifestHasUnit(manifest, "bittern-frigate.service"), recordExpectation) {
 		steps = append(steps, Step{Key: "health:" + probe.Name, Kind: stepHealth, Probe: probe})
 	}
 	steps = append(steps, Step{Key: "commit", Kind: stepCommit})
@@ -991,6 +1151,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	newManaged := manifestManagedUnits(newManifest)
 	previousHasLinks := manifestHasLinkFiles(previous)
 	newHasLinks := manifestHasLinkFiles(newManifest)
+	previousRecord := frigateRecordFromGeneration(root, previousGeneration, previous)
 	var previousLinkNames []string
 	if previousHasLinks {
 		previousLinkNames, err = linkInterfaceNames(previous.Files, func(source string) ([]byte, error) {
@@ -1076,7 +1237,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	sortUnits(units)
 	steps = appendUnitRestarts(steps, "rollback:", units)
 
-	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"]) {
+	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"], previousRecord) {
 		if previousGeneration == 0 {
 			// Generation zero restores an empty live tree. Link and address
 			// probes would fail on the interface names that the failed first
@@ -1116,17 +1277,31 @@ func manifestHasUnit(manifest *Manifest, unit string) bool {
 	return manifestUnits(manifest)[unit]
 }
 
-func healthProbes(health []Probe, frigate bool) []Probe {
+func healthProbes(health []Probe, frigate bool, expectedRecord *FrigateRecord) []Probe {
 	probes := append([]Probe(nil), health...)
 	if !frigate {
 		return probes
 	}
+	hasAPI := false
+	hasRecord := false
 	for _, probe := range probes {
 		if probe.Kind == ProbeHTTP && strings.HasPrefix(probe.Target, FrigateHealthURL) {
-			return probes
+			hasAPI = true
+		}
+		if probe.Kind == ProbeFrigateRecording {
+			hasRecord = true
 		}
 	}
-	return append(probes, FrigateHealthProbe())
+	if !hasAPI {
+		probes = append(probes, FrigateHealthProbe())
+	}
+	// The record verification is not a liveness check and is added only when
+	// this transaction changed or restarted the engine. A converged appliance
+	// that writes nothing must stay a no-op.
+	if expectedRecord != nil && !hasRecord {
+		probes = append(probes, FrigateRecordProbe(*expectedRecord))
+	}
+	return probes
 }
 
 // cam0BoundUnit reports whether a unit reads cam0 while it starts. dnsmasq
@@ -1282,5 +1457,10 @@ func Inspect(stateRoot string) (State, error) {
 		}
 		state.LastManifest = manifest
 	}
+	outcome, err := readOutcome(stateRoot)
+	if err != nil {
+		return state, err
+	}
+	state.Outcome = outcome
 	return state, nil
 }

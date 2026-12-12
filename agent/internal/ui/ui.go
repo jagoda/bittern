@@ -273,6 +273,7 @@ type pageData struct {
 
 func parseTemplates() (*template.Template, error) {
 	functions := template.FuncMap{
+		"applyNotice":              applyNotice,
 		"bytesPtr":                 bytesPtr,
 		"cableLabel":               cableLabel,
 		"cameraRecordingLabel":     cameraRecordingLabel,
@@ -436,8 +437,10 @@ func (h *handler) buildStatus(r *http.Request) status.Document {
 	defer cancel()
 	hint := r.URL.Query().Get("state")
 	if h.preview {
-		if updateHint := r.URL.Query().Get("update"); updateHint != "" {
-			hint += "|" + updateHint
+		updateHint := r.URL.Query().Get("update")
+		applyHint := r.URL.Query().Get("apply")
+		if updateHint != "" || applyHint != "" {
+			hint += "|" + updateHint + "|" + applyHint
 		}
 	}
 	return h.status.Status(ctx, hint)
@@ -453,6 +456,9 @@ func (h *handler) statusQuery(r *http.Request, state status.State) string {
 	}
 	if updateHint := r.URL.Query().Get("update"); updateHint != "" {
 		values.Set("update", updateHint)
+	}
+	if applyHint := r.URL.Query().Get("apply"); applyHint != "" {
+		values.Set("apply", applyHint)
 	}
 	if len(values) == 0 {
 		return ""
