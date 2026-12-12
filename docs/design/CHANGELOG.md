@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-12-05
-- Status: Accepted; v0.28 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-12-09
+- Status: Accepted; v0.29 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,23 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.29: 2026-12-09
+
+- Class: pattern
+- What changed: the status page renders a page-level apply outcome banner immediately after the
+  overall summary: `.alert` for a failed attempt with no completed restore and
+  `.notice notice-degraded` for a rolled-back attempt, with one Review configuration action at
+  `/ui/wizard/review`. Technical details gains the apply state, the attempt time, and the raw
+  reason. [patterns.md](patterns.md) adds S16 and the apply outcome state matrix; the status and
+  degraded pattern state lists carry the two outcomes.
+- Why: the status contract has carried `apply_failure`, `apply_failure_kind` and
+  `apply_finished_at` since 2026-12-09, but no template rendered them, so a failed or rolled-back
+  apply was invisible unless the owner found the wizard result page. The overall badge stayed
+  `ready` because the previous applied generation was still running.
+- Evidence: [the status apply drift note](../notes/2026-12-09-status-apply-drift-banner.md), the
+  status page tests for failed, rolled back, absent detail, and absent time, and the four-width
+  browser states `status-apply-failed-*` and `status-apply-rolled-back-*`.
 
 ## v0.28: 2026-12-05
 

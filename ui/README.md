@@ -2,10 +2,14 @@
 
 `ui/` contains `bittern-ui`, the browser interface for appliance management. It is server-rendered
 Go `html/template` with HTMX for partial updates, and every page works without JavaScript
-([ADR 0019](../docs/adr/0019-ui-stack.md)). It covers the first-run wizard, camera onboarding,
-status and health, update controls, logs, support bundle download, and reset. It talks to `bitternd`
-over a local API and never writes rendered system files itself; mutations go through the agent apply
-transaction. Live view follows [ADR 0034](../docs/adr/0034-live-view-owned-by-bittern.md), with the
+([ADR 0019](../docs/adr/0019-ui-stack.md)). It covers the first-run wizard, camera onboarding and
+management, live view, recordings, status and health, and update controls. Logs, the support bundle
+download, and reset actions are not implemented yet; they are scoped in
+[BIT-010](../docs/plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton),
+[BIT-030](../docs/plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions), and
+[BIT-031](../docs/plan/implementation-plan.md#bit-031-diagnostics-packet-download). It talks to
+`bitternd` over a local API and never writes rendered system files itself; mutations go through the
+agent apply transaction. Live view follows [ADR 0034](../docs/adr/0034-live-view-owned-by-bittern.md), with the
 wall, per-pane quality and full-screen rules in
 [ADR 0037](../docs/adr/0037-nvr-grid-per-pane-quality-and-full-screen.md). The six-pane layouts, the
 per-pane quality control, the capacity model, the overlay and full screen are implemented; the
@@ -155,7 +159,10 @@ remaining cards pair up. Only the Updates card is live. Its facts and actions re
 seconds, or every 2 seconds while an update or rollback is running, so the current step updates
 without a second progress surface. The rest of the status page, including the Technical details
 disclosure and the table scroll regions, stays in place. A lost poll shows a reconnecting notice
-beside the live card and leaves the last content visible until the next successful poll.
+beside the live card and leaves the last content visible until the next successful poll. A failed or
+rolled-back apply is reported by a page-level banner immediately after the overall summary, with one
+Review configuration action and the raw reason in Technical details; the overall state stays
+independent of the apply outcome until [OQ-54](../docs/open-questions.md#register) is decided.
 
 The Updates card is the browser update surface. It names the running version, the factory version
 on a kit baseline, the last check time and result, the verified offered version and update number,
@@ -299,10 +306,13 @@ Every UI change is checked at phone width, around 360 to 390 CSS pixels, and at 
 least 1280 CSS pixels, before merge. `make ui-browser-check` measures 360 by 800, 390 by 844, 1280
 by 800 and 1920 by 1080, writes one screenshot per route and width to the gitignored
 `build/ui-screenshots/`, and is documented in [tests/browser](../tests/browser/README.md). The setup
-token QR and short
-code, login, wizard, status, updates, logs, support, reset, camera, and error screens all count. A
-setup or control flow that requires copying a secret between devices is a defect unless no
-reasonable alternative exists; the setup token QR exchange in
+token QR and short code, login, wizard, status, updates, camera, live, recordings, and error screens
+all count. Logs, the support bundle, and reset have no screen yet, so the check cannot cover them
+([BIT-010](../docs/plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton),
+[BIT-030](../docs/plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions),
+[BIT-031](../docs/plan/implementation-plan.md#bit-031-diagnostics-packet-download)). A setup or
+control flow that requires copying a secret between devices is a defect unless no reasonable
+alternative exists; the setup token QR exchange in
 [BIT-019](../docs/plan/implementation-plan.md#bit-019-setup-token-qr-exchange) is the model; the QR
 and fragment design is in
 [the setup token QR note](../docs/notes/2026-11-15-setup-token-qr.md). The screen-by-screen acceptance

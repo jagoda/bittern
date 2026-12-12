@@ -170,7 +170,7 @@ stale status, partial data, no data yet, unavailable API, expired session, recon
 version, update available, up to date, update check failed, update cannot install, update installing,
 update failed, update rolled back, update waiting, update interrupted, update stuck, update cannot
 read the settings, leftover download, update service stopped, not enough free space, update recovery
-started, update recovered.
+started, update recovered, apply failed without a completed restore, apply rolled back.
 
 **Rules.**
 
@@ -191,6 +191,18 @@ started, update recovered.
 | S13 | A live poll that cannot reach the daemon shows a reconnecting notice beside the live region, leaves the panel and its owner state in place, and clears the notice after the next successful poll. | Q6 and the live refresh browser check with the fragment request aborted. |
 | S15 | A stuck update state names the state, the effect, and one recovery action, and hides check, install, and rollback while it stands. The recovery action has its own confirmation destination at `/ui/status/updates/recovery` that states what changes and what is not touched. A recovery that starts a transaction reports started, recovered, or still stuck with the reason; it never claims success from a cleared request alone. | Q5, Q7, and Q11 to Q15; the recovery state tests and the four-width screenshots. |
 | S14 | A card action that does not navigate acts in place and must not replace the page with itself. Installing from the status page keeps the URL, does not reload the page, and shows the preparing or downloading step and the progress region in the update card. The HTMX response is the card fragment, never the status page, and a marker outside the card survives the swap. | Q11 and Q14; the status install browser check at four widths, including the page-structure and outside-marker assertions. |
+| S16 | A terminal apply attempt that did not commit is a page-level banner immediately after the overall summary and before the first section card. Failed with no completed restore is `.alert`; rolled back is `.notice notice-degraded`. The banner says what happened, what it affects, and what to do, offers one "Review configuration" action at `/ui/wizard/review`, shows the attempt time when the contract supplies one, and keeps the raw reason in Technical details. An older response with only `apply_state` renders the generic banner without an invented time or reason. | Q5, Q7, and Q10; the apply outcome tests and the four-width screenshots at `/ui/status?apply=failed` and `/ui/status?apply=rolled-back`. |
+
+**Apply outcome states.** The overall state stays independent of the latest apply attempt, as the
+status contract requires. The banner carries the outcome, not the badge, until
+[OQ-54](../open-questions.md#register) decides whether a proven live drift should degrade it.
+
+| State | Where | What the owner reads | Next action |
+| --- | --- | --- | --- |
+| Failed, no completed restore | page banner, `.alert` | "The last configuration change did not finish." The effect names a possible mix of old and new settings, and the recording effect when the failure kind is known. The attempt time follows when recorded. | Review configuration |
+| Rolled back | page banner, `.notice notice-degraded` | "The last configuration change was undone." The effect says the requested change is not active and recording continues with the previous settings. The attempt time follows when recorded. | Review configuration |
+| Failed or rolled back without failure detail | page banner from `apply_state` alone | Generic wording from the state, with no invented time, kind, or reason. | Review configuration |
+| Applied, not applied, applying, or rolling back | no banner | A transient attempt belongs to the operation view; the status page keeps the overall state. | none |
 
 The current status page has an overall badge and reason, but then nine cards of equal weight. It
 also says "This section has not reported yet" for sections that may be not applicable. S1 and S3
@@ -554,7 +566,8 @@ anything, it has no filled button and the next step is a text link.
 fact list, table, disclosure, button, link.
 
 **States.** Degraded, failed, partial, unknown, not applicable, stale, offline from the update
-channel, authentication required, apply health failure, data missing, API unreachable.
+channel, authentication required, apply health failure, apply failed without a completed restore,
+apply rolled back, data missing, API unreachable.
 
 **Rules.**
 
