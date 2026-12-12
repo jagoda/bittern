@@ -10,6 +10,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
+	"bittern.invalid/agent/internal/timezone"
 )
 
 // StagedApply is the result of the apply pipeline's render, validate and write
@@ -134,6 +135,7 @@ func applyStaged(cfg *config.Config, options Options, redactor, secretRedactor *
 		Generation:         generation,
 		PreviousGeneration: previous,
 		ApplianceSchema:    cfg.SchemaVersion,
+		PreviousTimezone:   manifest.PreviousTimezone,
 		CreatedAt:          options.Now().UTC().Format(time.RFC3339),
 		Steps:              steps,
 	}
@@ -304,11 +306,15 @@ func RollbackStaged(options Options, previousGeneration int) (result StagedApply
 			return result, fmt.Errorf("apply: rollback previous generation %d: %w", previousGeneration, err)
 		}
 	}
-	steps, err := buildRollbackSteps(options.StateRoot, latest, previousGeneration, nil)
+	manifest, err := readManifest(options.StateRoot, latest)
 	if err != nil {
 		return result, err
 	}
-	manifest, err := readManifest(options.StateRoot, latest)
+	previousTimezone := manifest.PreviousTimezone
+	if previousTimezone == "" {
+		previousTimezone = timezone.SystemZone(options.LiveRoot)
+	}
+	steps, err := buildRollbackSteps(options.StateRoot, latest, previousGeneration, previousTimezone, nil)
 	if err != nil {
 		return result, err
 	}

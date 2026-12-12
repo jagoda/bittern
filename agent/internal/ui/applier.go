@@ -76,11 +76,15 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 	if hostname := strings.TrimSpace(request.Hostname); hostname != "" {
 		cfg.Identity.Hostname = hostname
 	}
-	// The zone is display and camera-time only. Normalize rejects an unreadable
-	// browser value and keeps UTC, so a setup never writes a broken zone and
-	// the clock itself is untouched.
+	// The zone is display and camera-time only, but an unknown name is a
+	// configuration error rather than a silent UTC. The setup script submits a
+	// valid browser zone or the UTC fallback, so this refusal is for a crafted
+	// or stale form, not for a browser without JavaScript.
 	if zone := strings.TrimSpace(request.Timezone); zone != "" {
-		cfg.Identity.Timezone = timezone.Normalize(zone)
+		if err := timezone.Validate(zone); err != nil {
+			return apply.Result{}, fmt.Errorf("ui: %w", err)
+		}
+		cfg.Identity.Timezone = zone
 	}
 	if mode := strings.ToLower(strings.TrimSpace(request.LANMode)); mode != "" {
 		cfg.Network.LAN0.Mode = mode

@@ -23,6 +23,7 @@ import posixpath
 import re
 import sys
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "schema" / "appliance.schema.json"
@@ -135,6 +136,18 @@ def semantic_errors(document: dict) -> list[tuple[list[object], str, str]]:
 
     def add(parts: list[object], rule: str, message: str) -> None:
         errors.append((parts, rule, message))
+
+    timezone = document["identity"]["timezone"]
+    try:
+        if timezone == "Local":
+            raise ValueError("Local is not an IANA name")
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        add(
+            ["identity", "timezone"],
+            "identity.timezone-invalid",
+            f"unknown IANA time zone {timezone!r}",
+        )
 
     network = document["network"]
     lan = network["lan0"]

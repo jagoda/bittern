@@ -35,6 +35,16 @@ const (
 	CameraTimeMechanismNone = "none"
 )
 
+// Camera zone tiers are the shapes Bittern tries, best first. They are derived
+// state: the camera's capability decides which one it keeps.
+const (
+	CameraZoneTierName   = "iana"
+	CameraZoneTierPOSIX  = "posix"
+	CameraZoneTierOffset = "offset"
+	CameraZoneTierCamera = "camera"
+	CameraZoneTierNone   = "none"
+)
+
 // CameraTimeSection is the owner-facing camera clock state. Mechanism, NTP and
 // Push are technical details; the state and detail carry the plain-language
 // message.
@@ -44,6 +54,9 @@ type CameraTimeSection struct {
 	NTP                bool            `json:"ntp"`
 	Push               bool            `json:"push"`
 	Zone               string          `json:"zone,omitempty"`
+	ZoneTier           string          `json:"zone_tier,omitempty"`
+	ZoneVerified       bool            `json:"zone_verified,omitempty"`
+	ZoneDetail         string          `json:"zone_detail,omitempty"`
 	OffsetMilliseconds *int64          `json:"offset_milliseconds,omitempty"`
 	CheckedAt          *time.Time      `json:"checked_at,omitempty"`
 	LastSynchronised   *time.Time      `json:"last_synchronised,omitempty"`
@@ -178,6 +191,9 @@ type CameraTimeHealth struct {
 	AdvertisesNTP       bool            `json:"advertises_ntp,omitempty"`
 	Address             string          `json:"address,omitempty"`
 	Zone                string          `json:"zone,omitempty"`
+	ZoneTier            string          `json:"zone_tier,omitempty"`
+	ZoneVerified        bool            `json:"zone_verified,omitempty"`
+	ZoneDetail          string          `json:"zone_detail,omitempty"`
 	OffsetMilliseconds  *int64          `json:"offset_milliseconds,omitempty"`
 	DetectedAt          *time.Time      `json:"detected_at,omitempty"`
 	CheckedAt           *time.Time      `json:"checked_at,omitempty"`
@@ -412,6 +428,9 @@ func cameraTimeSection(health CameraTimeHealth) CameraTimeSection {
 		NTP:                health.NTP,
 		Push:               health.Push,
 		Zone:               health.Zone,
+		ZoneTier:           health.ZoneTier,
+		ZoneVerified:       health.ZoneVerified,
+		ZoneDetail:         health.ZoneDetail,
 		OffsetMilliseconds: health.OffsetMilliseconds,
 		CheckedAt:          health.CheckedAt,
 		LastSynchronised:   health.LastSynchronised,

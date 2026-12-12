@@ -108,6 +108,16 @@ pushed time, verifies the result, and reports a per-camera clock state without b
 camera that refuses time is still adopted and recorded. The endpoint rule, schedule, and unverified
 device behaviour are in [the camera time note](notes/2026-11-27-camera-time-onvif.md).
 
+The zone is the existing `identity.timezone`, validated against the tz database
+([ADR 0046](adr/0046-appliance-zone-drives-camera-overlays.md)). The same value reaches three
+consumers: the apply transaction writes the system zone (`/etc/timezone` and `/etc/localtime`), the
+compose renderer writes the Frigate container `TZ`, and the camera sync gives each camera the best
+zone tier it accepts. The tiers are the IANA name, a POSIX rule generated from tzdata, a fixed offset
+with a re-apply at the next transition, and finally the camera's own zone with the overlay reported
+as wrong. The camera clock and the overlay zone are separate status findings: a correct UTC clock
+does not mean the burned-in label is right. Frigate's recording tree stays UTC; the container zone
+covers its logs and its 02:00 region-grid refresh.
+
 ## Runtime components
 
 Trust: low is unprivileged and network-facing, medium is reduced, high is root-equivalent.

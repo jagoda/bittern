@@ -74,6 +74,7 @@ type fakeSystem struct {
 	ensureReference      string
 	ensureDigest         string
 	ensureTimeout        time.Duration
+	timezone             string
 }
 
 func newFakeSystem() *fakeSystem {
@@ -89,6 +90,12 @@ func newFakeSystem() *fakeSystem {
 			return frigateimage.StateReady, nil
 		},
 	}
+}
+
+func (f *fakeSystem) SetTimezone(root, name string) error {
+	f.calls = append(f.calls, "timezone:"+name)
+	f.timezone = name
+	return nil
 }
 
 func (f *fakeSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {
@@ -453,6 +460,33 @@ func TestApplyKeepsNetworkDirectoryReadableWithRestrictiveUmask(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o755 {
 		t.Fatalf("network directory mode = %04o, want 0755 for the systemd-network user", got)
+	}
+}
+
+func TestApplySetsTheSystemTimezoneAndRollsItBack(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	options.Health = []Probe{{Name: "injected", Kind: ProbeOffline}}
+	cfg := testConfig(t, "10.77.0.1/24")
+	cfg.Identity.Timezone = "Europe/Berlin"
+
+	// A health failure after the timezone step must restore the previous zone.
+	system.probes["injected"] = ProbeResult{Name: "injected", Kind: ProbeOffline, Status: ProbeFailed}
+	result, _ := Apply(cfg, options)
+	if result.Status != StatusRolledBack {
+		t.Fatalf("status = %s, want rolled back", result.Status)
+	}
+	seenApply, seenRollback := false, false
+	for _, call := range system.calls {
+		if call == "timezone:"+cfg.Identity.Timezone {
+			seenApply = true
+		}
+		if call == "timezone:UTC" {
+			seenRollback = true
+		}
+	}
+	if !seenApply || !seenRollback {
+		t.Fatalf("timezone calls = %v, want the configured zone and the rollback", system.calls)
 	}
 }
 
@@ -2268,5 +2302,26 @@ func TestApplyStagedOutcomeClearsAFailureAndRollsBack(t *testing.T) {
 	}
 	if state.Outcome.Failure != "" {
 		t.Fatalf("staged rollback of a successful apply named a failure: %+v", state.Outcome)
+	}
+}
+
+func TestApplyStagedAndRollbackRestoreTheTimezone(t *testing.T) {
+	system := newFakeSystem()
+	options := testOptions(t, system)
+	cfg := testConfig(t, "10.77.0.1/24")
+	cfg.Identity.Timezone = "Europe/Berlin"
+
+	staged, err := ApplyStaged(cfg, options)
+	if err != nil {
+		t.Fatalf("staged apply failed: %v", err)
+	}
+	if system.timezone != "Europe/Berlin" {
+		t.Fatalf("staged timezone = %q", system.timezone)
+	}
+	if _, err := RollbackStaged(options, staged.PreviousGeneration); err != nil {
+		t.Fatalf("staged rollback failed: %v", err)
+	}
+	if system.timezone != "UTC" {
+		t.Fatalf("rollback timezone = %q, want the previous UTC", system.timezone)
 	}
 }

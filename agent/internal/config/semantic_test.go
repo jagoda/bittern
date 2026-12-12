@@ -33,6 +33,16 @@ func TestSemanticRules(t *testing.T) {
 		want     []string
 	}{
 		{
+			name:     "unknown IANA time zone",
+			document: replaceOnce(t, validMinimalDocument, "  timezone: UTC", "  timezone: Mars/Olympus_Mons"),
+			want:     []string{"$.identity.timezone identity.timezone-invalid"},
+		},
+		{
+			name:     "valid IANA time zone",
+			document: replaceOnce(t, validMinimalDocument, "  timezone: UTC", "  timezone: Europe/Stockholm"),
+			want:     nil,
+		},
+		{
 			name:     "lan subnet with host bits",
 			document: replaceOnce(t, validMinimalDocument, "subnet: 192.168.1.0/24", "subnet: 192.168.1.5/24"),
 			want:     []string{"$.network.lan0.subnet network.subnet-invalid"},

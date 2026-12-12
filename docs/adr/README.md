@@ -92,6 +92,7 @@ need an ADR. When in doubt, write a short one.
 | 0043 | [Recorded playback uses Frigate HLS through the agent](./0043-recorded-playback-uses-frigate-hls-through-the-agent.md) | Proposed | 2026-12-05 | HLS VOD proxied under the session; pinned hls.js; no CSP change. |
 | 0044 | [Recordings is one wall with one time cursor](./0044-recordings-is-one-wall-with-one-time-cursor.md) | Proposed | 2026-12-05 | One wall, one minute cursor in the URL, one transport, no clips. |
 | 0045 | [Apply verifies the running engine and reconciles live drift](./0045-apply-verifies-live-engine-config.md) | Proposed | 2026-12-09 | Live files and the running record block are reconciled on every apply. |
+| 0046 | [The appliance zone drives camera overlays and the recording engine](./0046-appliance-zone-drives-camera-overlays.md) | Accepted | 2026-12-12 | One `identity.timezone`; system, Frigate `TZ`, and camera zone tiers. |
 
 ## Related documents
 

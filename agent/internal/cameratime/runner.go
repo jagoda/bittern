@@ -154,7 +154,7 @@ func (r *Runner) RunOnce(ctx context.Context) []CameraResult {
 		server = prefix.Addr().String()
 	}
 	location := timezone.Load(cfg.Identity.Timezone)
-	syncer := NewSyncer(location, server)
+	syncer := NewSyncer(location, cfg.Identity.Timezone, server)
 	syncer.DriftThreshold = DefaultDriftThreshold
 	syncer.Now = func() time.Time { return now }
 
@@ -204,7 +204,7 @@ func (r *Runner) RunOnce(ctx context.Context) []CameraResult {
 
 			result := r.syncOne(ctx, syncer, job.camera, job.cached, now)
 			results[index] = CameraResult{CameraID: job.camera.ID, Result: result}
-			r.saveResult(job.camera, result, resetForced(forced, job.camera.ID), now)
+			r.saveResult(job.camera, result, resetForced(forced, job.camera.ID), now, location)
 		}()
 	}
 	wait.Wait()
@@ -261,7 +261,7 @@ func (r *Runner) syncOne(ctx context.Context, syncer *Syncer, camera config.Came
 	return result
 }
 
-func (r *Runner) saveResult(camera config.Camera, result Result, reset bool, now time.Time) {
+func (r *Runner) saveResult(camera config.Camera, result Result, reset bool, now time.Time, location *time.Location) {
 	next := nextCheck(now, r.options.Interval, result.State, nil, 0)
 	err := status.UpdateCameraHealth(r.options.StateRoot, camera.ID, func(health *status.CameraHealth) {
 		previous := health.Time
@@ -283,7 +283,8 @@ func (r *Runner) saveResult(camera config.Camera, result Result, reset bool, now
 			failures = 0
 			failingSince = nil
 		}
-		next = nextCheck(now, r.options.Interval, result.State, failingSince, failures)
+		next = zoneAwareNextCheck(location, result.ZoneTier, now,
+			nextCheck(now, r.options.Interval, result.State, failingSince, failures))
 		detectedAt := previousDetectedAt(previous)
 		if result.Detected || previous == nil || previous.Address != camera.Address {
 			detectedAt = timePointer(now)
@@ -296,6 +297,9 @@ func (r *Runner) saveResult(camera config.Camera, result Result, reset bool, now
 			AdvertisesNTP:       result.AdvertisesNTP,
 			Address:             camera.Address,
 			Zone:                result.Zone,
+			ZoneTier:            result.ZoneTier,
+			ZoneVerified:        result.ZoneVerified,
+			ZoneDetail:          result.ZoneDetail,
 			OffsetMilliseconds:  result.OffsetMilliseconds,
 			DetectedAt:          detectedAt,
 			CheckedAt:           timePointer(result.CheckedAt),
@@ -324,6 +328,26 @@ func (r *Runner) takeForced() map[string]bool {
 	forced := r.forced
 	r.forced = make(map[string]bool)
 	return forced
+}
+
+// zoneAwareNextCheck brings the next check forward to the next daylight-saving
+// transition when the camera needs a fixed offset. A camera in the name or
+// POSIX tier changes its own label; a camera in the camera tier has no zone to
+// re-apply. The one minute margin covers the loop's own wake interval.
+func zoneAwareNextCheck(location *time.Location, tier string, now time.Time, next time.Time) time.Time {
+	if tier != status.CameraZoneTierOffset {
+		return next
+	}
+	transition, ok := timezone.NextTransition(location, now)
+	if !ok {
+		return next
+	}
+	// Re-apply just after the new offset takes effect, not before it.
+	at := transition.Add(time.Minute)
+	if at.Before(next) {
+		return at
+	}
+	return next
 }
 
 func resetForced(forced map[string]bool, cameraID string) bool {

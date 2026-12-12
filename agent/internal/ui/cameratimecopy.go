@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"strings"
+
 	"bittern.invalid/agent/internal/status"
 )
 
@@ -87,4 +89,56 @@ func cameraTimeMechanismLabel(mechanism string) string {
 	default:
 		return "Not detected"
 	}
+}
+
+// cameraTimeZoneLabel is the technical-details name for the zone tier a camera
+// kept. The tier is derived state, never a product setting.
+func cameraTimeZoneLabel(tier string) string {
+	switch tier {
+	case status.CameraZoneTierName:
+		return "Zone name"
+	case status.CameraZoneTierPOSIX:
+		return "POSIX rule"
+	case status.CameraZoneTierOffset:
+		return "Fixed offset"
+	case status.CameraZoneTierCamera:
+		return "Camera's own zone"
+	case status.CameraZoneTierNone:
+		return "Not set"
+	default:
+		return "Not detected"
+	}
+}
+
+// cameraTimeZoneCopy is the owner sentence for the overlay zone. It is
+// deliberately separate from the clock sentence: a camera can keep the right
+// UTC clock and still burn the wrong local time into its picture.
+func cameraTimeZoneCopy(section status.CameraTimeSection) string {
+	if section.ZoneTier != status.CameraZoneTierCamera && section.ZoneTier != status.CameraZoneTierNone && !section.ZoneVerified {
+		return "The camera accepted the time zone, but Bittern could not confirm that its overlay uses it."
+	}
+	switch section.ZoneTier {
+	case status.CameraZoneTierName:
+		return "The overlay uses the camera's own daylight-saving rules for " + zoneName(section.Zone) + "."
+	case status.CameraZoneTierPOSIX:
+		return "The overlay carries the daylight-saving rule, so the camera changes its own label at the transition."
+	case status.CameraZoneTierOffset:
+		return "The overlay uses a fixed offset that Bittern re-applies at each daylight-saving change."
+	case status.CameraZoneTierCamera:
+		if section.ZoneVerified {
+			return "The camera kept its own zone, which already matches the appliance."
+		}
+		return "The camera refused the overlay zone. Its picture may show the wrong local time."
+	case status.CameraZoneTierNone:
+		return "Bittern could not set the overlay zone."
+	default:
+		return "Bittern has not checked the overlay zone yet."
+	}
+}
+
+func zoneName(zone string) string {
+	if strings.TrimSpace(zone) == "" {
+		return "the appliance zone"
+	}
+	return zone
 }

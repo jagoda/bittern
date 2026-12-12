@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/frigateimage"
+	"bittern.invalid/agent/internal/timezone"
 )
 
 const (
@@ -96,6 +97,12 @@ func (s *ExecSystem) EnsureRecordingImage(reference, digest string, timeout time
 		Digest:    digest,
 	}, timeout)
 	return status.State, err
+}
+
+// SetTimezone applies the system zone under root. The clock stays UTC; only
+// /etc/localtime and /etc/timezone change.
+func (s *ExecSystem) SetTimezone(root, name string) error {
+	return timezone.ApplySystem(root, name)
 }
 
 func (s *ExecSystem) WriteFile(path string, data []byte, mode fs.FileMode) error {

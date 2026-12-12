@@ -112,6 +112,7 @@ implemented in `tests/checks/validate_config.py` and must be implemented by the 
 
 | Rule ID | Path | Check |
 | --- | --- | --- |
+| `identity.timezone-invalid` | `$.identity.timezone` | The value must be an IANA zone name that the tz database can resolve; it is never silently replaced with UTC |
 | `network.subnet-invalid` | `$.network.lan0.subnet` | The LAN subnet must be a network address with no host bits |
 | `network.address-invalid` | `$.network.cam0.address` | The camera interface address must parse as IPv4 CIDR |
 | `network.subnet-overlap` | `$.network.lan0.subnet` | The `lan0` and `cam0` subnets must not overlap |

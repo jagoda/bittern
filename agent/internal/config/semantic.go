@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"path"
 	"strings"
+
+	"bittern.invalid/agent/internal/timezone"
 )
 
 // semanticErrors implements the cross-field rules in schema/validation.md. It
@@ -15,6 +17,10 @@ func semanticErrors(document *Config) []Error {
 	var errors []Error
 	add := func(parts []string, rule, message string) {
 		errors = append(errors, errorAt(parts, rule, message))
+	}
+
+	if err := timezone.Validate(document.Identity.Timezone); err != nil {
+		add([]string{"identity", "timezone"}, "identity.timezone-invalid", err.Error())
 	}
 
 	lanPrefix, ok := parseIPv4Prefix(document.Network.LAN0.Subnet)
