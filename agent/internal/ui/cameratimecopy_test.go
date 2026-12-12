@@ -77,3 +77,25 @@ func TestCameraTimeMechanismNamesOnlyInTechnicalDetails(t *testing.T) {
 		t.Fatalf("none label = %q", got)
 	}
 }
+
+func TestCameraTimeZoneCopyIsSeparateFromClockCopy(t *testing.T) {
+	cases := []struct {
+		section status.CameraTimeSection
+		want    string
+	}{
+		{status.CameraTimeSection{State: status.CameraTimeOK, ZoneTier: status.CameraZoneTierName, Zone: "Europe/Stockholm", ZoneVerified: true}, "The overlay uses the camera's own daylight-saving rules for Europe/Stockholm."},
+		{status.CameraTimeSection{State: status.CameraTimeOK, ZoneTier: status.CameraZoneTierPOSIX, ZoneVerified: true}, "The overlay carries the daylight-saving rule, so the camera changes its own label at the transition."},
+		{status.CameraTimeSection{State: status.CameraTimeOK, ZoneTier: status.CameraZoneTierOffset, ZoneVerified: true}, "The overlay uses a fixed offset that Bittern re-applies at each daylight-saving change."},
+		{status.CameraTimeSection{State: status.CameraTimeOK, ZoneTier: status.CameraZoneTierName}, "The camera accepted the time zone, but Bittern could not confirm that its overlay uses it."},
+		{status.CameraTimeSection{State: status.CameraTimeOK, ZoneTier: status.CameraZoneTierCamera}, "The camera refused the overlay zone. Its picture may show the wrong local time."},
+		{status.CameraTimeSection{State: status.CameraTimeOK, ZoneTier: status.CameraZoneTierCamera, ZoneVerified: true}, "The camera kept its own zone, which already matches the appliance."},
+	}
+	for _, testCase := range cases {
+		if got := cameraTimeZoneCopy(testCase.section); got != testCase.want {
+			t.Errorf("zone copy for %s = %q, want %q", testCase.section.ZoneTier, got, testCase.want)
+		}
+		if got := cameraTimeZoneLabel(testCase.section.ZoneTier); got == "" {
+			t.Errorf("zone label for %s is empty", testCase.section.ZoneTier)
+		}
+	}
+}

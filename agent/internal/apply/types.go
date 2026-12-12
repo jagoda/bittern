@@ -208,6 +208,14 @@ type RecordingImage interface {
 	EnsureRecordingImage(reference, digest string, timeout time.Duration) (string, error)
 }
 
+// TimezoneSetter is the optional system-timezone operation. Apply passes the
+// live root so a test can exercise the write without touching the host. A
+// System that does not implement it treats the step as a no-op; the step is
+// not part of the old contract's file and unit surface.
+type TimezoneSetter interface {
+	SetTimezone(root, name string) error
+}
+
 // AddressWaiter is the optional interface-readiness query used between unit
 // restarts. The plan restarts systemd-networkd first and asks this gate to wait
 // for the camera address before it restarts a unit that binds cam0. A System
@@ -256,6 +264,7 @@ type Manifest struct {
 	Generation         int           `json:"generation"`
 	PreviousGeneration int           `json:"previous_generation,omitempty"`
 	ApplianceSchema    int           `json:"appliance_schema_version"`
+	PreviousTimezone   string        `json:"previous_timezone,omitempty"`
 	CreatedAt          string        `json:"created_at"`
 	Status             string        `json:"status"`
 	Files              []FileRecord  `json:"files"`
@@ -277,6 +286,7 @@ type Step struct {
 	Probe          Probe    `json:"probe,omitempty"`
 	Interfaces     []string `json:"interfaces,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Timezone       string   `json:"timezone,omitempty"`
 }
 
 // Journal is the resumable transaction marker. It contains no secret value.
@@ -286,6 +296,7 @@ type Journal struct {
 	Generation         int           `json:"generation"`
 	PreviousGeneration int           `json:"previous_generation"`
 	ApplianceSchema    int           `json:"appliance_schema_version"`
+	PreviousTimezone   string        `json:"previous_timezone,omitempty"`
 	CreatedAt          string        `json:"created_at"`
 	LastStep           string        `json:"last_completed_step"`
 	FailedStep         string        `json:"failed_step,omitempty"`

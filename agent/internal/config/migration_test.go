@@ -96,6 +96,9 @@ func TestMigrationV1ToV2Golden(t *testing.T) {
 			if cfg.SchemaVersion != SchemaVersion {
 				t.Fatalf("parsed schema version = %d, want %d", cfg.SchemaVersion, SchemaVersion)
 			}
+			if cfg.Identity.Timezone != "UTC" {
+				t.Fatalf("migrated timezone = %q, want the version 1 value", cfg.Identity.Timezone)
+			}
 		})
 	}
 }
@@ -144,6 +147,9 @@ func TestMigrationV2ToV3Golden(t *testing.T) {
 			}
 			if cfg.SchemaVersion != SchemaVersion {
 				t.Fatalf("parsed schema version = %d, want %d", cfg.SchemaVersion, SchemaVersion)
+			}
+			if cfg.Identity.Timezone != "UTC" {
+				t.Fatalf("migrated timezone = %q, want the version 2 value", cfg.Identity.Timezone)
 			}
 		})
 	}

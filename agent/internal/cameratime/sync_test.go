@@ -33,6 +33,10 @@ type fakeCamera struct {
 	refuseNTP      bool
 	refusePush     bool
 	errorAfterPush bool
+	acceptIANA     bool
+	acceptPOSIX    bool
+	acceptOffset   bool
+	localTime      func(time.Time) time.Time
 	delay          time.Duration
 
 	requests      int
@@ -44,9 +48,12 @@ type fakeCamera struct {
 
 func newFakeCamera(now time.Time) *fakeCamera {
 	return &fakeCamera{
-		clock: now.Add(-4 * time.Minute),
-		mode:  "Manual",
-		zone:  "UTC0",
+		clock:        now.Add(-4 * time.Minute),
+		mode:         "Manual",
+		zone:         "UTC0",
+		acceptIANA:   true,
+		acceptPOSIX:  true,
+		acceptOffset: true,
 	}
 }
 
@@ -97,15 +104,21 @@ func (f *fakeCamera) clockResponse(w http.ResponseWriter) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	clock := f.clock.UTC()
+	local := ""
+	if f.localTime != nil {
+		value := f.localTime(clock)
+		local = fmt.Sprintf(`<tt:LocalDateTime><tt:Time><tt:Hour>%d</tt:Hour><tt:Minute>%d</tt:Minute><tt:Second>%d</tt:Second></tt:Time><tt:Date><tt:Year>%d</tt:Year><tt:Month>%d</tt:Month><tt:Day>%d</tt:Day></tt:Date></tt:LocalDateTime>`,
+			value.Hour(), value.Minute(), value.Second(), value.Year(), int(value.Month()), value.Day())
+	}
 	w.Header().Set("Content-Type", "application/soap+xml; charset=utf-8")
 	_, _ = io.WriteString(w, fmt.Sprintf(`<?xml version="1.0"?>
 <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tds="http://www.onvif.org/ver10/device/wsdl">
  <s:Body><tds:GetSystemDateAndTimeResponse><tds:SystemDateAndTime>
   <tt:DateTimeType>%s</tt:DateTimeType><tt:DaylightSavings>%t</tt:DaylightSavings><tt:TimeZone>%s</tt:TimeZone>
-  <tt:UTCDateTime><tt:Time><tt:Hour>%d</tt:Hour><tt:Minute>%d</tt:Minute><tt:Second>%d</tt:Second></tt:Time><tt:Date><tt:Year>%d</tt:Year><tt:Month>%d</tt:Month><tt:Day>%d</tt:Day></tt:Date></tt:UTCDateTime>
+  <tt:UTCDateTime><tt:Time><tt:Hour>%d</tt:Hour><tt:Minute>%d</tt:Minute><tt:Second>%d</tt:Second></tt:Time><tt:Date><tt:Year>%d</tt:Year><tt:Month>%d</tt:Month><tt:Day>%d</tt:Day></tt:Date></tt:UTCDateTime>%s
  </tds:SystemDateAndTime></tds:GetSystemDateAndTimeResponse></s:Body></s:Envelope>`,
 		f.mode, f.daylight, f.zone,
-		clock.Hour(), clock.Minute(), clock.Second(), clock.Year(), int(clock.Month()), clock.Day()))
+		clock.Hour(), clock.Minute(), clock.Second(), clock.Year(), int(clock.Month()), clock.Day(), local))
 }
 
 func (f *fakeCamera) capabilitiesResponse(w http.ResponseWriter) {
@@ -179,6 +192,10 @@ func (f *fakeCamera) setTime(w http.ResponseWriter, body []byte) {
 		return
 	}
 	set := request.Body.SetTime
+	if !f.acceptsZone(set.TimeZone) {
+		f.fault(w, "ActionNotSupported", "ActionNotSupported")
+		return
+	}
 	if strings.EqualFold(set.DateTimeType, "NTP") {
 		f.mu.Lock()
 		if f.refuseNTP {
@@ -221,6 +238,22 @@ func (f *fakeCamera) setTime(w http.ResponseWriter, body []byte) {
 	f.emptyResponse(w, "SetSystemDateAndTimeResponse")
 }
 
+func (f *fakeCamera) acceptsZone(zone string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.TrimSpace(zone) == "" {
+		return true
+	}
+	switch {
+	case strings.Contains(zone, ","):
+		return f.acceptPOSIX
+	case strings.Contains(zone, "/"):
+		return f.acceptIANA
+	default:
+		return f.acceptOffset
+	}
+}
+
 func (f *fakeCamera) emptyResponse(w http.ResponseWriter, name string) {
 	w.Header().Set("Content-Type", "application/soap+xml; charset=utf-8")
 	_, _ = io.WriteString(w, fmt.Sprintf(`<?xml version="1.0"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><tds:%s xmlns:tds="http://www.onvif.org/ver10/device/wsdl"/></s:Body></s:Envelope>`, name))
@@ -254,7 +287,7 @@ func fakeOnvifDevice(t *testing.T, server *httptest.Server) *onvif.Device {
 func syncWithFake(t *testing.T, fake *fakeCamera, now time.Time, location string) (Result, *httptest.Server) {
 	t.Helper()
 	server := fake.server(t)
-	syncer := NewSyncer(mustLocation(t, location), "10.77.0.1")
+	syncer := NewSyncer(mustLocation(t, location), location, "10.77.0.1")
 	result := syncer.Sync(context.Background(), fakeOnvifDevice(t, server), "camera_1", "10.77.0.20", nil, now)
 	return result, server
 }
@@ -364,7 +397,7 @@ func TestSyncReportsOfflineCamera(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDeviceForEndpoint: %v", err)
 	}
-	syncer := NewSyncer(time.UTC, "10.77.0.1")
+	syncer := NewSyncer(time.UTC, "UTC", "10.77.0.1")
 	result := syncer.Sync(context.Background(), device, "camera_1", "10.77.0.20", nil, now)
 	if result.State != status.CameraTimeUnreachable {
 		t.Fatalf("state = %s, want unreachable: %+v", result.State, result)
@@ -410,8 +443,10 @@ func TestPushAtDaylightSavingBoundarySendsTheOffsetInForce(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			fake := newFakeCamera(testCase.now)
 			fake.ntpSlots = 0
+			fake.acceptIANA = false
+			fake.acceptPOSIX = false
 			server := fake.server(t)
-			syncer := NewSyncer(location, "10.77.0.1")
+			syncer := NewSyncer(location, "Europe/Berlin", "10.77.0.1")
 			result := syncer.Sync(context.Background(), fakeOnvifDevice(t, server), "camera_1", "10.77.0.20", nil, testCase.now)
 			if result.State != status.CameraTimeOK {
 				t.Fatalf("result = %+v", result)
@@ -433,13 +468,14 @@ func TestCachedCameraDoesNotWriteWhenItIsAlreadyCorrect(t *testing.T) {
 	fake.mode = "Manual"
 	server := fake.server(t)
 	device := fakeOnvifDevice(t, server)
-	syncer := NewSyncer(time.UTC, "10.77.0.1")
+	syncer := NewSyncer(time.UTC, "UTC", "10.77.0.1")
 	cached := &status.CameraTimeHealth{
 		State:     status.CameraTimeOK,
 		Mechanism: status.CameraTimeMechanismPush,
 		Address:   "10.77.0.20",
 		Push:      true,
 		Zone:      timezonePOSIXForTest(t, now),
+		ZoneTier:  status.CameraZoneTierOffset,
 	}
 	fake.clock = now
 	requestsBefore, _ := fake.counters()
@@ -517,7 +553,7 @@ cameras:
 		before, _ := fake.counters()
 		results := runner.RunOnce(context.Background())
 		after, _ := fake.counters()
-		if after-before > 16 {
+		if after-before > 32 {
 			t.Fatalf("one pass made %d requests, above the operation bound", after-before)
 		}
 		return results
@@ -721,5 +757,155 @@ privacy:
 `, cameras.String())
 	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSyncPrefersTheIANAName(t *testing.T) {
+	now := time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+	fake := newFakeCamera(now)
+	fake.clock = now
+	fake.ntpSlots = 0
+	result, _ := syncWithFake(t, fake, now, "Europe/Berlin")
+	if result.State != status.CameraTimeOK || result.ZoneTier != status.CameraZoneTierName {
+		t.Fatalf("result = %+v", result)
+	}
+	if fake.lastZone != "Europe/Berlin" {
+		t.Fatalf("zone sent = %q, want the IANA name", fake.lastZone)
+	}
+}
+
+func TestSyncFallsBackToThePOSIXRule(t *testing.T) {
+	now := time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+	fake := newFakeCamera(now)
+	fake.clock = now
+	fake.ntpSlots = 0
+	fake.acceptIANA = false
+	result, _ := syncWithFake(t, fake, now, "Europe/Berlin")
+	if result.State != status.CameraTimeOK || result.ZoneTier != status.CameraZoneTierPOSIX {
+		t.Fatalf("result = %+v", result)
+	}
+	if fake.lastZone != "CET-1CEST,M3.5.0,M10.5.0/3" {
+		t.Fatalf("zone sent = %q, want the POSIX rule", fake.lastZone)
+	}
+}
+
+func TestSyncFallsBackToTheFixedOffset(t *testing.T) {
+	now := time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+	fake := newFakeCamera(now)
+	fake.clock = now
+	fake.ntpSlots = 0
+	fake.acceptIANA = false
+	fake.acceptPOSIX = false
+	result, _ := syncWithFake(t, fake, now, "Europe/Berlin")
+	if result.State != status.CameraTimeOK || result.ZoneTier != status.CameraZoneTierOffset {
+		t.Fatalf("result = %+v", result)
+	}
+	if fake.lastZone != "CET-1" {
+		t.Fatalf("zone sent = %q, want the offset in force", fake.lastZone)
+	}
+}
+
+func TestSyncKeepsTheClockWhenTheCameraRefusesEveryZone(t *testing.T) {
+	now := time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+	fake := newFakeCamera(now)
+	fake.clock = now
+	fake.zone = ""
+	fake.ntpSlots = 4
+	fake.pollsOnNTP = true
+	fake.pollTime = now
+	fake.acceptIANA = false
+	fake.acceptPOSIX = false
+	fake.acceptOffset = false
+	result, _ := syncWithFake(t, fake, now, "Europe/Berlin")
+	if result.State != status.CameraTimeOK || result.Mechanism != status.CameraTimeMechanismNTP {
+		t.Fatalf("clock result = %+v, want a correct clock", result)
+	}
+	if result.ZoneTier != status.CameraZoneTierCamera {
+		t.Fatalf("zone tier = %q, want camera", result.ZoneTier)
+	}
+	if !strings.Contains(result.ZoneDetail, "own time zone") || !strings.Contains(result.ZoneDetail, "overlay") {
+		t.Fatalf("zone detail = %q", result.ZoneDetail)
+	}
+}
+
+func TestFixedOffsetReappliesAfterTheDSTTransition(t *testing.T) {
+	winter := time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+	fake := newFakeCamera(winter)
+	fake.clock = winter
+	fake.ntpSlots = 0
+	fake.acceptIANA = false
+	fake.acceptPOSIX = false
+	first, _ := syncWithFake(t, fake, winter, "Europe/Berlin")
+	if first.ZoneTier != status.CameraZoneTierOffset || first.Zone != "CET-1" {
+		t.Fatalf("first result = %+v", first)
+	}
+	cached := &status.CameraTimeHealth{
+		State:     first.State,
+		Mechanism: first.Mechanism,
+		NTP:       first.NTP,
+		Push:      first.Push,
+		Address:   "10.77.0.20",
+		Zone:      first.Zone,
+		ZoneTier:  first.ZoneTier,
+	}
+	summer := time.Date(2027, 6, 15, 12, 0, 0, 0, time.UTC)
+	fake.mu.Lock()
+	fake.clock = summer
+	fake.mu.Unlock()
+	server := fake.server(t)
+	syncer := NewSyncer(mustLocation(t, "Europe/Berlin"), "Europe/Berlin", "10.77.0.1")
+	_, writesBefore := fake.counters()
+	result := syncer.Sync(context.Background(), fakeOnvifDevice(t, server), "camera_1", "10.77.0.20", cached, summer)
+	_, writesAfter := fake.counters()
+	if result.State != status.CameraTimeOK || result.ZoneTier != status.CameraZoneTierOffset {
+		t.Fatalf("second result = %+v", result)
+	}
+	if writesAfter <= writesBefore {
+		t.Fatal("the fixed offset was not re-applied after the transition")
+	}
+	if fake.lastZone != "CEST-2" {
+		t.Fatalf("zone sent = %q, want CEST-2", fake.lastZone)
+	}
+}
+
+func TestOffsetZoneNextCheckMovesToTheTransition(t *testing.T) {
+	berlin := mustLocation(t, "Europe/Berlin")
+	now := time.Date(2027, 3, 27, 12, 0, 0, 0, time.UTC)
+	next := now.Add(48 * time.Hour)
+	got := zoneAwareNextCheck(berlin, status.CameraZoneTierOffset, now, next)
+	if want := time.Date(2027, 3, 28, 1, 1, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("next check = %s, want %s", got, want)
+	}
+}
+
+func TestNameZoneNextCheckStaysOnTheInterval(t *testing.T) {
+	berlin := mustLocation(t, "Europe/Berlin")
+	now := time.Date(2027, 3, 27, 12, 0, 0, 0, time.UTC)
+	next := now.Add(15 * time.Minute)
+	if got := zoneAwareNextCheck(berlin, status.CameraZoneTierName, now, next); !got.Equal(next) {
+		t.Fatalf("name tier next check = %s, want %s", got, next)
+	}
+}
+
+func TestDaylightSavingFlagFollowsTheCurrentState(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		now  time.Time
+		want bool
+	}{
+		{name: "winter", now: time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC), want: false},
+		{name: "summer", now: time.Date(2027, 7, 15, 12, 0, 0, 0, time.UTC), want: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fake := newFakeCamera(testCase.now)
+			fake.clock = testCase.now
+			fake.ntpSlots = 0
+			_, _ = syncWithFake(t, fake, testCase.now, "Europe/Berlin")
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if fake.daylight != testCase.want {
+				t.Fatalf("DaylightSavings = %t, want %t", fake.daylight, testCase.want)
+			}
+		})
 	}
 }

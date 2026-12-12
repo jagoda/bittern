@@ -284,6 +284,8 @@ func parseTemplates() (*template.Template, error) {
 		"cameraTimeMechanismLabel": cameraTimeMechanismLabel,
 		"cameraTimeNextAction":     cameraTimeNextAction,
 		"cameraTimePrimaryCopy":    cameraTimePrimaryCopy,
+		"cameraTimeZoneCopy":       cameraTimeZoneCopy,
+		"cameraTimeZoneLabel":      cameraTimeZoneLabel,
 		"cameraProfileClass":       cameraProfileClass,
 		"cameraProfileLabel":       cameraProfileLabel,
 		"hasError":                 hasError,

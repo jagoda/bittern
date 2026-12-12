@@ -200,3 +200,21 @@ func TestUpdateCameraHealthPreservesTheSnapshotResult(t *testing.T) {
 		t.Fatalf("health update lost the snapshot result: %+v", health)
 	}
 }
+
+func TestCameraTimeSectionCarriesTheZoneTier(t *testing.T) {
+	health := CameraTimeHealth{
+		State:        CameraTimeOK,
+		Mechanism:    CameraTimeMechanismNTP,
+		Zone:         "Europe/Stockholm",
+		ZoneTier:     CameraZoneTierName,
+		ZoneVerified: true,
+		ZoneDetail:   "The camera reports the same local time.",
+	}
+	section := cameraTimeSection(health)
+	if section.ZoneTier != CameraZoneTierName || section.Zone != "Europe/Stockholm" || !section.ZoneVerified {
+		t.Fatalf("zone section = %+v", section)
+	}
+	if section.ZoneDetail == "" {
+		t.Fatal("zone detail was dropped")
+	}
+}

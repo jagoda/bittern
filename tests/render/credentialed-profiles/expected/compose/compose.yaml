@@ -12,6 +12,8 @@ services:
         shm_size: 1gb
         security_opt:
             - no-new-privileges:true
+        environment:
+            TZ: UTC
         env_file:
             - /var/lib/bittern/frigate/cameras.env
         volumes:

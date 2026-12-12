@@ -85,6 +85,14 @@ func (c Clock) ValidUTC() bool {
 	return !c.UTCTime.IsZero() && c.UTCTime.Year() > 1970
 }
 
+// ValidLocal reports whether the camera returned a usable local wall clock.
+// LocalTime is built with a neutral location, because ONVIF sends wall-clock
+// fields without an offset; callers compare it by components, not as an
+// instant in the appliance zone.
+func (c Clock) ValidLocal() bool {
+	return !c.LocalTime.IsZero() && c.LocalTime.Year() > 1970
+}
+
 // Capabilities is the Device service capability subset that bears on time.
 // NetworkKnown distinguishes an absent Network element from an NTP value of 0.
 type Capabilities struct {

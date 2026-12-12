@@ -19,6 +19,9 @@ image:
   verified: 2026-11-26
 
 runtime:
+  # The container's TZ is rendered from identity.timezone; it is not a product
+  # default. Frigate uses it for log timestamps and its 02:00 region-grid
+  # refresh, while its recordings stay in UTC.
   shm_size: 1gb
   restart: unless-stopped
   no_new_privileges: true

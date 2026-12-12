@@ -62,6 +62,7 @@ instead of copying that evidence.
 | Stream | `rtsp/tcp`, `rtsp/udp`, `rtsps/tcp`, or `unknown`; path shape without user information | The transport and path that `GetStreamUri` returned. Do not record the full URL with credentials. |
 | Snapshot | `yes`, `no`, `unknown`; JPEG is the expected format | Whether `GetSnapshotUri` and an actual JPEG fetch worked, and whether separate auth was needed. |
 | Time | `read pre-auth`, `read auth-only`, `ntp`, `push`, `both`, `none`, `unknown`; observed result | The time operations the camera accepted. `both` means NTP and a pushed time. Record the mechanism and the result, not a vendor claim. |
+| Zone | `iana`, `posix`, `offset`, `camera`, `none`, `unknown`; value shape without secrets | The overlay tier the camera kept under [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md). `iana` is the name, `posix` the generated rule, `offset` the fixed offset, and `camera` the camera's own zone after every tier was refused. Record the tier and whether the reported local time confirmed it. |
 | PTZ | `none`, `continuous`, `stop`, `presets N`, `zoom`, `home`, `status`, `unknown`, or a combination | The controls the node actually advertised and answered. `presets N` records the count. |
 | Evidence | test, fixture, capture or field run, with a date | The smallest proof for the row. A vendor document alone is not device evidence. |
 | Quirks | `none`, or a comma-separated list of quirk ids | Quirks in the register that were applied and tested for this row. |
@@ -69,9 +70,9 @@ instead of copying that evidence.
 
 ## Matrix
 
-| Vendor | Model | Firmware | ONVIF works | Manual floor | Device service | Services | Media | Auth | High profile | Low profile | Stream | Snapshot | Time | PTZ | Evidence | Quirks | Last verified |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| unknown | Bench camera | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | none | none | unknown |
+| Vendor | Model | Firmware | ONVIF works | Manual floor | Device service | Services | Media | Auth | High profile | Low profile | Stream | Snapshot | Time | Zone | PTZ | Evidence | Quirks | Last verified |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| unknown | Bench camera | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | none | none | unknown |
 
 BIT-027 names a recent Axis PTZ as the reference device. The vendor, model, firmware and every
 capability stay `unknown` until the maintainer supplies the model and firmware and the field run
@@ -100,7 +101,9 @@ assumption. A vendor document is not evidence that a specific unit answered a sp
 6. Record the stream transport and path shape. Strip user information and query tokens.
 7. Record the snapshot result, including whether it used a separate sign-in.
 8. Record the time operations: pre-auth read, authenticated read, NTP list, NTP mode, pushed time,
-   and the observed result for each.
+   and the observed result for each. Then record the zone tier: try the IANA name, the generated
+   POSIX rule, the fixed offset, and finally the camera's own zone. Record the tier it kept, the value
+   shape (never a credential), and whether the camera's local time confirmed it.
 9. Record the PTZ service, the node, the supported spaces, the preset count, home support, zoom
    support and the status capabilities. Test one continuous move with Stop, one preset recall, and
    one zoom action if zoom is advertised.

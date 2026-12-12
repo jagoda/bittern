@@ -215,6 +215,16 @@
           "rule": "cameras.duplicate-address"
         }
       ]
+    },
+    {
+      "name": "unknown IANA time zone",
+      "file": "fixtures/timezone-invalid.yaml",
+      "expected": [
+        {
+          "path": "$.identity.timezone",
+          "rule": "identity.timezone-invalid"
+        }
+      ]
     }
   ]
 }

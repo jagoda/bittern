@@ -136,8 +136,9 @@ func TestLoadFallsBackToUTC(t *testing.T) {
 
 // TestNoCodeSetsLocalClock is the static assertion from ADR 0035: no product
 // path sets the system clock or the hardware clock to anything but UTC. The
-// system clock and the RTC are kept in UTC by chrony's rtcsync; every other
-// time operation in Bittern is read-only.
+// system clock and the RTC are kept in UTC by chrony's rtcsync. The system
+// time zone is a label only and is written by timezone.ApplySystem; that is not
+// a clock set, so /etc/localtime is deliberately not in this list.
 func TestNoCodeSetsLocalClock(t *testing.T) {
 	root := repositoryRoot(t)
 	forbidden := []struct {
@@ -150,7 +151,6 @@ func TestNoCodeSetsLocalClock(t *testing.T) {
 		{"settimeofday", regexp.MustCompile(`\bsettimeofday\b`)},
 		{"clock_settime", regexp.MustCompile(`\bclock_settime\b`)},
 		{"time.Local", regexp.MustCompile(`\btime\.Local\b`)},
-		{"/etc/localtime write", regexp.MustCompile(`(?:WriteFile|Rename|Symlink|MkdirAll)\([^\n]*/etc/localtime`)},
 	}
 	roots := []string{"agent", "packaging", "image", "templates", "ui", "defaults"}
 	checked := 0

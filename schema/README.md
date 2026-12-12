@@ -86,7 +86,7 @@ message instead of silently passing.
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `hostname` | string, DNS label | yes | `bittern` | Hostname of the appliance |
-| `timezone` | string, IANA name | yes | `UTC` | Time zone for logs and schedules |
+| `timezone` | string, IANA name | yes | `UTC` | Appliance, camera overlay, and recording-engine time zone; validated against the tz database, never silently defaulted |
 
 ## network
 

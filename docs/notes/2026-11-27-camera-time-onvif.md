@@ -1,8 +1,10 @@
 # Camera time: ONVIF detection, synchronisation, and status
 
 - Date: 2026-11-27
-- Status: landed, camera half of [ADR 0035](../adr/0035-appliance-as-time-authority.md). No schema
-  change and no migration. Unit delivery and the manifest v2 field set remain out of scope.
+- Status: landed, camera half of [ADR 0035](../adr/0035-appliance-as-time-authority.md). Extended on
+  2026-12-12 by [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md): NTP mode now sets
+  the appliance zone tier instead of preserving the camera zone, and the result records the tier.
+  No schema change and no migration.
 - Related: [ADR 0035](../adr/0035-appliance-as-time-authority.md),
   [ADR 0016](../adr/0016-bittern-owns-frigate-config.md),
   [appliance time note](2026-11-27-appliance-time.md),
@@ -83,6 +85,11 @@ The detected mechanism and capability booleans are cached in `camera-health.json
 when a cached mechanism fails. A periodic check is read-only when the camera already agrees within
 two seconds and the pushed zone has not changed.
 
+Updated 2026-12-12 by [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md): the single
+camera-zone and fixed-offset behaviour above is replaced by the tier probe (IANA name, generated
+POSIX rule, fixed offset, camera's own zone). NTP mode now sets the appliance zone instead of
+preserving the camera zone. The mechanism and schedule are unchanged.
+
 ## Schedule and retry bounds
 
 | Bound | Value | Source |
@@ -92,7 +99,7 @@ two seconds and the pushed zone has not changed.
 | Per camera sync | 15 seconds | ADR 0035 section 5 |
 | Parallel cameras | 4 | ADR 0035 section 5 |
 | Passes at once | 1 | ADR 0035 section 5 |
-| Operations per client | 16 | Implementation bound; the full detection path is shorter |
+| Operations per client | 32 | Updated by ADR 0046 for the three zone tiers; still inside the 15 second per-camera budget |
 | Consecutive failures before hourly | 3 | ADR 0035 section 5 |
 | Long-failure interval | 6 hours after 24 hours of continuous failure | ADR 0035 section 5 |
 

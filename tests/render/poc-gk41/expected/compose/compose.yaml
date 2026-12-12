@@ -18,6 +18,8 @@ services:
             - "992"
         security_opt:
             - no-new-privileges:true
+        environment:
+            TZ: Europe/Stockholm
         env_file:
             - /var/lib/bittern/frigate/cameras.env
         volumes:

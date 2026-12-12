@@ -391,6 +391,11 @@ These are open after step 5. The first is the next action; the rest do not block
    with bounded backoff; and the per-camera clock state in the status contract. See
    [the camera time note](../notes/2026-11-27-camera-time-onvif.md). The tzdata bundle copy and the
    IANA declaration remain out of scope.
+   **Zone half landed 2026-12-12:** the existing `identity.timezone` now drives the system zone, the
+   Frigate container `TZ`, and the camera overlay tier; an unknown zone is a configuration error.
+   See [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md) and
+   [the timezone note](../notes/2026-12-12-camera-time-sync-and-timezone.md). The settings surface
+   after setup remains [OQ-56](../open-questions.md).
 
 **Subsystem delivery order (2026-11-26, carrier revised 2026-11-29).** For the work this ADR
 creates, the order is: first the decision and the declaration carrier (now the version 1 manifest

@@ -95,7 +95,7 @@ It is omitted only when the probe fails.
 | `render` | `generation`, `apply_state`, `apply_failure`, `apply_failure_kind`, `apply_finished_at`, `file_count`, `last_render`, `validation[]` with `name`, `state`, `message` | `generation` is the applied generation from `<state-root>/current` and is null before the first successful apply; `last_render` is null when no successful in-memory render has run; `apply_failure`, `apply_failure_kind` and `apply_finished_at` are absent when the latest terminal apply attempt succeeded or no attempt has completed |
 | `time` | `state`, `synchronised`, `source`, `stratum`, `offset_milliseconds`, `last_sync`, `zone`, `local_now`, `last_error` | `state` is `ok`, `never-synchronised`, `drifted`, or `unknown`; `source` is null when no upstream source is selected; `last_sync`, `stratum`, and `offset_milliseconds` are null until a first observation; `local_now` is the build time in the configured zone |
 | `frigate` | `configured`, `reachable`, `version`, `camera_count`, `image.state`, `image.digest`, `image.last_error`, `last_error` | `configured` is false and `state` is `unknown` when no camera is enabled; `camera_count` is the number of enabled cameras from `appliance.yaml`, so an unreachable API still reports the configured count; `version` is null until the API answers; `image` is always present and its `digest` is the pinned sha256 value |
-| `cameras` | `items[]` with `id`, `name`, `address`, `mac`, `vendor`, `model`, `enabled`, `stream`, `snapshot`, `recording`, `time`, `profiles`, `distinct_qualities`, `last_seen`, `detail`, `snapshot_at`, `snapshot_bytes` | The list comes from `appliance.yaml` and the camera health cache, not a live camera call. `snapshot` and `stream` are `unknown` until the wizard or an explicit test has run; `last_seen` is null until a check records it; `recording` follows the Frigate section; `time` is the camera clock state below; `profiles` is the stream-profile result below; `distinct_qualities` names the live qualities that render to different streams, so the UI can show one stream instead of offering a false main and sub choice |
+| `cameras` | `items[]` with `id`, `name`, `address`, `mac`, `vendor`, `model`, `enabled`, `stream`, `snapshot`, `recording`, `time`, `profiles`, `distinct_qualities`, `last_seen`, `detail`, `snapshot_at`, `snapshot_bytes`; the `time` object carries `zone_tier`, `zone_verified`, and `zone_detail` | The list comes from `appliance.yaml` and the camera health cache, not a live camera call. `snapshot` and `stream` are `unknown` until the wizard or an explicit test has run; `last_seen` is null until a check records it; `recording` follows the Frigate section; `time` is the camera clock state below; `profiles` is the stream-profile result below; `distinct_qualities` names the live qualities that render to different streams, so the UI can show one stream instead of offering a false main and sub choice |
 | `storage` | `path`, `present`, `detail_state`, `free_bytes`, `reserve_bytes`, `member_count`, `missing_members[]` | `present` is evidence that a recording drive for the path is attached, not that the directory exists; `detail_state` is `ready`, `not-attached`, `not-mounted`, or `write-test-failed`, and is empty only when the section is `unknown` or the probe cannot read the mount table; `free_bytes` is null unless the path is mounted, so the OS filesystem is never measured as recording storage; `member_count` reports the single media path known to this build, so a configured multi-drive pool is not enumerated until the pool mount work lands |
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `state`, `current_slot`, `current_version`, `current_generation`, `running_generation`, `committed_generation`, `committed_version`, `channel`, `last_check`, `available_version`, `available_generation`, `rollback`, `last_operation`, `current_operation`, `base` | `current_slot` is always null until the OS A/B work claims it; `current_version` and `current_generation` are the running bundle and are null on a kit baseline; `committed_generation` is 0 on a kit baseline; `base` is null until the first update commits; `last_check.result` is `never` before the first check; `current_operation` is absent unless an update or rollback journal is running |
@@ -164,6 +164,18 @@ time, and the last confirmed sync are technical details; the state and its
 detail are the owner copy. The camera time result never changes the overall
 appliance state by itself, because a camera that refuses time still records
 video.
+
+`zone_tier` is the overlay zone shape the camera kept: `iana`, `posix`,
+`offset`, `camera`, or `none` ([ADR 0046](adr/0046-appliance-zone-drives-camera-overlays.md)).
+`zone_verified` says whether the camera's reported local time confirmed it.
+`zone_detail` carries the per-camera explanation, including what Bittern tried
+and what the overlay will show in the meantime. The zone is a separate finding
+from the clock: an `ok` clock with `zone_tier=camera` means the recording clock
+is right and the burned-in local time may be wrong. The camera card renders the
+overlay sentence separately from the clock sentence. For the `offset` tier the
+next check is brought forward to one minute after the next DST transition, and
+the ordinary 15 minute check remains the repair path for a camera that was
+offline at the transition.
 
 ### Camera stream profiles
 

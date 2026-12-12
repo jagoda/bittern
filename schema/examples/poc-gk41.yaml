@@ -11,7 +11,7 @@ schema_version: 3
 
 identity:
   hostname: bittern-poc
-  timezone: UTC
+  timezone: Europe/Stockholm
 
 network:
   lan0:

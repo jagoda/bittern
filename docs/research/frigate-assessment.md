@@ -11,8 +11,11 @@ moved to 0.18.3 on 2026-11-26; the release-note review and digest are in
 [the 0.18.3 pin note](../notes/2026-11-26-frigate-0.18.3-pin.md). Re-checked for recordings and
 playback on 2026-12-05 against the pinned 0.18.3; those facts are in
 [the section below](#recordings-and-playback-verified-2026-12-05) and in
-[the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md). Live config
-verification was checked on 2026-12-09 against the pinned 0.18.3 source and the Docker Compose
+[the recordings-first slice note](../notes/2026-12-05-recordings-first-slice.md). Re-checked for the
+container time zone and recording timestamps on 2026-12-12 against the same tag; those facts are in
+[the time zone section](#time-zone-verified-2026-12-12).
+
+Live config verification was re-checked on 2026-12-09 against the pinned 0.18.3 source and the Docker Compose
 reference; those facts are in
 [the section below](#live-config-verification-verified-2026-12-09).
 
@@ -100,6 +103,30 @@ path; the player never learns the upstream shape.
 The preview-MP4 path is upstream's answer, not Bittern's. Bittern does not use it for playback, because
 a preview stream is not the recording, and copying it would make the page claim a lower fidelity than
 the disk holds. It is recorded here as the cost evidence it is.
+
+## Time zone (verified 2026-12-12)
+
+Rechecked 2026-12-12 against the pinned Frigate 0.18.3 source and the current documentation. The
+pinned release is 0.18.3, published 2026-11-19. No image was run for this section; every row cites
+the file or page it came from. The decision they support is
+[ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md), and the implementation evidence is
+in [the time sync and timezone note](../notes/2026-12-12-camera-time-sync-and-timezone.md).
+
+| Claim | Detail as verified on 2026-12-12 | Source |
+| --- | --- | --- |
+| A container zone is part of the documented installation. | The Docker compose example carries `environment: TZ: "UTC"` with the comment "Timezone", and the QNAP command tells the operator to replace the time zone value. | <https://docs.frigate.video/frigate/installation> |
+| The container zone changes Python log timestamps. | `frigate/log.py` formats records with `%(asctime)s` and no explicit converter, so the logging module uses the process local time, which Docker derives from `TZ`. | `frigate/log.py` at v0.18.3: <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/log.py> |
+| The container zone changes the local hour of the 02:00 region-grid refresh. | `get_tomorrow_at_time` uses `tzlocal.get_localzone()` and falls back to UTC with a warning when the zone cannot be read. The camera detect process calls it with hour 2 and refreshes the region grid when that local time passes. | `frigate/util/time.py` at v0.18.3: <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/util/time.py>; `frigate/video/detect.py` at v0.18.3: <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/video/detect.py> |
+| The recording tree stays UTC. | The recordings documentation states the folder structure is `YYYY-MM-DD/HH/` in UTC time. | <https://docs.frigate.video/configuration/record> |
+| Event and recording times are Unix epoch values. | The Event model stores `start_time` and `end_time` as datetimes, and the API selects them and uses `datetime(..., "unixepoch", ...)` for grouping and filtering. The UI converts the epoch for display. | `frigate/models.py` and `frigate/api/event.py` at v0.18.3: <https://github.com/blakeblackshear/frigate/tree/v0.18.3> |
+| The API accepts an explicit timezone for hourly and VOD queries. | The VOD and preview routes take a timezone segment and convert the requested local hour to UTC; `vod_hour_no_timezone` uses `get_localzone_name()` when the caller omits it. | `frigate/api/media.py` at v0.18.3: <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/api/media.py> |
+| The UI has its own display timezone. | `ui.timezone` is optional and defaults to the browser's local time; `ui.time_format` is `browser`, `12hour`, or `24hour`. | <https://docs.frigate.video/configuration/advanced/reference>; `frigate/config/ui.py` at v0.18.3: <https://github.com/blakeblackshear/frigate/blob/v0.18.3/frigate/config/ui.py> |
+| Bittern renders the container zone. | The compose renderer writes `environment: TZ: <identity.timezone>`; the golden compose files carry the value. | `agent/internal/render/frigate.go`; `tests/render/*/expected/compose/compose.yaml` |
+
+A disagreement between the container zone and the appliance zone therefore does not move the
+recordings, but it does put Frigate's log lines and its 02:00 region-grid refresh in a different frame
+of reference from the journal. The product keeps one value for the journal and the container; a
+browser timestamp is a display of the same instant and not a third zone.
 
 ## Config environment substitution
 

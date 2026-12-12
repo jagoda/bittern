@@ -732,6 +732,7 @@ type frigateComposeService struct {
 	Devices       []string              `yaml:"devices,omitempty"`
 	GroupAdd      []string              `yaml:"group_add,omitempty"`
 	SecurityOpt   []string              `yaml:"security_opt"`
+	Environment   map[string]string     `yaml:"environment,omitempty"`
 	EnvFile       []string              `yaml:"env_file,omitempty"`
 	Volumes       []any                 `yaml:"volumes"`
 	Logging       frigateComposeLogging `yaml:"logging"`
@@ -790,6 +791,13 @@ func frigateComposeDocument(cfg *config.Config, defaults *frigateDefaults, detec
 				Target: "/tmp/cache",
 				Tmpfs:  frigateComposeTmpfsSize{Size: defaults.Runtime.CacheTmpfsSize},
 			},
+		},
+		Environment: map[string]string{
+			// Frigate uses TZ for its log timestamps and the local time of its
+			// daily maintenance task. The recording tree itself stays UTC.
+			// Keeping this equal to identity.timezone means the container, the
+			// appliance and the camera overlays name the same zone.
+			"TZ": cfg.Identity.Timezone,
 		},
 		Logging: frigateComposeLogging{
 			Driver: defaults.Runtime.Log.Driver,

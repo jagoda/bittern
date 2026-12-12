@@ -15,6 +15,7 @@ import (
 	"bittern.invalid/agent/internal/oplock"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
+	"bittern.invalid/agent/internal/timezone"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	phaseRollback = "rollback"
 
 	stepGeneration   = "generation"
+	stepTimezone     = "timezone"
 	stepImage        = "image"
 	stepCheck        = "check"
 	stepWrite        = "write"
@@ -256,6 +258,7 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 		Generation:         generation,
 		PreviousGeneration: previous,
 		ApplianceSchema:    cfg.SchemaVersion,
+		PreviousTimezone:   manifest.PreviousTimezone,
 		CreatedAt:          options.Now().UTC().Format(time.RFC3339),
 		Steps:              steps,
 	}
@@ -380,6 +383,11 @@ func (r *runner) executeStep(step Step) error {
 		return writeManifest(r.options.StateRoot, r.manifest)
 	case stepImage:
 		return r.ensureRecordingImage(step)
+	case stepTimezone:
+		if setter, ok := r.options.System.(TimezoneSetter); ok {
+			return setter.SetTimezone(r.options.LiveRoot, step.Timezone)
+		}
+		return nil
 	case stepCheck:
 		result := r.options.System.RunCheck(step.Check)
 		result = normalizeCheckResult(step.Check, result)
@@ -645,7 +653,7 @@ func (r *runner) generationFile(generation int, source string) ([]byte, error) {
 }
 
 func (r *runner) buildRollbackPlan() ([]Step, error) {
-	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.options.Health)
+	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.journal.PreviousTimezone, r.options.Health)
 }
 
 // recordingImageTimeout bounds the image step. It covers waiting for the
@@ -823,7 +831,7 @@ func (r *runner) logf(format string, args ...any) {
 
 func isLiveStep(step Step) bool {
 	switch step.Kind {
-	case stepWrite, stepRemove, stepUdevReload, stepUdevTrigger, stepUdevWait,
+	case stepTimezone, stepWrite, stepRemove, stepUdevReload, stepUdevTrigger, stepUdevWait,
 		stepStop, stepStart, stepRestart, stepHealth:
 		return true
 	default:
@@ -929,6 +937,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		Generation:         generation,
 		PreviousGeneration: previous.Generation,
 		ApplianceSchema:    cfg.SchemaVersion,
+		PreviousTimezone:   timezone.SystemZone(options.LiveRoot),
 		CreatedAt:          options.Now().UTC().Format(time.RFC3339),
 		Files:              records,
 	}
@@ -976,6 +985,12 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 			check.Command = frigateCheckCommand(check)
 		}
 		steps = append(steps, Step{Key: key, Kind: stepCheck, Check: check})
+	}
+
+	if strings.TrimSpace(cfg.Identity.Timezone) != "" {
+		// The zone is a live change, so it runs only after every native check
+		// passed. A validation failure leaves the system zone untouched.
+		steps = append(steps, Step{Key: "timezone", Kind: stepTimezone, Timezone: cfg.Identity.Timezone})
 	}
 
 	previousByDestination := make(map[string]FileRecord, len(previous.Files))
@@ -1135,7 +1150,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	return manifest, steps, nil
 }
 
-func buildRollbackSteps(root string, generation, previousGeneration int, health []Probe) ([]Step, error) {
+func buildRollbackSteps(root string, generation, previousGeneration int, previousTimezone string, health []Probe) ([]Step, error) {
 	previous, err := readManifest(root, previousGeneration)
 	if err != nil {
 		return nil, err
@@ -1170,6 +1185,9 @@ func buildRollbackSteps(root string, generation, previousGeneration int, health 
 	sortStopUnits(stopUnits)
 
 	var steps []Step
+	if strings.TrimSpace(previousTimezone) != "" {
+		steps = append(steps, Step{Key: "rollback:timezone", Kind: stepTimezone, Timezone: previousTimezone})
+	}
 	for _, unit := range stopUnits {
 		steps = append(steps, Step{Key: "rollback:stop:" + unit, Kind: stepStop, Unit: unit})
 		if newManaged[unit] {

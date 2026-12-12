@@ -7,7 +7,7 @@ schema_version: 3
 
 identity:
   hostname: bittern
-  timezone: UTC
+  timezone: Europe/Stockholm
 
 network:
   lan0:

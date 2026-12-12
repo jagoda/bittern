@@ -175,3 +175,20 @@ func posixOffset(offsetSeconds int) string {
 		return fmt.Sprintf("%s%d", sign, hours)
 	}
 }
+
+// Validate reports whether name is a usable IANA zone. Unlike Load it does not
+// fall back: a configuration that names an unknown zone is rejected at the
+// document boundary instead of silently becoming UTC.
+func Validate(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("time zone is empty")
+	}
+	if name == "Local" {
+		return fmt.Errorf("time zone %q is not an IANA name; use a zone such as Europe/Stockholm", name)
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return fmt.Errorf("unknown IANA time zone %q", name)
+	}
+	return nil
+}

@@ -22,7 +22,7 @@ const (
 	deviceAction    = "http://www.onvif.org/ver10/device/wsdl/"
 
 	defaultOperationTimeout = 5 * time.Second
-	defaultMaxOperations    = 16
+	defaultMaxOperations    = 32
 	maxResponseBytes        = 256 * 1024
 )
 
@@ -275,8 +275,9 @@ func (d *Device) SetNTP(ctx context.Context, server string) error {
 	return err
 }
 
-// SetNTPMode activates NTP mode while preserving the camera's own time zone
-// and daylight-saving flag. An empty zone omits the optional TimeZone element.
+// SetNTPMode activates NTP mode with the supplied zone and daylight-saving
+// flag. An empty zone omits the optional TimeZone element, which keeps the
+// camera's own zone on devices that reject every explicit tier.
 func (d *Device) SetNTPMode(ctx context.Context, zone string, daylightSavings bool) error {
 	if err := d.ensureActive(ctx); err != nil {
 		return err
@@ -291,12 +292,20 @@ func (d *Device) SetNTPMode(ctx context.Context, zone string, daylightSavings bo
 // SetManualTime pushes one UTC instant with a fixed-offset POSIX zone. It does
 // not ask the camera to apply a daylight-saving rule.
 func (d *Device) SetManualTime(ctx context.Context, zone string, utc time.Time) error {
+	return d.SetManualTimeWithDST(ctx, zone, false, utc)
+}
+
+// SetManualTimeWithDST pushes one UTC instant and the zone shape Bittern chose.
+// The DST flag is true for an IANA name or a POSIX rule that already carries the
+// rule, and false for a fixed offset that Bittern will re-apply at the next
+// transition.
+func (d *Device) SetManualTimeWithDST(ctx context.Context, zone string, daylightSavings bool, utc time.Time) error {
 	if err := d.ensureActive(ctx); err != nil {
 		return err
 	}
 	utc = utc.UTC()
 	body := `<tds:SetSystemDateAndTime><tds:DateTimeType>Manual</tds:DateTimeType>` +
-		`<tds:DaylightSavings>false</tds:DaylightSavings>` +
+		`<tds:DaylightSavings>` + boolText(daylightSavings) + `</tds:DaylightSavings>` +
 		timeZoneElement(zone) +
 		`<tds:UTCDateTime>` + dateTimeElement(utc) + `</tds:UTCDateTime>` +
 		`</tds:SetSystemDateAndTime>`

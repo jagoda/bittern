@@ -126,18 +126,20 @@ func TestAgentApplierPersistsWizardChangesAndCallsApply(t *testing.T) {
 	}
 }
 
-// TestAgentApplierTimezoneFallback proves an empty or unreadable browser zone
-// still completes setup and lands on UTC. No path writes a local time and the
-// schema is unchanged.
-func TestAgentApplierTimezoneFallback(t *testing.T) {
+// TestAgentApplierTimezone proves an empty field keeps the first-boot UTC
+// value, a valid zone is written, and an unknown zone is refused instead of
+// being silently replaced. No path writes a local time and the schema is
+// unchanged.
+func TestAgentApplierTimezone(t *testing.T) {
 	cases := []struct {
 		name     string
 		timezone string
 		want     string
+		wantErr  bool
 	}{
 		{name: "empty", timezone: "", want: "UTC"},
-		{name: "unreadable", timezone: "Mars/Olympus_Mons", want: "UTC"},
-		{name: "local is refused", timezone: "Local", want: "UTC"},
+		{name: "unreadable", timezone: "Mars/Olympus_Mons", wantErr: true},
+		{name: "local is refused", timezone: "Local", wantErr: true},
 		{name: "valid", timezone: "America/New_York", want: "America/New_York"},
 	}
 	for _, testCase := range cases {
@@ -155,6 +157,12 @@ func TestAgentApplierTimezoneFallback(t *testing.T) {
 				CAM0Address: "10.77.0.1/24",
 				StoragePath: "/mnt/recordings",
 			})
+			if testCase.wantErr {
+				if err == nil {
+					t.Fatal("unknown time zone was accepted")
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("apply: %v", err)
 			}

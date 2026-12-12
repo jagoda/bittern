@@ -143,9 +143,9 @@ Record the run as you go:
 | NTP exposure | No NTP accept on the camera interface | One `udp dport 123` accept on `cam0`; none on `lan0` or the tailnet |
 | Status | No clock section | Appliance clock card with state, source, stratum, offset, last check, zone, and local time |
 | Camera list | No clock state | Per-camera clock badge, plain-language copy, next step, and mechanism in Technical details |
-| Camera time | Adoption collected an RTSP URL only | ONVIF Device service detection, NTP configuration or pushed UTC time, a 15 minute verified check, backoff, and a cached derived mechanism |
+| Camera time | Adoption collected an RTSP URL only | ONVIF Device service detection, NTP configuration or pushed UTC time, a 15 minute verified check, backoff, and a cached derived mechanism. The overlay zone is probed as IANA name, POSIX rule, fixed offset, then the camera's own zone, and the tier is shown in Technical details |
 | Camera sign-in | RTSP credential only | Optional separate ONVIF account under the same credential reference for time operations |
-| Time zone | Stored but not rendered | Setup captures the browser zone, timestamps render with zone and offset, and the system and hardware clocks stay UTC |
+| Time zone | Stored but not rendered | Setup captures the browser zone, timestamps render with zone and offset, the system zone and the Frigate container `TZ` follow the same value, and the system and hardware clocks stay UTC |
 | tzdata | Debian package via the `chrony` dependency | Installed explicitly; the application uses the system database with the embedded Go fallback |
 
 The update transaction change is [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md).
@@ -342,7 +342,7 @@ Open the camera's Technical details and read the "Clock" row. The mechanism foll
 | Technical details | Meaning |
 | --- | --- |
 | `Clock checked via NTP` | The camera advertises NTP, accepted the appliance as its server, and reports NTP mode. This is the preferred mechanism |
-| `Clock checked via Pushed time` | The camera has no usable NTP capability. Bittern writes the UTC time and the offset in force, and re-pushes when the offset changes |
+| `Clock checked via Pushed time` | The camera has no usable NTP capability. Bittern writes the UTC time and the best zone tier the camera accepts |
 | `Clock checked via Time setting refused` | The camera accepted neither mechanism. The badge should be "Clock refused" |
 | `Clock checked via Not detected` | Detection has not completed or the cached mechanism was cleared. Edit and save the camera without changing a value to wake a new pass, then check again |
 
@@ -351,9 +351,26 @@ reported as NTP, because NTP is preferred and is restored before the result is r
 mechanism is cached with the camera health record, not written into `appliance.yaml`, and it is
 re-detected after an edit, an address change, or a failure.
 
-A camera in NTP mode keeps its own time zone. Bittern changes the source and the mode, not the
-display zone. A camera in push mode is given the appliance's offset in force, so its local time
-should equal the appliance's local time even if its own zone is different.
+The overlay zone is separate from the clock and is shown in Technical details as "Overlay zone".
+The tiers are `iana` (the camera uses its own tz database), `posix` (a generated rule that carries
+DST), `offset` (a fixed offset Bittern re-applies at a transition), and `camera` (every tier was
+refused and the camera's own zone remains). A correct clock with `camera` is a correct recording
+timeline and a possibly wrong burned-in label. The tier is cached in the camera health record, not in
+`appliance.yaml`.
+
+### The overlay zone is correct
+
+1. Read the camera's Technical details "Overlay zone" row. It should show `Zone name`, `POSIX rule`,
+   or `Fixed offset`, not `Camera's own zone`.
+2. Compare the camera's own live view overlay with `TZ=<configured zone> date` at the same minute.
+   They should agree within a minute. A camera in the `Fixed offset` tier agrees until the next DST
+   transition; after the transition it should be corrected within one minute.
+3. Open the camera's own time page. It should show the same zone name, or the same POSIX rule, or the
+   offset in force. If it shows a different zone, record the model, firmware and tier in the
+   [camera matrix](../notes/camera-matrix.md).
+4. If the row says `Camera's own zone`, the clock badge may still be `Clock checked`. The overlay is
+   the remaining defect: set the zone in the camera's own interface if it offers one, or record the
+   refusal with the exact sentence and the action taken.
 
 ### A camera that refuses time operations
 
@@ -563,8 +580,8 @@ treat it as internal.
   [beta bench rollout](beta-bench-rollout.md) for the dispatch, the `beta` environment gate, and the
   release checks.
 - The OS image, A/B slots, bootloader, and hardware release gate.
-- Frigate's own time zone, recording metadata, and database timestamps. The Frigate image is
-  unmodified and its timestamps are not changed here.
+- Recording metadata and database timestamps. The Frigate image is unmodified. This run checks the
+  rendered container `TZ`, not the epoch values or the UTC recording tree.
 - Multiple camera vendors, ONVIF profiles, PTZ, audio, playback, or events. This run is time only.
 - A power cut during the update. The update engine tests cover the transaction steps; this run does
   not cut power.

@@ -78,7 +78,7 @@
           "type": "string",
           "minLength": 1,
           "default": "UTC",
-          "description": "IANA time zone name used for logs and schedules."
+          "description": "IANA time zone name used for the appliance, camera overlays, and the recording engine."
         }
       }
     },
