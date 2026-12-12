@@ -31,6 +31,7 @@
 
 {{define "operation-result"}}{{template "head" .}}
 {{template "wizard-progress" .}}
+{{template "timezone-note" .}}
 {{if not .Operation.Present}}
 <h1 data-step-name="result" data-result-state="absent">Apply result</h1>
 <p class="lede">There is no apply result to show. Start an apply from the review page, or open status for the current appliance state.</p>

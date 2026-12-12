@@ -177,6 +177,19 @@ func playbackCursorValues(t *testing.T, body string) (int64, int64, int64) {
 	return min, max, value
 }
 
+func setPlaybackZone(t *testing.T, client *http.Client, serverURL, zone string) {
+	t.Helper()
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Jar.SetCookies(u, []*http.Cookie{{
+		Name:  playbackZoneCookie,
+		Value: zone,
+		Path:  "/ui",
+	}})
+}
+
 func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
 	stub := &playbackFrigateStub{
@@ -207,11 +220,17 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`<input type="time" id="playback-time" name="time" step="60"`,
 		`<button type="submit" id="playback-show" class="button secondary">Open</button>`,
 		`id="playback-clock"`,
-		`data-zone-suffix="UTC"`,
-		`aria-valuetext="11:58 UTC"`,
-		`>11:58 UTC</output>`,
+		`aria-valuetext="11:58"`,
+		`>11:58</output>`,
+		`data-local-time-zone="true"`,
+		`Times are shown in UTC because this page needs JavaScript`,
 		`<noscript><p class="hint">Playing a recording needs JavaScript.</p><div class="action-links"><a href="/ui/live">Live</a></div></noscript>`,
 		`data-day-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
+		`data-playback-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
+		`data-playback-end="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`"`,
+		`data-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
+		`<span class="playback-coverage-label">Recorded coverage</span>`,
+		`<summary>Recorded coverage across all cameras</summary>`,
 		`aria-label="Recording controls"`,
 	)
 	if strings.Contains(body, "11:58:00") {
@@ -253,7 +272,6 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`data-playback-gap="No recording at 11:58."`,
 		`data-recorded="recorded" data-start="`+strconv.FormatInt(recordMin, 10)+`" data-end="`+strconv.FormatInt(recordMax, 10)+`"`,
 		`/ui/recordings/media/front_door/`+strconv.FormatInt(wantCursor, 10)+`/`+strconv.FormatInt(testNow.Unix(), 10)+`/master.m3u8`,
-		`<summary>Recorded times</summary>`,
 		`08:10 to 11:59, 3 hours 49 minutes recorded`,
 	)
 
@@ -267,7 +285,7 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	assertContains(t, body,
 		`id="recordings-out-of-day"`,
 		`data-playback-cursor="0"`,
-		`data-out-of-day-target="/ui/recordings?day=2026-11-14&amp;at=1794643800"`,
+		`data-out-of-day-target="/ui/recordings?day=2026-11-14&amp;start=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`&amp;end=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`&amp;at=1794643800"`,
 		"No recording at 00:00 on this day. The first recording that day is at 08:10.",
 		`Open 08:10`,
 		`id="playback-day"`,
@@ -286,12 +304,12 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	for _, asked := range []string{"2020-01-01", "2030-01-01"} {
 		body = getPageBody(t, client, server.URL+"/ui/recordings?day="+asked)
 		assertContains(t, body,
-			`value="`+asked+`" data-recorded="false" selected="selected" disabled="disabled"`,
+			`value="`+asked+`" data-start="`,
 			`id="recordings-outside-retention"`,
 			`data-requested-day="`+asked+`"`,
 			"That day is outside the retention window",
 			`is outside the 14-day retention window.`,
-			`href="/ui/recordings?day=2026-11-14"`,
+			`href="/ui/recordings?day=2026-11-14&amp;start=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`&amp;end=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`"`,
 		)
 		if strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, `id="playback-timeline"`) || strings.Contains(body, `<video`) {
 			t.Fatal("a day outside retention still renders a range, rail or player")
@@ -320,6 +338,7 @@ func TestRecordingsPageTimezoneAndDaylightSaving(t *testing.T) {
 		FrigateURL:  frigate.URL,
 		Now:         func() time.Time { return now },
 	})
+	setPlaybackZone(t, client, server.URL, "Europe/Berlin")
 	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-03-29")
 	dayStart := time.Date(2026, 3, 29, 0, 0, 0, 0, location)
 	dayEnd := time.Date(2026, 3, 30, 0, 0, 0, 0, location)
@@ -327,7 +346,6 @@ func TestRecordingsPageTimezoneAndDaylightSaving(t *testing.T) {
 		t.Fatalf("spring-forward day = %s, want 23h", dayEnd.Sub(dayStart))
 	}
 	assertContains(t, body,
-		`data-zone-suffix="CEST (UTC&#43;02:00)"`,
 		`data-day-start="`+strconv.FormatInt(dayStart.Unix(), 10)+`"`,
 		`data-day-end="`+strconv.FormatInt(dayEnd.Unix(), 10)+`"`,
 	)
@@ -337,24 +355,21 @@ func TestRecordingsPageTimezoneAndDaylightSaving(t *testing.T) {
 		t.Fatalf("fall-back day = %s, want 25h", fallEnd.Sub(fallStart))
 	}
 	fallNow := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
-	_, _, fallEnd, _ = playbackDay("2026-10-25", fallNow, location)
+	_, _, fallEnd, _ = playbackRequestedDay(url.Values{"day": {"2026-10-25"}}, fallNow, location)
 	if fallEnd.Sub(fallStart) != 25*time.Hour {
-		t.Fatalf("playbackDay fall-back end = %s, want 25h", fallEnd.Sub(fallStart))
+		t.Fatalf("playbackRequestedDay fall-back end = %s, want 25h", fallEnd.Sub(fallStart))
 	}
 	if navSection("/ui/recordings") != "recordings" {
 		t.Fatal("recordings is not a nav section")
 	}
 }
 
-func TestRecordingsPageZoneSuffixFollowsTheCursorNotTheLoadTime(t *testing.T) {
+func TestRecordingsPageNamesTheViewerZoneAndRendersLocalTime(t *testing.T) {
 	location, _ := time.LoadLocation("Europe/Berlin")
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	configPath, secretsPath := writePlaybackFixture(t, "Europe/Berlin", 3650, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 3650, playbackCameraSeed{ID: "front_door", Name: "Front door"})
 	stub := &playbackFrigateStub{
 		days: map[string]bool{"2026-07-01": true},
-		summaries: map[string][]playbackDaySummary{
-			"front_door": {{Day: "2026-07-01", Hours: []playbackHourSummary{{Hour: "10", Duration: 1800}}}},
-		},
 		segments: map[string][]playbackSegment{
 			"front_door": {{StartTime: float64(playbackStart(t, location, 2026, 7, 1, 10, 0)), EndTime: float64(playbackStart(t, location, 2026, 7, 1, 10, 31))}},
 		},
@@ -367,14 +382,51 @@ func TestRecordingsPageZoneSuffixFollowsTheCursorNotTheLoadTime(t *testing.T) {
 		FrigateURL:  frigate.URL,
 		Now:         func() time.Time { return now },
 	})
+	setPlaybackZone(t, client, server.URL, "Europe/Berlin")
 	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-07-01")
 	assertContains(t, body,
-		`data-zone-suffix="CEST (UTC&#43;02:00)"`,
-		`aria-valuetext="10:30 CEST (UTC&#43;02:00)"`,
-		`>10:30 CEST (UTC&#43;02:00)</output>`,
+		`data-recordings-zone="Europe/Berlin"`,
+		`data-recordings-zone-local="true"`,
+		`aria-valuetext="10:30"`,
+		`>10:30</output>`,
 	)
-	if strings.Contains(body, "CET (UTC&#43;01:00)") {
-		t.Fatal("the page used the load-time winter offset for a summer cursor")
+	if strings.Contains(body, "CEST") || strings.Contains(body, "CET (") {
+		t.Fatal("the page still appends a zone suffix to every minute")
+	}
+}
+
+func TestPlaybackRequestedDayUsesExplicitInstantsAndDST(t *testing.T) {
+	location, _ := time.LoadLocation("Europe/Berlin")
+	spring := time.Date(2026, 3, 29, 12, 0, 0, 0, time.UTC)
+	fall := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	for _, testCase := range []struct {
+		name  string
+		now   time.Time
+		day   string
+		hours time.Duration
+	}{
+		{name: "spring forward", now: spring, day: "2026-03-29", hours: 23 * time.Hour},
+		{name: "fall back", now: fall, day: "2026-10-25", hours: 25 * time.Hour},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			day, start, end, ok := playbackRequestedDay(url.Values{"day": {testCase.day}}, testCase.now, location)
+			if !ok || day != testCase.day {
+				t.Fatalf("day = %q, ok = %t", day, ok)
+			}
+			if got := end.Sub(start); got != testCase.hours {
+				t.Fatalf("day length = %s, want %s", got, testCase.hours)
+			}
+			startValue := strconv.FormatInt(start.Unix(), 10)
+			endValue := strconv.FormatInt(end.Unix(), 10)
+			_, explicitStart, explicitEnd, ok := playbackRequestedDay(url.Values{
+				"day":   {testCase.day},
+				"start": {startValue},
+				"end":   {endValue},
+			}, testCase.now, location)
+			if !ok || explicitStart.Unix() != start.Unix() || explicitEnd.Unix() != end.Unix() {
+				t.Fatalf("explicit instants were not used: %s..%s", explicitStart, explicitEnd)
+			}
+		})
 	}
 }
 
@@ -424,6 +476,110 @@ func TestRecordingsPageTimelineAggregatesDisplayedCameras(t *testing.T) {
 	}
 }
 
+func TestPlaybackCoverageIsTheUnionOfDisplayedCameras(t *testing.T) {
+	dayStart := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	lower := dayStart.Unix()
+	upper := dayStart.AddDate(0, 0, 1).Unix()
+	span := func(startHour, startMinute, endHour, endMinute int) playbackInterval {
+		return playbackInterval{
+			Start: float64(playbackStart(t, time.UTC, 2026, 11, 14, startHour, startMinute)),
+			End:   float64(playbackStart(t, time.UTC, 2026, 11, 14, endHour, endMinute)),
+		}
+	}
+	tests := []struct {
+		name          string
+		cameras       [][]playbackInterval
+		wantIntervals int
+		wantSeconds   float64
+		wantTexts     []string
+	}{
+		{
+			name:          "overlapping cameras count once",
+			cameras:       [][]playbackInterval{{span(8, 0, 8, 40)}, {span(8, 10, 8, 50)}},
+			wantIntervals: 1,
+			wantSeconds:   50 * 60,
+			wantTexts:     []string{"08:00 to 08:50, 50 minutes recorded"},
+		},
+		{
+			name:          "disjoint cameras are both kept",
+			cameras:       [][]playbackInterval{{span(8, 0, 8, 20)}, {span(8, 40, 9, 0)}},
+			wantIntervals: 2,
+			wantSeconds:   40 * 60,
+			wantTexts:     []string{"08:00 to 08:20, 20 minutes recorded", "08:40 to 09:00, 20 minutes recorded"},
+		},
+		{
+			name:          "one camera fills the hour",
+			cameras:       [][]playbackInterval{{span(8, 0, 9, 0)}},
+			wantIntervals: 1,
+			wantSeconds:   60 * 60,
+			wantTexts:     []string{"08:00 to 09:00, 1 hour recorded"},
+		},
+		{
+			name: "three staggered 50 minute cameras fill one hour",
+			cameras: [][]playbackInterval{
+				{span(8, 0, 8, 50)},
+				{span(8, 5, 8, 55)},
+				{span(8, 10, 9, 0)},
+			},
+			wantIntervals: 1,
+			wantSeconds:   60 * 60,
+			wantTexts:     []string{"08:00 to 09:00, 1 hour recorded"},
+		},
+		{
+			name: "coverage outside the selected day does not leak in",
+			cameras: [][]playbackInterval{{
+				{Start: float64(dayStart.Add(-30 * time.Minute).Unix()), End: float64(dayStart.Add(-10 * time.Minute).Unix())},
+				{Start: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 0)), End: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 20))},
+				{Start: float64(upper + 10*60), End: float64(upper + 30*60)},
+			}},
+			wantIntervals: 1,
+			wantSeconds:   20 * 60,
+			wantTexts:     []string{"08:00 to 08:20, 20 minutes recorded"},
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			recordings := make([]cameraRecording, 0, len(testCase.cameras))
+			for _, camera := range testCase.cameras {
+				segments := make([]playbackSegment, 0, len(camera))
+				for _, interval := range camera {
+					segments = append(segments, playbackSegment{StartTime: interval.Start, EndTime: interval.End})
+				}
+				recordings = append(recordings, cameraRecording{segments: segments, available: true})
+			}
+			intervals, minStart, maxEnd, ok := playbackAggregateSegments(recordings, lower, upper)
+			if !ok {
+				t.Fatal("coverage was empty")
+			}
+			if len(intervals) != testCase.wantIntervals {
+				t.Fatalf("intervals = %d, want %d: %+v", len(intervals), testCase.wantIntervals, intervals)
+			}
+			total := 0.0
+			for _, interval := range intervals {
+				total += interval.End - interval.Start
+			}
+			if total != testCase.wantSeconds {
+				t.Fatalf("covered seconds = %.0f, want %.0f", total, testCase.wantSeconds)
+			}
+			spans := buildPlaybackRailSpans(intervals, playbackRoundMinute(minStart), playbackCeilMinute(maxEnd), dayStart)
+			var texts []string
+			for _, item := range spans {
+				if item.Text != "" {
+					texts = append(texts, item.Text)
+				}
+			}
+			if len(texts) != len(testCase.wantTexts) {
+				t.Fatalf("span texts = %v, want %v", texts, testCase.wantTexts)
+			}
+			for index, want := range testCase.wantTexts {
+				if texts[index] != want {
+					t.Fatalf("span text = %q, want %q", texts[index], want)
+				}
+			}
+		})
+	}
+}
+
 func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
 	stub := &playbackFrigateStub{days: map[string]bool{"2026-11-14": true}, summaries: map[string][]playbackDaySummary{"front_door": nil}}
@@ -437,7 +593,7 @@ func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 		"No recordings on this day",
 		"Bittern has no recording on 13 Nov 2026.",
 		`id="playback-day"`,
-		`href="/ui/recordings?day=2026-11-14"`,
+		`href="/ui/recordings?day=2026-11-14&amp;start=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`&amp;end=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`"`,
 	)
 	if strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, "<video") || strings.Contains(body, `id="playback-timeline"`) {
 		t.Fatal("an empty day renders a player, range or timeline")
@@ -538,8 +694,9 @@ func TestRecordingsPageDefaultsToTheNewestRecordedDay(t *testing.T) {
 	body := getPageBody(t, client, server.URL+"/ui/recordings")
 	assertContains(t, body,
 		`data-playback-day="2026-12-07"`,
-		`value="2026-12-07" data-recorded="true" selected="selected"`,
-		`aria-valuetext="20:09 UTC"`,
+		`value="2026-12-07" data-start="`,
+		`data-recorded="true" selected="selected"`,
+		`aria-valuetext="20:09"`,
 		`id="playback-grid"`,
 	)
 	if strings.Contains(body, `id="recordings-no-recordings"`) || strings.Contains(body, `id="recordings-outside-retention"`) {
@@ -576,16 +733,28 @@ func TestRecordingsPageTimeEntryUsesTheCanonicalAtURL(t *testing.T) {
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("time entry status = %d, want 303", response.StatusCode)
 	}
-	want := `?day=2026-11-14&at=` + strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 9, 15), 10)
-	if location := response.Header.Get("Location"); !strings.HasSuffix(location, want) {
-		t.Fatalf("time entry Location = %q, want suffix %q", location, want)
+	location, err := url.Parse(response.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := location.Query().Get("day"); got != "2026-11-14" {
+		t.Fatalf("time entry day = %q", got)
+	}
+	if got := location.Query().Get("start"); got != strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10) {
+		t.Fatalf("time entry start = %q", got)
+	}
+	if got := location.Query().Get("end"); got != strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10) {
+		t.Fatalf("time entry end = %q", got)
+	}
+	if got := location.Query().Get("at"); got != strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 9, 15), 10) {
+		t.Fatalf("time entry at = %q", got)
 	}
 
 	client.CheckRedirect = nil
 	body := getPageBody(t, client, server.URL+response.Header.Get("Location"))
 	assertContains(t, body,
-		`aria-valuetext="09:15 UTC"`,
-		`>09:15 UTC</output>`,
+		`aria-valuetext="09:15"`,
+		`>09:15</output>`,
 		`id="playback-time" name="time" step="60" value="09:15"`,
 		`<label for="playback-cursor" class="playback-range-label">Recorded time</label>`,
 	)

@@ -2,12 +2,13 @@ package ui
 
 import (
 	"fmt"
+	htmlpkg "html"
+	"html/template"
 	"strconv"
 	"strings"
 	"time"
 
 	"bittern.invalid/agent/internal/status"
-	"bittern.invalid/agent/internal/timezone"
 )
 
 func ptrString(value *string) string {
@@ -45,18 +46,35 @@ func yesno(value bool) string {
 	return "No"
 }
 
-// localTime renders a timestamp in the configured IANA zone with the zone
-// abbreviation and offset, for example "26 Nov 2026, 21:53 CET (UTC+01:00)".
-func localTime(value time.Time, zone string) string {
-	return timezone.Format(value, timezone.Load(zone))
+// localTime renders one browser-facing timestamp through the shared time
+// element. The server text is always UTC and carries a visible UTC label; the
+// shared local-time script replaces the text with the viewer's zone. The
+// datetime attribute stays the UTC instant, and a copy-paste or an export that
+// leaves the screen must use that UTC form rather than the localized text.
+func localTime(value time.Time) template.HTML {
+	return timeElement(value, value.UTC().Format("2 Jan 2006, 15:04")+" UTC", "")
+}
+
+// localTimeLong is localTime for a sentence, with the month spelled out.
+func localTimeLong(value time.Time) template.HTML {
+	return timeElement(value, value.UTC().Format("2 January 2006 at 15:04")+" UTC", "long")
 }
 
 // localTimePtr is localTime for an optional timestamp.
-func localTimePtr(value *time.Time, zone string) string {
+func localTimePtr(value *time.Time) template.HTML {
 	if value == nil {
-		return "Not yet"
+		return template.HTML("Not yet")
 	}
-	return localTime(*value, zone)
+	return localTime(*value)
+}
+
+func timeElement(value time.Time, visible, format string) template.HTML {
+	utc := value.UTC()
+	attribute := `datetime="` + utc.Format(time.RFC3339) + `" data-local-time="true"`
+	if format != "" {
+		attribute += ` data-local-time-format="` + format + `"`
+	}
+	return template.HTML(`<time ` + attribute + `>` + htmlpkg.EscapeString(visible) + `</time>`)
 }
 
 // offsetPhrase turns the current clock offset into plain language. The source

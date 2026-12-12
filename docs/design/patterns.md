@@ -288,6 +288,31 @@ the control model in LV5, LV9 and LV12, the full-screen exit in LV15, the overla
 the visible-pane keyboard rule in LV17, and adds LV18. The browser cases named in each rule are in
 `tests/browser/live.mjs`.
 
+## Time display
+
+**Job.** Show every browser-facing timestamp in the viewer's own time zone without changing what the
+appliance stores, logs, exports, or answers over its API.
+
+**Rule.** UTC is the data. The browser is the display. A stored instant, an API value, an
+`appliance.yaml` value, a log line, a support bundle, and an incident or export keep UTC with an
+explicit `Z` or offset. Only the visible `<time>` text changes. The conversion lives in one shared
+helper, not in a page's handler or template arithmetic.
+
+| ID | Rule | Check |
+| --- | --- | --- |
+| T1 | One shared time element. Every browser-facing timestamp renders through `time[data-local-time]` with its UTC instant in `datetime` and its UTC fallback text. `ui/static/local-time.js` is the only code that replaces the visible text. | `rg` for `time[data-local-time]` and for a second formatter; the Go time-element tests. |
+| T2 | The viewer zone comes from `Intl.DateTimeFormat().resolvedOptions().timeZone`, carried back in the `bittern_ui_time_zone` first-party cookie and validated as an IANA name. It is not an appliance setting and not a reason to ask the owner to configure anything. | The browser check runs in `Europe/Stockholm`; the status, camera, operation and recordings screenshots read the local note and times. |
+| T3 | The page names the zone once, in plain words, next to the first block of times: "Times are shown in your local time (Europe/Stockholm)." A timestamp does not repeat the zone suffix beside every value. | Q9; the four-width screenshots and the local-time browser assertion. |
+| T4 | A calendar day is the viewer's local day. Its start and end are explicit instants from the browser, not a `YYYY-MM-DD` string interpreted as UTC. The day length follows the IANA rules, so a daylight-saving day is 23 or 25 hours. | The recordings unit cases for spring-forward and fall-back, and the fixture that anchors its day at local midnight. |
+| T5 | Without JavaScript, or without `Intl`, every visible time is UTC and the shared note says UTC and why. The page never silently shows the wrong zone. | The no-JavaScript recordings case and the server fallback assertions. |
+| T6 | Text that leaves the screen, including a support bundle, a log excerpt, and an incident export, is UTC with an explicit `Z` or offset. It is not localized and it is not copied from the visible `<time>` text. | Template and export-route read; the UTC `datetime` remains the source. |
+| T7 | A fragment swap re-renders the new times through the same helper. Status, operation and update fragments do not carry their own formatter. | The HTMX swap path in `local-time.js` and the status live-refresh case. |
+
+The recordings page is the first surface that also changes its server query, because a day is data,
+not decoration: the browser sends the local day's start and end instants and the server groups and
+queries that interval. Every other browser timestamp is an absolute instant, so the shared time
+element is enough and the page needs no second request.
+
 ## Recordings
 
 **Job.** Show the camera wall at one retained minute, let the owner move that one minute forward or
@@ -301,7 +326,8 @@ action either.
 
 **Steps.**
 
-1. Read the day, the time and the transport. The readout is the only precise value on the page.
+1. Read the day, the time and the transport. The day and the readout are the viewer's local day and
+   clock; the readout is the only precise value on the page.
 2. Read the wall. Each pane carries its camera name and its own state; no pane carries a transport.
 3. Move the one cursor: drag the rail, use the arrow keys, or press one minute back or forward. Every
    visible pane follows the same minute.
@@ -314,9 +340,10 @@ action either.
 7. Leave for live with "Live", or follow the header.
 
 **Components.** Page shell without the footer, as on the live wall; title block and lede; fieldset and
-field with its read-only value variant; [time range and marked spans](components.md#time-range-and-marked-spans);
-button; link; page links; inline alert; status badge; live pane and compact pane overlay; the live
-player island for the recorded media element.
+field with its read-only value variant; [time range and marked spans](components.md#time-range-and-marked-spans)
+with its labelled coverage strip; [time element](components.md#browser-time); button; link; page
+links; inline alert; status badge; live pane and compact pane overlay; the live player island for the
+recorded media element.
 
 **States.** The state matrix follows. Each row names where it renders, what the owner reads, and the
 one next action.
@@ -350,7 +377,7 @@ cases are in `tests/browser/recordings.mjs`.
 | ID | Rule | Check |
 | --- | --- | --- |
 | PB1 | One cursor per screen. One `day` and one `at` are shared by every pane; a pane never has its own cursor, and no pane moves the cursor on its own. | Q1 and Q11; a four-pane walk where only one pane has a gap. |
-| PB2 | The cursor is persistent state under F8: `?day=&at=` renders the same minute after a reload, a bookmark, or a second tab, and the ask is never clamped silently. An absent day lands on the newest retained day with footage; an explicitly asked day stays asked even when it is empty. | Q11, Q13 and Q14; the reload, bookmark, default-day, out-of-window and empty-day cases. |
+| PB2 | The cursor is persistent state under F8: `?day=&start=&end=&at=` renders the same viewer-local day and minute after a reload, a bookmark, or a second tab, and the ask is never clamped silently. An absent day lands on the newest retained day with footage; an explicitly asked day stays asked even when it is empty. | Q11, Q13 and Q14; the reload, bookmark, default-day, out-of-window and empty-day cases. |
 | PB3 | No false playback. A pane never presents a frame as the cursor minute when it is the previous one, and it says which minute it shows. | Q5; the scrubbing state read at four widths. |
 | PB4 | A gap is a fact, not an instruction. The pane keeps its camera name, says "No recording at HH:MM.", and the rail shows where footage is. This slice does not name a nearest recorded minute, and no copy may imply one; [BIT-047](../plan/implementation-plan.md#bit-047-nearest-recording-lookup) adds the lookup and the sentence that may follow it. | Q5 and Q9; the gap state and a string read against [copy.md](copy.md#glossary). |
 | PB5 | One transport for the wall. A pane overlay carries the camera name and that pane's state only, and no stream glyphs, because the recorded stream is the main profile and there is nothing to choose. A per-pane recorded-quality choice is deferred until the schema records a second stream. | Q1 and Q9; template read; `n/a` for the glyph half, with the schema and renderer reason. |
@@ -361,6 +388,8 @@ cases are in `tests/browser/recordings.mjs`.
 | PB10 | The cursor is a native range: arrows move one minute, Home and End go to the first and last recorded minute, and the page adds no second arrow-key scope. The day row's native time entry resolves to the same `at` minute through the same "Open" action. The pane wall's arrow geometry applies only while the wall has focus. | Q6; the keyboard pass with the rail focused and then the wall focused, and the time-entry case. |
 | PB11 | Without JavaScript the page renders the day control, the readout, one "Open" submit, the sentence that playing a recording needs JavaScript, and the Live exit. It does not promise a still frame. | Q5 and Q14; the no-JavaScript browser case, which also checks that the rail, transport and wall are not visible. |
 | PB12 | The media box is reserved before the first frame, so changing the cursor never moves the layout and the transport stays usable while a pane opens. | Q4; the reserved-box check at four widths. |
+| PB13 | The rail is a labelled coverage strip: it says "Recorded coverage" and carries "Recorded" and "No recording" keys, and its disclosure says "Recorded coverage across all cameras". Coverage is the union of the displayed cameras' segment intervals, never a sum: overlapping coverage counts once and a span's duration is its merged interval length. A bare empty box is not a control. | Q5 and Q9; the 360 and 1280 screenshots and the browser union assertion. |
+| PB14 | The recording day and its segment bounds are the viewer's local day, sent as explicit start and end instants. The page does not assume the appliance zone or a UTC calendar day. | Q5 and Q11; the daylight-saving unit cases and the browser fixture at local midnight. |
 
 **Review checks.** Walk the state matrix with a fixture that has one continuous camera, one camera
 with a gap, one disabled camera and no recording drive; read the four widths; tab the rail and the wall

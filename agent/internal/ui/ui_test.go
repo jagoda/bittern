@@ -1177,7 +1177,8 @@ func TestStatusPageShowsApplyOutcomeBanner(t *testing.T) {
 			want: []string{
 				"recording service did not load the new recording settings",
 				"No restore of the previous configuration is recorded",
-				"Last attempt 14 Nov 2026, 11:57 UTC.",
+				"Last attempt ",
+				`<time datetime="2026-11-14T11:57:00Z" data-local-time="true">14 Nov 2026, 11:57 UTC</time>`,
 				`href="/ui/wizard/review"`,
 				"Review configuration",
 			},
@@ -1191,7 +1192,8 @@ func TestStatusPageShowsApplyOutcomeBanner(t *testing.T) {
 			want: []string{
 				"Bittern restored the previous configuration",
 				"recording continues with the settings the appliance had before",
-				"Last attempt 14 Nov 2026, 11:57 UTC.",
+				"Last attempt ",
+				`<time datetime="2026-11-14T11:57:00Z" data-local-time="true">14 Nov 2026, 11:57 UTC</time>`,
 				`href="/ui/wizard/review"`,
 			},
 			notWant: []string{"record.continuous.days", "recording-config"},

@@ -38,7 +38,8 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
-| Time range and marked spans | `.playback-controls`, `.playback-range`, `.playback-rail`, `.playback-timeline`, `#playback-cursor`, `.playback-details` | Extend |
+| Time range and marked spans | `.playback-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage-*`, `.playback-timeline`, `#playback-cursor`, `.playback-details` | Extend |
+| Browser time | `time[data-local-time]`, `[data-local-time-zone]` | Added |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
 | Inline alert and notice | `.alert`, `.notice`, `.notice-degraded` | Extend |
@@ -779,10 +780,11 @@ Current evidence for the list:
   it is unimplemented.
 - Purpose: choose one value from a continuous range and see, in the same control, where values exist
   inside that range and where they do not.
-- Anatomy, in order: a visible label; the readout, in a `<output>` or an equivalent value line; the
-  marker layer that draws the marked spans and the gaps between them; a native `input type="range"`
-  carrying the cursor; an optional legend line naming what a mark means; a named `details` disclosure
-  that repeats the spans as text. The marker layer sits behind the input and takes no pointer events.
+- Anatomy, in order: a visible label; the readout, in a `<output>` or an equivalent value line; a
+  labelled coverage strip with a "Recorded" and "No recording" key; the marker layer that draws the
+  marked spans and the gaps between them; a native `input type="range"` carrying the cursor; a named
+  `details` disclosure that repeats the union spans as text, headed "Recorded coverage across all
+  cameras". The marker layer sits behind the input and takes no pointer events.
 - Variants: one continuous span; several spans with gaps; no spans, which is the unavailable state;
   read-only, where the value is shown and the input is absent.
 - States: at rest, focus, held (pointer down or key held), settling, unavailable with a visible reason,
@@ -794,24 +796,27 @@ Current evidence for the list:
   a surface), `--color-text` (marked spans), `--color-text-muted` (gaps and legend), `--color-focus`,
   `--focus-ring`, `--radius-control`, `--space-4`, `--space-8`, `--space-12`, `--space-16`,
   `--touch-target`, `--touch-target-min`, `--type-label`, `--type-body`, `--type-meta`, `--border-width`.
-- Do: label the control above the input and tie it with `for` and `id`; keep the bounds at the real
-  first and last marked value rather than a round clock, so a mark is never drawn where there is no
-  data; floor the first bound and ceil the last to whole minutes so the cursor and the range agree;
-  position each recorded span and each gap from the selected day's segment times, never as one equal
-  cell per hour; set the readout as the input's `aria-valuetext`, so a screen reader announces a time
+- Do: label the control above the input and tie it with `for` and `id`; label the coverage strip and
+  write its two keys in words; keep the bounds at the real first and last marked value rather than a
+  round clock, so a mark is never drawn where there is no data; floor the first bound and ceil the
+  last to whole minutes so the cursor and the range agree; position each recorded span and each gap
+  from the selected day's segment times, never as one equal cell per hour; merge overlapping camera
+  intervals before writing the disclosure, so the union counts once and no duration exceeds the span
+  it describes; set the readout as the input's `aria-valuetext`, so a screen reader announces a time
   and not an index; hide the marker layer from assistive technology and repeat its recorded spans as
   text in the named disclosure; announce the settled value once, not every step of a drag; use native
   range semantics and no custom key handler, so arrows, Home/End and the page keys behave as the
   platform defines; set `font-variant-numeric: tabular-nums` on the readout, so the value does not
   change width and shift its neighbours while the cursor moves; keep the band 44 and the thumb 24.
 - Don't: draw a marked span where the data has none, or round a bound outwards to make the rail look
-  tidier; use a state colour for a mark, which would turn presence into a health state; promise a
-  finer step than the data supports, which at a day of minutes is one minute and never a second;
-  render marks as one flexed cell per hour, which loses the minute where a span starts or ends;
-  position marks with an inline style, which the content security policy blocks; steal arrow keys
-  from a second arrow-key scope on the same page; add a second thumb or a range selection in v1; use
-  a shadow or a floating tooltip; make the control's only affordance a hover; sit the control over
-  media so it covers the picture, which the 30 percent overlay budget in
+  tidier; show a bare, unlabeled coverage box; sum overlapping camera durations, which can claim more
+  recorded time than the window holds; use a state colour for a mark, which would turn presence into
+  a health state; promise a finer step than the data supports, which at a day of minutes is one
+  minute and never a second; render marks as one flexed cell per hour, which loses the minute where a
+  span starts or ends; position marks with an inline style, which the content security policy blocks;
+  steal arrow keys from a second arrow-key scope on the same page; add a second thumb or a range
+  selection in v1; use a shadow or a floating tooltip; make the control's only affordance a hover;
+  sit the control over media so it covers the picture, which the 30 percent overlay budget in
   [the live player island](#live-player-island) forbids at every width.
 - Accessibility: visible label, `for` and `id`, `aria-valuetext` in the owner's time format with its
   zone and offset, a focus ring on the input and not on the marker layer, marks conveyed by position
@@ -831,6 +836,34 @@ render a bound.
 
 Playback's own copy of the anatomy, the copy strings and the state sentences are in
 [the Recordings pattern](patterns.md#recordings); this entry owns the control, not the page.
+
+## Browser time
+
+- Class: added. Shared by every browser surface through `time[data-local-time]`, `[data-local-time-zone]`,
+  and `ui/static/local-time.js`. The Go helper is `localTime` in `agent/internal/ui/view.go`; the
+  rendered text is always UTC until the browser converts it.
+- Purpose: show an absolute instant in the viewer's own IANA zone without changing the stored value,
+  the API answer, `appliance.yaml`, a log line, or an export.
+- Anatomy, in order: a `<time>` element whose `datetime` is the UTC instant in RFC 3339; visible
+  server text with the same instant and an explicit "UTC"; an optional `data-local-time-format="long"`
+  for a sentence; and one page-level note, `[data-local-time-zone]`, that names the viewer zone once
+  in plain words.
+- Variants: short (day, month, year, hour, minute); long (month spelled out) for a sentence. A
+  timestamp does not need a zone suffix when the page note already names the zone.
+- States: server fallback UTC, converted local, no JavaScript, no `Intl`, and a fragment just
+  swapped into the page. The no-JavaScript state is visible UTC, never a quietly wrong local value.
+- Tokens: none. The element inherits the surrounding text style; the page note uses the existing
+  meta style.
+- Do: keep `datetime` in UTC; let one shared script change only the text; name the viewer zone once
+  per page; update the note and any new times after an HTMX swap; keep export and copy-pasteable
+  text in UTC with a `Z` or offset.
+- Don't: format a timestamp in a page handler or a page-specific script, read a new appliance
+  timezone setting for browser display, localize a support bundle or log excerpt, or render a
+  timestamp without a machine-readable UTC value.
+- Accessibility: the visible local text is what a screen reader announces; `datetime` preserves the
+  exact instant. The page note is ordinary text, not a status or live region.
+- Check: Q5, Q9 and Q14 in [the professional test](professional-test.md); the browser check in
+  `Europe/Stockholm`; the no-JavaScript recordings case; and the Go tests that assert UTC markup.
 
 ## Component checks
 

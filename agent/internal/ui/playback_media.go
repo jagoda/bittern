@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/config"
-	"bittern.invalid/agent/internal/timezone"
 )
 
 const (
@@ -80,10 +79,8 @@ func (h *handler) servePlaybackMedia(w http.ResponseWriter, r *http.Request) {
 		writePlaybackMediaError(w, http.StatusServiceUnavailable, "Bittern could not read the saved configuration.")
 		return
 	}
-	zone := timezone.Normalize(cfg.Identity.Timezone)
-	location := timezone.Load(zone)
 	now := h.now()
-	if !playbackMediaWindowAllowed(start, end, now, location, cfg.Storage.Recording.RetentionDays) {
+	if !playbackMediaWindowAllowed(start, end, now, cfg.Storage.Recording.RetentionDays) {
 		writePlaybackMediaError(w, http.StatusBadRequest, "The recording window is outside the retained recordings.")
 		return
 	}
@@ -341,14 +338,22 @@ func playbackEpoch(value string) (int64, bool) {
 	return parsed, true
 }
 
-func playbackMediaWindowAllowed(start, end int64, now time.Time, location *time.Location, retentionDays int) bool {
+// playbackMediaWindowAllowed bounds the proxy by UTC instants and a rolling
+// retention duration. It deliberately does not read the appliance time zone:
+// the viewer's local day is resolved before the media URL is written, and the
+// stored data stays UTC.
+func playbackMediaWindowAllowed(start, end int64, now time.Time, retentionDays int) bool {
 	if start < 0 || end <= start || end-start > playbackMediaMaxWindow {
 		return false
 	}
 	if end > now.Add(playbackFutureSlack).Unix() {
 		return false
 	}
-	if start < playbackEarliestDay(now, location, retentionDays).Unix() {
+	if retentionDays < 1 {
+		retentionDays = 1
+	}
+	earliest := now.Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
+	if start < earliest {
 		return false
 	}
 	return true

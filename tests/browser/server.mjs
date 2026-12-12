@@ -91,26 +91,79 @@ tls: {}
 // minute rather than by one equal cell per hour.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLAYBACK_FIXTURE_DIR = path.join(HERE, "fixtures", "playback");
+export const PLAYBACK_ZONE = "Europe/Stockholm";
 export const PLAYBACK_CLOCK = new Date();
-const playbackTodayStart =
-  Date.UTC(
-    PLAYBACK_CLOCK.getUTCFullYear(),
-    PLAYBACK_CLOCK.getUTCMonth(),
-    PLAYBACK_CLOCK.getUTCDate(),
-  ) / 1000;
-export const PLAYBACK_DAY = PLAYBACK_CLOCK.toISOString().slice(0, 10);
-export const PLAYBACK_RECORDED_DAY = new Date(
-  (playbackTodayStart - 2 * 24 * 3600) * 1000,
-).toISOString().slice(0, 10);
-const playbackRecordedStart = playbackTodayStart - 2 * 24 * 3600;
+
+function zoneParts(date, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = {};
+  for (const part of parts) {
+    if (part.type !== "literal") values[part.type] = part.value;
+  }
+  return values;
+}
+
+function zoneOffsetMilliseconds(date, timeZone) {
+  const parts = zoneParts(date, timeZone);
+  const asUTC = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  return asUTC - Math.floor(date.getTime() / 1000) * 1000;
+}
+
+function zonedEpoch(year, month, day, hour = 0, minute = 0, timeZone = PLAYBACK_ZONE) {
+  const wallTime = Date.UTC(year, month - 1, day, hour, minute, 0);
+  let offset = zoneOffsetMilliseconds(new Date(wallTime), timeZone);
+  let result = wallTime - offset;
+  offset = zoneOffsetMilliseconds(new Date(result), timeZone);
+  result = wallTime - offset;
+  return Math.floor(result / 1000);
+}
+
+const playbackToday = zoneParts(PLAYBACK_CLOCK, PLAYBACK_ZONE);
+const playbackRecorded = zoneParts(
+  new Date(PLAYBACK_CLOCK.getTime() - 2 * 24 * 3600 * 1000),
+  PLAYBACK_ZONE,
+);
+export const PLAYBACK_DAY = `${playbackToday.year}-${playbackToday.month}-${playbackToday.day}`;
+export const PLAYBACK_RECORDED_DAY = `${playbackRecorded.year}-${playbackRecorded.month}-${playbackRecorded.day}`;
+const playbackRecordedStart = zonedEpoch(
+  Number(playbackRecorded.year),
+  Number(playbackRecorded.month),
+  Number(playbackRecorded.day),
+);
 const playbackEpoch = (hour, minute = 0) =>
-  playbackRecordedStart + hour * 3600 + minute * 60;
+  zonedEpoch(
+    Number(playbackRecorded.year),
+    Number(playbackRecorded.month),
+    Number(playbackRecorded.day),
+    hour,
+    minute,
+  );
 export const PLAYBACK_PLAY_AT = String(playbackEpoch(10, 30));
 export const PLAYBACK_GAP_AT = String(playbackEpoch(9, 30));
 export const PLAYBACK_EARLY_AT = String(playbackEpoch(6, 0));
 export const PLAYBACK_STALL_AT = String(playbackEpoch(10, 15));
 export const PLAYBACK_OLD_DAY = new Date(
-  (playbackTodayStart - 30 * 24 * 3600) * 1000,
+  Date.UTC(
+    Number(playbackToday.year),
+    Number(playbackToday.month) - 1,
+    Number(playbackToday.day) - 30,
+  ),
 ).toISOString().slice(0, 10);
 
 // side_gate answers the day summary but then fails its camera summary, so the

@@ -39,7 +39,7 @@ func TestTimePrimaryCopyForEveryState(t *testing.T) {
 				LastSync:           &lastSync,
 				OffsetMilliseconds: &offset,
 			},
-			wantCopy:   "The appliance last checked the time on 24 November 2026 at 21:53 CET (UTC+01:00). Its clock may be off by about two seconds.",
+			wantCopy:   `The appliance last checked the time on <time datetime="2026-11-24T20:53:00Z" data-local-time="true" data-local-time-format="long">24 November 2026 at 20:53 UTC</time>. Its clock may be off by about two seconds.`,
 			wantAction: "Check the house network connection.",
 		},
 		{
@@ -51,7 +51,7 @@ func TestTimePrimaryCopyForEveryState(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := timePrimaryCopy(testCase.section); got != testCase.wantCopy {
+			if got := string(timePrimaryCopy(testCase.section)); got != testCase.wantCopy {
 				t.Fatalf("primary copy = %q, want %q", got, testCase.wantCopy)
 			}
 			if got := timeNextAction(testCase.section.State); got != testCase.wantAction {
@@ -77,7 +77,7 @@ func TestStatusClockCardShowsPlainLanguage(t *testing.T) {
 			contains: []string{
 				"The appliance clock is set from the house network.",
 				"Clock",
-				"Appliance time",
+				"Current time",
 				"14 Nov 2026, 12:00 UTC",
 				"The cameras take their time from the appliance",
 			},
@@ -101,7 +101,9 @@ func TestStatusClockCardShowsPlainLanguage(t *testing.T) {
 				OffsetMilliseconds: &offset,
 			},
 			contains: []string{
-				"The appliance last checked the time on 24 November 2026 at 21:53 CET (UTC+01:00). Its clock may be off by about two seconds.",
+				"The appliance last checked the time on",
+				`<time datetime="2026-11-24T20:53:00Z" data-local-time="true" data-local-time-format="long">24 November 2026 at 20:53 UTC</time>`,
+				"Its clock may be off by about two seconds.",
 				"Check the house network connection.",
 				"May be off",
 			},
@@ -155,9 +157,10 @@ func TestStatusClockCardShowsPlainLanguage(t *testing.T) {
 	}
 }
 
-// TestStatusTimestampsUseTheConfiguredZone renders the configuration file's
-// zone, not the host's. The clock itself stays UTC.
-func TestStatusTimestampsUseTheConfiguredZone(t *testing.T) {
+// TestStatusTimestampsStayUTCInTheMarkup proves the browser gets a UTC
+// machine value and a visible UTC fallback; local-time.js is the one place
+// that changes the visible text to the viewer's zone.
+func TestStatusTimestampsStayUTCInTheMarkup(t *testing.T) {
 	configPath := writeApplierFixture(t)
 	data, err := os.ReadFile(configPath)
 	if err != nil {
@@ -188,11 +191,12 @@ func TestStatusTimestampsUseTheConfiguredZone(t *testing.T) {
 	}
 	body = html.UnescapeString(body)
 	assertContains(t, body,
-		"14 Nov 2026, 13:00 CET (UTC+01:00)",
+		`datetime="2026-11-14T12:00:00Z"`,
+		"14 Nov 2026, 12:00 UTC",
 		"Europe/Berlin",
 	)
-	if strings.Contains(body, "14 Nov 2026, 12:00 UTC") {
-		t.Error("the status page still shows UTC for a configured Berlin zone")
+	if strings.Contains(body, "14 Nov 2026, 13:00 CET") {
+		t.Error("the server pre-localized a timestamp instead of leaving it to the browser")
 	}
 }
 

@@ -56,6 +56,8 @@ async function readRecordingsState(page) {
     const wall = document.getElementById("playback-grid");
     const timeline = document.getElementById("playback-timeline");
     const selected = document.getElementById("playback-day");
+    const note = document.querySelector("[data-local-time-zone]");
+    const details = document.querySelector(".playback-details");
     return {
       cursor: form ? form.getAttribute("data-playback-cursor") : "",
       day: form ? form.getAttribute("data-playback-day") : "",
@@ -63,7 +65,10 @@ async function readRecordingsState(page) {
       value: range ? range.value : "",
       clock: clock ? clock.textContent.trim() : "",
       timeValue: time ? time.value : "",
-      zoneSuffix: clock ? clock.getAttribute("data-zone-suffix") || "" : "",
+      note: note ? note.textContent.trim() : "",
+      coverageLabel: document.querySelector(".playback-coverage-label")?.textContent.trim() || "",
+      coverageKey: document.querySelector(".playback-coverage-head")?.textContent.replace(/\s+/g, " ").trim() || "",
+      details: details ? details.textContent.replace(/\s+/g, " ").trim() : "",
       word: word ? word.textContent.trim() : "",
       wordVisible: Boolean(
         word &&
@@ -229,10 +234,6 @@ export async function pauseRecordings(page, result) {
       `Pause moved the cursor from ${before.value} to ${paused.value}`,
     );
   }
-  if (!paused.clock.endsWith(paused.zoneSuffix)) {
-    throw new Error(`Pause lost the zone suffix: ${JSON.stringify(paused.clock)}`);
-  }
-
   await page.evaluate((state) => {
     window.__recordingsPausedState = state;
   }, paused);
@@ -248,10 +249,33 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     );
   }
 
-  if (state.clock && state.zoneSuffix && !state.clock.endsWith(state.zoneSuffix)) {
+  if (variant === "no-javascript") {
+    if (!state.note.includes("UTC")) {
+      result.failures.push(
+        `the no-JavaScript page does not name UTC: ${JSON.stringify(state.note)}`,
+      );
+    }
+  } else if (!state.note.includes("your local time")) {
     result.failures.push(
-      `the readout ${JSON.stringify(state.clock)} lost the zone suffix ${JSON.stringify(state.zoneSuffix)}`,
+      `the page does not name the viewer's local time: ${JSON.stringify(state.note)}`,
     );
+  }
+  if (state.spans.length > 0) {
+    if (state.coverageLabel !== "Recorded coverage") {
+      result.failures.push(
+        `the coverage strip label is ${JSON.stringify(state.coverageLabel)} instead of Recorded coverage`,
+      );
+    }
+    if (!state.coverageKey.includes("Recorded") || !state.coverageKey.includes("No recording")) {
+      result.failures.push(
+        `the coverage key does not name recorded and missing spans: ${JSON.stringify(state.coverageKey)}`,
+      );
+    }
+    if (!state.details.includes("Recorded coverage across all cameras")) {
+      result.failures.push(
+        `the disclosure does not say the coverage is across all cameras: ${JSON.stringify(state.details)}`,
+      );
+    }
   }
 
   if (variant === "out-of-day") {
@@ -346,6 +370,22 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
     if ((await page.locator("#recordings-no-recordings").count()) !== 0) {
       result.failures.push("the default page rendered the empty day state");
+    }
+  }
+
+  if (variant === "playing") {
+    const disclosure = page.locator(".playback-details");
+    if (!(await disclosure.isVisible())) {
+      result.failures.push("the recorded coverage disclosure is missing");
+    }
+    const text = (await disclosure.textContent()).replace(/\s+/g, " ").trim();
+    if (!text.includes("08:00 to 11:00, 3 hours recorded")) {
+      result.failures.push(
+        `the four-camera union is ${JSON.stringify(text)} instead of 08:00 to 11:00, 3 hours recorded`,
+      );
+    }
+    if (/2 hours 30 minutes|1 hour 30 minutes/.test(text)) {
+      result.failures.push(`the disclosure sums overlapping cameras: ${JSON.stringify(text)}`);
     }
   }
 
