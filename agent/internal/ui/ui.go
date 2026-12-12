@@ -288,6 +288,7 @@ func parseTemplates() (*template.Template, error) {
 		"cameraProfileLabel":       cameraProfileLabel,
 		"hasError":                 hasError,
 		"localTime":                localTime,
+		"localTimeClock":           localTimeClock,
 		"localTimePtr":             localTimePtr,
 		"offsetPhrase":             offsetPhrase,
 		"timeCameraCopy":           timeCameraCopy,

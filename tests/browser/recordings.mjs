@@ -69,6 +69,9 @@ async function readRecordingsState(page) {
       coverageLabel: document.querySelector(".playback-coverage-label")?.textContent.trim() || "",
       coverageKey: document.querySelector(".playback-coverage-head")?.textContent.replace(/\s+/g, " ").trim() || "",
       details: details ? details.textContent.replace(/\s+/g, " ").trim() : "",
+      railEdges: Array.from(document.querySelectorAll(".playback-coverage-edge")).map(
+        (edge) => edge.textContent.trim(),
+      ),
       word: word ? word.textContent.trim() : "",
       wordVisible: Boolean(
         word &&
@@ -276,6 +279,12 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
         `the disclosure does not say the coverage is across all cameras: ${JSON.stringify(state.details)}`,
       );
     }
+    const edgePattern = variant === "no-javascript" ? /^\d\d:\d\d UTC$/ : /^\d\d:\d\d$/;
+    if (state.railEdges.length !== 2 || state.railEdges.some((edge) => !edgePattern.test(edge))) {
+      result.failures.push(
+        `the rail edges are ${JSON.stringify(state.railEdges)} instead of two anchored times`,
+      );
+    }
   }
 
   if (variant === "out-of-day") {
@@ -386,6 +395,9 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
     if (/2 hours 30 minutes|1 hour 30 minutes/.test(text)) {
       result.failures.push(`the disclosure sums overlapping cameras: ${JSON.stringify(text)}`);
+    }
+    if (state.railEdges.join(" ") !== "08:00 11:00") {
+      result.failures.push(`the playing rail edges are ${JSON.stringify(state.railEdges)} instead of 08:00 11:00`);
     }
   }
 
@@ -512,6 +524,9 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
   const gapPane = state.wallStates.find((pane) => pane.camera === "driveway");
   const unavailablePane = state.wallStates.find((pane) => pane.camera === "side_gate");
   if (variant === "layout-gap") {
+    if (state.railEdges.join(" ") !== "08:00 10:45") {
+      result.failures.push(`the one-pane rail edges are ${JSON.stringify(state.railEdges)} instead of 08:00 10:45`);
+    }
     if (state.wallStates.length !== 1 || !gapPane || gapPane.state !== "gap") {
       result.failures.push(
         `the saved one-pane layout is ${state.wallStates.length} pane(s) and driveway is ` +

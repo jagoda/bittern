@@ -52,6 +52,10 @@
               <rect id="playback-playhead" class="playback-playhead" x="0" y="0" width="0.6" height="100"></rect>
             </svg>
           </div>
+          <div class="playback-coverage-axis">
+            <span class="playback-coverage-edge">{{localTimeClock .RailStart}}</span>
+            <span class="playback-coverage-edge">{{localTimeClock .RailEnd}}</span>
+          </div>
         </div>
       </div>
       <details class="disclosure playback-details">

@@ -230,6 +230,8 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`data-playback-end="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`"`,
 		`data-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
 		`<span class="playback-coverage-label">Recorded coverage</span>`,
+		`data-local-time-format="time">08:10 UTC</time>`,
+		`data-local-time-format="time">11:59 UTC</time>`,
 		`<summary>Recorded coverage across all cameras</summary>`,
 		`aria-label="Recording controls"`,
 	)

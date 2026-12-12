@@ -31,9 +31,10 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   explicit local-day instants for recordings, a visible UTC no-JavaScript fallback, and UTC in
   support bundles, log excerpts and exports. The recordings [time range and marked spans](components.md#time-range-and-marked-spans)
   keeps the minute rail from v0.29 and gains a visible "Recorded coverage" caption, Recorded and No
-  recording keys, and a disclosure headed "Recorded coverage across all cameras". The coverage is
-  the union of the displayed cameras' segment intervals, so overlapping coverage counts once and a
-  span's duration is its merged interval length. The recordings day is the viewer's local day, sent
+  recording keys, start and end time labels under the rail in viewer-local time, and a disclosure
+  headed "Recorded coverage across all cameras". The coverage is the union of the displayed
+  cameras' segment intervals, so overlapping coverage counts once and a span's duration is its
+  merged interval length. The recordings day is the viewer's local day, sent
   as explicit `start` and `end` instants, so a daylight-saving day is 23 or 25 hours and the header
   and clips agree. The camera picture caption is a time element, and its alt text no longer repeats a
   timestamp.

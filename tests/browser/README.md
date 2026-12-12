@@ -103,8 +103,8 @@ one-camera gap from the saved layout, a minute gap, a stalled segment, a pause d
 rejected play, out-of-day, outside retention, media unavailable and no JavaScript. It checks the
 day, rail, transport and wall order; that no pane carries a control; the viewer-local time note; the
 default-day landing and the empty-day copy; the typed minute's canonical `at` redirect; the labelled
-"Recorded coverage" rail, its Recorded and No recording keys, and the union disclosure across all
-cameras; the minute-level rail spans and their positions; the gap and camera-unavailable pane
+"Recorded coverage" rail, its Recorded and No recording keys, its viewer-local start and end labels,
+and the union disclosure across all cameras; the minute-level rail spans and their positions; the gap and camera-unavailable pane
 sentences; the degraded band and its Open cameras action; the stalled and rejected-play named states,
 with no black video box and no "Opening" word; the no-JavaScript surface (day and time controls,
 readout, one Open, the JavaScript sentence, Live; no rail, transport or wall); the saved one-pane

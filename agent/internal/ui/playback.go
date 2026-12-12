@@ -83,6 +83,8 @@ type recordingsView struct {
 	Readout       string
 	RecordedStart int64
 	RecordedEnd   int64
+	RailStart     time.Time
+	RailEnd       time.Time
 	WindowEnd     int64
 	Now           int64
 	DayStart      int64
@@ -325,6 +327,8 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	}
 	view.RecordedStart = firstMinute
 	view.RecordedEnd = recordedEnd
+	view.RailStart = time.Unix(firstMinute, 0).In(location)
+	view.RailEnd = time.Unix(recordedEnd, 0).In(location)
 	if cursor < firstMinute || cursor > lastMinute {
 		view.OutOfDay = true
 		targetMinute := lastMinute

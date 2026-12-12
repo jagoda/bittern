@@ -60,6 +60,13 @@ func localTimeLong(value time.Time) template.HTML {
 	return timeElement(value, value.UTC().Format("2 January 2006 at 15:04")+" UTC", "long")
 }
 
+// localTimeClock is the shared time element for a time-only label such as the
+// rail's start and end. It uses the same datetime value and the same browser
+// conversion; it is not a second formatter.
+func localTimeClock(value time.Time) template.HTML {
+	return timeElement(value, value.UTC().Format("15:04")+" UTC", "time")
+}
+
 // localTimePtr is localTime for an optional timestamp.
 func localTimePtr(value *time.Time) template.HTML {
 	if value == nil {

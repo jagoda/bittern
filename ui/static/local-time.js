@@ -51,11 +51,11 @@
     );
   }
 
-  function format(value, long) {
+  function format(value, mode) {
     if (!zone) return "";
     var options = {
       day: "numeric",
-      month: long ? "long" : "short",
+      month: mode === "long" ? "long" : "short",
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
@@ -63,6 +63,14 @@
       timeZone: zone,
       timeZoneName: "short",
     };
+    if (mode === "time") {
+      options = {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: zone,
+      };
+    }
     try {
       return new Intl.DateTimeFormat("en-GB", options).format(value);
     } catch (error) {
@@ -76,7 +84,7 @@
     if (!value || element.getAttribute("data-local-time-rendered") === value) return;
     var date = new Date(value);
     if (isNaN(date.getTime())) return;
-    var text = format(date, element.getAttribute("data-local-time-format") === "long");
+    var text = format(date, element.getAttribute("data-local-time-format"));
     if (!text) return;
     element.textContent = text;
     element.setAttribute("data-local-time-rendered", value);

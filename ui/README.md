@@ -39,7 +39,8 @@ Without JavaScript or `Intl`, every visible timestamp is UTC and the page says U
 never a silently wrong local time. The recordings day is the viewer's local day: the browser sends
 explicit `start` and `end` instants for local midnight, so a daylight-saving day is 23 or 25 hours and
 the day label, the clips, and the coverage strip agree. The rail's disclosure is the union of the
-displayed cameras' segment intervals, so overlapping coverage counts once.
+displayed cameras' segment intervals, so overlapping coverage counts once, and its start and end
+labels anchor the recorded extent in viewer-local time.
 
 Viewer time is derived from the browser, not from a new appliance time-zone setting. A settings screen
 for the appliance zone is a deliberate follow-up after the schema change, not part of this UI change.
