@@ -21,6 +21,30 @@ first boot. The wizard and every page show its SHA-256 fingerprint; the browser 
 rather than suppressed. `--ui-insecure-http` is a loopback-only development mode and is not part of
 the product service. The status API stays on its separate loopback listener.
 
+## Viewer time
+
+Every browser-facing timestamp is a `<time datetime="...Z" data-local-time>` element rendered by the
+shared helper in `agent/internal/ui/view.go`. The server writes the UTC instant and a visible UTC
+fallback, and `ui/static/local-time.js` changes only the visible text to the viewer's IANA zone from
+`Intl.DateTimeFormat().resolvedOptions().timeZone`. The page names that zone once, for example "Times
+are shown in your local time (Europe/Stockholm)." A fragment swapped by HTMX is converted by the same
+script.
+
+UTC stays in `appliance.yaml`, the API, logs on disk, and anything an operator greps or pastes into a
+ticket. A support bundle, a log excerpt, an incident, or an export prints UTC with an explicit `Z` or
+offset and is never copied from the localized text on screen. Those surfaces do not exist in this
+tree yet; when they are added they use the same rule.
+
+Without JavaScript or `Intl`, every visible timestamp is UTC and the page says UTC, so the fallback is
+never a silently wrong local time. The recordings day is the viewer's local day: the browser sends
+explicit `start` and `end` instants for local midnight, so a daylight-saving day is 23 or 25 hours and
+the day label, the clips, and the coverage strip agree. The rail's disclosure is the union of the
+displayed cameras' segment intervals, so overlapping coverage counts once, and its start and end
+labels anchor the recorded extent in viewer-local time.
+
+Viewer time is derived from the browser, not from a new appliance time-zone setting. A settings screen
+for the appliance zone is a deliberate follow-up after the schema change, not part of this UI change.
+
 ## Implemented flow
 
 The UI is served behind `bitternd --ui`. Without `--ui-mock` its applier persists the wizard's

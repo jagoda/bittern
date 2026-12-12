@@ -23,7 +23,7 @@ import {
   waitForRecordingsState,
 } from "./recordings.mjs";
 import { ROUTING_CHECK_COUNT, runRoutingChecks } from "./routing.mjs";
-import { LIVE_APPLIANCE_YAML, startBitternd } from "./server.mjs";
+import { LIVE_APPLIANCE_YAML, PLAYBACK_ZONE, startBitternd } from "./server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -472,6 +472,56 @@ async function runUpdateInstallCheck({ page, width, baseURL, results }) {
   results.push(result);
 }
 
+async function checkLocalTime(page, entry, result) {
+  const hasNote = (await page.locator("[data-local-time-zone]").count()) > 0;
+  if (!hasNote) return;
+  if (entry.javaScript !== false) {
+    await page
+      .waitForFunction(
+        () => {
+          const note = document.querySelector("[data-local-time-zone]");
+          return note && note.textContent.includes("your local time");
+        },
+        null,
+        { timeout: 5_000 },
+      )
+      .catch(() => {});
+  }
+  const state = await page.evaluate(() => {
+    const note = document.querySelector("[data-local-time-zone]");
+    return {
+      note: note ? note.textContent.trim() : "",
+      times: Array.from(document.querySelectorAll("time[data-local-time]"))
+        .filter((element) => element.getClientRects().length > 0)
+        .map((element) => ({
+          text: element.textContent.trim(),
+          datetime: element.getAttribute("datetime") || "",
+        })),
+    };
+  });
+  if (entry.javaScript === false) {
+    if (!state.note.includes("UTC")) {
+      result.failures.push(
+        `the no-JavaScript note does not name UTC: ${JSON.stringify(state.note)}`,
+      );
+    }
+    return;
+  }
+  if (!state.note.includes(`(${PLAYBACK_ZONE})`)) {
+    result.failures.push(
+      `the time note does not name ${PLAYBACK_ZONE}: ${JSON.stringify(state.note)}`,
+    );
+  }
+  for (const time of state.times) {
+    if (!time.datetime.endsWith("Z")) {
+      result.failures.push(`a browser-facing time lost its UTC datetime: ${JSON.stringify(time)}`);
+    }
+    if (/\bUTC\b/.test(time.text)) {
+      result.failures.push(`a browser-facing time was not localized: ${JSON.stringify(time)}`);
+    }
+  }
+}
+
 async function runEntry({ page, entry, width, baseURL, results, server }) {
   const slug = slugFor(entry);
   const entryPath = expandPlaybackPath(entry.path);
@@ -529,6 +579,7 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
     // before any assertion so a failing screen still produces its screenshot.
     await page.screenshot({ path: screenshot, fullPage: true });
     result.screenshot = true;
+    await checkLocalTime(page, entry, result);
     const expectedPath = new URL(target).pathname;
     const actualPath = new URL(page.url()).pathname;
     if (actualPath !== expectedPath) {
@@ -802,7 +853,7 @@ async function main() {
     const setupPages = [];
     for (const width of WIDTHS) {
       const viewport = { width: width.width, height: width.height };
-      const context = await browser.newContext({ viewport });
+      const context = await browser.newContext({ viewport, timezoneId: PLAYBACK_ZONE });
       const page = await context.newPage();
       for (const entry of setupEntries) {
         await runEntry({ page, entry, width, baseURL: server.baseURL, results, server });
@@ -819,7 +870,7 @@ async function main() {
 
     for (const width of WIDTHS) {
       const viewport = { width: width.width, height: width.height };
-      const context = await browser.newContext({ viewport });
+      const context = await browser.newContext({ viewport, timezoneId: PLAYBACK_ZONE });
       const page = await context.newPage();
       for (const entry of guestEntries) {
         await runEntry({ page, entry, width, baseURL: server.baseURL, results, server });
@@ -852,6 +903,7 @@ async function main() {
       if (noScriptEntries.length > 0) {
         const noScriptContext = await browser.newContext({
           viewport,
+          timezoneId: PLAYBACK_ZONE,
           javaScriptEnabled: false,
         });
         try {
@@ -898,7 +950,7 @@ async function main() {
     for (const width of WIDTHS) {
       const updateServer = await startBitternd({ binary });
       const viewport = { width: width.width, height: width.height };
-      const context = await browser.newContext({ viewport });
+      const context = await browser.newContext({ viewport, timezoneId: PLAYBACK_ZONE });
       try {
         const page = await context.newPage();
         await page.goto(`${updateServer.baseURL}/ui/setup`, { waitUntil: "load" });

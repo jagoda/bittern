@@ -1,6 +1,10 @@
 package ui
 
-import "bittern.invalid/agent/internal/status"
+import (
+	"html/template"
+
+	"bittern.invalid/agent/internal/status"
+)
 
 // applyFailureKindRecordingImage is the terminal outcome kind for a recording
 // software start or download failure. It is the same value the apply
@@ -14,7 +18,7 @@ type applyNoticeView struct {
 	Class       string
 	Heading     string
 	Paragraphs  []string
-	Attempt     string
+	Attempt     template.HTML
 	ActionLabel string
 }
 
@@ -22,7 +26,7 @@ type applyNoticeView struct {
 // It returns nil when the latest attempt is not terminal or when no attempt has
 // completed. An older document that carries only ApplyState still renders the
 // generic banner, without inventing a time or a reason.
-func applyNotice(render status.RenderSection, zone string) *applyNoticeView {
+func applyNotice(render status.RenderSection) *applyNoticeView {
 	rolledBack := render.ApplyState == status.ApplyRolledBack
 	if render.ApplyState != status.ApplyFailed && !rolledBack {
 		return nil
@@ -77,7 +81,7 @@ func applyNotice(render status.RenderSection, zone string) *applyNoticeView {
 	}
 
 	if render.ApplyFinishedAt != nil {
-		view.Attempt = localTime(*render.ApplyFinishedAt, zone)
+		view.Attempt = localTime(*render.ApplyFinishedAt)
 	}
 	return view
 }

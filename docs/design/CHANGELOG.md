@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-12-09
-- Status: Accepted; v0.30 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-12-12
+- Status: Accepted; v0.31 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,36 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.31: 2026-12-12
+
+- Class: component and pattern implementation
+- What changed: every browser-facing timestamp now uses one shared [browser time](components.md#browser-time)
+  element and `ui/static/local-time.js`. The server renders the UTC instant in `datetime` and a
+  visible UTC fallback; the browser replaces only the visible text with the viewer's IANA zone from
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`. The zone is carried in a first-party
+  `bittern_ui_time_zone` cookie and is never an appliance setting. A new [Time display](patterns.md#time-display)
+  pattern records T1 to T7: UTC in the data, viewer-local in the UI, one zone statement per page,
+  explicit local-day instants for recordings, a visible UTC no-JavaScript fallback, and UTC in
+  support bundles, log excerpts and exports. The recordings [time range and marked spans](components.md#time-range-and-marked-spans)
+  keeps the minute rail from v0.29 and gains a visible "Recorded coverage" caption, Recorded and No
+  recording keys, start and end time labels under the rail in viewer-local time, and a disclosure
+  headed "Recorded coverage across all cameras". The coverage is the union of the displayed
+  cameras' segment intervals, so overlapping coverage counts once and a span's duration is its
+  merged interval length. The recordings day is the viewer's local day, sent
+  as explicit `start` and `end` instants, so a daylight-saving day is 23 or 25 hours and the header
+  and clips agree. The camera picture caption is a time element, and its alt text no longer repeats a
+  timestamp.
+- Why: the recordings page showed UTC while the clips belonged to a local day, the rail was an
+  unlabeled coverage box, and an earlier hourly summary path summed overlapping cameras into
+  impossible durations. An owner in another zone could not tell which day or minute they were seeing,
+  and the disclosure could claim more recorded time than the window held.
+- Evidence: the browser check runs at 360x800, 390x844, 1280x800 and 1920x1080 in
+  `Europe/Stockholm`, and the no-JavaScript case shows the UTC fallback. The Go tests cover the UTC
+  markup, the 23-hour spring-forward day, the 25-hour fall-back day, the explicit-instant query, and
+  union coverage for overlapping, disjoint, full-hour, three-camera and out-of-day segments. The
+  recordings fixture is anchored to local midnight. The recordings rail keeps the minute positions
+  and media names from the 2026-12-09 correction.
 
 ## v0.29: 2026-12-09
 

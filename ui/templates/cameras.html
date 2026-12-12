@@ -1,6 +1,7 @@
 {{define "cameras"}}{{template "head" .}}
 <h1>Cameras</h1>
 <p class="lede">The cameras Bittern manages. Bittern tests a camera only when you ask it to.</p>
+{{template "timezone-note" .}}
 {{template "preview-notice" .}}
 {{if .Flash}}<p class="notice" role="status">{{.Flash}}</p>{{end}}
 {{if .FlashError}}<div class="alert" role="alert"><p>{{.FlashError}}</p></div>{{end}}
@@ -21,7 +22,7 @@
     </div>
     <p class="camera-ident">
       <span>{{.Address}}</span>
-      <span class="camera-seen">{{if .LastSeen}}Last seen {{localTimePtr .LastSeen $.Zone}}{{else}}Not seen yet{{end}}</span>
+      <span class="camera-seen">{{if .LastSeen}}Last seen {{localTimePtr .LastSeen}}{{else}}Not seen yet{{end}}</span>
     </p>
     {{if .Enabled}}
     {{if and (eq .Stream "ok") (eq .Snapshot "ok") (eq .Recording "ok")}}
@@ -74,11 +75,11 @@
         <dt>Clock</dt>
         <dd><span class="state-badge state-{{cameraTimeClass .Time.State}}">{{cameraTimeLabel .Time.State}}</span> via {{cameraTimeMechanismLabel .Time.Mechanism}}</dd>
         <dt>Clock checked</dt>
-        <dd>{{if .Time.CheckedAt}}{{localTimePtr .Time.CheckedAt $.Zone}}{{else}}Not checked yet{{end}}</dd>
+        <dd>{{if .Time.CheckedAt}}{{localTimePtr .Time.CheckedAt}}{{else}}Not checked yet{{end}}</dd>
         {{if .Profiles.Reasons}}<dt>Stream profile reasons</dt>
         <dd>{{join .Profiles.Reasons "; "}}</dd>{{end}}
         <dt>Last picture</dt>
-        <dd>{{if .SnapshotAt}}{{localTimePtr .SnapshotAt $.Zone}}{{else}}Not tested yet{{end}}</dd>
+        <dd>{{if .SnapshotAt}}{{localTimePtr .SnapshotAt}}{{else}}Not tested yet{{end}}</dd>
         <dt>Hardware address</dt>
         <dd>{{if .MAC}}{{.MAC}}{{else}}Not recorded{{end}}</dd>
         <dt>Vendor or model</dt>

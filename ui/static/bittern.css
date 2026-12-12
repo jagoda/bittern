@@ -2196,6 +2196,63 @@ body.recordings-page h1 {
   background: var(--color-surface);
 }
 
+.playback-coverage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.playback-coverage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  min-inline-size: 0;
+}
+
+.playback-coverage-label {
+  font: var(--type-label);
+}
+
+.playback-coverage-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--color-text-muted);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+.playback-coverage-swatch {
+  inline-size: var(--space-16);
+  block-size: var(--space-8);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.playback-coverage-swatch[data-mark="recorded"] {
+  background: var(--color-text);
+}
+
+.playback-coverage-swatch[data-mark="none"] {
+  border-block-style: dashed;
+}
+
+.playback-coverage-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--color-text-muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.playback-coverage-edge {
+  white-space: nowrap;
+}
+
 .playback-timeline {
   position: relative;
   display: block;

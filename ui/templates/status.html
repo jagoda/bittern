@@ -1,6 +1,7 @@
 {{define "status"}}{{template "head" .}}
 <h1>Appliance status</h1>
 <p class="lede">This page shows what the appliance last checked. A value stays unknown until a check reports it.</p>
+{{template "timezone-note" .}}
 <div id="status-panel">
 {{template "status-panel" .}}
 </div>

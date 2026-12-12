@@ -4,7 +4,7 @@
   <h2 id="status-summary-heading">Overall state</h2>
   <p><span class="state-badge state-{{.Status.State}}">{{overallLabel .Status.State}}</span></p>
   <p>{{.Status.Reason}}</p>
-  <p class="meta">Last checked {{localTime .Status.GeneratedAt .Zone}}. This page is read-only.</p>
+  <p class="meta">Last checked {{localTime .Status.GeneratedAt}}. This page is read-only.</p>
   {{if and .MockPreview .StateOptions}}
   <nav class="state-links" aria-label="Preview status states">
     <h3>Preview another state</h3>
@@ -15,7 +15,7 @@
   {{end}}
 </section>
 
-{{with applyNotice .Status.Sections.Render .Zone}}
+{{with applyNotice .Status.Sections.Render}}
 <section id="status-apply-alert" class="{{.Class}} status-wide" aria-labelledby="status-apply-heading">
   <h2 id="status-apply-heading">{{.Heading}}</h2>
   {{range .Paragraphs}}<p>{{.}}</p>
@@ -86,7 +86,7 @@
     <dt>Files written</dt>
     <dd>{{.Status.Sections.Render.FileCount}}</dd>
     <dt>Last written</dt>
-    <dd>{{localTimePtr .Status.Sections.Render.LastRender .Zone}}</dd>
+    <dd>{{localTimePtr .Status.Sections.Render.LastRender}}</dd>
   </dl>
   {{if .Status.Sections.Render.Validation}}
   <p class="table-caption" id="status-render-checks">Configuration file checks</p>
@@ -133,12 +133,12 @@
   <p>{{timePrimaryCopy .Status.Sections.Time}}</p>
   {{if timeNextAction .Status.Sections.Time.State}}<p><strong>Next step</strong> {{timeNextAction .Status.Sections.Time.State}}</p>{{end}}
   <dl class="facts">
-    <dt>Appliance time</dt>
-    <dd>{{if .Status.Sections.Time.LocalNow.IsZero}}Not available{{else}}{{localTime .Status.Sections.Time.LocalNow .Status.Sections.Time.Zone}}{{end}}</dd>
-    <dt>Time zone</dt>
+    <dt>Current time</dt>
+    <dd>{{if .Status.Sections.Time.LocalNow.IsZero}}Not available{{else}}{{localTime .Status.Sections.Time.LocalNow}}{{end}}</dd>
+    <dt>Appliance time zone</dt>
     <dd>{{.Status.Sections.Time.Zone}}</dd>
     <dt>Last checked</dt>
-    <dd>{{localTimePtr .Status.Sections.Time.LastSync .Status.Sections.Time.Zone}}</dd>
+    <dd>{{localTimePtr .Status.Sections.Time.LastSync}}</dd>
   </dl>
   <p class="hint">{{timeCameraCopy}}</p>
 </section>
@@ -250,7 +250,7 @@
     <dt>Last reset</dt>
     <dd>{{if .Status.Sections.Reset.CompletedAt}}Completed{{else}}No reset recorded{{end}}</dd>
     <dt>Completed</dt>
-    <dd>{{localTimePtr .Status.Sections.Reset.CompletedAt .Zone}}</dd>
+    <dd>{{localTimePtr .Status.Sections.Reset.CompletedAt}}</dd>
   </dl>
 </section>
 
@@ -272,7 +272,7 @@
     <dt>Overall state</dt>
     <dd><code>{{.Status.State}}</code></dd>
     <dt>Status generated</dt>
-    <dd>{{localTime .Status.GeneratedAt .Zone}}</dd>
+    <dd>{{localTime .Status.GeneratedAt}}</dd>
     <dt>Configuration file</dt>
     <dd><code>{{.Status.Sections.Config.Path}}</code></dd>
     <dt>Configuration format version</dt>
@@ -288,7 +288,7 @@
     {{if .Status.Sections.Render.ApplyState}}<dt>Last configuration change</dt>
     <dd><code>{{.Status.Sections.Render.ApplyState}}</code></dd>{{end}}
     {{if .Status.Sections.Render.ApplyFinishedAt}}<dt>Last attempt finished</dt>
-    <dd>{{localTimePtr .Status.Sections.Render.ApplyFinishedAt .Zone}}</dd>{{end}}
+    <dd>{{localTimePtr .Status.Sections.Render.ApplyFinishedAt}}</dd>{{end}}
     {{if .Status.Sections.Render.ApplyFailure}}<dt>Last attempt reported</dt>
     <dd>{{.Status.Sections.Render.ApplyFailure}}</dd>{{end}}
     <dt>Saved version</dt>
@@ -296,7 +296,7 @@
     <dt>Files written</dt>
     <dd>{{.Status.Sections.Render.FileCount}}</dd>
     <dt>Last written</dt>
-    <dd>{{localTimePtr .Status.Sections.Render.LastRender .Zone}}</dd>
+    <dd>{{localTimePtr .Status.Sections.Render.LastRender}}</dd>
     <dt>Clock state</dt>
     <dd><code>{{.Status.Sections.Time.State}}</code></dd>
     <dt>Clock set from a source</dt>
@@ -370,7 +370,7 @@
     <dt>Reset level</dt>
     <dd>{{ptrString .Status.Sections.Reset.Level}}</dd>
     <dt>Reset completed</dt>
-    <dd>{{localTimePtr .Status.Sections.Reset.CompletedAt .Zone}}</dd>
+    <dd>{{localTimePtr .Status.Sections.Reset.CompletedAt}}</dd>
     {{with .Status.Sections.Hardware}}
     <dt>Hardware state</dt>
     <dd><code>{{.State}}</code></dd>

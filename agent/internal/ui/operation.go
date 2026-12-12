@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"errors"
+	"html/template"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,7 +14,6 @@ import (
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/render"
-	"bittern.invalid/agent/internal/timezone"
 )
 
 const (
@@ -123,8 +123,8 @@ type OperationView struct {
 	ImageReference        string
 	ImageDigest           string
 	Busy                  bool
-	StartedAt             string
-	FinishedAt            string
+	StartedAt             template.HTML
+	FinishedAt            template.HTML
 	Elapsed               string
 	Failure               string
 	FailureDetail         string
@@ -521,12 +521,12 @@ func operationView(record *Operation, now time.Time, busy bool, location *time.L
 		}
 	}
 	if startErr == nil {
-		view.StartedAt = timezone.Format(started, location)
+		view.StartedAt = localTime(started)
 		view.Elapsed = humanDuration(finished.Sub(started))
 	}
 	if record.FinishedAt != "" {
 		if parsed, err := time.Parse(time.RFC3339, record.FinishedAt); err == nil {
-			view.FinishedAt = timezone.Format(parsed, location)
+			view.FinishedAt = localTime(parsed)
 		}
 	}
 	return view

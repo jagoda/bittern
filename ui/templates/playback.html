@@ -8,13 +8,14 @@
   <div class="form-actions"><a class="button" href="/ui/wizard/camera">Add camera</a></div>
 </section>
 {{else}}
-<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-retention="{{.Retention}}">Times are shown in {{.ZoneSuffix}}. Recordings are kept for up to {{.Retention}} days.</p>
+{{template "timezone-note" .}}
+<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-zone-local="{{if .ZoneLocal}}true{{else}}false{{end}}" data-recordings-retention="{{.Retention}}">Recordings are kept for up to {{.Retention}} days.</p>
 <div class="playback-controls">
   <form id="playback-day-form" method="get" action="/ui/recordings" class="playback-day-row">
     <div class="playback-day-field">
       <label for="playback-day">Day</label>
       <select name="day" id="playback-day">
-        {{range .Days}}<option value="{{.Value}}" data-recorded="{{if .Recorded}}true{{else}}false{{end}}"{{if .Selected}} selected="selected"{{end}}{{if .Disabled}} disabled="disabled"{{end}}>{{.Label}}</option>{{end}}
+        {{range .Days}}<option value="{{.Value}}" data-start="{{.Start}}" data-end="{{.End}}" data-recorded="{{if .Recorded}}true{{else}}false{{end}}"{{if .Selected}} selected="selected"{{end}}{{if .Disabled}} disabled="disabled"{{end}}>{{.Label}}</option>{{end}}
       </select>
     </div>
     <div class="playback-time-field">
@@ -27,25 +28,38 @@
   {{if or .HasRange .OutOfDay}}
   <div class="playback-readout">
     <p id="playback-transport-state" class="playback-transport-word" role="status" aria-live="polite" hidden="hidden">Opening</p>
-    <output id="playback-clock" class="playback-clock"{{if .HasRange}} for="playback-cursor"{{end}} data-zone-suffix="{{.ZoneSuffix}}">{{.Readout}}</output>
+    <output id="playback-clock" class="playback-clock"{{if .HasRange}} for="playback-cursor"{{end}}>{{.Readout}}</output>
   </div>
   {{end}}
   {{if .HasRange}}
-  <form id="playback-controls" method="get" action="/ui/recordings" class="playback-range-form" data-playback-day="{{.Day}}" data-playback-cursor="{{.Cursor}}" hidden="hidden">
+  <form id="playback-controls" method="get" action="/ui/recordings" class="playback-range-form" data-playback-day="{{.Day}}" data-playback-start="{{.DayStart}}" data-playback-end="{{.DayEnd}}" data-playback-cursor="{{.Cursor}}" hidden="hidden">
     <input type="hidden" name="day" value="{{.Day}}" />
+    <input type="hidden" name="start" value="{{.DayStart}}" />
+    <input type="hidden" name="end" value="{{.DayEnd}}" />
     <div class="playback-range">
       <label for="playback-cursor" class="playback-range-label">Recorded time</label>
       <div class="playback-rail">
         <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" aria-valuetext="{{.Readout}}" />
-        <div id="playback-timeline" class="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" data-start="{{.RecordedStart}}" data-end="{{.RecordedEnd}}" aria-hidden="true">
-          <svg class="playback-timeline-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
-            {{range .Timeline}}<rect class="playback-span" data-recorded="{{.Recorded}}" data-start="{{.Start}}" data-end="{{.End}}" data-label="{{.Label}}" x="{{printf "%.6f" .Left}}" y="0" width="{{printf "%.6f" .Width}}" height="100"></rect>{{end}}
-            <rect id="playback-playhead" class="playback-playhead" x="0" y="0" width="0.6" height="100"></rect>
-          </svg>
+        <div class="playback-coverage">
+          <div class="playback-coverage-head">
+            <span class="playback-coverage-label">Recorded coverage</span>
+            <span class="playback-coverage-legend"><span class="playback-coverage-swatch" data-mark="recorded" aria-hidden="true"></span>Recorded</span>
+            <span class="playback-coverage-legend"><span class="playback-coverage-swatch" data-mark="none" aria-hidden="true"></span>No recording</span>
+          </div>
+          <div id="playback-timeline" class="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" data-start="{{.RecordedStart}}" data-end="{{.RecordedEnd}}" aria-hidden="true">
+            <svg class="playback-timeline-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
+              {{range .Timeline}}<rect class="playback-span" data-recorded="{{.Recorded}}" data-start="{{.Start}}" data-end="{{.End}}" data-label="{{.Label}}" x="{{printf "%.6f" .Left}}" y="0" width="{{printf "%.6f" .Width}}" height="100"></rect>{{end}}
+              <rect id="playback-playhead" class="playback-playhead" x="0" y="0" width="0.6" height="100"></rect>
+            </svg>
+          </div>
+          <div class="playback-coverage-axis">
+            <span class="playback-coverage-edge">{{localTimeClock .RailStart}}</span>
+            <span class="playback-coverage-edge">{{localTimeClock .RailEnd}}</span>
+          </div>
         </div>
       </div>
       <details class="disclosure playback-details">
-        <summary>Recorded times</summary>
+        <summary>Recorded coverage across all cameras</summary>
         <ul>
           {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
         </ul>

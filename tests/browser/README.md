@@ -101,14 +101,24 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 recorded day, a retained empty day, a typed minute, playing, paused, scrubbing, a four-camera gap, a
 one-camera gap from the saved layout, a minute gap, a stalled segment, a pause during opening, a
 rejected play, out-of-day, outside retention, media unavailable and no JavaScript. It checks the
-day, rail, transport and wall order; that no pane carries a control; the readout's zone suffix; the default-day landing and the
-empty-day copy; the typed minute's canonical `at` redirect; the minute-level rail spans and their
-positions; the gap and camera-unavailable pane sentences; the degraded band and its Open cameras
-action; the stalled and rejected-play named states, with no black video box and no "Opening" word;
-the no-JavaScript surface (day and time controls, readout, one Open, the JavaScript sentence, Live;
-no rail, transport or wall); the saved one-pane layout and its rail gap; and the pause URL. Each
-player-bearing case also reads `data-playback-engine` and prints a `NOTE` line with the recorded
-player paths, so the run states whether Chromium used hls.js or native HLS.
+day, rail, transport and wall order; that no pane carries a control; the viewer-local time note; the
+default-day landing and the empty-day copy; the typed minute's canonical `at` redirect; the labelled
+"Recorded coverage" rail, its Recorded and No recording keys, its viewer-local start and end labels,
+and the union disclosure across all cameras; the minute-level rail spans and their positions; the gap and camera-unavailable pane
+sentences; the degraded band and its Open cameras action; the stalled and rejected-play named states,
+with no black video box and no "Opening" word; the no-JavaScript surface (day and time controls,
+readout, one Open, the JavaScript sentence, Live; no rail, transport or wall); the saved one-pane
+layout and its rail gap; and the pause URL. Each player-bearing case also reads
+`data-playback-engine` and prints a `NOTE` line with the recorded player paths, so the run states
+whether Chromium used hls.js or native HLS.
+
+Every page that carries a time note is also checked: the note names `Europe/Stockholm`, and every
+visible `time[data-local-time]` keeps a UTC `datetime` while its text is no longer the UTC fallback.
+The browser contexts run with `Europe/Stockholm`, so every screenshot shows the viewer-local
+conversion rather than the container's own zone. The fixture's recorded day is anchored to that local
+zone and its local midnight instants, including a 23 or 25 hour daylight-saving day. The
+no-JavaScript context deliberately has no time-zone cookie, so its screenshots show the visible UTC
+fallback.
 
 ## Live wall checks
 

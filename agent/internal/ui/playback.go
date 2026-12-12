@@ -22,6 +22,12 @@ const (
 	// playbackFutureSlack tolerates the few seconds between the browser clock,
 	// the appliance clock, and a segment Frigate closed just now.
 	playbackFutureSlack = 60 * time.Second
+	// playbackMaxDaySpan bounds an explicit viewer day. A daylight-saving day
+	// is 23 or 25 hours; the limit leaves room for a zone that shifts by two.
+	playbackMaxDaySpan = 27 * time.Hour
+	// playbackZoneCookie carries the IANA zone the browser resolved for this
+	// viewer. The value is not a secret and never names the appliance zone.
+	playbackZoneCookie = "bittern_ui_time_zone"
 )
 
 // recordingTile is one camera in the recorded wall. MediaURL is empty for a
@@ -37,10 +43,14 @@ type recordingTile struct {
 	MediaURL   string
 }
 
-// recordingDayOption is one entry in the day picker.
+// recordingDayOption is one entry in the day picker. Start and End are the
+// viewer's local midnight instants, so the form sends explicit bounds rather
+// than asking the server to assume a calendar day in one fixed zone.
 type recordingDayOption struct {
 	Value    string
 	Label    string
+	Start    int64
+	End      int64
 	Selected bool
 	Recorded bool
 	Disabled bool
@@ -73,12 +83,14 @@ type recordingsView struct {
 	Readout       string
 	RecordedStart int64
 	RecordedEnd   int64
+	RailStart     time.Time
+	RailEnd       time.Time
 	WindowEnd     int64
 	Now           int64
 	DayStart      int64
 	DayEnd        int64
 	Zone          string
-	ZoneSuffix    string
+	ZoneLocal     bool
 	Retention     int
 
 	Layout      int
@@ -148,7 +160,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, r, "Bittern could not read the saved configuration, so it cannot show recordings. Nothing was changed.", false)
 		return
 	}
-	zone := timezone.Normalize(cfg.Identity.Timezone)
+	zone, zoneLocal := playbackViewerZone(r)
 	location := timezone.Load(zone)
 	now := h.now()
 	retention := cfg.Storage.Recording.RetentionDays
@@ -157,13 +169,15 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 
 	requestedDay := strings.TrimSpace(query.Get("day"))
-	dayGiven := requestedDay != ""
-	day, dayStart, dayEnd, dayOK := playbackDay(requestedDay, now, location)
+	startParam, hasStart := playbackRequestedEpoch(query, "start")
+	endParam, hasEnd := playbackRequestedEpoch(query, "end")
+	dayGiven := requestedDay != "" || (hasStart && hasEnd && endParam > startParam)
+	day, dayStart, dayEnd, dayOK := playbackRequestedDay(query, now, location)
 	if !dayOK {
 		// An unreadable date cannot be named in the picker, so the page falls
 		// back to today rather than inventing a day.
 		dayGiven = false
-		day, dayStart, dayEnd, _ = playbackDay("", now, location)
+		day, dayStart, dayEnd, _ = playbackRequestedDay(url.Values{}, now, location)
 	}
 	today := playbackDayStart(now, location)
 	earliest := playbackEarliestDay(now, location, retention)
@@ -177,7 +191,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		DayStart:    dayStart.Unix(),
 		DayEnd:      dayEnd.Unix(),
 		Zone:        zone,
-		ZoneSuffix:  playbackZoneSuffix(now, location),
+		ZoneLocal:   zoneLocal,
 		Retention:   retention,
 		Layout:      grid.Layout,
 		LayoutValue: grid.LayoutValue,
@@ -205,7 +219,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		// empty (PB2, ADR 0044 decision 5).
 		if newest, ok := playbackNewestRecordedDay(earliest, today, days); ok {
 			day = newest.Format("2006-01-02")
-			day, dayStart, dayEnd, _ = playbackDay(day, now, location)
+			day, dayStart, dayEnd, _ = playbackRequestedDay(url.Values{"day": {day}}, now, location)
 			retained = !dayStart.Before(earliest) && !dayStart.After(today)
 		}
 	}
@@ -216,7 +230,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	view.Days = playbackIncludeAskedDay(view.Days, dayStart)
 	if nearest, ok := playbackNearestRecordedDay(dayStart, earliest, today, days); ok {
 		view.NearestDayLabel = playbackDayLabel(nearest)
-		view.NearestDayURL = playbackDayURL(nearest.Format("2006-01-02"))
+		view.NearestDayURL = playbackDayURL(nearest)
 	}
 
 	// A wall-clock time from the native time entry is resolved against the
@@ -224,7 +238,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	// keeps one persistent contract, with no second time form in the URL.
 	if requestedTime, ok := playbackRequestedTime(query, dayStart); ok {
 		if _, atGiven := playbackRequestedAt(query); !atGiven {
-			http.Redirect(w, r, playbackSeekURL(day, requestedTime), http.StatusSeeOther)
+			http.Redirect(w, r, playbackSeekURL(day, view.DayStart, view.DayEnd, requestedTime), http.StatusSeeOther)
 			return
 		}
 	}
@@ -313,6 +327,8 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	}
 	view.RecordedStart = firstMinute
 	view.RecordedEnd = recordedEnd
+	view.RailStart = time.Unix(firstMinute, 0).In(location)
+	view.RailEnd = time.Unix(recordedEnd, 0).In(location)
 	if cursor < firstMinute || cursor > lastMinute {
 		view.OutOfDay = true
 		targetMinute := lastMinute
@@ -331,7 +347,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 			)
 		}
 		view.OutOfDayClock = targetLocal.Format("15:04")
-		view.OutOfDayURL = playbackSeekURL(day, targetMinute)
+		view.OutOfDayURL = playbackSeekURL(day, view.DayStart, view.DayEnd, targetMinute)
 		view.TimeValue = localCursor.Format("15:04")
 		h.renderRecordingsPage(w, r, view)
 		return
@@ -341,8 +357,8 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	windowEnd := playbackWindowEnd(cursor, now.Unix())
 	view.HasRange = true
 	view.WindowEnd = windowEnd
-	view.BackURL = playbackSeekURL(day, cursor-60)
-	view.ForwardURL = playbackSeekURL(day, cursor+60)
+	view.BackURL = playbackSeekURL(day, view.DayStart, view.DayEnd, cursor-60)
+	view.ForwardURL = playbackSeekURL(day, view.DayStart, view.DayEnd, cursor+60)
 
 	areas := recordingAreas(grid)
 	for _, recording := range recordings {
@@ -631,11 +647,39 @@ func playbackNameList(names []string) (string, bool) {
 	}
 }
 
-// playbackDay parses the requested local date. An absent value is today; a
-// present value is kept even when it is outside retention, so the page can
-// name that day instead of silently replacing it.
-func playbackDay(value string, now time.Time, location *time.Location) (string, time.Time, time.Time, bool) {
-	value = strings.TrimSpace(value)
+// playbackViewerZone reads the browser's resolved IANA zone from its cookie.
+// An absent, unreadable, or unknown value falls back to UTC and is reported as
+// a fallback, never as the viewer's local zone.
+func playbackViewerZone(r *http.Request) (string, bool) {
+	cookie, err := r.Cookie(playbackZoneCookie)
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		return timezone.Default, false
+	}
+	value, err := url.QueryUnescape(cookie.Value)
+	if err != nil {
+		value = cookie.Value
+	}
+	value = timezone.Normalize(value)
+	zone := strings.TrimSpace(value)
+	if !timezone.Valid(zone) {
+		return timezone.Default, false
+	}
+	return zone, true
+}
+
+// playbackRequestedDay prefers the explicit start and end instants the browser
+// computed for its local day. The day string is only a readable label and a
+// fallback for a bookmark or a browser without JavaScript; it is never assumed
+// to be a UTC calendar day.
+func playbackRequestedDay(query url.Values, now time.Time, location *time.Location) (string, time.Time, time.Time, bool) {
+	start, hasStart := playbackRequestedEpoch(query, "start")
+	end, hasEnd := playbackRequestedEpoch(query, "end")
+	if hasStart && hasEnd && end > start && end-start <= int64(playbackMaxDaySpan/time.Second) {
+		startTime := time.Unix(start, 0).In(location)
+		endTime := time.Unix(end, 0).In(location)
+		return startTime.Format("2006-01-02"), startTime, endTime, true
+	}
+	value := strings.TrimSpace(query.Get("day"))
 	selected := playbackDayStart(now, location)
 	if value != "" {
 		parsed, err := time.ParseInLocation("2006-01-02", value, location)
@@ -645,6 +689,18 @@ func playbackDay(value string, now time.Time, location *time.Location) (string, 
 		selected = time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, location)
 	}
 	return selected.Format("2006-01-02"), selected, selected.AddDate(0, 0, 1), true
+}
+
+func playbackRequestedEpoch(query url.Values, name string) (int64, bool) {
+	value := strings.TrimSpace(query.Get(name))
+	if value == "" {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed < 0 {
+		return 0, false
+	}
+	return parsed, true
 }
 
 func playbackDayStart(now time.Time, location *time.Location) time.Time {
@@ -678,6 +734,8 @@ func playbackDayOptions(now time.Time, location *time.Location, retentionDays in
 		options = append(options, recordingDayOption{
 			Value:    value,
 			Label:    label,
+			Start:    day.Unix(),
+			End:      day.AddDate(0, 0, 1).Unix(),
 			Selected: value == selected,
 			Recorded: recorded != nil && recorded[value],
 		})
@@ -696,6 +754,8 @@ func playbackIncludeAskedDay(options []recordingDayOption, asked time.Time) []re
 	askedOption := recordingDayOption{
 		Value:    value,
 		Label:    label,
+		Start:    asked.Unix(),
+		End:      asked.AddDate(0, 0, 1).Unix(),
 		Selected: true,
 		Disabled: true,
 	}
@@ -765,16 +825,22 @@ func playbackRequestedTime(query url.Values, dayStart time.Time) (int64, bool) {
 	return local.Unix(), true
 }
 
-func playbackDayURL(day string) string {
-	return playbackBasePath + "?day=" + url.QueryEscape(day)
+func playbackDayURL(day time.Time) string {
+	return playbackDayHref(day.Format("2006-01-02"), day.Unix(), day.AddDate(0, 0, 1).Unix())
+}
+
+func playbackDayHref(day string, start, end int64) string {
+	return playbackBasePath + "?day=" + url.QueryEscape(day) +
+		"&start=" + strconv.FormatInt(start, 10) +
+		"&end=" + strconv.FormatInt(end, 10)
 }
 
 func playbackDayLabel(day time.Time) string {
 	return day.Format("2 Jan 2006")
 }
 
-func playbackSeekURL(day string, at int64) string {
-	return playbackBasePath + "?day=" + url.QueryEscape(day) + "&at=" + strconv.FormatInt(at, 10)
+func playbackSeekURL(day string, start, end, at int64) string {
+	return playbackDayHref(day, start, end) + "&at=" + strconv.FormatInt(at, 10)
 }
 
 func playbackMediaURL(camera string, start, end int64) string {
@@ -818,31 +884,13 @@ func playbackWindowEnd(cursor, now int64) int64 {
 	return end
 }
 
-// playbackZoneSuffix is the short zone label the player appends to its clock,
-// for example "CET (UTC+01:00)" or "UTC".
-func playbackZoneSuffix(value time.Time, location *time.Location) string {
-	if location == nil {
-		location = time.UTC
-	}
-	zone, offset := value.In(location).Zone()
-	if offset == 0 && zone == "UTC" {
-		return "UTC"
-	}
-	sign := "+"
-	if offset < 0 {
-		sign = "-"
-		offset = -offset
-	}
-	return fmt.Sprintf("%s (UTC%s%02d:%02d)", zone, sign, offset/3600, offset%3600/60)
-}
-
-// playbackSetCursor keeps the shared minute, readout and zone offset together.
-// The offset belongs to the cursor instant, not to the moment the page loads.
+// playbackSetCursor keeps the shared minute and the local readout together.
+// The zone is named once at the top of the page, not repeated beside every
+// minute; the day and the cursor still resolve through the IANA location.
 func playbackSetCursor(view *recordingsView, cursor int64, location *time.Location) time.Time {
 	local := time.Unix(cursor, 0).In(location)
 	view.Cursor = cursor
 	view.Clock = local.Format("15:04")
-	view.ZoneSuffix = playbackZoneSuffix(local, location)
-	view.Readout = view.Clock + " " + view.ZoneSuffix
+	view.Readout = view.Clock
 	return local
 }

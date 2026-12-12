@@ -6,6 +6,7 @@
 <title>{{.Title}} | Bittern</title>
 <link rel="stylesheet" href="/ui/static/bittern.css" />
 <script src="/ui/static/htmx-2.0.11.min.js" defer="defer"></script>
+<script src="/ui/static/local-time.js" defer="defer"></script>
 <script src="/ui/static/form-busy.js" defer="defer"></script>
 <script src="/ui/static/reconnect-panel.js" defer="defer"></script>
 <script src="/ui/static/picture.js" defer="defer"></script>
@@ -48,6 +49,8 @@
 {{end}}
 
 {{define "csrf"}}<input type="hidden" name="csrf_token" value="{{.CSRFToken}}" />{{end}}
+
+{{define "timezone-note"}}<p class="meta timezone-note" data-local-time-zone="true">Times are shown in UTC because this page needs JavaScript to use your browser's time zone.</p>{{end}}
 
 {{define "preview-notice"}}{{if .Preview}}<p class="preview-notice" role="status"><strong>Preview build:</strong> sample data only, no system files are written.</p>{{end}}{{end}}
 

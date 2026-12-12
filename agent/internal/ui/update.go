@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
@@ -493,7 +494,7 @@ type updateView struct {
 	ShowUpdateNumber  bool
 	LastInstalled     string
 	ShowLastInstalled bool
-	LastCheckAt       string
+	LastCheckAt       template.HTML
 	LastCheckResult   string
 	LastCheckDetail   string
 	ShowLastCheck     bool
@@ -1134,10 +1135,10 @@ func int64Pointer(value int64) *int64 {
 	return &value
 }
 
-func formatTimestamp(value string, location *time.Location) string {
+func formatTimestamp(value string, location *time.Location) template.HTML {
 	parsed, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return value
+		return template.HTML(template.HTMLEscapeString(value))
 	}
-	return timezone.Format(parsed, location)
+	return localTime(parsed)
 }

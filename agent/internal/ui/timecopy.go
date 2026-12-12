@@ -1,28 +1,29 @@
 package ui
 
 import (
+	"html/template"
+
 	"bittern.invalid/agent/internal/status"
-	"bittern.invalid/agent/internal/timezone"
 )
 
 // timePrimaryCopy is the one sentence an owner reads about the appliance
 // clock. It never names NTP, chrony, a stratum, or a UTC offset; those belong
 // in technical details (ADR 0035 section 7).
-func timePrimaryCopy(section status.TimeSection) string {
+func timePrimaryCopy(section status.TimeSection) template.HTML {
 	switch section.State {
 	case status.TimeOK:
-		return "The appliance clock is set from the house network."
+		return template.HTML("The appliance clock is set from the house network.")
 	case status.TimeNeverSynchronised:
-		return "The appliance has not been able to check the time since it started. Its clock may be wrong, and the cameras follow it."
+		return template.HTML("The appliance has not been able to check the time since it started. Its clock may be wrong, and the cameras follow it.")
 	case status.TimeDrifted:
 		if section.LastSync == nil {
-			return "The appliance has not checked the time recently. Its clock may be wrong, and the cameras follow it."
+			return template.HTML("The appliance has not checked the time recently. Its clock may be wrong, and the cameras follow it.")
 		}
-		return "The appliance last checked the time on " +
-			timezone.LongDate(*section.LastSync, timezone.Load(section.Zone)) +
-			". Its clock may be off by " + offsetPhrase(section.OffsetMilliseconds) + "."
+		return template.HTML("The appliance last checked the time on " +
+			string(localTimeLong(*section.LastSync)) +
+			". Its clock may be off by " + offsetPhrase(section.OffsetMilliseconds) + ".")
 	default:
-		return "Bittern cannot read the appliance clock."
+		return template.HTML("Bittern cannot read the appliance clock.")
 	}
 }
 

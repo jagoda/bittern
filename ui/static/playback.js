@@ -8,6 +8,15 @@
   var OPENING_TIMEOUT = 12000;
   var STALL_TIMEOUT = 10000;
 
+  // The recordings day is the viewer's local day. Before a player starts, make
+  // sure the server rendered this day with the browser's own IANA zone and with
+  // explicit local-midnight instants. The zone comes from Intl, never from a
+  // new appliance setting; the cookie only carries it back to the server.
+  var zoneElement = document.querySelector("[data-recordings-zone]");
+  if (zoneElement && window.BitternTime && window.BitternTime.zone) {
+    if (reloadForViewerDay(zoneElement, window.BitternTime)) return;
+  }
+
   var form = document.getElementById("playback-controls");
   var grid = document.getElementById("playback-grid");
   if (!form || !grid) return;
@@ -21,15 +30,16 @@
   var degraded = document.getElementById("recordings-degraded");
   if (!clock) return;
 
-  var zoneElement = document.querySelector("[data-recordings-zone]");
-  var zone = zoneElement ? zoneElement.getAttribute("data-recordings-zone") || "" : "";
-  var zoneSuffix = clock.getAttribute("data-zone-suffix") || "";
   var cursor = number(form.getAttribute("data-playback-cursor"), 0);
   var windowStart = number(grid.getAttribute("data-window-start"), cursor);
   var windowEnd = number(grid.getAttribute("data-window-end"), cursor + 1);
   var players = [];
   var redirecting = false;
-  var timeFormatter = makeTimeFormatter(zone);
+  var timeFormatter = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
 
   var transport = {
     state: "opening",
@@ -48,23 +58,54 @@
     return isFinite(parsed) ? parsed : fallback;
   }
 
-  function makeTimeFormatter(timeZone) {
-    var options = {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    };
-    if (timeZone) options.timeZone = timeZone;
-    try {
-      return new Intl.DateTimeFormat("en-GB", options);
-    } catch (error) {
-      delete options.timeZone;
-      return new Intl.DateTimeFormat("en-GB", options);
+  // reloadForViewerDay returns true when it has started a navigation. The
+  // server owns the day's data, so a zone or boundary mismatch is a reload,
+  // not a silent relabel.
+  function reloadForViewerDay(element, bitternTime) {
+    var url = new URL(window.location.href);
+    var serverZone = element.getAttribute("data-recordings-zone") || "";
+    var serverLocal = element.getAttribute("data-recordings-zone-local") === "true";
+    var dayValue = url.searchParams.get("day") || "";
+    var at = Number(url.searchParams.get("at"));
+    var start = Number(url.searchParams.get("start"));
+    var hasAt = isFinite(at) && at > 0;
+    var hasStart = isFinite(start) && start > 0;
+    // A bare recordings URL asks the server for the newest retained day with
+    // footage. Do not turn it into today's explicit day, which would hide that
+    // landing rule. Only refresh the same URL once the viewer zone is known.
+    if (!dayValue && !hasAt && !hasStart) {
+      if (serverLocal && serverZone === bitternTime.zone) return false;
+      window.location.replace(url.toString());
+      return true;
     }
+    var target = new Date();
+    if (hasAt) {
+      target = new Date(at * 1000);
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(dayValue)) {
+      var parts = dayValue.split("-");
+      target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), 12);
+    } else if (hasStart) {
+      target = new Date(start * 1000);
+    }
+    var bounds = bitternTime.localDay(target);
+    if (
+      serverLocal &&
+      serverZone === bitternTime.zone &&
+      dayValue === bounds.day &&
+      start === bounds.start &&
+      Number(url.searchParams.get("end")) === bounds.end
+    ) {
+      return false;
+    }
+    url.searchParams.set("day", bounds.day);
+    url.searchParams.set("start", String(bounds.start));
+    url.searchParams.set("end", String(bounds.end));
+    window.location.replace(url.toString());
+    return true;
   }
 
-  // timeParts is the owner's wall clock for the appliance zone, so a cursor
-  // shared by every pane reads the same as the server-rendered readout.
+  // timeParts is the viewer's local wall clock, the same zone the server used
+  // for this day's explicit boundaries.
   function timeParts(epoch) {
     var parts = timeFormatter.formatToParts(new Date(epoch * 1000));
     var hour = "";
@@ -83,7 +124,7 @@
   }
 
   function readout(epoch) {
-    return timeText(epoch) + (zoneSuffix ? " " + zoneSuffix : "");
+    return timeText(epoch);
   }
 
   function syncTimeEntry(epoch) {
@@ -419,6 +460,8 @@
     try {
       var target = new URL(window.location.href);
       target.searchParams.set("day", day);
+      target.searchParams.set("start", form.getAttribute("data-playback-start") || "");
+      target.searchParams.set("end", form.getAttribute("data-playback-end") || "");
       target.searchParams.set("at", String(minuteEpoch(epoch)));
       window.history.replaceState(window.history.state, "", target.toString());
     } catch (error) {
@@ -644,6 +687,31 @@
     }
   }
 
+  var dayForm = document.getElementById("playback-day-form");
+  if (dayForm) {
+    dayForm.addEventListener("submit", function () {
+      var select = document.getElementById("playback-day");
+      var option = select && select.options[select.selectedIndex];
+      if (!option) return;
+      var dayStart = option.getAttribute("data-start");
+      var dayEnd = option.getAttribute("data-end");
+      if (!dayStart || !dayEnd) return;
+      appendHidden(dayForm, "start", dayStart);
+      appendHidden(dayForm, "end", dayEnd);
+    });
+  }
+
+  function appendHidden(owner, name, value) {
+    var input = owner.querySelector('input[type="hidden"][name="' + name + '"]');
+    if (!input) {
+      input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      owner.appendChild(input);
+    }
+    input.value = value;
+  }
+
   if (playButton) {
     playButton.addEventListener("click", function () {
       if (transport.state === "playing" || transport.state === "opening") {
@@ -659,7 +727,7 @@
       beginScrub();
       var epoch = number(range.value, cursor);
       var parts = timeParts(epoch);
-      var preview = "To " + parts.hour + ":" + parts.minute + (zoneSuffix ? " " + zoneSuffix : "");
+      var preview = "To " + parts.hour + ":" + parts.minute;
       clock.textContent = preview;
       range.setAttribute("aria-valuetext", preview);
       markPlayhead(epoch);

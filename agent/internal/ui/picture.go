@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,7 +18,7 @@ import (
 type cameraPicture struct {
 	URL      string
 	Alt      string
-	Caption  string
+	Caption  template.HTML
 	Fallback string
 	Message  string
 }
@@ -149,7 +150,7 @@ func (h *handler) cameraPictures(r *http.Request, document status.Document) map[
 	if !found {
 		return nil
 	}
-	caption := "Test picture from " + camera.Name + "."
+	caption := template.HTML("Test picture from " + template.HTMLEscapeString(camera.Name) + ".")
 	if pictureFailureRequested(query) {
 		failure := normalizePictureFailure(query.Get("reason"))
 		return map[string]*cameraPicture{cameraID: &cameraPicture{
@@ -165,11 +166,11 @@ func (h *handler) cameraPictures(r *http.Request, document status.Document) map[
 	if at == "" || at == "preview" {
 		at = strconv.FormatInt(checkedAt.UnixNano(), 10)
 	}
-	stamp := localTime(*checkedAt, h.timezoneName())
-	caption = fmt.Sprintf("Test picture from %s, taken at %s.", camera.Name, stamp)
+	caption = template.HTML("Test picture from " + template.HTMLEscapeString(camera.Name) +
+		", taken at " + string(localTime(*checkedAt)) + ".")
 	return map[string]*cameraPicture{cameraID: &cameraPicture{
 		URL:      BasePath + "/cameras/" + url.PathEscape(camera.ID) + "/picture?at=" + url.QueryEscape(at),
-		Alt:      fmt.Sprintf("Test picture from %s, taken at %s.", camera.Name, stamp),
+		Alt:      fmt.Sprintf("Test picture from %s.", camera.Name),
 		Caption:  caption,
 		Fallback: "Bittern could not show the test picture. The camera is still configured; test the picture again.",
 	}}
