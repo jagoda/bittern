@@ -255,6 +255,21 @@
     "javaScript": false
   },
   {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "player-failure",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=4&t=front_door&t=driveway&t=side_gate&t=back_garden&q=&q=&q=&q=",
+        "path": "/ui"
+      }
+    ]
+  },
+  {
     "route": "events",
     "path": "/ui/events?day=__PLAYBACK_DAY__",
     "flow": "auth"
@@ -526,20 +541,5 @@
     "route": "not-found",
     "path": "/ui/missing",
     "flow": "auth"
-  },
-  {
-    "route": "recordings",
-    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
-    "flow": "auth",
-    "variant": "player-failure",
-    "actions": [
-      {
-        "action": "cookie",
-        "selector": "body",
-        "name": "bittern_live_layout",
-        "value": "p=4&t=front_door&t=driveway&t=side_gate&t=back_garden&q=&q=&q=&q=",
-        "path": "/ui"
-      }
-    ]
   }
 ]

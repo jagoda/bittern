@@ -33,8 +33,7 @@ type eventRow struct {
 	Severity      string
 	SeverityLabel string
 	Start         int64
-	StartLabel    string
-	DateTime      string
+	At            time.Time
 	DurationLabel string
 	Labels        string
 	ThumbURL      string
@@ -57,8 +56,7 @@ type eventsView struct {
 	Rows        []eventRow
 	HasPlayable bool
 
-	ZoneSuffix string
-	Retention  int
+	Retention int
 
 	NoCameras        bool
 	OutsideRetention bool
@@ -116,7 +114,7 @@ func (h *handler) showEvents(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	retention := cfg.Storage.Recording.RetentionDays
 	query := r.URL.Query()
-	day, dayStart, dayEnd, dayOK := playbackDay(query.Get("day"), now, location)
+	day, dayStart, dayEnd, dayOK := playbackRequestedDay(query, now, location)
 	if !dayOK {
 		h.render(w, r, http.StatusBadRequest, "error", pageData{
 			Title:     "That day is not valid",
@@ -134,7 +132,6 @@ func (h *handler) showEvents(w http.ResponseWriter, r *http.Request) {
 		DayLabel:    playbackDayLabel(dayStart),
 		TodayDay:    today.Format("2006-01-02"),
 		EarliestDay: earliest.Format("2006-01-02"),
-		ZoneSuffix:  playbackZoneSuffix(now, location),
 		Retention:   retention,
 	}
 	if !dayStart.Equal(today) {
@@ -275,10 +272,6 @@ func eventsRecords(items []reviewItem, cameras []config.Camera, day string, loca
 			continue
 		}
 		startLocal := time.Unix(start, 0).In(location)
-		startLabel := startLocal.Format("15:04")
-		if startLocal.Format("2006-01-02") != day {
-			startLabel = startLocal.Format("2 Jan 15:04")
-		}
 		severity := strings.ToLower(strings.TrimSpace(item.Severity))
 		duration := playbackDurationLabel(end - start)
 		if inProgress {
@@ -292,8 +285,7 @@ func eventsRecords(items []reviewItem, cameras []config.Camera, day string, loca
 				Severity:      severity,
 				SeverityLabel: eventsSeverityLabel(severity),
 				Start:         start,
-				StartLabel:    startLabel,
-				DateTime:      startLocal.Format(time.RFC3339),
+				At:            startLocal,
 				DurationLabel: duration,
 				Labels:        eventLabels(item.Data),
 				ThumbURL:      eventsThumbURL(item.ID, day),

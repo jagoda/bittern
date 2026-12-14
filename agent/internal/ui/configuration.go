@@ -95,7 +95,7 @@ type configurationObjectChoice struct {
 type configurationApplyRecord struct {
 	Known        bool
 	Generation   int
-	AppliedAt    string
+	AppliedTime  time.Time
 	AppliedAtUTC string
 }
 
@@ -108,7 +108,7 @@ func (h *handler) showConfiguration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := configurationViewFromConfig(cfg)
-	view.Applied = h.configurationApplyRecord(cfg.Identity.Timezone)
+	view.Applied = h.configurationApplyRecord()
 	view.SchemaVersion = cfg.SchemaVersion
 	h.renderConfiguration(w, r, http.StatusOK, view, nil, configurationApplyError(r.URL.Query()), configurationFlash(r.URL.Query().Get("flash")))
 }
@@ -129,7 +129,7 @@ func (h *handler) submitConfiguration(w http.ResponseWriter, r *http.Request) {
 	form := configurationFormFromRequest(r)
 	values, fieldErrors := parseConfigurationForm(r)
 	view := configurationViewFromForm(cfg, form)
-	view.Applied = h.configurationApplyRecord(cfg.Identity.Timezone)
+	view.Applied = h.configurationApplyRecord()
 	view.SchemaVersion = cfg.SchemaVersion
 	if len(fieldErrors) != 0 {
 		h.renderConfiguration(w, r, http.StatusUnprocessableEntity, view, fieldErrors, "", "")
@@ -399,7 +399,7 @@ func orderedConfigurationErrors(validationErrors map[string]string) []fieldError
 // configurationApplyRecord reads the applied generation and the generation's
 // creation time from the apply state. A missing record is Unknown, never a
 // blank and never a claim that something was applied.
-func (h *handler) configurationApplyRecord(zone string) configurationApplyRecord {
+func (h *handler) configurationApplyRecord() configurationApplyRecord {
 	manifest, generation, err := apply.CurrentManifest(h.stateRootPath())
 	if err == nil && generation > 0 {
 		record := configurationApplyRecord{
@@ -413,7 +413,7 @@ func (h *handler) configurationApplyRecord(zone string) configurationApplyRecord
 		if err != nil {
 			return record
 		}
-		record.AppliedAt = timezone.Format(created, timezone.Load(zone))
+		record.AppliedTime = created
 		record.AppliedAtUTC = created.UTC().Format(time.RFC3339)
 		return record
 	}
@@ -435,7 +435,7 @@ func (h *handler) configurationApplyRecord(zone string) configurationApplyRecord
 	if err != nil {
 		return record
 	}
-	record.AppliedAt = timezone.Format(applied, timezone.Load(zone))
+	record.AppliedTime = applied
 	record.AppliedAtUTC = applied.UTC().Format(time.RFC3339)
 	return record
 }

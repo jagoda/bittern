@@ -1,7 +1,7 @@
-# Events review: ADR 0046, flow amendment EV1, and the BIT-024 revision
+# Events review: ADR 0047, flow amendment EV1, and the BIT-024 revision
 
 - Date: 2026-12-14
-- Status: landed and closed on 2026-12-14. ADR 0046, flow amendment EV1 at v0.30, the `/ui/events`
+- Status: landed and closed on 2026-12-14. ADR 0047, flow amendment EV1 at v0.33, the `/ui/events`
   day list and thumbnail proxy, the review-read cache, the inline clip and the review bands on the
   recordings rail are in the tree.
 - Type: `PLAN` and `UX`.
@@ -20,7 +20,7 @@
 
 ## The decision
 
-[ADR 0046](../adr/0046-event-review-and-review-bands-on-playback.md) makes Events a first-class
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md) makes Events a first-class
 destination at `/ui/events`, separate from the recordings wall. The two destinations answer
 different questions: recordings answer "what footage do I have" at one minute across the wall, and
 events answer "what happened" across a day, newest first.
@@ -40,7 +40,7 @@ same review read and aggregates sub-pixel items by hour.
 
 | Commit | Change |
 | --- | --- |
-| 5c43399 | ADR 0046 accepted; flow amendment EV1 at v0.30; OQ-58 to OQ-61 with provisional defaults; BIT-024 revised to the review item, the HLS range, the proxy, the cache and the bands; design changelog, design README, copy glossary. |
+| 5c43399 | ADR 0047 accepted; flow amendment EV1 at v0.33; OQ-62 to OQ-65 with provisional defaults; BIT-024 revised to the review item, the HLS range, the proxy, the cache and the bands; design changelog, design README, copy glossary. |
 | 7fc9420 | The `/ui/events` day list with the camera, the start and end, the severity and one thumbnail per row; the thumbnail proxy; the shared HLS attach used by the inline clip; the browser route and the header entry. |
 | 81207d4 | One bounded review read shared by the list and its thumbnails through a five second in-process cache keyed by the appliance day; the in-progress clip copy; the retention copy that says "kept with the recordings for up to" the configured days. |
 | 3f20d51 | The review bands on the recordings rail: marker lane inside the native range, sub-pixel items as one tick per severity per hour, disclosure links and the cursor seek. |
@@ -68,26 +68,42 @@ Against the pinned 0.18.3 review API, query parameters, response model and event
 ## What remains
 
 - No camera, object, zone or severity filter. The list is site-wide for one day and names the camera
-  on each row, and the day is the only scope. [OQ-59](../open-questions.md#register) defers the
+  on each row, and the day is the only scope. [OQ-63](../open-questions.md#register) defers the
   severity filter and carries the camera, object and zone set with it.
 - No acknowledgement and no reviewed state. The list is a read-only account, and BIT-024's
-  Bittern-owned store is deferred; [OQ-58](../open-questions.md#register) records no
+  Bittern-owned store is deferred; [OQ-62](../open-questions.md#register) records no
   acknowledgement in this slice.
 - No separate event detail page. The inline clip plus "Open in Recordings" at the item's start
   minute is the detail path, the item is not a URL state, and
-  [OQ-61](../open-questions.md#register) keeps the page open.
+  [OQ-65](../open-questions.md#register) keeps the page open.
 - The list caps at the 300 newest rows on a day and says so. There is no time-window pagination:
   a busier day shows its newest rows and points at Recordings.
 - Clip availability is one bounded events read for the day. When that read fails or comes back at
   its limit, the row says the clip state is unknown rather than reusing "no clip": a truncated read
   must not turn a kept clip into a pruned one.
 - The Events pattern entry and its state matrix are still absent from
-  [patterns.md](../design/patterns.md). The surface landed without them, and ADR 0046's follow-up
+  [patterns.md](../design/patterns.md). The surface landed without them, and ADR 0047's follow-up
   still asks for them under the new-pattern class.
 - The three Events routes are in the browser manifest (day, no-JavaScript, outside retention) and no
   screenshot is committed; the browser check writes to the untracked `build/ui-screenshots`
   directory, so the four-width read is not evidence in the tree.
 - Nothing is pushed to origin.
+
+## Corrections during integration
+
+- **Time model, editorial.** The list originally rendered every time in the appliance zone and said
+  so in the lede. Integration adopted the viewer-local rule from
+  [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md) and the
+  [time display pattern](../design/patterns.md#time-display): the row time is a shared
+  `time[data-local-time]` element with UTC in `datetime`, the page names the viewer's zone once, and
+  the day scope stays in the appliance zone. The correction is editorial. The old claim that the
+  appliance zone changes display and camera time only is superseded by ADR 0046, which makes
+  `identity.timezone` drive the system zone, the rendered Frigate `TZ` and the camera overlays.
+- **ADR number.** The event-review ADR moved from 0046 to
+  [0047](../adr/0047-event-review-and-review-bands-on-playback.md) because origin's ADR 0046 owns
+  the appliance time zone. The owner configuration plane moved from 0045 to
+  [0048](../adr/0048-owner-configuration-plane.md) because origin's ADR 0045 owns apply verification.
+  Both renumbers are editorial; the decisions are unchanged.
 
 ## Findings
 
@@ -105,7 +121,7 @@ source" class in [defect classes](../engineering/defect-classes.md), whose enfor
 regeneration is lossless.
 
 **The header entry is broader than the flow.**
-[ADR 0046](../adr/0046-event-review-and-review-bands-on-playback.md) and
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md) and
 [flows.md](../design/flows.md#the-events-flow-amendment-ev1) offer Events once a camera has applied
 recordings, which they define as enabled in the applied configuration with the recording service
 configured for it. The header sets `ShowEventsNav` from `ShowLiveNav`, and that is
@@ -124,7 +140,7 @@ events-fixups follow-up: `ShowLiveNav` now shares the enabled-camera count, and
 counts every configured camera, so that device still lands on the live no-cameras state; reported,
 not changed in this task.
 
-**The thumbnail route name differs from the ADR.** ADR 0046 item 4 names the route under
+**The thumbnail route name differs from the ADR.** ADR 0047 item 4 names the route under
 `/ui/events/media/`; the route that landed is `/ui/events/thumb/{id}`
 ([routes.go](../../agent/internal/ui/routes.go), `events-thumb`), with the session refusal, the
 `no-store` answer for an in-progress item and the `private, max-age=3600` answer for a completed one
@@ -141,8 +157,8 @@ round-trip every key the file legitimately carries, or its refresh command becom
 
 ## Next step
 
-Write the Events screen pattern entry with its state matrix, which is the one ADR 0046 follow-up the
+Write the Events screen pattern entry with its state matrix, which is the one ADR 0047 follow-up the
 landed surface is missing. The events-fixups follow-up corrected the ADR path name, made the Events
 entry require an enabled camera, and made the manifest refresh preserve `actions`, `frigate` and
-`javaScript`. Filters, acknowledgement and the detail page stay behind OQ-59, OQ-58 and OQ-61.
+`javaScript`. Filters, acknowledgement and the detail page stay behind OQ-63, OQ-62 and OQ-65.
 Re-check the `GET /api/review` fields, the ordering and the clip flags when the Frigate digest moves.

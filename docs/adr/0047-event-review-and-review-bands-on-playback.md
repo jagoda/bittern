@@ -1,4 +1,4 @@
-# 0046. Event review and review bands on playback
+# 0047. Event review and review bands on playback
 
 *Events is a first-class destination fed by Frigate review items, played inline through the existing
 HLS range proxy, and drawn as hour-aggregated review bands on the recordings timeline.*
@@ -158,7 +158,7 @@ drawn as honest bands on the existing recordings rail.**
    stays the native range and the only arrow-key control. The existing disclosure
    repeats the bands as text, and following one seeks the same cursor, so the pointer action has a
    keyboard path without a second arrow scope. The one-pixel threshold is provisional and
-   [OQ-60](../open-questions.md#register) records it; a different threshold changes the drawing rule,
+   [OQ-64](../open-questions.md#register) records it; a different threshold changes the drawing rule,
    not the review source or the cursor.
 
 6. **A pruned clip is a named state, and retention is the recording retention.** An item whose clip
@@ -179,7 +179,7 @@ drawn as honest bands on the existing recordings rail.**
    BIT-024's Bittern-owned acknowledgement store is deferred and stays in the plan as a follow-up.
    This ADR adds no state store, database, file or migration. A later acknowledgement decision is its
    own decision because it adds state with backup, reset, age-out and migration consequences;
-   [OQ-58](../open-questions.md#register) records it with a provisional default of no
+   [OQ-62](../open-questions.md#register) records it with a provisional default of no
    acknowledgement.
 
 8. **Thin fields are not relied on.** The slice does not depend on fields the API does not return.
@@ -206,7 +206,7 @@ Out of scope for this ADR: acknowledgement or reviewed state, the camera, object
 filter set, a separate event detail destination, clip downloads, export, audio, a per-object event
 list, a second timeline, event retention separate from recording retention, live refresh,
 notifications, and any change to the recordings wall's one cursor or transport.
-[OQ-58](../open-questions.md#register) to [OQ-61](../open-questions.md#register) record the deferrals.
+[OQ-62](../open-questions.md#register) to [OQ-65](../open-questions.md#register) record the deferrals.
 
 ## Consequences
 
@@ -269,7 +269,7 @@ notifications, and any change to the recordings wall's one cursor or transport.
 - Add the Events pattern entry and its state matrix under the new-pattern class when the frontend
   change lands. This ADR owns the destination and the flow, not the screen pattern (ADR 0027's
   one-way rule).
-- Confirm OQ-58 to OQ-61 with the maintainer. The provisional defaults are no acknowledgement, no
+- Confirm OQ-62 to OQ-65 with the maintainer. The provisional defaults are no acknowledgement, no
   severity filter, a one CSS pixel aggregation threshold and no separate detail page.
 - Re-verify the review fields, the ordering and the clip flags whenever the Frigate digest moves, and
   re-date the assessment when the review section is checked.
@@ -282,10 +282,10 @@ notifications, and any change to the recordings wall's one cursor or transport.
 | Put the event list inside the recordings wall as a panel. | The wall answers "what footage do I have" at one minute. A panel would compete with the one cursor and the one transport, and ADR 0044's one wall would become two screens in one. |
 | Use `/api/events/{id}/clip.mp4` for playback. | The response is one MP4 without `Range`, so the owner can press play but cannot seek, and it is generated on demand. ADR 0043 already rejects it. |
 | Use Frigate's own review UI through an iframe or proxy. | It reopens ADR 0016 and ADR 0022, puts an upstream UI on the product surface and puts a Frigate URL in the browser. |
-| Give each review item its own detail page now. | A detail page adds a destination, an object-scoped URL and a second place to show the same item before the inline player is proven. OQ-61 keeps it open. |
+| Give each review item its own detail page now. | A detail page adds a destination, an object-scoped URL and a second place to show the same item before the inline player is proven. OQ-65 keeps it open. |
 | Draw every item at a minimum width on the rail. | A 30 to 40 second item is sub-pixel at day scale, so a minimum width would claim a span the media does not cover. Aggregate by hour and say so. |
 | Add a Bittern-owned acknowledgement store now. | It adds state with backup, reset, age-out and migration consequences before the product has decided what reviewed means. BIT-024 keeps it as a follow-up. |
-| Add a severity filter now. | Severity is secondary detail in this slice, and a filter is a control, a URL state and a maintenance surface. OQ-59 records the options. |
+| Add a severity filter now. | Severity is secondary detail in this slice, and a filter is a control, a URL state and a maintenance surface. OQ-63 records the options. |
 | Let the browser fetch the thumbnail or media from Frigate. | Frigate sends no CORS header and its CSRF rule rejects cross-origin reads, so it cannot work. It would also put a Frigate path and port on the product surface. |
 | Cache thumbnails publicly to cut traffic. | A thumbnail is private camera content. The cache is `private` at most; in-progress items are `no-store`. |
 

@@ -155,7 +155,7 @@ func TestConfigurationPageRendersEveryStoredValue(t *testing.T) {
 		`id="object-dog" name="detection_objects" type="checkbox" value="dog" checked="checked"`,
 		`data-configuration-generation="7"`,
 		"Generation 7",
-		"14 Nov 2026, 13:00 CET",
+		`<time datetime="2026-11-14T12:00:00Z" data-local-time="true">14 Nov 2026, 12:00 UTC</time>`,
 		"Shortening retention, or switching to events, removes existing recorded footage",
 		"Pruning runs periodically, and removed recordings cannot be recovered.",
 		"When automatic camera management is off, a camera that relied on its reserved address",

@@ -436,7 +436,7 @@ func TestFrigateNeverEmitsEmptyObjectTrack(t *testing.T) {
 }
 
 // TestReservationsFollowAutomaticCameraManagement proves the switch gates the
-// Bittern-owned dhcp-host lines as well as time serving (ADR 0045 decision 8).
+// Bittern-owned dhcp-host lines as well as time serving (ADR 0048 decision 8).
 func TestReservationsFollowAutomaticCameraManagement(t *testing.T) {
 	configPath := filepath.Join(repoRoot(t), "tests/render/camera-management-off/appliance.yaml")
 	cfg, validationErrors := config.Load(configPath)

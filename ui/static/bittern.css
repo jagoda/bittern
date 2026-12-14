@@ -2554,7 +2554,7 @@ body.recordings-page h1 {
     /* The control band keeps its full height at every desktop width. Without a
        floor, a short viewport shrinks the wall to nothing once the review lane
        and the coverage strip are measured; the page scrolls instead. */
-    min-block-size: 12rem;
+    min-block-size: calc(var(--space-64) * 3);
     aspect-ratio: auto;
   }
 }

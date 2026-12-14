@@ -1846,7 +1846,7 @@ migration, the renderer, and firewall evidence.
 
 ### BIT-024 Event list and review
 **Status.** Revised 2026-12-14 by
-[ADR 0046](../adr/0046-event-review-and-review-bands-on-playback.md). Proposed, not started. The old
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md). Proposed, not started. The old
 scope was written around per-object events, a filter set, a separate detail view and an
 acknowledgement store; this revision replaces it with the review-item slice the ADR decides.
 **Goal.** Let the owner see what happened on one day, newest first, play one review item inline
@@ -1963,7 +1963,7 @@ later BIT-025 slice: event clips, thumbnails from recordings, export, audio, a p
 quality choice, full screen, a camera-scoped recordings destination, and the nearest-recording jump
 that [BIT-047](#bit-047-nearest-recording-lookup) specifies. Event playback and event thumbnails are
 [BIT-024](#bit-024-event-list-and-review)'s under
-[ADR 0046](../adr/0046-event-review-and-review-bands-on-playback.md); the clip endpoint stays out of
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md); the clip endpoint stays out of
 the product.
 
 The dependency on [BIT-024](#bit-024-event-list-and-review) does not block this slice. Clips sit inside
@@ -1999,7 +1999,7 @@ window, so the page can offer a real jump and name a real minute without guessin
 
 ### BIT-026 Camera, detector and owner configuration
 **Status.** Proposed; partly landed. The owner configuration plane is
-[ADR 0045](../adr/0045-owner-configuration-plane.md), Accepted on 2026-12-14. The plane schema at
+[ADR 0048](../adr/0048-owner-configuration-plane.md), Accepted on 2026-12-14. The plane schema at
 version 4, its v3 to v4 migration and the plane renders landed on 2026-12-14; the
 `/ui/configuration` surface and the camera and detector settings follow. This ticket keeps its ID,
 and the sub-items below are its checklist, not new tickets.
@@ -2020,8 +2020,8 @@ curated, reversible configuration destination, with no raw Frigate passthrough.
   retain blocks; render the capture seconds through the alert and detection `pre_capture` and
   `post_capture`; render detection enablement through `detect.enabled`; pass `identity.timezone` to
   the container `TZ`, because Frigate 0.18.3 has no top-level timezone key
-  ([ADR 0045](../adr/0045-owner-configuration-plane.md), checked 2026-12-14); apply the off
-  behaviour [OQ-55](../open-questions.md#register) decides to the chrony, dnsmasq and reservation
+  ([ADR 0048](../adr/0048-owner-configuration-plane.md), checked 2026-12-14); apply the off
+  behaviour [OQ-59](../open-questions.md#register) decides to the chrony, dnsmasq and reservation
   outputs. Validate before apply, fail with a path, and restore the previous generation on a failed
   apply. Add a golden render per mode and a Frigate config check.
 - **Plane: `/ui/configuration`.** Add the route, the one-page grouped form with one
@@ -2077,7 +2077,7 @@ curated, reversible configuration destination, with no raw Frigate passthrough.
   keyboard usable. No new browser-facing listener or port is added beyond 443.
 - `make check` passes, with golden render, migration, apply, UI, and redaction tests.
 **Depends on.** BIT-008, BIT-012, BIT-014, BIT-020, and
-[ADR 0045](../adr/0045-owner-configuration-plane.md) for the plane (Accepted). **Size.** L.
+[ADR 0048](../adr/0048-owner-configuration-plane.md) for the plane (Accepted). **Size.** L.
 
 ### BIT-027 Robust ONVIF profiles, PTZ, and field interoperability
 **Goal.** Support every ONVIF profile a camera advertises that maps to a Bittern use case, negotiate

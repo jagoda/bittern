@@ -196,7 +196,7 @@ func gatewayValue(gateway *string) string {
 // file is a separate dnsmasq include so a manual reservation in another file
 // remains visibly not Bittern's and cleanup can remove only this one.
 //
-// Automatic camera management owns address assignment (ADR 0045 decision 8),
+// Automatic camera management owns address assignment (ADR 0048 decision 8),
 // so the file is not rendered when the owner turns that switch off.
 func reservationFile(cfg *config.Config) (*File, error) {
 	if !cfg.CameraManagement.AutomaticValue() {

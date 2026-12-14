@@ -5,7 +5,7 @@ administrator session, with one pinned hls.js and native HLS on Safari, and neve
 URL, port or credential to the browser.*
 
 - Status: Proposed; event playback and event thumbnails superseded in part by
-  [ADR 0046](./0046-event-review-and-review-bands-on-playback.md)
+  [ADR 0047](./0047-event-review-and-review-bands-on-playback.md)
 - Date: 2026-12-05
 - Deciders: maintainer
 - Related: [ADR 0016](./0016-bittern-owns-frigate-config.md),
@@ -16,7 +16,7 @@ URL, port or credential to the browser.*
   [ADR 0037](./0037-nvr-grid-per-pane-quality-and-full-screen.md),
   [ADR 0038](./0038-live-wall-controls-act-in-place.md),
   [ADR 0044](./0044-recordings-is-one-wall-with-one-time-cursor.md),
-  [ADR 0046](./0046-event-review-and-review-bands-on-playback.md),
+  [ADR 0047](./0047-event-review-and-review-bands-on-playback.md),
   [architecture](../architecture.md), [open questions](../open-questions.md),
   [implementation plan](../plan/implementation-plan.md), [UI README](../../ui/README.md),
   [Frigate assessment](../research/frigate-assessment.md),

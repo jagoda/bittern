@@ -1,4 +1,4 @@
-# 0045. Owner configuration plane
+# 0048. Owner configuration plane
 
 *Bittern exposes one curated, reversible configuration destination, separate from the first-run wizard
 and from reset.*
@@ -195,6 +195,12 @@ settings in BIT-026 still follow their own scope and the ADR 0016 rules.
 - Accepted 2026-12-14, when the implementation landed. The flow change is recorded in the design
   changelog and the amended flow carries its version; amendment S1 and the configuration entry stay,
   and the rejection path is closed.
+- Editorial note, recorded during integration on 2026-12-14: the time authority changed after this
+  decision. [ADR 0046](./0046-appliance-zone-drives-camera-overlays.md) makes `identity.timezone` drive
+  the system zone, the rendered Frigate `TZ` and the camera overlays. The earlier statement in
+  [ADR 0035](./0035-appliance-as-time-authority.md) section 8 that the zone is display and
+  camera-time only is superseded by ADR 0046. The plane's decision and its setting do not change;
+  the page's hint now names the wider effect.
 - Land schema version 4, its migration, fixtures and validation in
   [BIT-026](../plan/implementation-plan.md#bit-026-camera-detector-and-owner-configuration).
 - Render the mode, clip capture, automatic management and detection switches into the managed Frigate
@@ -203,9 +209,9 @@ settings in BIT-026 still follow their own scope and the ADR 0016 rules.
 - Add the `/ui/configuration` route, its templates, the four-width browser cases, and the route
   manifest entry. The page follows the review checklist in
   [principles](../principles.md#ux-review-checklist) and the flow rules F1 to F8.
-- Confirm the four open questions this decision depends on: [OQ-53](../open-questions.md#register) to
-  [OQ-56](../open-questions.md#register) for the setting semantics, and
-  [OQ-57](../open-questions.md#register) for the navigation placement shared with OQ-32 and BIT-036.
+- Confirm the four open questions this decision depends on: [OQ-57](../open-questions.md#register) to
+  [OQ-60](../open-questions.md#register) for the setting semantics, and
+  [OQ-61](../open-questions.md#register) for the navigation placement shared with OQ-32 and BIT-036.
 - Test the migration from version 3, a rejected value, a failed apply and rollback, a reload after an
   apply, a bookmark, and the no-JavaScript form. The detection-off case asserts that recording
   continues and that no event or alert is produced. The recording-loss warning is asserted before the

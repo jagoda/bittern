@@ -395,8 +395,10 @@ is the separate TLS trust limit in the camera time note.
 
 ## Daylight saving
 
-The appliance clock is UTC. The zone only changes what is displayed and what a push-mode camera is
-told. Daylight saving comes from the IANA database, never from adding or subtracting an hour.
+The appliance and hardware clocks keep the UTC instant. The zone sets the system zone, the rendered
+Frigate `TZ` and what a camera is told, so it changes labels and camera writes rather than the
+instant ([ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md)). Daylight saving comes
+from the IANA database, never from adding or subtracting an hour.
 
 ### The current offset
 

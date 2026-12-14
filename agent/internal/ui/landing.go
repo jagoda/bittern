@@ -99,7 +99,7 @@ func (h *handler) configuredCameraCount() int {
 	return len(cfg.Cameras)
 }
 
-// enabledCameraCount counts the cameras the pages can actually offer. ADR 0046
+// enabledCameraCount counts the cameras the pages can actually offer. ADR 0047
 // offers Events once a camera has applied recordings; schema version 4 has no
 // per-camera recording toggle, so enabled is the condition, and the events and
 // live pages both filter on it.

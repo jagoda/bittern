@@ -313,7 +313,7 @@ func TestEventsPageWorksWithoutJavaScript(t *testing.T) {
 	}
 	assertContains(t, body,
 		`class="events-thumb"`,
-		`<time datetime="2026-11-14T10:00:00Z">10:00</time>`,
+		`<time datetime="2026-11-14T10:00:00Z" data-local-time="true" data-local-time-format="time">10:00 UTC</time>`,
 		`<video class="events-video" controls="controls" preload="none"`,
 	)
 }

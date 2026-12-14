@@ -47,7 +47,7 @@ as every other generated file.
 A case with a camera MAC and automatic camera management on also has `dnsmasq/reservations.conf`,
 mapped to `/etc/dnsmasq.d/bittern-reservation.conf`. The file carries the generated header and one
 `dhcp-host` line per reserved camera. When automatic camera management is off the file is not
-rendered, because the switch gates address assignment as well as time serving (ADR 0045 decision 8).
+rendered, because the switch gates address assignment as well as time serving (ADR 0048 decision 8).
 A camera with no MAC and an address inside the pool is a validation error.
 
 A case with at least one enabled camera also has:

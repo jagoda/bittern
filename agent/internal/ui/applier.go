@@ -76,10 +76,11 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 	if hostname := strings.TrimSpace(request.Hostname); hostname != "" {
 		cfg.Identity.Hostname = hostname
 	}
-	// The zone is display and camera-time only, but an unknown name is a
-	// configuration error rather than a silent UTC. The setup script submits a
-	// valid browser zone or the UTC fallback, so this refusal is for a crafted
-	// or stale form, not for a browser without JavaScript.
+	// The zone drives the system zone, the rendered Frigate TZ and the camera
+	// overlays (ADR 0046), and an unknown name is a configuration error rather
+	// than a silent UTC. The setup script submits a valid browser zone or the
+	// UTC fallback, so this refusal is for a crafted or stale form, not for a
+	// browser without JavaScript.
 	if zone := strings.TrimSpace(request.Timezone); zone != "" {
 		if err := timezone.Validate(zone); err != nil {
 			return apply.Result{}, fmt.Errorf("ui: %w", err)

@@ -9,7 +9,8 @@
   <div class="form-actions"><a class="button secondary" href="/ui/wizard/camera">Add camera</a></div>
 </section>
 {{else}}
-<p class="lede">Every alert and detection Bittern recorded, newest first. Times are shown in {{.ZoneSuffix}}. Events are kept with the recordings for up to {{.Retention}} days, and older items can disappear sooner when the drive fills.</p>
+<p class="lede">Every alert and detection Bittern recorded, newest first. Events are kept with the recordings for up to {{.Retention}} days, and older items can disappear sooner when the drive fills.</p>
+{{template "timezone-note" .}}
 <div class="events-controls">
   <form class="events-filter" method="get" action="/ui/events">
     <div class="events-filter-field">
@@ -62,11 +63,11 @@
 <ul class="events-list">
   {{range .Rows}}
   <li class="card events-row" data-events-id="{{.ID}}" data-events-camera="{{.CameraID}}" data-events-severity="{{.Severity}}" data-events-clip="{{.ClipState}}">
-    <img class="events-thumb" src="{{.ThumbURL}}" alt="Preview from {{.CameraName}} at {{.StartLabel}}" width="320" height="180" loading="lazy" decoding="async" />
+    <img class="events-thumb" src="{{.ThumbURL}}" alt="Preview from {{.CameraName}} for this event" width="320" height="180" loading="lazy" decoding="async" />
     <div class="events-body">
       <h2 class="events-camera"><a href="{{.RecordingsURL}}">{{.CameraName}}</a></h2>
       <p class="events-time">
-        <time datetime="{{.DateTime}}">{{.StartLabel}}</time>
+        {{localTimeClock .At}}
         <span aria-hidden="true">·</span> {{.DurationLabel}}
         <span aria-hidden="true">·</span> {{.SeverityLabel}}
       </p>
@@ -74,7 +75,7 @@
       {{if .MediaURL}}
       <details class="disclosure events-clip" data-events-clip-details>
         <summary>Play clip</summary>
-        <video class="events-video" controls="controls" preload="none" muted="muted" playsinline="playsinline" src="{{.MediaURL}}" data-events-source="{{.MediaURL}}" aria-label="Clip from {{.CameraName}} at {{.StartLabel}}"></video>
+        <video class="events-video" controls="controls" preload="none" muted="muted" playsinline="playsinline" src="{{.MediaURL}}" data-events-source="{{.MediaURL}}" aria-label="Clip from {{.CameraName}} for this event"></video>
         <p class="hint events-clip-error" data-events-clip-error hidden="hidden">Clip unavailable. Open the recording instead.</p>
       </details>
       {{else}}

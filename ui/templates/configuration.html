@@ -1,6 +1,7 @@
 {{define "configuration"}}{{template "head" .}}
 <h1>Configuration</h1>
 <p class="lede">Change the settings Bittern applies to this appliance. Nothing changes until you apply.</p>
+{{template "timezone-note" .}}
 {{template "preview-notice" .}}
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 {{if .ApplyError}}
@@ -24,7 +25,7 @@
     <dt>Configuration</dt>
     <dd data-configuration-generation="{{.Configuration.Applied.Generation}}">Generation {{.Configuration.Applied.Generation}}</dd>
     <dt>Applied</dt>
-    <dd data-configuration-applied="{{.Configuration.Applied.AppliedAtUTC}}">{{if .Configuration.Applied.AppliedAt}}{{.Configuration.Applied.AppliedAt}}{{else}}Unknown{{end}}</dd>
+    <dd data-configuration-applied="{{.Configuration.Applied.AppliedAtUTC}}">{{if .Configuration.Applied.AppliedTime.IsZero}}Unknown{{else}}{{localTime .Configuration.Applied.AppliedTime}}{{end}}</dd>
   </dl>
   <p class="hint">This is the configuration the appliance is running now.</p>
   {{else}}
@@ -46,7 +47,7 @@
     <legend>Time zone</legend>
     <div class="field">
       <label for="timezone">Time zone name</label>
-      <p class="hint" id="timezone-hint">Times you see and the time Bittern gives the cameras follow this zone. The appliance clock, the recordings and the recording service stay on UTC.</p>
+      <p class="hint" id="timezone-hint">This zone sets the appliance clock, the time zone the recording service runs in, and the time the cameras show in their picture. Recordings keep UTC timestamps in their data, and times are shown in your browser's zone.</p>
       {{if hasError .Errors "timezone"}}<p class="field-error" id="timezone-error">{{index .Errors "timezone"}}</p>{{end}}
       <input id="timezone" name="timezone" type="text" value="{{.Configuration.Timezone}}" list="configuration-timezones" autocomplete="off" spellcheck="false" aria-describedby="timezone-hint{{if hasError .Errors "timezone"}} timezone-error{{end}}"{{if hasError .Errors "timezone"}} aria-invalid="true"{{end}} />
       <datalist id="configuration-timezones">
