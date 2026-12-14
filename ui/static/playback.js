@@ -1,7 +1,8 @@
 // Bittern recordings wall. One page cursor drives every pane. The server owns
 // the minute, the range and the playlist window; this file only plays the HLS
-// the server handed it, keeps the readout in step, and re-renders the page
-// through the ordinary GET when the cursor settles (ADR 0043, ADR 0044).
+// the server handed it and derives the clock from the media element's own
+// position. The transport word follows media events, never the click that
+// asked for them (ADR 0043, ADR 0044).
 (function () {
   "use strict";
 
@@ -30,11 +31,13 @@
   var playButton = document.getElementById("recordings-play");
   var transportRow = document.querySelector(".recordings-transport");
   var degraded = document.getElementById("recordings-degraded");
+  var problem = document.getElementById("playback-problem");
+  var backLink = document.getElementById("recordings-back");
+  var forwardLink = document.getElementById("recordings-forward");
   if (!clock) return;
 
   var cursor = number(form.getAttribute("data-playback-cursor"), 0);
-  var windowStart = number(grid.getAttribute("data-window-start"), cursor);
-  var windowEnd = number(grid.getAttribute("data-window-end"), cursor + 1);
+  var windowEnd = number(grid.getAttribute("data-playback-window-end"), cursor + 1);
   var players = [];
   var redirecting = false;
   var timeFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -45,14 +48,11 @@
 
   var transport = {
     state: "opening",
-    base: cursor,
     frozen: cursor,
-    startedAt: 0,
     pausedByUser: false,
     scrubbing: false,
     scrubShown: cursor,
-    navigated: false,
-    timer: null,
+    ended: false,
   };
 
   function number(value, fallback) {
@@ -130,7 +130,7 @@
   }
 
   function syncTimeEntry(epoch) {
-    if (!timeInput) return;
+    if (!timeInput || document.activeElement === timeInput) return;
     var parts = timeParts(epoch);
     timeInput.value = parts.hour + ":" + parts.minute;
   }
@@ -144,18 +144,43 @@
     stateWord.textContent = text;
   }
 
+  function showProblem(text) {
+    if (!problem) return;
+    problem.textContent = text;
+    problem.hidden = false;
+  }
+
+  function clearProblem() {
+    if (!problem) return;
+    problem.textContent = "";
+    problem.hidden = true;
+  }
+
   function setPaneState(player, state, text) {
+    var keepsPicture = state === "playing" || state === "waiting" || state === "ended";
     player.pane.setAttribute("data-playback-state", state);
     if (player.stateLine) {
       if (text) player.stateLine.textContent = text;
-      player.stateLine.hidden = state === "playing";
+      player.stateLine.hidden = keepsPicture;
     }
-    if (player.showing && state !== "playing") player.showing.hidden = true;
-    if (player.video) player.video.hidden = state !== "playing";
+    if (player.video) player.video.hidden = !keepsPicture;
+    if (!player.showing) return;
+    if (state === "waiting") {
+      player.showing.textContent = "Waiting for the recording.";
+      player.showing.hidden = false;
+    } else if (state === "ended") {
+      player.showing.textContent = "The recording ends here.";
+      player.showing.hidden = false;
+    } else if (state === "playing") {
+      player.showing.hidden = true;
+    } else {
+      player.showing.hidden = true;
+    }
   }
 
   function setPlaying(player) {
     if (player.failed) return;
+    player.opened = true;
     setPaneState(player, "playing");
     if (transport.scrubbing && player.showing) {
       player.showing.textContent = "Showing " + timeText(transport.scrubShown) + ".";
@@ -163,8 +188,15 @@
     }
   }
 
+  function setWaiting(player) {
+    if (player.failed || transport.pausedByUser) return;
+    setPaneState(player, "waiting");
+    if (player === leader()) setStateWord("Waiting for the recording");
+  }
+
   function showGap(player) {
     player.failed = true;
+    player.failureKind = "gap";
     var text = player.gapText || "No recording at " + timeText(cursor) + ".";
     setPaneState(player, "gap", text);
     stopPlayer(player);
@@ -173,10 +205,25 @@
 
   function showUnavailable(player, message) {
     player.failed = true;
+    player.failureKind = "unavailable";
     var name = player.cameraName;
     var text = message || (name
       ? "The recording from " + name + " cannot be shown in this browser."
       : "This recording cannot be shown in this browser.");
+    setPaneState(player, "unavailable", text);
+    stopPlayer(player);
+    settleIfNothingPlays();
+  }
+
+  function showPlaybackFailure(player) {
+    if (player.failed) return;
+    player.failed = true;
+    player.failureKind = "play";
+    var name = player.cameraName;
+    var text = name
+      ? "The browser could not start the recording from " + name + "."
+      : "The browser could not start the recording.";
+    player.failureText = text;
     setPaneState(player, "unavailable", text);
     stopPlayer(player);
     settleIfNothingPlays();
@@ -203,12 +250,7 @@
     player.openingTimer = window.setTimeout(function () {
       player.openingTimer = null;
       if (player.failed || player.opened) return;
-      showUnavailable(
-        player,
-        player.cameraName
-          ? "The recording from " + player.cameraName + " did not start."
-          : "The recording did not start.",
-      );
+      showPlaybackFailure(player);
     }, OPENING_TIMEOUT);
   }
 
@@ -216,13 +258,6 @@
     if (player.openingTimer === null) return;
     window.clearTimeout(player.openingTimer);
     player.openingTimer = null;
-  }
-
-  function markOpened(player) {
-    if (player.failed || player.opened) return;
-    player.opened = true;
-    clearOpeningTimer(player);
-    setPlaying(player);
   }
 
   function startProgressWatch(player) {
@@ -255,12 +290,16 @@
         return;
       }
       if (now - player.progressSince < STALL_TIMEOUT) return;
-      showUnavailable(
-        player,
-        player.cameraName
-          ? "The recording from " + player.cameraName + " stopped playing."
-          : "The recording stopped playing.",
-      );
+      player.failed = true;
+      player.failureKind = "play";
+      var name = player.cameraName;
+      var stoppedText = name
+        ? "The recording from " + name + " stopped playing at " + timeText(player.mediaStart + player.video.currentTime) + "."
+        : "The recording stopped playing at " + timeText(player.mediaStart + player.video.currentTime) + ".";
+      player.failureText = stoppedText;
+      setPaneState(player, "unavailable", stoppedText);
+      stopPlayer(player);
+      settleIfNothingPlays();
     }, 1000);
   }
 
@@ -270,29 +309,50 @@
     player.progressTimer = null;
   }
 
-  function settleIfNothingPlays() {
-    if (!players.length) return;
-    for (var index = 0; index < players.length; index += 1) {
-      if (!players[index].failed) return;
+  function leader() {
+    var index;
+    var player;
+    for (index = 0; index < players.length; index += 1) {
+      player = players[index];
+      if (
+        !player.failed &&
+        player.opened &&
+        player.video &&
+        !player.video.paused &&
+        !player.video.ended
+      ) {
+        return player;
+      }
     }
-    if (transport.state === "playing") transport.frozen = currentEpoch();
-    stopTicker();
-    transport.state = "paused";
-    // No pane can play. The panes carry the reason; a transport word or a
-    // server-side "cameras can play" band would claim a player the page does
-    // not have.
-    if (stateWord) stateWord.hidden = true;
-    if (degraded) degraded.hidden = true;
-    if (playButton) {
-      playButton.textContent = "Play";
-      playButton.hidden = true;
+    for (index = 0; index < players.length; index += 1) {
+      player = players[index];
+      if (!player.failed && player.opened && player.video) return player;
+    }
+    return null;
+  }
+
+  // currentEpoch is the leader media element's wall clock. There is no second
+  // cursor: the loaded segment's start plus currentTime is the one clock.
+  function currentEpoch() {
+    var player = leader();
+    if (player) return player.mediaStart + player.video.currentTime;
+    return transport.frozen;
+  }
+
+  function setSeekLink(link, epoch) {
+    if (!link) return;
+    try {
+      var url = new URL(link.getAttribute("href"), window.location.href);
+      url.searchParams.set("at", String(minuteEpoch(epoch)));
+      link.setAttribute("href", url.pathname + url.search);
+    } catch (error) {
+      // History is best effort; the server render still holds a usable minute.
     }
   }
 
-  function currentEpoch() {
-    if (transport.state !== "playing") return transport.frozen;
-    var elapsed = Math.floor((Date.now() - transport.startedAt) / 1000);
-    return Math.min(transport.base + elapsed, windowEnd);
+  function updateSeekLinks(epoch) {
+    setSeekLink(backLink, epoch - 60);
+    setSeekLink(forwardLink, epoch + 60);
   }
 
   function renderClock(epoch) {
@@ -300,34 +360,24 @@
     var text = readout(epoch);
     clock.textContent = text;
     if (range) {
+      var minimum = number(range.min, epoch);
+      var maximum = number(range.max, epoch);
+      var bounded = Math.min(Math.max(epoch, minimum), maximum);
       range.setAttribute("aria-valuetext", text);
-      range.value = String(minuteEpoch(epoch));
+      range.value = String(minuteEpoch(bounded));
     }
-    markPlayhead(epoch);
+    syncTimeEntry(epoch);
+    updateSeekLinks(epoch);
   }
 
-  function markPlayhead(epoch) {
-    var timeline = document.getElementById("playback-timeline");
-    var playhead = document.getElementById("playback-playhead");
-    if (!timeline || !playhead) return;
-    var start = number(timeline.getAttribute("data-start"), cursor);
-    var end = number(timeline.getAttribute("data-end"), start + 1);
-    if (end <= start) return;
-    var bounded = Math.min(Math.max(epoch, start), end);
-    playhead.setAttribute(
-      "x",
-      String(((bounded - start) / (end - start)) * 100),
-    );
-  }
-
-  // The review layer has two honest forms, both measured from the rendered
+  // The review track has two honest forms, both measured against the rendered
   // rail. At day scale an item of 30 to 40 seconds is about 0.1 to 0.7 CSS
-  // pixels wide (ADR 0048), so a band narrower than one CSS pixel is not
-  // drawn: the hour that holds it keeps a tick per severity present, each
-  // spanning that hour. An hour draws its items' own start and end only when
-  // every item in it is at least one CSS pixel wide, which is the hour scale:
-  // a rail whose recorded range is an hour, or a few hours on a wide screen.
-  // The disclosure lists every item, so the drawing is never the only record.
+  // pixels wide (ADR 0047), so a band narrower than one CSS pixel is not drawn:
+  // the hour that holds it keeps a tick per severity present, each spanning
+  // that hour. An hour draws its items' own start and end only when every item
+  // in it is at least one CSS pixel wide, which is the hour scale: a rail whose
+  // recorded range is an hour, or a few hours on a wide screen. The details
+  // disclosure lists every item, so the drawing is never the only record.
   function layoutReview() {
     if (!reviewLayer) return;
     var railStart = number(reviewLayer.getAttribute("data-review-start"), 0);
@@ -373,41 +423,13 @@
     }
   }
 
-  function startTicker() {
-    stopTicker();
-    transport.timer = window.setInterval(tick, 1000);
-  }
-
-  function stopTicker() {
-    if (transport.timer === null) return;
-    window.clearInterval(transport.timer);
-    transport.timer = null;
-  }
-
-  function tick() {
-    if (transport.state !== "playing") return;
-    var epoch = currentEpoch();
-    renderClock(epoch);
-    if (epoch >= windowEnd) finishWindow();
-  }
-
-  function startTransport() {
-    if (transport.pausedByUser || transport.scrubbing || transport.state === "playing") return;
-    transport.base = transport.frozen;
-    transport.startedAt = Date.now();
-    transport.state = "playing";
-    setStateWord("Playing");
-    if (playButton) {
-      playButton.textContent = "Pause";
-      playButton.hidden = false;
-    }
-    startTicker();
-    tick();
-  }
-
-  function seekTo(player, epoch) {
+  function seekPlayer(player, epoch) {
     if (!player.video || player.failed) return;
-    var offset = Math.max(0, epoch - windowStart);
+    var offset = Math.max(0, epoch - player.mediaStart);
+    var duration = player.video.duration;
+    if (isFinite(duration) && duration > 0 && offset > duration) {
+      offset = Math.max(0, duration - 0.25);
+    }
     try {
       player.video.currentTime = offset;
     } catch (error) {
@@ -421,12 +443,11 @@
     player.video.defaultMuted = true;
     player.video.playsInline = true;
     if (transport.pausedByUser) {
-      seekTo(player, transport.frozen);
+      seekPlayer(player, transport.frozen);
       player.video.pause();
       return;
     }
-    seekTo(player, typeof epoch === "number" ? epoch : currentEpoch());
-    player.playRequested = true;
+    seekPlayer(player, typeof epoch === "number" ? epoch : currentEpoch());
     var play;
     try {
       play = player.video.play();
@@ -444,12 +465,7 @@
   function handlePlayRejection(player) {
     if (player.failed) return;
     if (player.playRetryUsed) {
-      showUnavailable(
-        player,
-        player.cameraName
-          ? "The recording from " + player.cameraName + " cannot play."
-          : "This recording cannot play.",
-      );
+      showPlaybackFailure(player);
       return;
     }
     player.playRetryUsed = true;
@@ -467,30 +483,120 @@
     try {
       retry = player.video.play();
     } catch (error) {
-      showUnavailable(
-        player,
-        player.cameraName
-          ? "The recording from " + player.cameraName + " cannot play."
-          : "This recording cannot play.",
-      );
+      showPlaybackFailure(player);
       return;
     }
     if (retry && retry.catch) {
       retry.catch(function () {
-        showUnavailable(
-          player,
-          player.cameraName
-            ? "The recording from " + player.cameraName + " cannot play."
-            : "This recording cannot play.",
-        );
+        showPlaybackFailure(player);
       });
     }
   }
 
   function mediaReady(player) {
     if (player.failed || !player.video) return;
-    if (player.video.readyState >= 2) markOpened(player);
     if (player.pendingRetry) retryMutedPlay(player);
+  }
+
+  function settleIfNothingPlays() {
+    if (!players.length) return;
+    var failure = null;
+    for (var index = 0; index < players.length; index += 1) {
+      if (!players[index].failed) return;
+      if (!failure && players[index].failureKind === "play") failure = players[index];
+    }
+    transport.state = "paused";
+    if (failure) {
+      setStateWord("Cannot play");
+      showProblem(
+        (failure.failureText || "The browser could not start the recording.") +
+          " Open the next minute, or play again.",
+      );
+    } else if (stateWord) {
+      stateWord.hidden = true;
+    }
+    if (degraded) degraded.hidden = true;
+    if (playButton) {
+      playButton.textContent = "Play";
+      playButton.hidden = false;
+    }
+  }
+
+  function onPlaying(player) {
+    if (!player.video) return;
+    clearOpeningTimer(player);
+    player.opened = true;
+    if (transport.scrubbing) {
+      player.video.pause();
+      return;
+    }
+    // The picture becomes a keyboard target only once it has a real frame.
+    // While it is loading, the transport button is the keyboard path and the
+    // loading line is not a control the video can hide behind.
+    player.video.setAttribute("tabindex", "0");
+    if (transport.pausedByUser) {
+      player.video.pause();
+      return;
+    }
+    clearProblem();
+    setPlaying(player);
+    transport.state = "playing";
+    transport.ended = false;
+    setStateWord("Playing");
+    if (playButton) {
+      playButton.textContent = "Pause";
+      playButton.hidden = false;
+    }
+    startProgressWatch(player);
+    renderClock(currentEpoch());
+  }
+
+  function onWaiting(player) {
+    if (!player.video || player.failed) return;
+    if (transport.pausedByUser || player.video.paused || player.video.ended) return;
+    // A waiting event during the first load is the opening state the panel
+    // already renders. Only a picture that has started can stall.
+    if (!player.opened) return;
+    setWaiting(player);
+  }
+
+  function onEnded(player) {
+    if (!player.video || player.failed) return;
+    player.ended = true;
+    var another = false;
+    for (var index = 0; index < players.length; index += 1) {
+      var candidate = players[index];
+      if (
+        candidate !== player &&
+        !candidate.failed &&
+        candidate.video &&
+        !candidate.video.paused &&
+        !candidate.video.ended
+      ) {
+        another = true;
+        break;
+      }
+    }
+    setPaneState(player, "ended");
+    if (another) return;
+    transport.state = "paused";
+    transport.frozen = minuteEpoch(player.mediaStart + player.video.currentTime);
+    setStateWord("End of recording");
+    if (playButton) {
+      playButton.textContent = "Play";
+      playButton.hidden = false;
+    }
+    renderClock(transport.frozen);
+  }
+
+  function handleError(player) {
+    if (!player.video || player.failed) return;
+    var code = player.video.error ? player.video.error.code : 0;
+    if (player.usesNative && code === 4) {
+      probeNativeError(player);
+      return;
+    }
+    showUnavailable(player);
   }
 
   function pauseTransport() {
@@ -498,7 +604,6 @@
     transport.frozen = minuteEpoch(currentEpoch());
     transport.pausedByUser = true;
     transport.state = "paused";
-    stopTicker();
     for (var index = 0; index < players.length; index += 1) {
       clearOpeningTimer(players[index]);
       if (players[index].video) players[index].video.pause();
@@ -525,34 +630,35 @@
   }
 
   function playTransport() {
-    if (transport.frozen >= windowEnd) {
-      finishWindow();
-      return;
+    if (transport.frozen >= windowEnd && !transport.ended) {
+      // The loaded window is over. Replay from the requested minute rather than
+      // asking the media element for a position it no longer has.
+      transport.frozen = cursor;
     }
+    var target = transport.ended ? cursor : transport.frozen;
     transport.pausedByUser = false;
-    transport.base = transport.frozen;
-    transport.startedAt = Date.now();
-    transport.state = "playing";
-    setStateWord("Playing");
-    if (playButton) playButton.textContent = "Pause";
+    transport.ended = false;
+    transport.state = "opening";
+    clearProblem();
+    setStateWord("Opening");
+    if (playButton) {
+      playButton.textContent = "Pause";
+      playButton.hidden = false;
+    }
     for (var index = 0; index < players.length; index += 1) {
       var player = players[index];
-      if (!player.failed && !player.opened) startOpeningTimer(player);
-      playVideo(player, transport.frozen);
+      if (player.failed) continue;
+      startOpeningTimer(player);
+      playVideo(player, target);
     }
-    startTicker();
-    tick();
   }
 
-  function finishWindow() {
-    if (transport.navigated) return;
-    transport.navigated = true;
-    stopTicker();
-    transport.state = "paused";
-    setStateWord("Paused");
-    var target = new URL(window.location.href);
-    target.searchParams.set("at", String(windowEnd));
-    window.location.assign(target.toString());
+  function togglePlayback() {
+    if (transport.state === "playing" || transport.state === "opening") {
+      pauseTransport();
+    } else {
+      playTransport();
+    }
   }
 
   function signIn() {
@@ -565,6 +671,17 @@
   function hlsResponseCode(data) {
     if (!data || !data.response) return 0;
     return Number(data.response.code) || 0;
+  }
+
+  // Native HLS is the Safari path. canPlayType alone is not enough: desktop
+  // Chromium answers "maybe" for the MIME type but cannot decode HLS, so the
+  // Apple platform is part of the decision. hls.js is the fallback for every
+  // MSE browser that is not Safari.
+  function canPlayNativeHLS(video) {
+    var vendor = navigator.vendor || "";
+    var userAgent = navigator.userAgent || "";
+    var apple = vendor === "Apple Computer, Inc." || /iPad|iPhone|iPod/.test(userAgent);
+    return apple && video.canPlayType("application/vnd.apple.mpegurl") !== "";
   }
 
   function attachPlayer(pane) {
@@ -580,9 +697,12 @@
       gapText: pane.getAttribute("data-playback-gap") || "",
       cameraName: nameElement ? nameElement.textContent.trim() : "",
       source: source,
+      mediaStart: number(pane.getAttribute("data-playback-media-start"), cursor),
       hls: null,
       failed: false,
+      failureKind: "",
       opened: false,
+      ended: false,
       usesNative: false,
       probing: false,
       openingTimer: null,
@@ -592,7 +712,6 @@
       progressTick: 0,
       playRetryUsed: false,
       pendingRetry: false,
-      playRequested: false,
     };
     pane.setAttribute("data-playback-engine", "none");
     if (!source) {
@@ -603,6 +722,7 @@
     video.muted = true;
     video.defaultMuted = true;
     video.playsInline = true;
+    video.draggable = false;
     video.addEventListener("loadeddata", function () {
       mediaReady(player);
     });
@@ -610,23 +730,65 @@
       mediaReady(player);
     });
     video.addEventListener("playing", function () {
-      markOpened(player);
-      startTransport();
-      startProgressWatch(player);
+      onPlaying(player);
+    });
+    video.addEventListener("waiting", function () {
+      onWaiting(player);
+    });
+    video.addEventListener("stalled", function () {
+      onWaiting(player);
+    });
+    video.addEventListener("timeupdate", function () {
+      if (transport.scrubbing || transport.pausedByUser) return;
+      if (player === leader()) renderClock(currentEpoch());
+    });
+    video.addEventListener("seeked", function () {
+      if (player.failed || !player.video) return;
+      var actual = player.mediaStart + player.video.currentTime;
+      if (player === leader()) renderClock(actual);
+      if (Math.abs(actual - cursor) > 2 && player.showing) {
+        player.showing.textContent = "Showing " + timeText(actual) + ".";
+        player.showing.hidden = false;
+      }
+    });
+    video.addEventListener("ended", function () {
+      onEnded(player);
     });
     video.addEventListener("error", function () {
-      if (player.failed) return;
-      var code = video.error ? video.error.code : 0;
-      if (player.usesNative && code === 4) {
-        probeNativeError(player);
-        return;
-      }
-      showUnavailable(player);
+      handleError(player);
+    });
+    pane.addEventListener("click", function (event) {
+      if (event.target.closest("a, button, input, select, textarea")) return;
+      event.preventDefault();
+      togglePlayback();
+    });
+    video.addEventListener("keydown", function (event) {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      togglePlayback();
+    });
+    video.addEventListener("dragstart", function (event) {
+      event.preventDefault();
     });
     startOpeningTimer(player);
 
-    // Desktop Chromium answers "maybe" for native HLS but cannot play it.
-    // hls.js wins whenever it is supported; native HLS is the Safari fallback.
+    if (canPlayNativeHLS(video)) {
+      player.usesNative = true;
+      pane.setAttribute("data-playback-engine", "native");
+      video.preload = "auto";
+      var nativeStartRequested = false;
+      var startNative = function () {
+        if (nativeStartRequested || player.failed) return;
+        nativeStartRequested = true;
+        seekPlayer(player, cursor);
+        playVideo(player, cursor);
+      };
+      video.addEventListener("loadedmetadata", startNative);
+      video.addEventListener("canplay", startNative);
+      video.load();
+      return player;
+    }
+
     var HlsClass = window.Hls;
     if (HlsClass && HlsClass.isSupported()) {
       // The server already wrote the playlist URL into the video. hls.js takes
@@ -646,9 +808,8 @@
           showGap(player);
           return;
         }
-        // Parsing a manifest is not a frame. The loading line stays until
-        // mediaReady or the playing event proves the video has data.
-        playVideo(player);
+        seekPlayer(player, cursor);
+        playVideo(player, cursor);
       });
       hls.on(HlsClass.Events.ERROR, function (event, data) {
         if (!data || !data.fatal) return;
@@ -666,29 +827,7 @@
       return player;
     }
 
-    var nativeHLS = video.canPlayType("application/vnd.apple.mpegurl") !== "";
-    if (!nativeHLS) {
-      showUnavailable(player);
-      return player;
-    }
-
-    player.usesNative = true;
-    pane.setAttribute("data-playback-engine", "native");
-    video.preload = "auto";
-    var nativeStartRequested = false;
-    var startNative = function () {
-      if (nativeStartRequested || player.failed) return;
-      if (player.playRequested || player.pendingRetry) {
-        // A resume or the retry path already asked this element to play.
-        nativeStartRequested = true;
-        return;
-      }
-      nativeStartRequested = true;
-      playVideo(player);
-    };
-    video.addEventListener("loadedmetadata", startNative);
-    video.addEventListener("canplay", startNative);
-    video.load();
+    showUnavailable(player);
     return player;
   }
 
@@ -720,28 +859,6 @@
       });
   }
 
-  function visiblePlayers() {
-    return players;
-  }
-
-  function resyncPlayers() {
-    var epoch = currentEpoch();
-    var offset = Math.max(0, epoch - windowStart);
-    for (var index = 0; index < players.length; index += 1) {
-      var player = players[index];
-      if (player.failed || !player.video) continue;
-      var video = player.video;
-      if (Math.abs(video.currentTime - offset) > 2) {
-        try {
-          video.currentTime = offset;
-        } catch (error) {
-          // Not ready yet.
-        }
-      }
-      if (!transport.pausedByUser && video.paused) playVideo(player);
-    }
-  }
-
   var dayForm = document.getElementById("playback-day-form");
   if (dayForm) {
     dayForm.addEventListener("submit", function () {
@@ -768,13 +885,7 @@
   }
 
   if (playButton) {
-    playButton.addEventListener("click", function () {
-      if (transport.state === "playing" || transport.state === "opening") {
-        pauseTransport();
-      } else {
-        playTransport();
-      }
-    });
+    playButton.addEventListener("click", togglePlayback);
   }
 
   if (range) {
@@ -785,7 +896,6 @@
       var preview = "To " + parts.hour + ":" + parts.minute;
       clock.textContent = preview;
       range.setAttribute("aria-valuetext", preview);
-      markPlayhead(epoch);
       syncTimeEntry(epoch);
     });
     range.addEventListener("change", function () {
@@ -803,10 +913,13 @@
     if (transport.scrubbing) return;
     transport.scrubbing = true;
     transport.scrubShown = currentEpoch();
-    stopTicker();
+    transport.frozen = minuteEpoch(transport.scrubShown);
+    transport.state = "paused";
     for (var index = 0; index < players.length; index += 1) {
       if (players[index].video) players[index].video.pause();
     }
+    setStateWord("Scrubbing");
+    if (playButton) playButton.textContent = "Play";
     showScrubbing();
   }
 
@@ -829,15 +942,18 @@
   }
 
   document.addEventListener("visibilitychange", function () {
-    if (document.hidden) return;
-    if (transport.state !== "playing") return;
+    if (document.hidden || transport.state !== "playing") return;
     renderClock(currentEpoch());
-    resyncPlayers();
-    if (currentEpoch() >= windowEnd) finishWindow();
+    if (transport.pausedByUser) return;
+    for (var index = 0; index < players.length; index += 1) {
+      var player = players[index];
+      if (!player.failed && player.opened && player.video && player.video.paused) {
+        playVideo(player, currentEpoch());
+      }
+    }
   });
 
   window.addEventListener("pagehide", function () {
-    stopTicker();
     for (var index = 0; index < players.length; index += 1) {
       var player = players[index];
       clearOpeningTimer(player);
@@ -849,14 +965,15 @@
     }
   });
 
-  markPlayhead(cursor);
-  layoutReview();
-  window.addEventListener("resize", layoutReview);
   form.hidden = false;
   if (transportRow) transportRow.hidden = false;
   if (degraded) degraded.hidden = false;
   if (stateWord) stateWord.hidden = false;
   grid.hidden = false;
+  // Measure only after the form and rail are visible; a hidden form has no
+  // width, and a band positioned from zero would never paint.
+  layoutReview();
+  window.addEventListener("resize", layoutReview);
   Array.prototype.forEach.call(
     document.querySelectorAll("[data-playback-camera]"),
     function (pane) {
@@ -865,7 +982,7 @@
     },
   );
 
-  if (!visiblePlayers().length) {
+  if (!players.length) {
     transport.state = "paused";
     if (stateWord) stateWord.hidden = true;
     if (playButton) playButton.hidden = true;

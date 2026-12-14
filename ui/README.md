@@ -40,12 +40,33 @@ tree yet; when they are added they use the same rule.
 Without JavaScript or `Intl`, every visible timestamp is UTC and the page says UTC, so the fallback is
 never a silently wrong local time. The recordings day is the viewer's local day: the browser sends
 explicit `start` and `end` instants for local midnight, so a daylight-saving day is 23 or 25 hours and
-the day label, the clips, and the coverage strip agree. The rail's disclosure is the union of the
+the day label, the clips, and the coverage track agree. The track's disclosure is the union of the
 displayed cameras' segment intervals, so overlapping coverage counts once, and its start and end
 labels anchor the recorded extent in viewer-local time.
 
 Viewer time is derived from the browser, not from a new appliance time-zone setting. A settings screen
 for the appliance zone is a deliberate follow-up after the schema change, not part of this UI change.
+
+## Recordings player
+
+`/ui/recordings` is one wall at one retained minute. The day and time controls, the readout and the
+transport sit in one compact toolbar; the recorded coverage is painted into the slider's own track
+as hourly cells, and the exact ranges and the retention promise sit below the picture in a collapsed
+disclosure. There is no second coverage bar and no legend.
+
+The media element is the clock. `bitternd` sends each tile the start instant of the recording row
+that covers the cursor and a VOD playlist from that instant; `playback.js` seeks to
+`cursor - mediaStart`, then derives the readout, the slider, the time entry and the one-minute links
+from `mediaStart + currentTime`. The browser uses native HLS on Safari and the pinned hls.js on the
+other MSE browsers. The transport word follows the media's `playing`, `waiting`, `stalled`, `error`
+and `ended` events; a play that never starts or a stall that does not recover names the failure in
+the pane and in the live status, and the picture is not selectable or draggable.
+
+The exact control contract, the 40 percent height budget at 1280x800 and the square picture at
+360x800 are in the [Recordings pattern](../docs/design/patterns.md#recordings) and
+[time range component](../docs/design/components.md#time-range-and-marked-spans). The diagnostics
+and the 2026-12-13 fixes are in
+[the recordings player note](../docs/notes/2026-12-13-recordings-player-defects.md).
 
 ## Implemented flow
 

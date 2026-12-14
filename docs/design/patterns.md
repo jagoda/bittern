@@ -308,6 +308,7 @@ helper, not in a page's handler or template arithmetic.
 | T6 | Text that leaves the screen, including a support bundle, a log excerpt, and an incident export, is UTC with an explicit `Z` or offset. It is not localized and it is not copied from the visible `<time>` text. | Template and export-route read; the UTC `datetime` remains the source. |
 | T7 | A fragment swap re-renders the new times through the same helper. Status, operation and update fragments do not carry their own formatter. | The HTMX swap path in `local-time.js` and the status live-refresh case. |
 | T8 | A time-only label, such as the rail's start and end, uses the same shared time element and time-only format. It does not add a second formatter. | Q5 and Q9; the 360 and 1280 rail screenshots and the browser edge-label assertion. |
+| T9 | A media clock is the media's own position. A readout that names a recorded minute derives it from the loaded segment's start instant plus `currentTime`; the requested minute is a request, not a displayed fact. When the media starts earlier or a seek clamps, the page says what it shows. | The browser clock-agreement cases after load and after a seek, and the `currentTime` advance assertion. |
 
 The recordings page is the first surface that also changes its server query, because a day is data,
 not decoration: the browser sends the local day's start and end instants and the server groups and
@@ -342,36 +343,40 @@ action either.
 
 **Components.** Page shell without the footer, as on the live wall; title block and lede; fieldset and
 field with its read-only value variant; [time range and marked spans](components.md#time-range-and-marked-spans)
-with its labelled coverage strip; [time element](components.md#browser-time); button; link; page
-links; inline alert; status badge; live pane and compact pane overlay; the live player island for the
-recorded media element.
+with its one coverage track and its review bands; [time element](components.md#browser-time); button;
+link; page links; inline alert; status badge; live pane and compact pane overlay; the live player
+island for the recorded media element.
 
 **States.** The state matrix follows. Each row names where it renders, what the owner reads, and the
 one next action.
 
 | State | Where | What the owner sees and reads | Next action |
 | --- | --- | --- | --- |
-| Opening | page | Reserved boxes and camera names, then an indicator after 250 ms. "Opening the recording from 21:53." | wait; after about 12 seconds the pane names that the recording did not start |
-| Playing | page | Pictures and readout run, overlays hide after three seconds. "Playing from 21:53." | pause, step, Live |
-| Paused | page | One held frame per pane, readout static. "Paused at 21:53." | play, step, Live |
-| Scrubbing | page and panes | The readout follows the cursor, the picture still shows the last settled minute. "To 21:47." and the pane line "Showing 21:53". | release the rail, or step one minute |
-| No recording for this camera at this minute | one pane | The camera name, no picture, the rail shows the gap. "No recording at 21:53." | one minute back or forward, or the rail |
+| Opening | page | Reserved boxes and camera names, then an indicator after 250 ms. "Opening the recording from 21:53." | wait; after about 12 seconds the pane names that the browser could not start the recording |
+| Playing | page | Pictures and readout run from the media element's own position, overlays hide after three seconds. "Playing from 21:53." | pause, step, Live |
+| Waiting | page and panes | The last frame stays visible, the readout stops at the media position. "Waiting for the recording." | wait; after about 10 seconds the pane names the stall and the page offers play again |
+| Paused | page | One held frame per pane, readout static at the media position. "Paused at 21:53." | play, step, Live |
+| Scrubbing | page and panes | The readout follows the cursor, the transport word is "Scrubbing", the picture still shows the last settled minute. "To 21:47." and the pane line "Showing 21:53". | release the rail, or step one minute |
+| End of recording | page and panes | The last frame stays, the readout holds the media end. "End of recording." | one minute forward, or play again |
+| No recording for this camera at this minute | one pane | The camera name, no picture, the track shows the gap. "No recording at 21:53." | one minute back or forward, or the rail |
 | No recordings on a retained day | page | No rail, no player, the day control keeps the day. "No recordings on this day. Bittern has no recording on 7 Dec 2026." | "Open 6 Dec 2026" or Live |
 | A day outside the retention window | page | No rail, no player, the day control keeps the asked day. "7 Nov 2026 is outside the 14-day retention window." | "Open 8 Dec 2026" or Live |
 | The asked minute is outside the day | page | The readout shows the asked minute, no rail. "There is no recording at 22:10 on 27 Nov 2026. The last recording that day ends at 18:20." | "Open 18:20" |
 | Camera unavailable | one pane | Name and one line, no media request. "Front door is not available. It was disabled in Bittern's configuration." | "Open cameras" |
-| Recording cannot play | one pane | The camera name, no picture, a named sentence. "The recording from Front door cannot play." | step, the rail, or Live |
+| Recording cannot play | page and one pane | The camera name, no picture, the pane line and the page alert name the browser failure. "The browser could not start the recording."; the status word is "Cannot play." | open the next minute, play again, or Live |
 | Media unavailable | page | No player at all, a failed badge. "Bittern cannot read the recordings. The recording drive is not connected." | "Open status" |
-| Degraded section | page band | An amber band above the wall that names what still works. "Three cameras can play. Front door has no recording at 21:53." | the transport, or "Open status" |
+| Degraded section | page band below the wall | An amber band that names what still works without pushing the picture down. "Three cameras can play. Front door has no recording at 21:53." | the transport, or "Open status" |
 | Session ended | page and player | The player stops, one top-level sign-in replaces the page, and the minute survives the round trip in `next`. | sign in |
 | No JavaScript | page | The day and time controls, the readout, one "Open" submit, the JavaScript sentence, and Live. | "Open" |
 
-Two rules carry a limit in this slice: PB5's glyph half is deferred with the schema reason, and PB9
-is `n/a` because the timeline never overlays. PB11 is implemented by the no-JavaScript browser case.
-A rule marked as a limit states why, so the next reader does not read the gap as a pass. The first
-slice landed on 2026-12-05; the 2026-12-09 correction added the newest-recorded-day landing, the
-retained empty-day copy, the minute rail, the time entry and the named player failures. Its browser
-cases are in `tests/browser/recordings.mjs`.
+Two rules carry a limit in this slice: PB5's glyph half is deferred with the schema reason, and PB9's
+overlay half is `n/a` because the coverage is the rail's own track and no element overlays a pane.
+PB11 is implemented by the no-JavaScript browser case. A rule marked as a limit states why, so the
+next reader does not read the gap as a pass. The first slice landed on 2026-12-05; the 2026-12-09
+correction added the newest-recorded-day landing, the retained empty-day copy, the minute rail, the
+time entry and the named player failures; the 2026-12-13 correction replaced the second coverage bar
+with the rail's own track, made the media element the clock, and moved the details below the
+picture. Its browser cases are in `tests/browser/recordings.mjs`.
 
 **Rules.**
 
@@ -379,22 +384,30 @@ cases are in `tests/browser/recordings.mjs`.
 | --- | --- | --- |
 | PB1 | One cursor per screen. One `day` and one `at` are shared by every pane; a pane never has its own cursor, and no pane moves the cursor on its own. | Q1 and Q11; a four-pane walk where only one pane has a gap. |
 | PB2 | The cursor is persistent state under F8: `?day=&start=&end=&at=` renders the same viewer-local day and minute after a reload, a bookmark, or a second tab, and the ask is never clamped silently. An absent day lands on the newest retained day with footage; an explicitly asked day stays asked even when it is empty. | Q11, Q13 and Q14; the reload, bookmark, default-day, out-of-window and empty-day cases. |
-| PB3 | No false playback. A pane never presents a frame as the cursor minute when it is the previous one, and it says which minute it shows. | Q5; the scrubbing state read at four widths. |
-| PB4 | A gap is a fact, not an instruction. The pane keeps its camera name, says "No recording at HH:MM.", and the rail shows where footage is. This slice does not name a nearest recorded minute, and no copy may imply one; [BIT-047](../plan/implementation-plan.md#bit-047-nearest-recording-lookup) adds the lookup and the sentence that may follow it. | Q5 and Q9; the gap state and a string read against [copy.md](copy.md#glossary). |
+| PB3 | No false playback. A pane never presents a frame as the cursor minute when it is the previous one, and it says which minute it shows. The readout is the media element's position, never a wall-clock timer. | Q5; the scrubbing state and the browser clock-agreement assertions at load and after a seek. |
+| PB4 | A gap is a fact, not an instruction. The pane keeps its camera name, says "No recording at HH:MM.", and the rail's own track shows where footage is. This slice does not name a nearest recorded minute, and no copy may imply one; [BIT-047](../plan/implementation-plan.md#bit-047-nearest-recording-lookup) adds the lookup and the sentence that may follow it. | Q5 and Q9; the gap state and a string read against [copy.md](copy.md#glossary). |
 | PB5 | One transport for the wall. A pane overlay carries the camera name and that pane's state only, and no stream glyphs, because the recorded stream is the main profile and there is nothing to choose. A per-pane recorded-quality choice is deferred until the schema records a second stream. | Q1 and Q9; template read; `n/a` for the glyph half, with the schema and renderer reason. |
-| PB6 | Transport state is a word beside the readout, in sentence case, and never colour alone. The page adds no badge variant for playing, paused or opening; a badge appears only for a real failure or degraded state. | Q5 and Q9; the greyscale read and the component inventory. |
+| PB6 | Transport state is a word beside the readout, in sentence case, and never colour alone. It follows the media element's `playing`, `waiting`, `stalled`, `error` and `ended` events, never the click that asked for playback. The page adds no badge variant for playing, paused or opening; a badge appears only for a real failure or degraded state. | Q5 and Q9; the greyscale read, the component inventory and the stalled, player-failure, opening-pause and ended browser cases. |
 | PB7 | The day control offers only days inside the retained window that have at least one recording, and the window is stated in words with its unit. Retention is a maximum, not a promise of continuous coverage: a retained day with no footage says so and is never described as outside the window. | Q5 and Q9; the day fixture with a pruned day and a retained empty day. |
 | PB8 | When the recordings cannot be read, the page renders no player, names the reason, and offers one repair action that lands on status. | Q5 and Q7; the media-unavailable state at four widths. |
-| PB9 | The timeline sits in normal flow and never overlays the panes. If a later slice overlays it, the 30 percent budget in LV16 decides. | `n/a`: the rule is satisfied by not overlaying, so no overlay case exists to check. Reopen it if an overlay is proposed. |
+| PB9 | The coverage is painted into the slider's own track, behind the thumb, and never becomes a second bar, a legend or an element over a pane. The 30 percent overlay budget in LV16 is `n/a` while the coverage stays in the track. | `n/a` for the overlay; the browser asserts there is no `#playback-timeline` and the coverage layer takes no pointer events. Reopen it if an overlay is proposed. |
 | PB10 | The cursor is a native range: arrows move one minute, Home and End go to the first and last recorded minute, and the page adds no second arrow-key scope. The day row's native time entry resolves to the same `at` minute through the same "Open" action. The pane wall's arrow geometry applies only while the wall has focus. | Q6; the keyboard pass with the rail focused and then the wall focused, and the time-entry case. |
 | PB11 | Without JavaScript the page renders the day control, the readout, one "Open" submit, the sentence that playing a recording needs JavaScript, and the Live exit. It does not promise a still frame. | Q5 and Q14; the no-JavaScript browser case, which also checks that the rail, transport and wall are not visible. |
 | PB12 | The media box is reserved before the first frame, so changing the cursor never moves the layout and the transport stays usable while a pane opens. | Q4; the reserved-box check at four widths. |
-| PB13 | The rail is a labelled coverage strip: it says "Recorded coverage" and carries "Recorded" and "No recording" keys, its disclosure says "Recorded coverage across all cameras", and its start and end times are labelled under the rail in viewer-local time so a solid bar still says which part of the day it spans. Coverage is the union of the displayed cameras' segment intervals, never a sum: overlapping coverage counts once and a span's duration is its merged interval length. A bare empty box is not a control. | Q5 and Q9; the 360 and 1280 screenshots and the browser union and edge-label assertions. |
+| PB13 | The rail is one control. Its own track is the coverage: hourly buckets wide enough to read, recorded cells filled and empty cells left as the track, with no per-segment stroke and no second bar, legend or separate marker lane. Contiguous footage is one continuous run; a gap shows only when a whole bucket has no footage. The exact ranges stay in the "Recorded coverage across all cameras" disclosure below the picture, and the track's ends are labelled in viewer-local time. Coverage is the union of the displayed cameras' segment intervals, never a sum. | Q5 and Q9; the 360 and 1280 screenshots, the 24-cell unit case, the layout-gap cells and the browser edge-label assertions. |
 | PB14 | The recording day and its segment bounds are the viewer's local day, sent as explicit start and end instants. The page does not assume the appliance zone or a UTC calendar day. | Q5 and Q11; the daylight-saving unit cases and the browser fixture at local midnight. |
+| PB15 | One clock, from the media. The server sends the loaded segment's start instant; the readout, the rail value, the time entry and the one-minute links all derive from `mediaStart + currentTime`. A seek is applied and confirmed, and a clamped or earlier start is named as the minute actually shown. | Q5, Q11 and Q15; the browser clock agreement after load and after the back-minute seek, and the `currentTime` advance while Playing. |
+| PB16 | The page names a failed media load. If play does not start or a stall does not recover, the pane line and the page alert say "The browser could not start the recording." or the stopped-playing sentence, the status word says "Cannot play", and the next action stays visible; the page never leaves a black still behind a Pause label. | Q5 and Q7; the stalled, player-failure and opening-pause browser cases and their accessible status. |
+| PB17 | The player is the primary content. The controls sit in one compact toolbar, the exact ranges disclosure and the degraded band sit below the picture, and at 1280x800 the picture starts within 40 percent of the viewport. At 360x800 the picture is at least as tall as it is wide. | Q2 and Q4; the browser height-budget assertion at 1280x800 and the square-picture assertion at 360x800. |
+| PB18 | The picture is not text- or image-selectable and has no draggable still. A click on the picture toggles the same play/pause action, the video is keyboard reachable once it has a frame, and its accessible name starts "Recorded video from". | Q6 and Q8; the browser click, tabindex and accessible-name assertions. |
+| PB19 | The review marks share the one rail. The rail's own track draws the visible day's review bands for the wall's cameras: an alert is a solid band, a detection is a striped band, and no second timeline, marker lane, legend or playhead is added. The marks take no pointer events, focus or key handler; the native range keeps every pointer and arrow-key action, and one bounded review read covers the visible day and camera set. | Q1, Q3, Q6 and Q10; the template, the greyscale read, and the browser pointer and keyboard checks. |
+| PB20 | A band narrower than one CSS pixel is not drawn; its hour keeps one tick per severity present, spanning that hour, so a day-scale rail never claims a span it cannot show. A drawable band spans the item's own start and end. The disclosure lists every item as a viewer-local time link in the `?day=&at=` form, so the drawing is never the only record and the pointer mark keeps a keyboard path. | Q5 and Q8; the day-scale and hour-scale screenshots, the alert and detection greyscale read, and the details link assertions. |
 
 **Review checks.** Walk the state matrix with a fixture that has one continuous camera, one camera
-with a gap, one disabled camera and no recording drive; read the four widths; tab the rail and the wall
-in both arrow scopes; read the copy against [copy.md](copy.md#glossary) and the forbidden words in
+with a gap, one disabled camera, one stalled segment and no recording drive; read the four widths,
+including the square picture at 360 and the 40 percent control budget at 1280; tab the rail and the
+picture in both scopes; check the readout against the video's own position after load and after the
+back-minute seek; read the copy against [copy.md](copy.md#glossary) and the forbidden words in
 [the slice note](../notes/2026-12-05-recordings-first-slice.md); and confirm the URL contract with a
 reload, a bookmark and a pasted out-of-window minute.
 

@@ -252,7 +252,8 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`data-playback-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
 		`data-playback-end="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`"`,
 		`data-start="`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`"`,
-		`<span class="playback-coverage-label">Recorded coverage</span>`,
+		`<div id="playback-coverage" class="playback-coverage" aria-hidden="true">`,
+		`<label for="playback-cursor" class="playback-range-label">Recorded time</label>`,
 		`data-local-time-format="time">08:10 UTC</time>`,
 		`data-local-time-format="time">11:59 UTC</time>`,
 		`<summary>Recorded coverage across all cameras</summary>`,
@@ -276,11 +277,11 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	if strings.Contains(body, `value="2026-11-13"`) {
 		t.Fatal("the day picker lists a retained day without recordings")
 	}
-	timelineAt := strings.Index(body, `id="playback-timeline"`)
+	coverageAt := strings.Index(body, `id="playback-coverage"`)
 	transportAt := strings.Index(body, `class="recordings-transport"`)
 	gridAt := strings.Index(body, `id="playback-grid"`)
-	if timelineAt < 0 || transportAt < 0 || gridAt < 0 || !(timelineAt < transportAt && transportAt < gridAt) {
-		t.Fatalf("timeline, transport and wall order = %d, %d, %d", timelineAt, transportAt, gridAt)
+	if coverageAt < 0 || transportAt < 0 || gridAt < 0 || !(transportAt < coverageAt && coverageAt < gridAt) {
+		t.Fatalf("transport, coverage and wall order = %d, %d, %d", transportAt, coverageAt, gridAt)
 	}
 	min, max, cursor := playbackCursorValues(t, body)
 	recordMin := playbackStart(t, time.UTC, 2026, 11, 14, 8, 10)
@@ -292,11 +293,14 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	if cursor != wantCursor {
 		t.Fatalf("default cursor = %d, want %d", cursor, wantCursor)
 	}
+	mediaStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)
 	assertContains(t, body,
 		`data-playback-camera="front_door" data-playback-state="loading"`,
 		`data-playback-gap="No recording at 11:58."`,
-		`data-recorded="recorded" data-start="`+strconv.FormatInt(recordMin, 10)+`" data-end="`+strconv.FormatInt(recordMax, 10)+`"`,
-		`/ui/recordings/media/front_door/`+strconv.FormatInt(wantCursor, 10)+`/`+strconv.FormatInt(testNow.Unix(), 10)+`/master.m3u8`,
+		`data-playback-media-start="`+strconv.FormatInt(mediaStart, 10)+`"`,
+		`data-hour="8" data-recorded="recorded"`,
+		`data-hour="11" data-recorded="recorded"`,
+		`/ui/recordings/media/front_door/`+strconv.FormatInt(mediaStart, 10)+`/`+strconv.FormatInt(testNow.Unix(), 10)+`/master.m3u8`,
 		`08:10 to 11:59, 3 hours 49 minutes recorded`,
 	)
 
@@ -493,7 +497,8 @@ func TestRecordingsPageTimelineAggregatesDisplayedCameras(t *testing.T) {
 		`data-layout="4"`,
 		`data-playback-camera="front_door"`,
 		`data-playback-camera="back_yard"`,
-		`data-recorded="recorded" data-start="`+strconv.FormatInt(start, 10)+`" data-end="`+strconv.FormatInt(end, 10)+`"`,
+		`data-hour="8" data-recorded="recorded"`,
+		`data-hour="11" data-recorded="recorded"`,
 		`08:00 to 12:00, 4 hours recorded`,
 	)
 	if count := strings.Count(body, `data-playback-camera=`); count != 2 {
@@ -950,5 +955,84 @@ func TestRecordingsPageGapInsideARecordedHour(t *testing.T) {
 	)
 	if strings.Contains(body, `<video`) {
 		t.Fatal("a minute without media still rendered a player")
+	}
+}
+
+func TestPlaybackCoverageBucketsAreHourlyAndNotAStripe(t *testing.T) {
+	dayStart := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
+	at := func(hour, minute int) int64 {
+		return playbackStart(t, time.UTC, 2026, 11, 14, hour, minute)
+	}
+	fullDay := []playbackInterval{{
+		Start: float64(dayStart.Unix()),
+		End:   float64(dayStart.Add(24 * time.Hour).Unix()),
+	}}
+	buckets := buildPlaybackCoverageBuckets(fullDay, dayStart.Unix(), dayStart.Add(24*time.Hour).Unix(), dayStart)
+	if len(buckets) != 24 {
+		t.Fatalf("a 24 hour extent made %d buckets, want 24", len(buckets))
+	}
+	for index, bucket := range buckets {
+		if bucket.Hour != index || bucket.Seconds != 3600 || bucket.Recorded != "recorded" {
+			t.Fatalf("bucket %d = %+v, want hour %d, 3600 seconds, recorded", index, bucket, index)
+		}
+	}
+
+	intervals := []playbackInterval{
+		{Start: float64(at(8, 0)), End: float64(at(9, 0))},
+		{Start: float64(at(10, 0)), End: float64(at(11, 0))},
+	}
+	buckets = buildPlaybackCoverageBuckets(intervals, at(8, 0), at(11, 0), dayStart)
+	if len(buckets) != 3 {
+		t.Fatalf("a three hour extent made %d buckets, want 3", len(buckets))
+	}
+	if buckets[0].Recorded != "recorded" || buckets[1].Recorded != "gap" || buckets[2].Recorded != "recorded" {
+		t.Fatalf("bucket fills = %s, %s, %s; want recorded, gap, recorded", buckets[0].Recorded, buckets[1].Recorded, buckets[2].Recorded)
+	}
+
+	buckets = buildPlaybackCoverageBuckets(
+		[]playbackInterval{{Start: float64(at(8, 10)), End: float64(at(11, 59))}},
+		at(8, 10),
+		at(12, 0),
+		dayStart,
+	)
+	if len(buckets) != 4 {
+		t.Fatalf("a clipped extent made %d buckets, want 4", len(buckets))
+	}
+	if buckets[0].Seconds != 50*60 || buckets[1].Seconds != 3600 || buckets[3].Seconds != 3600 {
+		t.Fatalf("clipped bucket seconds = %d, %d, %d", buckets[0].Seconds, buckets[1].Seconds, buckets[3].Seconds)
+	}
+	if buckets[0].Label != "08:10 to 09:00" || buckets[3].Label != "11:00 to 12:00" {
+		t.Fatalf("clipped bucket labels = %q, %q", buckets[0].Label, buckets[3].Label)
+	}
+}
+
+func TestPlaybackMediaStartUsesTheCoveringSegment(t *testing.T) {
+	covering := playbackSegment{
+		StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 29)),
+		EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 39)),
+	}
+	cursor := playbackStart(t, time.UTC, 2026, 11, 14, 10, 30)
+	windowEnd := playbackStart(t, time.UTC, 2026, 11, 14, 11, 30)
+	segment, ok := playbackCoveringSegment([]playbackSegment{
+		{StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)), EndTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 20))},
+		covering,
+	}, cursor)
+	if !ok || segment.StartTime != covering.StartTime {
+		t.Fatalf("covering segment = %+v, %t", segment, ok)
+	}
+	if start := playbackMediaStart(segment, cursor, windowEnd); start != playbackStart(t, time.UTC, 2026, 11, 14, 10, 29) {
+		t.Fatalf("media start = %d, want the segment start", start)
+	}
+	if _, ok := playbackCoveringSegment([]playbackSegment{covering}, playbackStart(t, time.UTC, 2026, 11, 14, 10, 45)); ok {
+		t.Fatal("a minute after the segment still reported coverage")
+	}
+
+	long := playbackSegment{
+		StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 10)),
+		EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 11, 59)),
+	}
+	start := playbackMediaStart(long, playbackStart(t, time.UTC, 2026, 11, 14, 11, 58), windowEnd)
+	if got := windowEnd - start; got != playbackMediaMaxWindow {
+		t.Fatalf("media window = %d seconds, want the %d second ceiling", got, playbackMediaMaxWindow)
 	}
 }

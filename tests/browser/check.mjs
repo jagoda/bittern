@@ -74,6 +74,18 @@ const ACTIONS = {
     await page.locator(action.selector).first();
     await pauseRecordings(page, result);
   },
+  // Follow one of the page's own minute links and wait for the new minute.
+  // The next page is a new playlist, so this is the real seek path.
+  seek: async (page, action) => {
+    const before = new URL(page.url()).searchParams.get("at") || "";
+    await Promise.all([
+      page.waitForURL(
+        (url) => (url.searchParams.get("at") || "") !== before,
+        { timeout: ACTION_TIMEOUT },
+      ),
+      page.locator(action.selector).first().click(),
+    ]);
+  },
   "pause-opening": async (page, action) => {
     await page.locator(action.selector).first().click();
     await page.waitForFunction(

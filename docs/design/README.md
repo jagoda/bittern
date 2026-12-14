@@ -6,8 +6,8 @@
   `make design-check` runs in `make check`; the v0.3 flow layer is binding from v0.6, the audience
   and copy rules are binding from v0.7, the status update card's recovery and cannot-install states
   from v0.26 and v0.27 are implemented, the Recordings pattern and the time range and marked spans
-  component from v0.28 are implemented, flow amendment S1 is binding from v0.32, and amendment EV1
-  (the events flow) from v0.33.
+  component from v0.28 are implemented, the recordings player correction and flow amendment S1 are
+  binding from v0.32, and amendment EV1 (the events flow) from v0.33.
 - Applies to: every browser surface in `ui/`, the later kiosk view, and any agent or contributor
   changing a template or `ui/static/bittern.css`.
 - Scope: the philosophy, the four-layer model, and the rules that the other design documents

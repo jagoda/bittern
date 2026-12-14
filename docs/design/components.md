@@ -38,7 +38,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
-| Time range and marked spans | `.playback-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage-*`, `.playback-timeline`, `#playback-cursor`, `.playback-details` | Extend |
+| Time range and marked spans | `.recordings-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage`, `.playback-slice`, `.playback-review-*`, `#playback-cursor`, `.playback-details` | Extend |
 | Browser time | `time[data-local-time]`, `[data-local-time-zone]` | Added |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
@@ -775,64 +775,77 @@ Current evidence for the list:
 
 - Class: extend. New component for [BIT-025](../plan/implementation-plan.md#bit-025-playback-and-recording-timeline).
   Implemented by the recordings page in `ui/templates/playback.html` and `ui/static/playback.js`;
-  the browser cases are in `tests/browser/recordings.mjs`, and the 2026-12-09 browser run wrote the
+  the browser cases are in `tests/browser/recordings.mjs`, and the 2026-12-13 browser run wrote the
   four-width screenshots. The `Extend` class records that the component is still evolving, not that
   it is unimplemented.
 - Purpose: choose one value from a continuous range and see, in the same control, where values exist
   inside that range and where they do not.
-- Anatomy, in order: a visible label; the readout, in a `<output>` or an equivalent value line; a
-  labelled coverage strip with a "Recorded" and "No recording" key; the marker layer that draws the
-  marked spans and the gaps between them; a native `input type="range"` carrying the cursor; a named
-  `details` disclosure that repeats the union spans as text, headed "Recorded coverage across all
-  cameras". The marker layer sits behind the input and takes no pointer events.
+- Anatomy, in order: a visible label; the range ends in the viewer's local time, using the shared
+  time element; one track, 8 CSS pixels tall, carrying the native `input type="range"` over a fill
+  layer of hourly coverage cells; the readout, in an `<output>` or an equivalent value line; and a
+  named `details` disclosure below the picture that repeats the union spans as text, headed
+  "Recorded coverage across all cameras". The fill layer sits behind the input and takes no pointer
+  events. Review bands share the same track: a solid band is an alert, a striped band is a detection,
+  and an hour with a sub-pixel item keeps one tick per severity present. There is no second bar,
+  separate marker lane, legend or playhead.
 - Variants: one continuous span; several spans with gaps; no spans, which is the unavailable state;
   read-only, where the value is shown and the input is absent.
-- States: at rest, focus, held (pointer down or key held), settling, unavailable with a visible reason,
-  value outside the marked spans.
+- States: at rest, focus, held (pointer down or key held), settling, unavailable with a visible
+  reason, value outside the marked spans.
 - Target: the control floor is 24 by 24 CSS pixels (`--touch-target-min`, the "every other interactive
   control" row); the draggable band is 44 tall (`--touch-target`) and the visible thumb stays 24, the
   same split the candidate row uses, because hit area counts and visual size does not.
-- Tokens: `--color-surface`, `--color-page`, `--color-border-control` (trough and boundary, 3.64:1 on
-  a surface), `--color-text` (marked spans), `--color-text-muted` (gaps and legend), `--color-focus`,
-  `--focus-ring`, `--radius-control`, `--space-4`, `--space-8`, `--space-12`, `--space-16`,
-  `--touch-target`, `--touch-target-min`, `--type-label`, `--type-body`, `--type-meta`, `--border-width`.
-- Do: label the control above the input and tie it with `for` and `id`; label the coverage strip and
-  write its two keys in words; keep the bounds at the real first and last marked value rather than a
+- Tokens: `--color-surface`, `--color-page`, `--color-border-control` (track boundary), `--color-text`
+  (recorded fill), `--color-surface` (empty fill), `--color-focus`, `--focus-ring`,
+  `--radius-pill`, `--space-4`, `--space-8`, `--space-12`, `--space-16`, `--touch-target`,
+  `--touch-target-min`, `--type-label`, `--type-body`, `--type-meta`, `--border-width`.
+- Do: label the control above the input and tie it with `for` and `id`; label the two ends of the
+  rail in viewer-local time; keep the bounds at the real first and last marked value rather than a
   round clock, so a mark is never drawn where there is no data; floor the first bound and ceil the
-  last to whole minutes so the cursor and the range agree; position each recorded span and each gap
-  from the selected day's segment times, never as one equal cell per hour; merge overlapping camera
-  intervals before writing the disclosure, so the union counts once and no duration exceeds the span
-  it describes; set the readout as the input's `aria-valuetext`, so a screen reader announces a time
-  and not an index; hide the marker layer from assistive technology and repeat its recorded spans as
-  text in the named disclosure; announce the settled value once, not every step of a drag; use native
-  range semantics and no custom key handler, so arrows, Home/End and the page keys behave as the
-  platform defines; set `font-variant-numeric: tabular-nums` on the readout, so the value does not
-  change width and shift its neighbours while the cursor moves; keep the band 44 and the thumb 24.
-- Don't: draw a marked span where the data has none, or round a bound outwards to make the rail look
-  tidier; show a bare, unlabeled coverage box; sum overlapping camera durations, which can claim more
+  last to whole minutes; rasterise the union into hourly cells clipped to those bounds, at most 25
+  on a 25 hour day; fill every recorded cell and leave an empty cell as the track; make adjacent
+  recorded cells touch so contiguous footage is one continuous run; merge overlapping camera
+  intervals before writing the disclosure, so the union counts once; set the readout as the input's
+  `aria-valuetext`; hide the fill layer from assistive technology and repeat its recorded spans as
+  text in the named disclosure; announce the settled value once, not every step of a drag; use
+  native range semantics and no custom key handler; set `font-variant-numeric: tabular-nums` on the
+  readout; keep the band 44 and the thumb 24; keep the disclosure below the picture and closed;
+  draw the review marks inside the same track, keep them inert so the native range keeps every
+  pointer and key action, and repeat every item in the disclosure.
+- Don't: draw a second bar, a separate marker lane or a legend under the slider; draw one stroke per segment,
+  which turns a day into a barcode; draw a marked span where the data has none, or round a bound
+  outwards to make the rail look tidier; sum overlapping camera durations, which can claim more
   recorded time than the window holds; use a state colour for a mark, which would turn presence into
   a health state; promise a finer step than the data supports, which at a day of minutes is one
-  minute and never a second; render marks as one flexed cell per hour, which loses the minute where a
-  span starts or ends; position marks with an inline style, which the content security policy blocks;
-  steal arrow keys from a second arrow-key scope on the same page; add a second thumb or a range
-  selection in v1; use a shadow or a floating tooltip; make the control's only affordance a hover;
-  sit the control over media so it covers the picture, which the 30 percent overlay budget in
-  [the live player island](#live-player-island) forbids at every width.
+  minute and never a second; position marks with an inline style, which the content security policy
+  blocks; add a second thumb or a range selection in v1; use a shadow or a floating tooltip; make the
+  control's only affordance a hover; sit the control over media so it covers the picture, which the
+  30 percent overlay budget in [the live player island](#live-player-island) forbids at every width.
 - Accessibility: visible label, `for` and `id`, `aria-valuetext` in the owner's time format with its
-  zone and offset, a focus ring on the input and not on the marker layer, marks conveyed by position
-  and a text equivalent rather than by colour, and one announcement per settled value.
+  zone, a focus ring on the input, marks conveyed by fill, position and the text disclosure rather
+  than by colour, and one announcement per settled value.
 - Check: Q5, Q6 and Q8 in [the professional test](professional-test.md); the keyboard pass; the
-  greyscale read of the marked spans; the browser check's warning list read by role; and the fixture
-  that draws a day with one span, several spans, and none.
+  greyscale read of the fills and of the solid alert against the striped detection; the browser
+  check's 24-cell unit case; the layout-gap cells; the browser check's warning list read by role; and
+  the fixture that draws a continuous span, spans with a real gap, and none, with review bands inside
+  the same track.
 
 The component is new because nothing in the template set carries a range. The nearest shapes are a
-native radio group, which has no cursor, and the table, which has no continuous axis. Two rules make it
-a design-system asset rather than a one-off: the bounds are the data's bounds, and the readout is the
-only precise value the owner is shown. A rail of 1,440 minutes is about 0.23 pixels per minute at 360 CSS
-pixels and about 0.86 at 1280, so the rail is a coarse control at every acceptance width, never only on
-a phone. Minute precision at the ends is a data question, not a rendering question: the page may name a
-minute only where the bounded queries returned one, and a page that cannot prove a bound does not
-render a bound.
+native radio group, which has no cursor, and the table, which has no continuous axis. Two rules make
+it a design-system asset rather than a one-off: the bounds are the data's bounds, and the readout is
+the only precise value the owner is shown. A rail of 1,440 minutes is about 0.23 pixels per minute at
+360 CSS pixels and about 0.86 at 1280, so the rail is a coarse control at every acceptance width,
+never only on a phone; the coverage is bucketed for the same reason and the text disclosure carries
+the exact ranges.
+
+The bucket width is the readable unit. A full day at 360 CSS pixels leaves about 13.7 pixels per
+hour, so the 2026-12-13 correction kept 24 hourly cells on phone and desktop rather than removing
+the visual strip; the one-camera fixture's three-hour rail shows a one-hour gap at a glance at 360.
+A quarter-hour cell is about 3.4 pixels at 360 and returns to the old noise. The rule for a later
+narrower surface is: when a bucket would be under about 6 CSS pixels, remove the visual coverage and
+keep the text disclosure, do not shrink or subdivide the cells. The fill layer is one SVG inside the
+track, with one `rect` per hourly cell and a fill, not the deleted second-bar SVG and not a stroke per
+segment. It is not a second control.
 
 Playback's own copy of the anatomy, the copy strings and the state sentences are in
 [the Recordings pattern](patterns.md#recordings); this entry owns the control, not the page.

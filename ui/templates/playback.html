@@ -9,8 +9,7 @@
 </section>
 {{else}}
 {{template "timezone-note" .}}
-<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-zone-local="{{if .ZoneLocal}}true{{else}}false{{end}}" data-recordings-retention="{{.Retention}}">Recordings are kept on the recording drive for up to {{.Retention}} days, and older footage can disappear sooner when the drive fills.</p>
-<div class="playback-controls">
+<div class="recordings-controls" data-recordings-zone="{{.Zone}}" data-recordings-zone-local="{{if .ZoneLocal}}true{{else}}false{{end}}" data-recordings-retention="{{.Retention}}">
   <form id="playback-day-form" method="get" action="/ui/recordings" class="playback-day-row">
     <div class="playback-day-field">
       <label for="playback-day">Day</label>
@@ -23,7 +22,7 @@
       <input type="time" id="playback-time" name="time" step="60" value="{{.TimeValue}}" aria-describedby="playback-time-hint" />
     </div>
     <button type="submit" id="playback-show" class="button secondary">Open</button>
-    <p class="hint playback-time-hint" id="playback-time-hint">Leave the time blank to open the latest recording.</p>
+    <p class="visually-hidden" id="playback-time-hint">Leave the time blank to open the latest recording.</p>
   </form>
   {{if or .HasRange .OutOfDay}}
   <div class="playback-readout">
@@ -32,13 +31,31 @@
   </div>
   {{end}}
   {{if .HasRange}}
-  <form id="playback-controls" method="get" action="/ui/recordings" class="playback-range-form" data-playback-day="{{.Day}}" data-playback-start="{{.DayStart}}" data-playback-end="{{.DayEnd}}" data-playback-cursor="{{.Cursor}}" hidden="hidden">
+  <div class="recordings-transport" role="group" aria-label="Recording controls" hidden="hidden">
+    <a id="recordings-back" href="{{.BackURL}}">Back 1 minute</a>
+    <button type="button" id="recordings-play" class="button secondary" hidden="hidden">Pause</button>
+    <a id="recordings-forward" href="{{.ForwardURL}}">Forward 1 minute</a>
+    <a id="recordings-live" href="/ui/live">Live</a>
+  </div>
+  <form id="playback-controls" method="get" action="/ui/recordings" class="playback-range-form" data-playback-day="{{.Day}}" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" data-playback-start="{{.DayStart}}" data-playback-end="{{.DayEnd}}" data-playback-cursor="{{.Cursor}}" hidden="hidden">
     <input type="hidden" name="day" value="{{.Day}}" />
     <input type="hidden" name="start" value="{{.DayStart}}" />
     <input type="hidden" name="end" value="{{.DayEnd}}" />
     <div class="playback-range">
-      <label for="playback-cursor" class="playback-range-label">Recorded time</label>
+      <div class="playback-range-head">
+        <label for="playback-cursor" class="playback-range-label">Recorded time</label>
+        <span class="playback-range-edges">
+          <span class="playback-coverage-edge">{{localTimeClock .RailStart}}</span>
+          <span aria-hidden="true">to</span>
+          <span class="playback-coverage-edge">{{localTimeClock .RailEnd}}</span>
+        </span>
+      </div>
       <div class="playback-rail">
+        <div id="playback-coverage" class="playback-coverage" aria-hidden="true">
+          <svg class="playback-coverage-svg" viewBox="0 0 1000 1" preserveAspectRatio="none" focusable="false">
+            {{range .Coverage}}<rect class="playback-slice" data-hour="{{.Hour}}" data-recorded="{{.Recorded}}" data-label="{{.Label}}" x="{{printf "%.4f" .Left}}" y="0" width="{{printf "%.4f" .Width}}" height="1"></rect>{{end}}
+          </svg>
+        </div>
         {{if .Reviews}}
         <div id="playback-review" class="playback-review" aria-hidden="true" data-review-start="{{.RecordedStart}}" data-review-end="{{.RecordedEnd}}">
           <div class="playback-review-bands">
@@ -50,37 +67,7 @@
         </div>
         {{end}}
         <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" aria-valuetext="{{.Readout}}" />
-        <div class="playback-coverage">
-          <div class="playback-coverage-head">
-            <span class="playback-coverage-label">Recorded coverage</span>
-            <span class="playback-coverage-legend"><span class="playback-coverage-swatch" data-mark="recorded" aria-hidden="true"></span>Recorded</span>
-            <span class="playback-coverage-legend"><span class="playback-coverage-swatch" data-mark="none" aria-hidden="true"></span>No recording</span>
-          </div>
-          <div id="playback-timeline" class="playback-timeline" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" data-start="{{.RecordedStart}}" data-end="{{.RecordedEnd}}" aria-hidden="true">
-            <svg class="playback-timeline-svg" viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
-              {{range .Timeline}}<rect class="playback-span" data-recorded="{{.Recorded}}" data-start="{{.Start}}" data-end="{{.End}}" data-label="{{.Label}}" x="{{printf "%.6f" .Left}}" y="0" width="{{printf "%.6f" .Width}}" height="100"></rect>{{end}}
-              <rect id="playback-playhead" class="playback-playhead" x="0" y="0" width="0.6" height="100"></rect>
-            </svg>
-          </div>
-          <div class="playback-coverage-axis">
-            <span class="playback-coverage-edge">{{localTimeClock .RailStart}}</span>
-            <span class="playback-coverage-edge">{{localTimeClock .RailEnd}}</span>
-          </div>
-        </div>
       </div>
-      {{if .ReviewUnavailable}}<p class="hint playback-review-note" id="playback-review-unavailable">{{.ReviewMessage}}</p>{{else if .Reviews}}<p class="hint playback-review-note" id="playback-review-legend">A band marks an alert or a detection in the recorded time. A solid band is an alert, a striped band is a detection, and a tick marks an hour that has either.</p>{{end}}
-      <details class="disclosure playback-details">
-        <summary>Recorded coverage across all cameras</summary>
-        <ul>
-          {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
-        </ul>
-        {{if .Reviews}}
-        <p class="playback-review-list-label">Alerts and detections</p>
-        <ul class="playback-review-list">
-          {{range .Reviews}}<li><a href="{{.URL}}">{{localTimeClock .At}}, {{.CameraName}}, {{.SeverityLabel}}</a></li>{{end}}
-        </ul>
-        {{end}}
-      </details>
     </div>
   </form>
   {{end}}
@@ -126,21 +113,11 @@
   <div class="form-actions"><a class="button" href="{{.OutOfDayURL}}">Open {{.OutOfDayClock}}</a><a class="button secondary" href="/ui/live">Open live</a></div>
 </section>
 {{else if .HasRange}}
-<div class="recordings-transport" role="group" aria-label="Recording controls" hidden="hidden">
-  <a id="recordings-back" href="{{.BackURL}}">Back 1 minute</a>
-  <button type="button" id="recordings-play" class="button secondary" hidden="hidden">Pause</button>
-  <a id="recordings-forward" href="{{.ForwardURL}}">Forward 1 minute</a>
-  <a id="recordings-live" href="/ui/live">Live</a>
-</div>
-{{if .DegradedText}}<div id="recordings-degraded" class="notice notice-degraded recordings-degraded" hidden="hidden">
-  <p>{{.DegradedText}}</p>
-  {{if .HasUnavailable}}<div class="action-links"><a href="/ui/cameras">Open cameras</a></div>{{end}}
-</div>{{end}}
-<div id="playback-grid" class="live-wall playback-grid" data-layout="{{.Layout}}" data-window-start="{{.Cursor}}" data-window-end="{{.WindowEnd}}" data-now="{{.Now}}" role="group" aria-label="Recorded cameras" hidden="hidden">
+<div id="playback-grid" class="live-wall playback-grid" data-layout="{{.Layout}}" data-playback-window-end="{{.WindowEnd}}" role="group" aria-label="Recorded cameras" hidden="hidden">
   {{range .Tiles}}
-  <article class="live-pane {{.Area}} playback-pane" data-playback-camera="{{.CameraID}}" data-playback-state="{{.State}}" data-playback-gap="{{.GapText}}">
-    {{if .MediaURL}}<video class="playback-video" muted="muted" playsinline="playsinline" preload="none" aria-label="Recorded video from {{.CameraName}}" src="{{.MediaURL}}"></video>{{end}}
-    <div class="playback-state" data-playback-state-text>{{.StateText}}</div>
+  <article class="live-pane {{.Area}} playback-pane" data-playback-camera="{{.CameraID}}" data-playback-state="{{.State}}" data-playback-gap="{{.GapText}}" data-playback-media-start="{{.MediaStart}}">
+    {{if .MediaURL}}<video class="playback-video" muted="muted" playsinline="playsinline" preload="none" draggable="false" aria-label="Recorded video from {{.CameraName}}" src="{{.MediaURL}}"></video>{{end}}
+    <div class="playback-state" data-playback-state-text role="status" aria-live="polite">{{.StateText}}</div>
     <div class="live-pane-content">
       <p class="live-pane-name playback-camera-name">{{.CameraName}}</p>
       <p class="live-pane-note playback-showing" data-playback-showing hidden="hidden"></p>
@@ -148,6 +125,25 @@
   </article>
   {{end}}
 </div>
+{{if .ReviewUnavailable}}<p class="hint playback-review-note" id="playback-review-unavailable">{{.ReviewMessage}}</p>{{else if .Reviews}}<p class="hint playback-review-note" id="playback-review-legend">A band marks an alert or a detection in the recorded time. A solid band is an alert, a striped band is a detection, and a tick marks an hour that has either.</p>{{end}}
+<details class="disclosure playback-details">
+  <summary>Recorded coverage across all cameras</summary>
+  <ul>
+    {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
+  </ul>
+  {{if .Reviews}}
+  <p class="playback-review-list-label">Alerts and detections</p>
+  <ul class="playback-review-list">
+    {{range .Reviews}}<li><a href="{{.URL}}">{{localTimeClock .At}}, {{.CameraName}}, {{.SeverityLabel}}</a></li>{{end}}
+  </ul>
+  {{end}}
+</details>
+<p id="playback-problem" class="alert playback-problem" role="alert" hidden="hidden"></p>
+{{if .DegradedText}}<div id="recordings-degraded" class="notice notice-degraded recordings-degraded" hidden="hidden">
+  <p>{{.DegradedText}}</p>
+  {{if .HasUnavailable}}<div class="action-links"><a href="/ui/cameras">Open cameras</a></div>{{end}}
+</div>{{end}}
+<p class="meta recordings-retention">Recordings are kept for up to {{.Retention}} days.</p>
 {{end}}
 {{end}}
 {{end}}
