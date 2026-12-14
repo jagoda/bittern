@@ -81,6 +81,7 @@ element:
 | `wait` | `selector`; optional `state`; optional `decoded` | Waits for the first element to reach `state` (`attached`, `detached`, `visible`, or `hidden`; default `visible`). With `decoded: true` it then waits for the element to be an `img` that is `complete` with `naturalWidth > 0`. |
 | `pause` | `selector` | Runs the recordings pause check: it waits for a pane to settle, clicks Pause and records the held cursor for the entry's assertions. |
 | `pause-opening` | `selector` (the Pause button) | Clicks Pause while the recorded panes are still opening, then waits for the transport word "Paused"; used by the opening-pause case. |
+| `seek` | `selector` (a minute link) | Follows Back 1 minute or Forward 1 minute and waits for the `at` query to change; used by the back-minute case. |
 | `scrub` | `selector`; `offset` | Moves the range by `offset` seconds and dispatches `input` without settling it, so the screenshot is the scrubbing state. |
 | `cookie` | `selector` (validated but unused); `name`; `value`; optional `path` | Sets a first-party cookie and reloads, used to read a saved wall layout. |
 
@@ -97,20 +98,28 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 
 ## Recordings checks
 
-`tests/browser/recordings.mjs` walks sixteen recordings variants at the four widths: the default
-recorded day, a retained empty day, a typed minute, playing, paused, scrubbing, a four-camera gap, a
-one-camera gap from the saved layout, a minute gap, a stalled segment, a pause during opening, a
-rejected play, out-of-day, outside retention, media unavailable and no JavaScript. It checks the
-day, rail, transport and wall order; that no pane carries a control; the viewer-local time note; the
-default-day landing and the empty-day copy; the typed minute's canonical `at` redirect; the labelled
-"Recorded coverage" rail, its Recorded and No recording keys, its viewer-local start and end labels,
-and the union disclosure across all cameras; the minute-level rail spans and their positions; the gap and camera-unavailable pane
-sentences; the degraded band and its Open cameras action; the stalled and rejected-play named states,
-with no black video box and no "Opening" word; the no-JavaScript surface (day and time controls,
-readout, one Open, the JavaScript sentence, Live; no rail, transport or wall); the saved one-pane
-layout and its rail gap; and the pause URL. Each player-bearing case also reads
-`data-playback-engine` and prints a `NOTE` line with the recorded player paths, so the run states
-whether Chromium used hls.js or native HLS.
+`tests/browser/recordings.mjs` walks eighteen recordings variants at the four widths: the default
+recorded day, a retained empty day, a typed minute, playing, back one minute, the media end, paused,
+scrubbing, a four-camera gap, a one-camera gap from the saved layout, a minute gap, a stalled
+segment, a pause during opening, a rejected play, out-of-day, outside retention, media unavailable
+and no JavaScript.
+It checks the day, time, transport, rail and wall order; that the coverage is one track inside the
+rail, with hourly cells, a fill and no stroke, no second timeline or legend, and a real gap cell in
+the one-camera case; that the readout equals `mediaStart + currentTime` after load and after the
+back-minute seek and that `currentTime` advances while Playing; that the media end holds the last
+frame and offers Play again; that a failed play names "The
+browser could not start the recording." in the status and the alert; that the picture is not
+selectable or draggable, is keyboard reachable after its first frame, keeps its accessible name and
+toggles the transport on a click; that the controls start the picture within 40 percent of 1280x800
+and the 360x800 picture is at least square; that the exact ranges disclosure and the degraded band
+are below the picture and the disclosure starts closed; the viewer-local time note; the default-day
+landing and the empty-day copy; the typed minute's canonical `at` redirect; the union disclosure
+across all cameras; the gap and camera-unavailable pane sentences; the degraded band and its Open
+cameras action; the stalled and rejected-play named states, with no black video box and no
+"Opening" word; the no-JavaScript surface (day and time controls, readout, one Open, the JavaScript
+sentence, Live; no rail, transport or wall); the saved one-pane layout and its rail gap; and the
+pause URL. Each player-bearing case also reads `data-playback-engine` and prints a `NOTE` line with
+the recorded player paths, so the run states whether Chromium used hls.js or native HLS.
 
 Every page that carries a time note is also checked: the note names `Europe/Stockholm`, and every
 visible `time[data-local-time]` keeps a UTC `datetime` while its text is no longer the UTC fallback.
@@ -179,10 +188,10 @@ The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 | desktop | 1280 by 800 |
 | desktop-wide | 1920 by 1080 |
 
-The manifest has 78 screens from 22 routes, so each run checks 312 route-width screens and writes
-312 default full-page screenshots, plus an `-expanded` copy for each screen with a closed
+The manifest has 80 screens from 22 routes, so each run checks 320 route-width screens and writes
+320 default full-page screenshots, plus an `-expanded` copy for each screen with a closed
 disclosure. Four fresh daemons add one status install-in-progress screenshot per width, so the
-review set is 316 images. The `landing` field on the wizard, live and status entries records which device state
+review set is 324 images. The `landing` field on the wizard, live and status entries records which device state
 treats that screen as its default; the routing checks above use the same three states. Thirty-seven
 status variants cover the five overall states, the update card, the typed update start failures, the
 recovery states, and the failed and rolled-back apply banners: factory baseline with an offered

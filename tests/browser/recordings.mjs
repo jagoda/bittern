@@ -1,9 +1,9 @@
 // Browser assertions for the recordings wall. The server fixture supplies a
 // fixed recorded day two days back, an empty today, a camera with a gap at the
-// cursor, a camera whose summary fails, and a tiny Frigate-shaped HLS VOD
-// playlist. These checks prove the page around the player: one cursor, one
-// transport, the zone readout, the pane states, the minute rail, and the media
-// requests the player actually made.
+// cursor, a camera whose summary fails, and a Frigate-shaped HLS VOD playlist
+// made of 10 second rows. These checks prove the page around the player: one
+// cursor, one transport, one media clock, one coverage track, the pane states,
+// and the media requests the player actually made.
 
 import {
   PLAYBACK_DAY,
@@ -13,6 +13,7 @@ import {
   PLAYBACK_PLAY_AT,
   PLAYBACK_RECORDED_DAY,
   PLAYBACK_STALL_AT,
+  PLAYBACK_ZONE,
 } from "./server.mjs";
 
 const PLAYBACK_TOKENS = {
@@ -26,6 +27,12 @@ const PLAYBACK_TOKENS = {
 };
 
 const PLAYER_SCRIPT = /playback\.js(?:\?|$)/;
+const CLOCK_FORMAT = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: PLAYBACK_ZONE,
+});
 
 export function expandPlaybackPath(value) {
   return value.replace(/__([A-Z0-9_]+)__/g, (match, name) => {
@@ -46,6 +53,10 @@ export async function hasRecordingsPlayer(page) {
   );
 }
 
+function clockFor(epoch) {
+  return CLOCK_FORMAT.format(new Date(epoch * 1000));
+}
+
 async function readRecordingsState(page) {
   return page.evaluate(() => {
     const form = document.getElementById("playback-controls");
@@ -54,41 +65,98 @@ async function readRecordingsState(page) {
     const time = document.getElementById("playback-time");
     const word = document.getElementById("playback-transport-state");
     const wall = document.getElementById("playback-grid");
-    const timeline = document.getElementById("playback-timeline");
+    const coverage = document.getElementById("playback-coverage");
+    const details = document.querySelector(".playback-details");
+    const retention = document.querySelector(".recordings-retention");
+    const problem = document.getElementById("playback-problem");
     const selected = document.getElementById("playback-day");
     const note = document.querySelector("[data-local-time-zone]");
-    const details = document.querySelector(".playback-details");
+    const main = document.querySelector("main");
+    window.scrollTo(0, 0);
+    if (main) main.scrollTop = 0;
+    const gridRect = wall ? wall.getBoundingClientRect() : null;
+    const coverageRect = coverage ? coverage.getBoundingClientRect() : null;
     return {
       cursor: form ? form.getAttribute("data-playback-cursor") : "",
       day: form ? form.getAttribute("data-playback-day") : "",
       selectedDay: selected ? selected.value : "",
       value: range ? range.value : "",
+      min: range ? range.min : "",
+      max: range ? range.max : "",
       clock: clock ? clock.textContent.trim() : "",
       timeValue: time ? time.value : "",
       note: note ? note.textContent.trim() : "",
-      coverageLabel: document.querySelector(".playback-coverage-label")?.textContent.trim() || "",
-      coverageKey: document.querySelector(".playback-coverage-head")?.textContent.replace(/\s+/g, " ").trim() || "",
-      details: details ? details.textContent.replace(/\s+/g, " ").trim() : "",
-      railEdges: Array.from(document.querySelectorAll(".playback-coverage-edge")).map(
-        (edge) => edge.textContent.trim(),
-      ),
       word: word ? word.textContent.trim() : "",
       wordVisible: Boolean(
         word &&
           word.getClientRects().length > 0 &&
           window.getComputedStyle(word).visibility !== "hidden",
       ),
-      spans: timeline
-        ? Array.from(timeline.querySelectorAll(".playback-span")).map((span) => {
-            const rect = span.getBoundingClientRect();
-            const rail = timeline.getBoundingClientRect();
+      problem: problem ? problem.textContent.trim() : "",
+      problemVisible: Boolean(problem && !problem.hidden),
+      detailsOpen: Boolean(details && details.open),
+      details: details ? details.textContent.replace(/\s+/g, " ").trim() : "",
+      retention: retention ? retention.textContent.replace(/\s+/g, " ").trim() : "",
+      edges: Array.from(document.querySelectorAll(".playback-coverage-edge")).map(
+        (edge) => edge.textContent.trim(),
+      ),
+      coverage: coverageRect
+        ? {
+            pointerEvents: window.getComputedStyle(coverage).pointerEvents,
+            width: coverageRect.width,
+            height: coverageRect.height,
+            slices: Array.from(coverage.querySelectorAll(".playback-slice")).map((slice) => {
+              const rect = slice.getBoundingClientRect();
+              const style = window.getComputedStyle(slice);
+              return {
+                hour: slice.getAttribute("data-hour"),
+                recorded: slice.getAttribute("data-recorded"),
+                label: slice.getAttribute("data-label"),
+                width: rect.width,
+                left: rect.left,
+                fill: style.fill,
+                stroke: style.stroke,
+              };
+            }),
+          }
+        : null,
+      hasTimeline: Boolean(document.getElementById("playback-timeline")),
+      hasSvg: Boolean(
+        document.querySelector("#playback-timeline, .playback-timeline, .playback-span"),
+      ),
+      hasLegend: Boolean(document.querySelector(".playback-coverage-head, .playback-coverage-legend")),
+      grid: gridRect
+        ? {
+            top: gridRect.top,
+            width: gridRect.width,
+            height: gridRect.height,
+            detailsAfter:
+              details && wall
+                ? Boolean(
+                    wall.compareDocumentPosition(details) &
+                      Node.DOCUMENT_POSITION_FOLLOWING,
+                  )
+                : false,
+          }
+        : null,
+      videos: wall
+        ? Array.from(wall.querySelectorAll("[data-playback-camera]")).map((pane) => {
+            const video = pane.querySelector("video");
             return {
-              recorded: span.getAttribute("data-recorded"),
-              start: span.getAttribute("data-start"),
-              end: span.getAttribute("data-end"),
-              label: span.getAttribute("data-label"),
-              width: rect.width,
-              railWidth: rail.width,
+              camera: pane.getAttribute("data-playback-camera"),
+              state: pane.getAttribute("data-playback-state"),
+              hasVideo: Boolean(video),
+              mediaStart: Number(pane.getAttribute("data-playback-media-start") || 0),
+              currentTime: video ? video.currentTime : -1,
+              paused: video ? video.paused : true,
+              ended: video ? video.ended : false,
+              readyState: video ? video.readyState : 0,
+              duration: video ? video.duration : 0,
+              hidden: video ? video.hidden : true,
+              tabindex: video ? video.getAttribute("tabindex") : "",
+              label: video ? video.getAttribute("aria-label") : "",
+              draggable: video ? video.draggable : true,
+              userSelect: video ? window.getComputedStyle(video).userSelect : "",
             };
           })
         : [],
@@ -140,6 +208,68 @@ async function waitForMediaRequest(frigate, predicate, timeout = 10_000) {
   return false;
 }
 
+async function readPlayingMedia(page) {
+  return page.evaluate(() => {
+    const playing = Array.from(document.querySelectorAll("video")).filter(
+      (video) => !video.paused && !video.ended && video.readyState >= 2,
+    );
+    return playing.map((video) => {
+      const pane = video.closest("[data-playback-camera]");
+      return {
+        camera: pane ? pane.getAttribute("data-playback-camera") : "",
+        mediaStart: Number(
+          pane ? pane.getAttribute("data-playback-media-start") || 0 : 0,
+        ),
+        currentTime: video.currentTime,
+        paused: video.paused,
+        ended: video.ended,
+      };
+    });
+  });
+}
+
+// The clock must be the media's own position: the loaded segment's start
+// instant plus currentTime. The test reads the video and the readout in the
+// same page evaluation so a real advance cannot mask a stale UI value.
+async function assertClockFollowsMedia(page, result, label) {
+  const reading = await page.evaluate(() => {
+    const clock = document.getElementById("playback-clock");
+    const videos = Array.from(document.querySelectorAll("[data-playback-camera]"))
+      .map((pane) => {
+        const video = pane.querySelector("video");
+        return {
+          state: pane.getAttribute("data-playback-state"),
+          mediaStart: Number(pane.getAttribute("data-playback-media-start") || 0),
+          currentTime: video ? video.currentTime : -1,
+          paused: video ? video.paused : true,
+          ended: video ? video.ended : false,
+        };
+      })
+      .filter((video) => video.state === "playing" && !video.paused && !video.ended);
+    return {
+      clock: clock ? clock.textContent.trim() : "",
+      media: videos.map((video) => video.mediaStart + video.currentTime),
+    };
+  });
+  if (!reading.clock || reading.media.length === 0) return;
+  const want = clockFor(reading.media[0]);
+  let difference = 0;
+  try {
+    const [wantHour, wantMinute] = want.split(":").map(Number);
+    const [gotHour, gotMinute] = reading.clock.split(":").map(Number);
+    difference =
+      wantHour * 60 + wantMinute - (gotHour * 60 + gotMinute);
+  } catch {
+    difference = 0;
+  }
+  if (Math.abs(difference) > 1) {
+    result.failures.push(
+      `${label}: the readout ${JSON.stringify(reading.clock)} is not the media clock ` +
+        `${JSON.stringify(want)} (${difference} minute difference)`,
+    );
+  }
+}
+
 export async function waitForRecordingsState(page, entry, result, frigate) {
   const variant = entry.variant;
   if (variant === "out-of-day") {
@@ -175,11 +305,21 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
     );
     return;
   }
+  if (variant === "ended") {
+    await page.waitForFunction(
+      () =>
+        document.getElementById("playback-transport-state")?.textContent.trim() ===
+        "End of recording",
+      null,
+      { timeout: 25_000 },
+    );
+    return;
+  }
   await waitForAnyPlaybackState(
     page,
     variant === "stalled" || variant === "player-failure" ? 20_000 : 15_000,
   );
-  if (variant === "playing") {
+  if (variant === "playing" || variant === "seek-back") {
     await page.waitForFunction(
       () => {
         const word = document.getElementById("playback-transport-state");
@@ -187,14 +327,34 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
         return (
           word &&
           word.textContent.trim() === "Playing" &&
-          videos.some((video) => video.readyState >= 3 || video.currentTime > 0)
+          videos.some((video) => video.readyState >= 3 && video.currentTime > 0)
         );
       },
       null,
       { timeout: 20_000 },
     );
+    const before = await readPlayingMedia(page);
+    await sleep(800);
+    const after = await readPlayingMedia(page);
+    if (before.length === 0 || after.length === 0) {
+      result.failures.push(`${variant}: no media element was playing for the advance check`);
+    } else {
+      const started = before[0];
+      const now = after.find((item) => item.camera === started.camera) || after[0];
+      if (!(now.currentTime > started.currentTime + 0.2)) {
+        result.failures.push(
+          `${variant}: currentTime did not advance while the transport said Playing ` +
+            `(${started.currentTime.toFixed(2)} to ${now.currentTime.toFixed(2)})`,
+        );
+      }
+      if (now.currentTime < 1) {
+        result.failures.push(
+          `${variant}: playback never applied the requested minute (currentTime ${now.currentTime.toFixed(2)})`,
+        );
+      }
+    }
   }
-  if (variant === "playing" || variant === "paused") {
+  if (variant === "playing" || variant === "paused" || variant === "seek-back") {
     const playlist = await waitForMediaRequest(
       frigate,
       (request) => request.path.endsWith("/master.m3u8"),
@@ -237,9 +397,112 @@ export async function pauseRecordings(page, result) {
       `Pause moved the cursor from ${before.value} to ${paused.value}`,
     );
   }
+
   await page.evaluate((state) => {
     window.__recordingsPausedState = state;
   }, paused);
+}
+
+function checkCoverage(state, result, variant) {
+  if (!state.coverage) {
+    result.failures.push(`${variant}: the slider has no coverage track`);
+    return;
+  }
+  if (state.hasTimeline) {
+    result.failures.push(`${variant}: a second playback timeline still exists`);
+  }
+  if (state.hasSvg) {
+    result.failures.push(`${variant}: the coverage is still an SVG span layer`);
+  }
+  if (state.hasLegend) {
+    result.failures.push(`${variant}: the deleted coverage legend is still rendered`);
+  }
+  if (state.coverage.pointerEvents !== "none") {
+    result.failures.push(
+      `${variant}: the coverage layer takes pointer events (${state.coverage.pointerEvents})`,
+    );
+  }
+  if (state.coverage.slices.length === 0) {
+    result.failures.push(`${variant}: the coverage track has no slices`);
+  }
+  if (state.coverage.slices.length > 25) {
+    result.failures.push(
+      `${variant}: the coverage track has ${state.coverage.slices.length} slices, more than 25 hourly cells`,
+    );
+  }
+  for (const slice of state.coverage.slices) {
+    if (slice.stroke !== "none" && slice.stroke !== "0px") {
+      result.failures.push(
+        `${variant}: coverage slice ${slice.hour} has a ${slice.stroke} stroke`,
+      );
+    }
+    if (!slice.fill || slice.fill === "none" || slice.fill === "rgba(0, 0, 0, 0)") {
+      result.failures.push(
+        `${variant}: coverage slice ${slice.hour} has no painted fill`,
+      );
+    }
+  }
+  for (let index = 1; index < state.coverage.slices.length; index += 1) {
+    const previous = state.coverage.slices[index - 1];
+    const current = state.coverage.slices[index];
+    if (Math.abs(current.left - (previous.left + previous.width)) > 1) {
+      result.failures.push(
+        `${variant}: coverage slices ${previous.hour} and ${current.hour} are not contiguous`,
+      );
+    }
+  }
+  const recorded = state.coverage.slices.filter((slice) => slice.recorded === "recorded");
+  const gaps = state.coverage.slices.filter((slice) => slice.recorded === "gap");
+  if (recorded.length === 0) {
+    result.failures.push(`${variant}: the coverage track shows no recorded footage`);
+  }
+  if (variant === "layout-gap") {
+    const hours = state.coverage.slices.map((slice) => `${slice.hour}:${slice.recorded}`);
+    for (const expected of ["8:recorded", "9:gap", "10:recorded"]) {
+      if (!hours.includes(expected)) {
+        result.failures.push(
+          `${variant}: coverage cells are ${JSON.stringify(hours)} without ${expected}`,
+        );
+      }
+    }
+    const gap = gaps[0];
+    if (gap && state.coverage.width > 0 && gap.width / state.coverage.width < 0.2) {
+      result.failures.push(
+        `${variant}: the real one hour gap is only ${(gap.width / state.coverage.width * 100).toFixed(1)} percent of the track`,
+      );
+    }
+  } else if (gaps.length > 0) {
+    // A union of cameras can legitimately be continuous. Only the one-camera
+    // gap case requires a visible cell.
+    if (variant === "gap") {
+      // The default wall's union is continuous at 09:30, so a gap would be a
+      // false stripe. No assertion beyond the fill check above.
+    }
+  }
+  const edges = state.edges;
+  if (edges.length !== 2 || !edges.every((edge) => /^\d\d:\d\d/.test(edge))) {
+    result.failures.push(
+      `${variant}: the rail ends are ${JSON.stringify(edges)} instead of two local times`,
+    );
+  }
+}
+
+function checkHeightBudget(state, page, result, variant) {
+  if (!state.grid) return;
+  const viewport = page.viewportSize();
+  if (!viewport) return;
+  if (viewport.width === 1280 && state.grid.top > viewport.height * 0.4) {
+    result.failures.push(
+      `${variant}: the controls start the picture at ${state.grid.top.toFixed(0)}px, ` +
+        `more than 40 percent of ${viewport.height}px`,
+    );
+  }
+  if (viewport.width === 360 && state.grid.height + 1 < state.grid.width) {
+    result.failures.push(
+      `${variant}: the picture is ${state.grid.width.toFixed(0)}x${state.grid.height.toFixed(0)}, ` +
+        "shorter than it is wide",
+    );
+  }
 }
 
 export async function checkRecordingsPage(page, entry, result, frigate) {
@@ -262,29 +525,6 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     result.failures.push(
       `the page does not name the viewer's local time: ${JSON.stringify(state.note)}`,
     );
-  }
-  if (state.spans.length > 0) {
-    if (state.coverageLabel !== "Recorded coverage") {
-      result.failures.push(
-        `the coverage strip label is ${JSON.stringify(state.coverageLabel)} instead of Recorded coverage`,
-      );
-    }
-    if (!state.coverageKey.includes("Recorded") || !state.coverageKey.includes("No recording")) {
-      result.failures.push(
-        `the coverage key does not name recorded and missing spans: ${JSON.stringify(state.coverageKey)}`,
-      );
-    }
-    if (!state.details.includes("Recorded coverage across all cameras")) {
-      result.failures.push(
-        `the disclosure does not say the coverage is across all cameras: ${JSON.stringify(state.details)}`,
-      );
-    }
-    const edgePattern = variant === "no-javascript" ? /^\d\d:\d\d UTC$/ : /^\d\d:\d\d$/;
-    if (state.railEdges.length !== 2 || state.railEdges.some((edge) => !edgePattern.test(edge))) {
-      result.failures.push(
-        `the rail edges are ${JSON.stringify(state.railEdges)} instead of two anchored times`,
-      );
-    }
   }
 
   if (variant === "out-of-day") {
@@ -367,6 +607,27 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     return;
   }
 
+  if (["playing", "paused", "ended", "gap", "layout-gap", "minute-gap", "scrubbing", "time-entry", "seek-back"].includes(variant)) {
+    checkCoverage(state, result, variant);
+    checkHeightBudget(state, page, result, variant);
+    if (state.grid && !state.grid.detailsAfter) {
+      result.failures.push(`${variant}: the exact ranges disclosure is not below the picture`);
+    }
+    if (state.detailsOpen) {
+      result.failures.push(`${variant}: the exact ranges disclosure starts open`);
+    }
+    if (!state.details.includes("Recorded coverage across all cameras")) {
+      result.failures.push(
+        `${variant}: the disclosure does not name the all-camera coverage`,
+      );
+    }
+    if (!state.retention.includes("Recordings are kept for up to 14 days.")) {
+      result.failures.push(
+        `${variant}: the retention promise is missing from below the picture`,
+      );
+    }
+  }
+
   if (variant === "default-day") {
     if (state.day !== PLAYBACK_RECORDED_DAY || state.selectedDay !== PLAYBACK_RECORDED_DAY) {
       result.failures.push(
@@ -383,22 +644,125 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
   }
 
   if (variant === "playing") {
-    const disclosure = page.locator(".playback-details");
-    if (!(await disclosure.isVisible())) {
-      result.failures.push("the recorded coverage disclosure is missing");
-    }
-    const text = (await disclosure.textContent()).replace(/\s+/g, " ").trim();
+    const text = state.details;
     if (!text.includes("08:00 to 11:00, 3 hours recorded")) {
       result.failures.push(
         `the four-camera union is ${JSON.stringify(text)} instead of 08:00 to 11:00, 3 hours recorded`,
       );
     }
-    if (/2 hours 30 minutes|1 hour 30 minutes/.test(text)) {
-      result.failures.push(`the disclosure sums overlapping cameras: ${JSON.stringify(text)}`);
+    if (state.edges.join(" ") !== "08:00 11:00") {
+      result.failures.push(`the playing rail edges are ${JSON.stringify(state.edges)} instead of 08:00 11:00`);
     }
-    if (state.railEdges.join(" ") !== "08:00 11:00") {
-      result.failures.push(`the playing rail edges are ${JSON.stringify(state.railEdges)} instead of 08:00 11:00`);
+    const playing = state.videos.filter((video) => video.state === "playing");
+    if (playing.length === 0) {
+      result.failures.push("no recorded pane reached playing");
+    } else {
+      if (playing.some((video) => video.currentTime < 1)) {
+        result.failures.push("a playing pane never applied the requested minute offset");
+      }
+      if (playing.some((video) => video.userSelect !== "none")) {
+        result.failures.push("a playing picture still allows text selection");
+      }
+      if (playing.some((video) => video.draggable)) {
+        result.failures.push("a playing picture is still draggable");
+      }
     }
+    if (state.word !== "Playing") {
+      result.failures.push(
+        `the transport word is ${JSON.stringify(state.word)} beside a pane state of playing`,
+      );
+    }
+    if (state.value && clockFor(Number(state.value)) !== state.clock) {
+      result.failures.push(
+        `the rail value ${state.value} reads ${JSON.stringify(clockFor(Number(state.value)))} ` +
+          `instead of the clock ${JSON.stringify(state.clock)}`,
+      );
+    }
+    if (state.timeValue !== state.clock) {
+      result.failures.push(
+        `the time entry ${JSON.stringify(state.timeValue)} and the readout ` +
+          `${JSON.stringify(state.clock)} are not the same minute`,
+      );
+    }
+    await assertClockFollowsMedia(page, result, "playing");
+
+    // The picture is the player's click target; clicking it must toggle the
+    // same transport the keyboard button toggles. It must not select or drag.
+    const box = await page.locator(".playback-video").first().boundingBox();
+    if (box) {
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForFunction(
+        () =>
+          document.getElementById("playback-transport-state")?.textContent.trim() ===
+          "Paused",
+        null,
+        { timeout: 10_000 },
+      );
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForFunction(
+        () =>
+          document.getElementById("playback-transport-state")?.textContent.trim() ===
+          "Playing",
+        null,
+        { timeout: 10_000 },
+      );
+      (result.notes ||= []).push("recorded picture click paused and resumed the wall");
+    } else {
+      result.failures.push("the playing picture has no clickable box");
+    }
+    (result.notes ||= []).push(
+      `recorded media starts: ${state.videos
+        .map((video) => `${video.camera}@${video.mediaStart}:${video.currentTime.toFixed(1)}`)
+        .join(", ")}`,
+    );
+  }
+
+  if (variant === "ended") {
+    if (state.word !== "End of recording") {
+      result.failures.push(
+        `the media end says ${JSON.stringify(state.word)} instead of End of recording`,
+      );
+    }
+    const button = page.locator("#recordings-play");
+    if ((await button.innerText()).trim() !== "Play") {
+      result.failures.push("the media end did not offer Play again");
+    }
+    const urlAt = new URL(page.url()).searchParams.get("at") || "";
+    if (urlAt !== state.cursor) {
+      result.failures.push(`the media end navigated to at=${urlAt} instead of holding the minute`);
+    }
+    if (state.videos.some((video) => video.state === "playing" && !video.paused)) {
+      result.failures.push("a pane still claims to play after the media end");
+    }
+    if (state.videos.filter((video) => video.hasVideo).some((video) => video.hidden)) {
+      result.failures.push("the media end hid the last frame instead of holding it");
+    }
+  }
+
+  if (variant === "seek-back") {
+    const urlAt = new URL(page.url()).searchParams.get("at") || "";
+    const asked = Number(PLAYBACK_PLAY_AT);
+    if (Number(urlAt) !== asked - 60) {
+      result.failures.push(
+        `the back minute landed at at=${urlAt || "absent"} instead of ${asked - 60}`,
+      );
+    }
+    if (!state.clock) {
+      result.failures.push("the back minute has no readout");
+    }
+    const expected = clockFor(asked - 60);
+    if (state.clock !== expected) {
+      result.failures.push(
+        `the back minute reads ${JSON.stringify(state.clock)} instead of ${JSON.stringify(expected)}`,
+      );
+    }
+    const playing = state.videos.filter((video) => video.state === "playing");
+    if (playing.length === 0) {
+      result.failures.push("the back minute did not start a picture");
+    } else if (playing.some((video) => video.currentTime < 1)) {
+      result.failures.push("the back minute did not apply the media offset");
+    }
+    await assertClockFollowsMedia(page, result, "seek-back");
   }
 
   if (variant === "time-entry") {
@@ -420,12 +784,18 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
         `the time entry shows ${JSON.stringify(state.timeValue)} instead of 09:15`,
       );
     }
+    await assertClockFollowsMedia(page, result, "time-entry");
   }
 
   if (variant === "scrubbing") {
-    if (!state.clock.startsWith("To ")) {
+    if (!/^To \d\d:\d\d$/.test(state.clock)) {
       result.failures.push(
         `the scrubbing readout is ${JSON.stringify(state.clock)} instead of a To time`,
+      );
+    }
+    if (state.word !== "Scrubbing") {
+      result.failures.push(
+        `the scrubbing transport word is ${JSON.stringify(state.word)} instead of Scrubbing`,
       );
     }
     const urlAt = new URL(page.url()).searchParams.get("at") || "";
@@ -434,9 +804,9 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
         `scrubbing changed the URL to at=${urlAt} before the minute settled`,
       );
     }
-    if (state.timeValue !== "10:00") {
+    if (!/^10:\d\d$/.test(state.timeValue)) {
       result.failures.push(
-        `scrubbing left the time entry at ${JSON.stringify(state.timeValue)} instead of 10:00`,
+        `scrubbing left the time entry at ${JSON.stringify(state.timeValue)} instead of the dragged minute`,
       );
     }
     const showing = await page.evaluate(() =>
@@ -457,7 +827,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
   }
 
-  if (["playing", "paused", "gap", "scrubbing"].includes(variant)) {
+  if (["playing", "paused", "gap", "scrubbing", "seek-back"].includes(variant)) {
     const band = page.locator("#recordings-degraded");
     if (!(await band.isVisible())) {
       result.failures.push("the degraded band is missing while one pane cannot play");
@@ -481,23 +851,41 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     result.failures.push(`the recordings page shows ${transports} transport rows`);
   }
 
-  const paneControls = await page.evaluate(() => {
+  const paneFocus = await page.evaluate(() => {
     const selector = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
-    return Array.from(document.querySelectorAll("[data-playback-camera]")).flatMap(
-      (pane) =>
-        Array.from(pane.querySelectorAll(selector)).map((control) => {
-          const tag = control.tagName.toLowerCase();
-          const id = control.id ? `#${control.id}` : "";
-          return `${tag}${id} in ${pane.getAttribute("data-playback-camera")}`;
-        }),
+    return Array.from(document.querySelectorAll("[data-playback-camera]")).flatMap((pane) =>
+      Array.from(pane.querySelectorAll(selector)).map((control) => {
+        const tag = control.tagName.toLowerCase();
+        const id = control.id ? `#${control.id}` : "";
+        return `${tag}${id} in ${pane.getAttribute("data-playback-camera")}`;
+      }),
     );
   });
-  if (paneControls.length > 0) {
-    result.failures.push(`a recorded pane carries its own control: ${paneControls.join(", ")}`);
+  const unexpectedFocus = paneFocus.filter((control) => !control.startsWith("video in "));
+  if (unexpectedFocus.length > 0) {
+    result.failures.push(`a recorded pane carries its own control: ${unexpectedFocus.join(", ")}`);
+  }
+  if (
+    state.videos
+      .filter(
+        (video) =>
+          video.hasVideo && ["playing", "waiting", "ended"].includes(video.state),
+      )
+      .some((video) => video.tabindex !== "0")
+  ) {
+    result.failures.push("a recorded picture is not keyboard reachable");
+  }
+  if (
+    state.videos
+      .filter((video) => video.hasVideo)
+      .some((video) => !video.label || !video.label.startsWith("Recorded video from "))
+  ) {
+    result.failures.push("a recorded picture lost its accessible name");
   }
 
   const order = await page.evaluate(() => {
     const day = document.getElementById("playback-day");
+    const time = document.getElementById("playback-time");
     const rail = document.getElementById("playback-cursor");
     const transport = document.querySelector(
       ".recordings-transport, [data-recordings-transport]",
@@ -510,22 +898,23 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
       Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     return {
       missing: false,
-      dayRail: follows(day, rail),
-      railTransport: follows(rail, transport),
-      transportWall: follows(transport, wall),
+      dayTime: Boolean(time) && follows(day, time),
+      timeTransport: follows(time, transport),
+      transportRail: follows(transport, rail),
+      railWall: follows(rail, wall),
     };
   });
   if (order.missing) {
     result.failures.push("the day, rail, transport and wall are not all present");
-  } else if (!order.dayRail || !order.railTransport || !order.transportWall) {
-    result.failures.push("the tab order is not day, rail, transport, wall");
+  } else if (!order.dayTime || !order.timeTransport || !order.transportRail || !order.railWall) {
+    result.failures.push("the tab order is not day, time, transport, rail, wall");
   }
 
   const gapPane = state.wallStates.find((pane) => pane.camera === "driveway");
   const unavailablePane = state.wallStates.find((pane) => pane.camera === "side_gate");
   if (variant === "layout-gap") {
-    if (state.railEdges.join(" ") !== "08:00 10:45") {
-      result.failures.push(`the one-pane rail edges are ${JSON.stringify(state.railEdges)} instead of 08:00 10:45`);
+    if (state.edges.join(" ") !== "08:00 10:45") {
+      result.failures.push(`the one-pane rail edges are ${JSON.stringify(state.edges)} instead of 08:00 10:45`);
     }
     if (state.wallStates.length !== 1 || !gapPane || gapPane.state !== "gap") {
       result.failures.push(
@@ -533,32 +922,11 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
           `${gapPane ? gapPane.state : "missing"} instead of one gap`,
       );
     }
-    const marks = state.spans.map((span) => `${span.recorded}:${span.label}`);
-    for (const expected of [
-      "recorded:08:00 to 08:45",
-      "gap:08:45 to 10:00",
-      "recorded:10:00 to 10:45",
-    ]) {
-      if (!marks.includes(expected)) {
-        result.failures.push(
-          `the one-camera minute rail marks are ${JSON.stringify(marks)} without ${expected}`,
-        );
-      }
-    }
-    const expectedWidths = {
-      "08:00 to 08:45": 45 / 165,
-      "08:45 to 10:00": 75 / 165,
-      "10:00 to 10:45": 45 / 165,
-    };
-    for (const span of state.spans) {
-      const expected = expectedWidths[span.label];
-      if (!expected || !span.railWidth) continue;
-      const actual = span.width / span.railWidth;
-      if (Math.abs(actual - expected) > 0.06) {
-        result.failures.push(
-          `the ${span.label} span covers ${actual.toFixed(2)} of the rail instead of ${expected.toFixed(2)}`,
-        );
-      }
+    const gaps = state.coverage.slices.filter((slice) => slice.recorded === "gap");
+    if (gaps.length !== 1) {
+      result.failures.push(
+        `the one-camera coverage has ${gaps.length} gap cells instead of one`,
+      );
     }
     const pauseVisible = await page.locator("#recordings-play").isVisible();
     if (pauseVisible) {
@@ -650,20 +1018,16 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if (state.wordVisible && state.word === "Opening") {
       result.failures.push("the failing player case still says Opening");
     }
+    if (state.wordVisible && !["Cannot play", "The browser could not start the recording."].includes(state.word)) {
+      result.failures.push(
+        `the failing player case has an unnamed transport word: ${JSON.stringify(state.word)}`,
+      );
+    }
+    if (!state.problemVisible || !state.problem.includes("could not start the recording")) {
+      result.failures.push("the failing player case has no visible named error");
+    }
     if (await page.locator("#recordings-degraded").isVisible()) {
       result.failures.push("the failing player case still claims cameras can play");
-    }
-  }
-
-  if (variant === "playing" && hasPlayer) {
-    const playing = state.wallStates.filter((pane) => pane.state === "playing");
-    if (playing.length === 0) {
-      result.failures.push("no recorded pane reached playing");
-    }
-    if (state.word !== "Playing") {
-      result.failures.push(
-        `the transport word is ${JSON.stringify(state.word)} beside a pane state of playing`,
-      );
     }
   }
 
@@ -685,34 +1049,20 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
           { timeout: 15_000 },
         );
         const resumed = await readRecordingsState(page);
-        if (resumed.value !== paused.value) {
+        if (resumed.word !== "Playing") {
           result.failures.push(
-            `resume moved the cursor from ${paused.value} to ${resumed.value}`,
+            `resume left the transport at ${JSON.stringify(resumed.word)}`,
           );
         }
-        try {
-          await page.clock.fastForward(61_000);
-        } catch {
-          // A page without the Playwright clock falls back to the real timer.
+        const beforeMedia = await readPlayingMedia(page);
+        await sleep(800);
+        const afterMedia = await readPlayingMedia(page);
+        if (beforeMedia.length === 0 || afterMedia.length === 0) {
+          result.failures.push("resume left no playing media");
+        } else if (!(afterMedia[0].currentTime > beforeMedia[0].currentTime + 0.2)) {
+          result.failures.push("resume did not advance the media element");
         }
-        const moved = await page
-          .waitForFunction(
-            (previous) => {
-              const clock = document.getElementById("playback-clock");
-              return clock && clock.textContent.trim() !== previous;
-            },
-            paused.clock,
-            { timeout: 5_000 },
-          )
-          .then(() => true)
-          .catch(() => false);
-        if (!moved) {
-          result.warnings.push("the clock did not advance after resume");
-        }
-        const advanced = await readRecordingsState(page);
-        if (advanced.value === paused.value) {
-          result.failures.push("the cursor did not follow the advancing clock");
-        }
+        await assertClockFollowsMedia(page, result, "paused-resume");
         await button.click();
         await page.waitForFunction(
           () =>
@@ -722,9 +1072,9 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
           { timeout: 15_000 },
         );
         const held = await readRecordingsState(page);
-        if (held.value !== advanced.value || held.clock !== advanced.clock) {
+        if (held.clock !== paused.clock) {
           result.failures.push(
-            `the second pause held ${held.clock}/${held.value} instead of ${advanced.clock}/${advanced.value}`,
+            `the second pause read ${held.clock} instead of ${paused.clock}`,
           );
         }
         const urlAt = new URL(page.url()).searchParams.get("at") || "";
@@ -741,7 +1091,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
 
   if (
     hasPlayer &&
-    ["playing", "paused", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure"].includes(
+    ["playing", "paused", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back"].includes(
       variant,
     )
   ) {

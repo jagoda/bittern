@@ -2030,9 +2030,11 @@ body.live-wall-page main {
   block-size: var(--space-24);
 }
 
-/* Recordings page (ADR 0043, ADR 0044). One cursor, one transport and one
-   wall. The panes reuse the live wall geometry and area names; the page adds
-   only the control band and the recorded minute readout. */
+/* Recordings page (ADR 0043, ADR 0044). One cursor, one transport, one
+   compact toolbar and one wall. The panes reuse the live wall geometry and
+   area names; the page adds the toolbar, the recorded minute readout and the
+   one coverage track. The control card is deliberately not a card: the
+   picture is the primary content and the controls must not take its room. */
 body.recordings-page {
   min-block-size: 100dvh;
 }
@@ -2044,48 +2046,50 @@ body.recordings-page .site-footer {
 body.recordings-page main {
   display: flex;
   flex-direction: column;
-  gap: var(--space-16);
+  gap: var(--space-8);
   min-inline-size: 0;
+  padding-block: var(--space-16) var(--space-24);
 }
 
 body.recordings-page h1 {
-  margin-block-end: 0;
+  margin-block: 0;
 }
 
-.playback-controls {
+body.recordings-page .timezone-note {
+  margin: 0;
+}
+
+.recordings-controls {
   display: flex;
   flex-direction: column;
-  gap: var(--space-12);
+  gap: var(--space-8);
   min-inline-size: 0;
-  margin: 0;
-  padding: var(--space-16);
-  border: var(--border-width) solid var(--color-border-subtle);
-  border-radius: var(--radius-surface);
-  background: var(--color-surface);
 }
 
 .playback-day-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--space-8);
+  gap: var(--space-8) var(--space-12);
   min-inline-size: 0;
   margin: 0;
 }
 
-.playback-range-form {
-  min-inline-size: 0;
-  margin: 0;
-}
-
-.playback-day-field,
-.playback-time-field {
+.playback-day-field {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 calc(var(--measure-control) / 2);
   flex-direction: column;
   gap: var(--space-4);
   min-inline-size: 0;
   max-inline-size: var(--measure-control);
+}
+
+.playback-time-field {
+  display: flex;
+  flex: 0 1 calc(var(--measure-control) / 3);
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
 }
 
 .playback-day-field label,
@@ -2099,7 +2103,6 @@ body.recordings-page h1 {
 .playback-time-field input {
   inline-size: 100%;
   min-block-size: var(--touch-target);
-  max-inline-size: var(--measure-control);
   padding: var(--space-8) var(--space-12);
   border: var(--border-width) solid var(--color-border-control);
   border-radius: var(--radius-control);
@@ -2108,13 +2111,14 @@ body.recordings-page h1 {
   font: var(--type-body);
 }
 
-.playback-time-hint {
-  flex-basis: 100%;
-  margin: 0;
-}
-
 .playback-day-row .button {
   flex: none;
+}
+
+.playback-time-hint {
+  flex: 0 1 auto;
+  margin: 0;
+  max-inline-size: var(--measure-hint);
 }
 
 .playback-readout {
@@ -2123,6 +2127,10 @@ body.recordings-page h1 {
   align-items: baseline;
   gap: var(--space-4) var(--space-12);
   min-inline-size: 0;
+}
+
+.playback-problem {
+  margin: 0;
 }
 
 .playback-transport-word,
@@ -2134,184 +2142,6 @@ body.recordings-page h1 {
 
 .playback-clock {
   font-variant-numeric: tabular-nums;
-}
-
-.playback-range {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-inline-size: 0;
-}
-
-.playback-range-label {
-  margin: 0;
-}
-
-.playback-rail {
-  display: grid;
-  gap: var(--space-4);
-  min-inline-size: 0;
-}
-
-#playback-cursor {
-  inline-size: 100%;
-  block-size: var(--touch-target);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-#playback-cursor::-webkit-slider-runnable-track {
-  block-size: var(--space-4);
-  border-radius: var(--radius-pill);
-  background: var(--color-border-subtle);
-}
-
-#playback-cursor::-webkit-slider-thumb {
-  inline-size: var(--touch-target-min);
-  block-size: var(--touch-target-min);
-  margin-block-start: calc(-1 * (var(--space-8) + var(--border-width) * 2));
-  border: var(--border-width) solid var(--color-border-control);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-#playback-cursor::-moz-range-track {
-  block-size: var(--space-4);
-  border-radius: var(--radius-pill);
-  background: var(--color-border-subtle);
-}
-
-#playback-cursor::-moz-range-thumb {
-  inline-size: var(--touch-target-min);
-  block-size: var(--touch-target-min);
-  border: var(--border-width) solid var(--color-border-control);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface);
-}
-
-.playback-coverage {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-inline-size: 0;
-}
-
-.playback-coverage-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-4) var(--space-12);
-  min-inline-size: 0;
-}
-
-.playback-coverage-label {
-  font: var(--type-label);
-}
-
-.playback-coverage-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-  color: var(--color-text-muted);
-  font: var(--type-meta);
-  white-space: nowrap;
-}
-
-.playback-coverage-swatch {
-  inline-size: var(--space-16);
-  block-size: var(--space-8);
-  border: var(--border-width) solid var(--color-border-control);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-}
-
-.playback-coverage-swatch[data-mark="recorded"] {
-  background: var(--color-text);
-}
-
-.playback-coverage-swatch[data-mark="none"] {
-  border-block-style: dashed;
-}
-
-.playback-coverage-axis {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-8);
-  color: var(--color-text-muted);
-  font: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-.playback-coverage-edge {
-  white-space: nowrap;
-}
-
-.playback-timeline {
-  position: relative;
-  display: block;
-  inline-size: 100%;
-  block-size: var(--touch-target-min);
-  min-inline-size: 0;
-  overflow: hidden;
-  border: var(--border-width) solid var(--color-border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-}
-
-.playback-timeline-svg {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-}
-
-.playback-span {
-  min-inline-size: 0;
-}
-
-.playback-span[data-recorded="recorded"] {
-  fill: var(--color-text);
-}
-
-.playback-span[data-recorded="gap"] {
-  fill: var(--color-surface);
-  stroke: var(--color-border-control);
-  stroke-width: var(--border-width);
-  stroke-dasharray: var(--space-4) var(--space-4);
-  vector-effect: non-scaling-stroke;
-}
-
-.playback-playhead {
-  fill: var(--color-text);
-  stroke: var(--color-surface);
-  stroke-width: calc(var(--border-width) * 2);
-  vector-effect: non-scaling-stroke;
-}
-
-.playback-details {
-  margin: var(--space-8) 0 0;
-}
-
-.playback-details > summary {
-  display: flex;
-  align-items: center;
-  min-block-size: var(--touch-target);
-  color: var(--color-link);
-  font: var(--type-label);
-  cursor: pointer;
-}
-
-.playback-details ul {
-  max-inline-size: var(--measure-prose);
-  margin: 0;
-  padding-inline-start: var(--space-24);
-  font: var(--type-body);
 }
 
 .recordings-transport {
@@ -2330,14 +2160,6 @@ body.recordings-page h1 {
   display: none;
 }
 
-.recordings-degraded {
-  margin-block: 0;
-}
-
-.recordings-degraded p {
-  margin-block-end: var(--space-8);
-}
-
 .recordings-transport a {
   display: inline-flex;
   align-items: center;
@@ -2351,11 +2173,160 @@ body.recordings-page h1 {
   padding-block: var(--space-8);
 }
 
+.playback-range-form {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.playback-range {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.playback-range-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-12);
+  min-inline-size: 0;
+}
+
+.playback-range-label {
+  margin: 0;
+}
+
+.playback-range-edges {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  color: var(--color-text-muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The coverage is the slider's own track. The range input keeps its native
+   keyboard and pointer behaviour; the painted track sits behind the thumb and
+   takes no pointer events. The two layers share one grid cell, so the fill
+   always lines up with the value the thumb sets. */
+.playback-rail {
+  position: relative;
+  display: grid;
+  align-items: center;
+  block-size: var(--touch-target);
+  min-inline-size: 0;
+}
+
+.playback-coverage {
+  grid-area: 1 / 1;
+  display: block;
+  block-size: var(--space-8);
+  min-inline-size: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  pointer-events: none;
+}
+
+.playback-coverage-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.playback-slice {
+  stroke: none;
+}
+
+.playback-slice[data-recorded="recorded"] {
+  fill: var(--color-text);
+}
+
+.playback-slice[data-recorded="gap"] {
+  fill: var(--color-surface);
+}
+
+#playback-cursor {
+  grid-area: 1 / 1;
+  z-index: 1;
+  inline-size: 100%;
+  block-size: var(--touch-target);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#playback-cursor::-webkit-slider-runnable-track {
+  block-size: var(--space-8);
+  border-radius: var(--radius-pill);
+  background: transparent;
+}
+
+#playback-cursor::-webkit-slider-thumb {
+  inline-size: var(--touch-target-min);
+  block-size: var(--touch-target-min);
+  margin-block-start: calc(-1 * ((var(--touch-target-min) - var(--space-8)) / 2 + var(--border-width)));
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#playback-cursor::-moz-range-track {
+  block-size: var(--space-8);
+  border-radius: var(--radius-pill);
+  background: transparent;
+}
+
+#playback-cursor::-moz-range-thumb {
+  inline-size: var(--touch-target-min);
+  block-size: var(--touch-target-min);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+}
+
+.playback-details {
+  margin: 0;
+}
+
+.playback-details ul {
+  max-inline-size: var(--measure-prose);
+  margin: 0;
+  padding-inline-start: var(--space-24);
+  font: var(--type-body);
+}
+
+.recordings-retention {
+  margin: 0;
+}
+
+.recordings-degraded {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-16);
+  margin-block: 0;
+  padding: var(--space-8) var(--space-12);
+}
+
+.recordings-degraded p {
+  margin: 0;
+}
+
 .playback-grid {
   inline-size: 100%;
   min-inline-size: 0;
   flex: 0 0 auto;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 1 / 1;
 }
 
 .playback-video {
@@ -2365,6 +2336,20 @@ body.recordings-page h1 {
   block-size: 100%;
   background: var(--color-text);
   object-fit: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+.playback-video:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.playback-pane {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .playback-state {
@@ -2386,55 +2371,52 @@ body.recordings-page h1 {
   display: none;
 }
 
-@media (max-width: 44rem) {
-  .playback-day-field {
-    flex-basis: 100%;
-    max-inline-size: none;
-  }
-}
-
 @media (min-width: 64rem) {
   body.recordings-page {
-    block-size: 100dvh;
-    min-block-size: 0;
+    block-size: auto;
+    min-block-size: 100dvh;
   }
 
   body.recordings-page main {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     min-block-size: 0;
-    padding-block: var(--space-16) var(--space-24);
-    overflow-y: auto;
+    padding-block: var(--space-16);
+    overflow: visible;
   }
 
-  .playback-controls {
+  .recordings-controls {
     display: grid;
-    grid-template-columns: minmax(0, var(--measure-control)) minmax(0, 1fr);
-    column-gap: var(--space-24);
-    row-gap: var(--space-12);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "day readout transport"
+      "range range range";
     align-items: start;
-  }
-
-  .playback-day-row,
-  .playback-readout {
-    grid-column: 1;
+    column-gap: var(--space-16);
+    row-gap: var(--space-8);
   }
 
   .playback-day-row {
-    grid-row: 1;
+    grid-area: day;
   }
 
   .playback-readout {
-    grid-row: 2;
+    grid-area: readout;
+    align-self: center;
+  }
+
+  .recordings-transport {
+    grid-area: transport;
+    align-self: center;
+    justify-content: flex-end;
   }
 
   .playback-range-form {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-area: range;
   }
 
   .playback-grid {
     flex: 1 1 auto;
-    min-block-size: 0;
+    min-block-size: 50dvh;
     aspect-ratio: auto;
   }
 }

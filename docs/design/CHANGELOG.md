@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-12-12
-- Status: Accepted; v0.31 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-12-13
+- Status: Accepted; v0.32 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,35 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.32: 2026-12-13
+
+- Class: component and pattern implementation, corrected field and player behaviour
+- What changed: the recordings [time range and marked spans](components.md#time-range-and-marked-spans)
+  now paints recorded coverage into the slider's own 8 px track as 24 hourly cells on a normal day
+  (25 on a fall-back day), with a fill and no per-segment stroke. The second coverage bar, its caption, its Recorded/No recording
+  key, its playhead and its SVG are removed. The fill layer is one SVG inside the track, not a
+  second control: it takes no pointer events, sits behind the thumb, and contiguous cells touch.
+  The [Recordings](patterns.md#recordings) pattern adds PB15 to PB18: the media element's position
+  is the one clock, the transport follows media events and names a failed load, the picture is not
+  selectable and is clickable, and the controls sit in one compact toolbar with the picture starting
+  within 40 percent of 1280x800 and a square picture at 360x800. The exact ranges disclosure and the
+  degraded band move below the picture. The [time display](patterns.md#time-display) pattern adds T9:
+  a recorded readout derives from the loaded segment's start instant plus `currentTime`, not a
+  wall-clock timer. `ui/README.md` records the player contract.
+- Why: [the appliance run on `app-beta-00000f`](../notes/2026-12-13-recordings-player-defects.md)
+  found four defects, not a style preference: the coverage bar was hundreds of one-pixel stripes,
+  a stalled Safari picture still read "Playing" with a Pause button because the transport ran on a
+  timer, the readout said 10:28 while the frame said 10:19:43, and the card and transport pushed the
+  wall below the fold at 1280x800. Two earlier passes moved the spans and renamed the legend; the
+  second bar was the defect.
+- Evidence: the note's four diagnoses and the browser cases in `tests/browser/recordings.mjs`:
+  a 24-cell unit case, the one-camera gap cells, readout and media agreement after load and after
+  the back-minute seek, `currentTime` advancing while Playing, the named stalled/player-failure
+  state, the picture click, the 40 percent budget at 1280x800 and the square picture at 360x800.
+  The browser run at 360x800, 390x844, 1280x800 and 1920x1080 passed with 0 failures and wrote the
+  screenshots read for this entry. Safari itself is not available in the container; the note says
+  what the native-HLS choice is based on and how a reader can reproduce the stall.
 
 ## v0.31: 2026-12-12
 

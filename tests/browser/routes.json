@@ -167,6 +167,24 @@
     "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
+    "variant": "seek-back",
+    "actions": [
+      {
+        "action": "seek",
+        "selector": "#recordings-back"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "ended"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
     "variant": "paused",
     "actions": [
       {

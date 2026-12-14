@@ -173,26 +173,32 @@ export const PLAYBACK_OLD_DAY = new Date(
 // back_garden stops at 10:30 so the play minute is a gap inside a recorded hour.
 // A disabled camera is not in liveCameras at all, so it cannot produce the
 // unavailable pane; the stub failure is the state the page can render.
+// Segments start three seconds into the wall minute so the media element's
+// currentTime is not zero at the selected cursor. The end trim keeps the
+// documented gap boundaries exactly on the minute. The 10 second rows are the
+// shape a real recording service writes, not one row per hour.
+const PLAYBACK_SEGMENT_OFFSET = 3;
+const PLAYBACK_SEGMENT_SECONDS = 10;
 const PLAYBACK_CAMERAS = {
   front_door: {
     segments: [
       [8, 0, 9, 0],
       [9, 0, 10, 0],
-      [10, 0, 11, 0],
+      [10, 0, 11, 0, 6],
     ],
   },
   driveway: {
     segments: [
-      [8, 0, 8, 45],
-      [10, 0, 10, 45],
+      [8, 0, 8, 45, 3],
+      [10, 0, 10, 45, 3],
     ],
   },
   side_gate: { unavailable: true },
   back_garden: {
     segments: [
-      [8, 0, 8, 30],
-      [9, 0, 9, 30],
-      [10, 0, 10, 30],
+      [8, 0, 8, 30, 3],
+      [9, 0, 9, 30, 3],
+      [10, 0, 10, 30, 3],
     ],
   },
 };
@@ -203,24 +209,31 @@ function playbackSegmentsFor(camera, after, before) {
     return [];
   }
   const segments = [];
-  for (const [startHour, startMinute, endHour, endMinute] of fixture.segments) {
-    const start = playbackEpoch(startHour, startMinute);
-    const end = playbackEpoch(endHour, endMinute);
-    if (start < before && end > after) {
-      segments.push({ start_time: start, end_time: end });
+  for (const [startHour, startMinute, endHour, endMinute, endTrim = 0] of fixture.segments) {
+    const start = playbackEpoch(startHour, startMinute) + PLAYBACK_SEGMENT_OFFSET;
+    const end = playbackEpoch(endHour, endMinute) + PLAYBACK_SEGMENT_OFFSET - endTrim;
+    for (let segmentStart = start; segmentStart < end; segmentStart += PLAYBACK_SEGMENT_SECONDS) {
+      const segmentEnd = Math.min(segmentStart + PLAYBACK_SEGMENT_SECONDS, end);
+      if (segmentStart < before && segmentEnd > after) {
+        segments.push({ start_time: segmentStart, end_time: segmentEnd });
+      }
     }
   }
   return segments;
 }
 
 async function loadPlaybackFixture() {
-  const [master, index, init, segment] = await Promise.all([
+  const segmentNames = Array.from(
+    { length: 8 },
+    (_, index) => `seg-${index + 1}-v1-a1-x3.m4s`,
+  );
+  const [master, index, init, ...segments] = await Promise.all([
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "master.m3u8")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "index-v1-a1.m3u8")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "init.mp4")),
-    readFile(path.join(PLAYBACK_FIXTURE_DIR, "segment-0.m4s")),
+    ...segmentNames.map((name) => readFile(path.join(PLAYBACK_FIXTURE_DIR, name))),
   ]);
-  return { master, index, init, segment };
+  return { master, index, init, segments };
 }
 
 // A tiny Frigate stand-in for the recordings page and media proxy. It answers
@@ -292,7 +305,13 @@ export async function startFrigateStub() {
     );
     if (vodMatch) {
       const file = decodeURIComponent(vodMatch[4]);
-      const stalled = Number(vodMatch[2]) === Number(PLAYBACK_STALL_AT);
+      const windowStart = Number(vodMatch[2]);
+      const windowEnd = Number(vodMatch[3]);
+      // Only the playlist that begins at the stall minute is delayed. Later
+      // windows can contain that minute by coincidence and must still play.
+      const stalled =
+        windowStart <= Number(PLAYBACK_STALL_AT) &&
+        Number(PLAYBACK_STALL_AT) - windowStart < 30;
       if (file === "master.m3u8") {
         send(200, "application/vnd.apple.mpegurl", fixtures.master);
         return;
@@ -310,13 +329,22 @@ export async function startFrigateStub() {
         send(200, "video/mp4", fixtures.init);
         return;
       }
-      if (stalled && /^seg-\d+-v1(?:-a1)?(?:-x3)?\.m4s$/.test(file)) {
-        const timer = setTimeout(() => send(200, "video/mp4", fixtures.segment), 20_000);
-        timer.unref();
+      const segmentMatch = file.match(/^seg-(\d+)-v1(?:-a1)?(?:-x3)?\.m4s$/);
+      if (segmentMatch) {
+        const index = Math.min(
+          Math.max(Number(segmentMatch[1]) - 1, 0),
+          fixtures.segments.length - 1,
+        );
+        if (stalled && index === 0) {
+          const timer = setTimeout(() => send(200, "video/mp4", fixtures.segments[index]), 20_000);
+          timer.unref();
+          return;
+        }
+        send(200, "video/mp4", fixtures.segments[index]);
         return;
       }
-      if (/^(?:segment-\d+\.m4s|seg-\d+-v1(?:-a1)?(?:-x3)?\.m4s)$/.test(file)) {
-        send(200, "video/mp4", fixtures.segment);
+      if (/^segment-\d+\.m4s$/.test(file)) {
+        send(200, "video/mp4", fixtures.segments[0]);
         return;
       }
     }

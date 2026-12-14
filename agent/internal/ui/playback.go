@@ -41,6 +41,7 @@ type recordingTile struct {
 	StateText  string
 	GapText    string
 	MediaURL   string
+	MediaStart int64
 }
 
 // recordingDayOption is one entry in the day picker. Start and End are the
@@ -69,12 +70,26 @@ type recordingRailSpan struct {
 	Width    float64
 }
 
+// recordingCoverageBucket is one fixed-width cell of the slider's coverage
+// track. Seconds is the cell's share of the recorded extent; Recorded is
+// "recorded" or "gap". The cell is hourly, so a minute inside an hour never
+// becomes a stripe of its own.
+type recordingCoverageBucket struct {
+	Hour     int
+	Recorded string
+	Seconds  int64
+	Left     float64
+	Width    float64
+	Label    string
+}
+
 // recordingsView is the whole recordings page data.
 type recordingsView struct {
 	Cameras  []config.Camera
 	Tiles    []recordingTile
 	Days     []recordingDayOption
 	Timeline []recordingRailSpan
+	Coverage []recordingCoverageBucket
 
 	Day           string
 	Cursor        int64
@@ -353,6 +368,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.Timeline = buildPlaybackRailSpans(intervals, firstMinute, recordedEnd, dayStart)
+	view.Coverage = buildPlaybackCoverageBuckets(intervals, firstMinute, recordedEnd, dayStart)
 
 	windowEnd := playbackWindowEnd(cursor, now.Unix())
 	view.HasRange = true
@@ -375,13 +391,19 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		case !recording.available:
 			tile.State = "unavailable"
 			tile.StateText = fmt.Sprintf("%s is not available.", recording.camera.Name)
-		case playbackSegmentsCoverMinute(recording.segments, cursor):
+		default:
 			// The selected minute must carry media for this camera. An hour
 			// summary is too coarse: a gap inside a recorded hour is still a
 			// gap, and the page must not render an Opening player for it.
+			segment, covered := playbackCoveringSegment(recording.segments, cursor)
+			if !covered {
+				break
+			}
+			mediaStart := playbackMediaStart(segment, cursor, windowEnd)
 			tile.State = "loading"
 			tile.StateText = fmt.Sprintf("Loading recording at %s.", localCursor.Format("15:04"))
-			tile.MediaURL = playbackMediaURL(recording.camera.ID, cursor, windowEnd)
+			tile.MediaStart = mediaStart
+			tile.MediaURL = playbackMediaURL(recording.camera.ID, mediaStart, windowEnd)
 		}
 		view.Tiles = append(view.Tiles, tile)
 	}
@@ -529,8 +551,11 @@ func buildPlaybackRailSpans(intervals []playbackInterval, start, end int64, dayS
 		spans = append(spans, span)
 	}
 	for _, interval := range intervals {
-		from := int64(math.Floor(interval.Start))
-		to := int64(math.Ceil(interval.End))
+		// The control is minute-granular. Round the span bounds to the same
+		// minute grid so the text and the rail label cannot disagree at an
+		// eight second segment boundary.
+		from := playbackRoundMinute(int64(math.Floor(interval.Start)))
+		to := playbackCeilMinute(int64(math.Ceil(interval.End)))
 		if from < start {
 			from = start
 		}
@@ -555,18 +580,100 @@ func buildPlaybackRailSpans(intervals []playbackInterval, start, end int64, dayS
 	return spans
 }
 
-// playbackSegmentsCoverMinute reports whether any segment overlaps the
-// selected minute. A segment that ends exactly at the minute is not coverage.
-func playbackSegmentsCoverMinute(segments []playbackSegment, minute int64) bool {
-	end := minute + 60
+// buildPlaybackCoverageBuckets rasterises the merged intervals into hourly
+// cells clipped to the recorded extent. A cell is recorded when any footage
+// overlaps it; a gap is shown only when a whole cell has no footage. The cell
+// count is at most the day's wall-clock hours (25 on a fall-back day), so a
+// track never becomes a stripe per segment.
+func buildPlaybackCoverageBuckets(intervals []playbackInterval, start, end int64, dayStart time.Time) []recordingCoverageBucket {
+	if end <= start || len(intervals) == 0 {
+		return nil
+	}
+	location := dayStart.Location()
+	first := time.Unix(start, 0).In(location)
+	hourStart := time.Date(first.Year(), first.Month(), first.Day(), first.Hour(), 0, 0, 0, location)
+	total := float64(end - start)
+	buckets := make([]recordingCoverageBucket, 0, 25)
+	for hourStart.Unix() < end {
+		bucketStart := hourStart.Unix()
+		if bucketStart < start {
+			bucketStart = start
+		}
+		bucketEnd := hourStart.Add(time.Hour).Unix()
+		if bucketEnd > end {
+			bucketEnd = end
+		}
+		if bucketEnd <= bucketStart {
+			hourStart = hourStart.Add(time.Hour)
+			continue
+		}
+		covered := false
+		for _, interval := range intervals {
+			if interval.Start < float64(bucketEnd) && interval.End > float64(bucketStart) {
+				covered = true
+				break
+			}
+		}
+		recorded := "gap"
+		if covered {
+			recorded = "recorded"
+		}
+		buckets = append(buckets, recordingCoverageBucket{
+			Hour:     hourStart.In(location).Hour(),
+			Recorded: recorded,
+			Seconds:  bucketEnd - bucketStart,
+			Left:     float64(bucketStart-start) / total * 1000,
+			Width:    float64(bucketEnd-bucketStart) / total * 1000,
+			Label: fmt.Sprintf(
+				"%s to %s",
+				time.Unix(bucketStart, 0).In(location).Format("15:04"),
+				time.Unix(bucketEnd, 0).In(location).Format("15:04"),
+			),
+		})
+		hourStart = hourStart.Add(time.Hour)
+	}
+	return buckets
+}
+
+// playbackCoveringSegment returns the latest recording row that contains the
+// selected minute. The latest start wins when rows overlap, because that is
+// the row whose file the VOD request can begin at without a long clipFrom.
+func playbackCoveringSegment(segments []playbackSegment, minute int64) (playbackSegment, bool) {
+	var best playbackSegment
+	found := false
 	for _, segment := range segments {
 		start := int64(math.Floor(segment.StartTime))
 		finish := int64(math.Ceil(segment.EndTime))
-		if start < end && finish > minute {
-			return true
+		if start > minute || finish <= minute {
+			continue
+		}
+		if !found || start > int64(math.Floor(best.StartTime)) {
+			best = segment
+			found = true
 		}
 	}
-	return false
+	return best, found
+}
+
+// playbackMediaStart is the first instant the VOD playlist can be asked for
+// without exceeding the media window ceiling. It is the covering recording
+// row's start when it fits; otherwise the earliest instant inside the ceiling.
+// The browser computes the wall clock from this instant plus currentTime.
+func playbackMediaStart(segment playbackSegment, cursor, windowEnd int64) int64 {
+	start := int64(math.Floor(segment.StartTime))
+	if start > cursor {
+		start = cursor
+	}
+	if windowEnd-start > playbackMediaMaxWindow {
+		start = windowEnd - playbackMediaMaxWindow
+	}
+	if start > cursor {
+		start = cursor
+	}
+	if start < 0 {
+		start = 0
+	}
+	return start
 }
 
 func playbackDurationLabel(seconds int64) string {
