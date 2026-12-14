@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-12-12
-- Status: Accepted; v0.31 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-12-14
+- Status: Accepted; v0.33 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,46 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.33: 2026-12-14
+
+- Class: pattern
+- What changed: accepted [ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md) and
+  added amendment EV1, [the events flow](flows.md#the-events-flow-amendment-ev1).
+  [flows.md](flows.md) gains the `/ui/events` map entry, the signed-in destination row, the header
+  entry between Recordings and Configuration, three transition rows, the linkability row and the
+  amendment section. The events list is day-scoped and newest first, plays a review item inline
+  through the existing HLS range proxy, and draws hour-aggregated review bands on the recordings
+  rail. [copy.md](copy.md#glossary) gains the owner term "Event" and "Events".
+- Why: a new destination and a new transition set are a flow change under the pattern class, and the
+  change adds a route, a review read through the agent and a marker layer on the existing rail. The
+  ADR owns the destination, the media path and the bands; the screen pattern entry lands with the
+  frontend change.
+- Evidence: [ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md),
+  [the events review note](../notes/2026-12-14-events-review.md),
+  [OQ-62](../open-questions.md#register) to [OQ-65](../open-questions.md#register), and
+  [BIT-024](../plan/implementation-plan.md#bit-024-event-list-and-review). The `/ui/events` surface
+  landed on 2026-12-14 with the day list, the thumbnail proxy, the shared review read and the inline
+  clip, and the recordings rail draws the review bands. The four-width browser run is the evidence;
+  no screenshot is committed while [OQ-28](../open-questions.md#register) is open.
+
+## v0.32: 2026-12-14
+
+- Class: pattern
+- What changed: accepted [ADR 0048](../adr/0048-owner-configuration-plane.md) and made flows
+  amendment S1, [the configuration flow](flows.md#the-configuration-flow-amendment-s1), binding.
+  [flows.md](flows.md) carries the amendment without the provisional label, and its map entry,
+  destination row, nav rule N6, transition row and linkability row are part of the accepted layer.
+- Why: the ADR's follow-up asks for the amended flow's version at acceptance, and
+  [the evolution](evolution.md#cadence) step 4 requires a decided provisional choice to be updated in
+  the document and recorded in the changelog. The plane's schema version 4, migration and renders
+  landed, so the flow that serves it is binding rather than a target.
+- Evidence: [ADR 0048](../adr/0048-owner-configuration-plane.md),
+  [the config plane slice note](../notes/2026-12-14-config-plane-slice.md),
+  [OQ-61](../open-questions.md#register), and
+  [BIT-026](../plan/implementation-plan.md#bit-026-camera-detector-and-owner-configuration). The
+  `/ui/configuration` surface landed on 2026-12-14 with the five curated settings and the
+  camera-preserving applier; the four-width browser run is the evidence.
 
 ## v0.31: 2026-12-12
 

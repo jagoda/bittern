@@ -40,6 +40,7 @@ parentheses, on that surface, for example "Hardware address (MAC)".
 | Camera added in this setup, not applied yet | pending camera, draft camera, staged camera | Yes, as "not applied yet" | No | Yes | Yes |
 | Picture, test picture | snapshot, latest.jpg, JPEG | Yes | No | Yes | Yes |
 | Recording, recordings page | segment, recording segment, recording range, clip, VOD, HLS, playback | Yes, as "recording" and "Recordings"; "Playback" is internal and never primary copy | No | Yes | Yes |
+| Event, events page | review item, review segment, Frigate event | Yes, as "event" and "Events"; the severity words are "alert" and "detection" | No | Yes | Yes |
 | Recording service | Frigate | Yes, as "recording service"; never "Frigate" | No | Yes, with its version | Yes |
 | Stream, stream port, stream path | RTSP, RTSP port, RTSP path, rtsp_url | Yes | No | Parenthetical | Yes |
 | Bittern's camera search | discovery, ONVIF, WS-Discovery, ARP, DHCP lease | Yes, as "search" or "find" | No | Yes | Yes |

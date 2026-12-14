@@ -3,8 +3,8 @@
 - Date: 2026-11-18; updated 2026-12-05
 - Status: Accepted. The token and component layer underneath these patterns is implemented in
   `ui/static/bittern.css` and the templates. The pattern rules remain the review target where the
-  current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) remains
-  proposed.
+  current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) is binding
+  from v0.6.
 - Applies to: the first-run wizard, the add-and-list step, status, camera list and detail, camera
   edit, a long-running operation, a destructive action, the live wall, the recordings wall, and a
   degraded or error state.

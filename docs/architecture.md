@@ -18,8 +18,9 @@ A Bittern appliance sits between a house LAN, a private camera segment, and opti
   exposed on `lan0`; 8971
   binds to loopback, and deliberate support access uses the planned tailnet-only `tailscale serve`
   path in [BIT-022](plan/implementation-plan.md#bit-022-tailscale-remote-access-and-frigate-ui-support-path).
-  Live view, event review, playback and camera settings are planned as Bittern UI surfaces in
-  BIT-023 to BIT-026, with the tailnet-only Frigate UI as the interim verification path described in
+  Live view, event review, playback, camera settings and the owner configuration plane are planned
+  as Bittern UI surfaces in BIT-023 to BIT-026, with the tailnet-only Frigate UI as the interim
+  verification path described in
   [the NVR and Tailscale note](notes/2026-11-15-nvr-tailscale-interim-path.md). Robust ONVIF
   profiles, PTZ, and field interoperability follow in
   [BIT-027](plan/implementation-plan.md#bit-027-robust-onvif-profiles-ptz-and-field-interoperability).
@@ -124,7 +125,7 @@ Trust: low is unprivileged and network-facing, medium is reduced, high is root-e
 
 | Component | Runs as | Responsibility | Trust |
 | --- | --- | --- | --- |
-| `bittern-ui` | Unprivileged systemd service | First run, onboarding, live view, status, updates, logs, support bundle, reset; calls the agent API | Low |
+| `bittern-ui` | Unprivileged systemd service | First run, onboarding, configuration, live view, status, updates, logs, support bundle, reset; calls the agent API | Low |
 | `bitternd` | Root systemd service | Schema, rendering, apply and rollback, discovery, health, update client, reset, authenticated media proxy | High |
 | `bittern first-boot` | Root oneshot before `bitternd` | Identity, secrets, TLS certificate, minimal config, first apply, completion marker | High |
 | `bittern` CLI | Caller privileges | Operator and debug front end over the same agent API | High when root |
@@ -193,7 +194,7 @@ On a fresh install, `bittern first-boot` runs as a root oneshot after local file
 `bitternd`. It detects hardware, reuses or generates identity and secrets, creates the TLS
 certificate, writes a minimal `appliance.yaml`, renders and applies the first generation, and writes
 `<state-root>/first-boot.json` only after commit. A missing marker after power loss runs the same
-idempotent path again. With schema version 3, first boot writes the detected NIC match, detector, and
+idempotent path again. With schema version 4, first boot writes the detected NIC match, detector, and
 video decode fields into `appliance.yaml`; the renderer owns `10-lan0.link` and `10-cam0.link` when a
 match is configured.
 

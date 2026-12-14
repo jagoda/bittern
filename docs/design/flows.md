@@ -1,9 +1,14 @@
 # Flows
 
-- Date: 2026-11-21; updated 2026-12-05
+- Date: 2026-11-21; updated 2026-12-14
 - Status: Accepted as design system v0.3 on 2026-11-21
   ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)), with amendments P1 and P3; the acceptance
-  is recorded as v0.6 in [CHANGELOG.md](CHANGELOG.md). The token, component and fact-row layer is
+  is recorded as v0.6 in [CHANGELOG.md](CHANGELOG.md). Amendment S1, the configuration flow, is
+  binding from 2026-12-14 on the acceptance of
+  [ADR 0048](../adr/0048-owner-configuration-plane.md), and is recorded as v0.32 in the changelog.
+  Amendment EV1, the events flow, is binding from 2026-12-14 on the acceptance of
+  [ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md), and is recorded as v0.33.
+  The token, component and fact-row layer is
   implemented in `ui/static/bittern.css` and the templates; this flow layer is binding for routes,
   entries, exits, redirects and destinations, and descriptive for the wording of copy. The camera
   step's multi-camera destinations are specified in [the camera step](#the-camera-step) and
@@ -83,6 +88,9 @@ appear in [the transition contract](#the-transition-contract).
 |   `-- {camera}          one camera, full width
 |-- recordings            persistent, signed in, one wall
 |   `-- media             media proxy, session required
+|-- events                persistent, signed in, one day, newest first
+|   `-- media             thumbnail proxy, session required
+|-- configuration         persistent, signed in, one curated document
 `-- error                 any failure or unknown path
 ```
 
@@ -119,6 +127,8 @@ without that session is not the state it names.
 | `/ui/cameras` | Show every managed camera, its state, and the path to edit, test, or remove it. | Header; status "Manage cameras"; done "Manage cameras"; edit save; remove confirm; edit and remove cancel. | Camera edit; remove; snapshot action; status; setup today. | Persistent |
 | `/ui/live` and `/ui/live/{camera}` | Show one camera live, or the latest snapshot when the stream cannot start, with a picker when more than one camera exists and one line of camera state. | Header when at least one camera is configured; the device landing when a camera is configured; live picker; a camera name from another live destination; direct. | Another camera; the main or sub profile; status; sign-in when the session ends. | Persistent |
 | `/ui/recordings` | Show the camera wall at one retained minute, move that single minute, and leave for live. | Header when at least one camera is configured; a bookmark or pasted `?day=&start=&end=&at=`; the session `next` after a sign-in that interrupted playback; direct. | Live; the day control; status when the recordings cannot be read; the camera list when a camera is unavailable; sign-in when the session ends. | Persistent; the viewer-local day's explicit start and end instants and the minute are the query string. |
+| `/ui/events` | Show what happened on one day, newest first, and play one review item inline at its start. | Header `Events` after the first run once a camera has applied recordings; the recordings page's `Events` link carrying the visible day; a bookmark or pasted `?day=`; direct. | Recordings at the visible day; status when the review list cannot be read; sign-in when the session ends. | Persistent; the day is the query string. |
+| `/ui/configuration` | Show the curated reversible configuration and change it in one apply: the time zone, recording mode, clip capture, retention, automatic camera management, and detection and events. | Header `Configuration` after the first run completes; status; direct. | The same destination on apply, with the applied generation; status; the configuration reset destination for destructive changes; sign-in when the session ends. | Persistent; the route is the whole state. |
 | `/ui/status/updates/recovery` | Confirm one recovery action for a stuck update, name its effect, and state what is not touched. | Status update card's recovery action when a stuck state exists; direct. | Status on confirm or cancel; status when the state cleared. | Transient to the current status document. |
 | `/ui/status/updates/rollback` | Confirm one manual rollback, name its target, and state that configuration and recordings are not reverted. | Status update card "Roll back" when a target exists; direct. | Status on confirm or cancel; status when no target exists. | Persistent while the target exists; the confirmation is transient to the current status document. |
 | `/ui/cameras/{id}/edit` | Change one camera with its current values and one apply action. | Camera card "Edit". | Camera list on save or cancel; the same destination on a validation or apply failure. | Transient, object scoped |
@@ -201,10 +211,10 @@ destination (M6).
 | Search empty | Step, add form | "Bittern found no camera on cam0", in words that do not claim the network is empty, with the manual fields and "Search again". | Enter the address by hand, search again | No |
 | Search failed | Step, add form | An alert naming what failed: no answer on cam0, a search that ran a moment ago, or a search that could not start. The manual fields and "Search again" stay. | Enter the address by hand, search again | No |
 | Add failed validation | Step, add form | The error summary, the field errors, every value kept except the sign-in, and a sentence saying the sign-in must be entered again. | Correct the field, add again | No |
-| Settings failed validation | Settings | The error summary and the field errors for that camera only, with every value kept except the sign-in and a sentence saying it must be entered again. No other camera changes. | Correct the field, save again | No |
+| Camera settings failed validation | Camera settings | The error summary and the field errors for that camera only, with every value kept except the sign-in and a sentence saying it must be entered again. No other camera changes. | Correct the field, save again | No |
 | A camera the appliance refused at apply | Review, that camera's card | The refusal names the camera, says nothing on the appliance has changed, and says what to correct. Every other camera's card is unchanged, and the apply action stays available. | Correct that camera, apply again | No |
-| The camera is not in this list | Settings | It names the camera and says it is not in this setup's list, and that nothing was changed. | Open cameras | No |
-| Session lost | Step, settings | A named restart state that says the pending list was cleared and that nothing was applied. | Add camera, Open status | No |
+| The camera is not in this list | Camera settings | It names the camera and says it is not in this setup's list, and that nothing was changed. | Open cameras | No |
+| Session lost | Step, camera settings | A named restart state that says the pending list was cleared and that nothing was applied. | Add camera, Open status | No |
 
 The missing-camera state is required by the object-shaped URL. The session-lost state is
 [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)'s
@@ -222,7 +232,7 @@ message, with BIT-029 rendering the cleared list inside it. Today a new session 
 | Continue to review | `POST /ui/wizard/camera/continue` 303s to `/ui/wizard/review` when the list has at least one camera, and to the step with the empty state when it does not ([wizard.go](../../agent/internal/ui/wizard.go), `enterCamera`; [routes.go](../../agent/internal/ui/routes.go)). `verified`. | 303 to `/ui/wizard/review` when the list has at least one camera; otherwise the step re-renders with the empty state and the add action focused. Owning ticket: BIT-029. |
 | Apply refused one camera | The operation records the refusal and 303s to `/ui/wizard/result`, which names the camera by name and address in its alert and says nothing on the appliance has changed; the review shows the refusal on that camera's card until that camera changes or the next apply starts ([applier.go](../../agent/internal/ui/applier.go), `newSetupValidationError`; [wizard.go](../../agent/internal/ui/wizard.go), `runApplyOperation`, `reviewData`; [operation_result.html](../../ui/templates/operation_result.html), [review.html](../../ui/templates/review.html)). `verified` by `TestApplyValidationFailureNamesTheCamera`. | The same. The review is the destination that corrects one camera, so it is where the refusal is fixed; the separate add destination remains BIT-029's. |
 | Review, change cameras | Review's "Change cameras" links to `/ui/wizard/camera`, and each camera group's "Change settings" links to `/ui/wizard/camera/{ref}/settings?from=review` ([review.html](../../ui/templates/review.html), the camera group). `verified`. | "Change cameras" links to the step, and each camera group's "Change settings" links to that camera's settings destination. Owning ticket: BIT-029. |
-| Settings back and save | Both return to the destination the settings was opened from: the step from a row, the review from a group. `verified`. | Both return to the destination the settings was opened from: the step from a row, the review from a group. Owning ticket: BIT-029. |
+| Camera settings back and save | Both return to the destination the settings was opened from: the step from a row, the review from a group. `verified`. | Both return to the destination the settings was opened from: the step from a row, the review from a group. Owning ticket: BIT-029. |
 
 #### Rules that follow from per-camera settings
 
@@ -260,6 +270,7 @@ map, not a stepper, and not a set of shortcuts to a flow that has already finish
 | N3 | One name per destination, matching its title and its primary action. |
 | N4 | The header is not the wizard stepper. The step count lives in the flow, not in the site header. |
 | N5 | A flow that has completed is absent from the header, not disabled and not renamed. |
+| N6 | A completed first run offers the configuration destination, not `Setup`. Reversible changes go through the configuration destination; destructive changes go through reset, reached from the configuration destination or status, not as a header entry of its own. |
 
 ### What the header shows
 
@@ -268,8 +279,8 @@ map, not a stepper, and not a set of shortcuts to a flow that has already finish
 | Signed out | Brand | Every other route redirects to the gate, so no navigation entry is offered. |
 | Setup required | Brand, Set up | `/ui/setup` is the only served destination until the administrator exists. |
 | Signed in, setup incomplete | Brand, Setup, Cameras, Status, Sign out | The first run is the current job, and the camera list shows what has been entered. `Setup` points at the current step. Live is absent because no applied camera exists yet. |
-| Signed in, complete, no camera | Brand, Cameras, Status, Sign out | There is no live view to open and no first-run work left. |
-| Signed in, complete, at least one camera | Brand, Cameras, Live, Recordings, Status, Sign out | Setup is gone permanently. Camera changes go through the list; reconfiguration is a reset. Recordings is offered with Live because its empty and unavailable states are the page's job, the same reading of N1 the status page takes for a missing drive. |
+| Signed in, complete, no camera | Brand, Cameras, Configuration, Status, Sign out | There is no live view to open and no first-run work left. Configuration is offered because its job exists without a camera. |
+| Signed in, complete, at least one camera | Brand, Cameras, Live, Recordings, Configuration, Status, Sign out, with `Events` between Recordings and Configuration once a camera has applied recordings | Setup is gone permanently. Camera changes go through the list; reversible configuration goes through Configuration, and destructive changes through reset. Recordings is offered with Live because its empty and unavailable states are the page's job, the same reading of N1 the status page takes for a missing drive. Events is offered once a camera has applied recordings, because before that it has no source to list; it sits between the wall it reads and the configuration that changes what is recorded. |
 
 The current destination is marked with `aria-current="page"` on its header link, and the current
 link gains weight and a stronger underline. The header is rendered only for an authenticated
@@ -284,7 +295,8 @@ marker exists, `Live` only when `appliance.yaml` has at least one camera, and th
 carries `aria-current="page"`. The login and setup gates render no navigation links. The
 implementation is the resolver in `agent/internal/ui/landing.go`, the header in
 [`base.html`](../../ui/templates/base.html), and the `ShowSetupNav` and `ShowLiveNav` values set in
-`render` ([ui.go](../../agent/internal/ui/ui.go)).
+`render` ([ui.go](../../agent/internal/ui/ui.go)). The `Configuration` entry has no
+route in this build and is not rendered; it is a target of amendment S1.
 
 ### The `Setup` destination after the first run
 
@@ -301,13 +313,124 @@ What replaces it:
 | --- | --- |
 | Change a camera | Camera list, then camera edit ([W7](patterns.md#first-run-wizard) and [E9](patterns.md#edit-form)). |
 | Add another camera | Camera list, once [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) lands the add path. |
-| Change the network, storage, or identity | Configuration reset ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)), not the first-run wizard. |
+| Change the time zone, recording, retention, automatic camera management, or detection | Configuration (amendment S1, [ADR 0048](../adr/0048-owner-configuration-plane.md)). |
+| Change the network or storage, or clear the camera inventory | Configuration reset ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)), not the first-run wizard. |
 | Recover the administrator password | Factory reset ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)), not setup. |
 | See the appliance | Status. |
 | Reach the first-run wizard again | The header does not offer it after setup completes. The direct route remains for the current build. |
 
 The navigation and the setup marker are implemented in this change. The wizard itself still has
 no configured check, which remains [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer).
+
+### The configuration flow (amendment S1)
+
+Binding from 2026-12-14 on the acceptance of
+[ADR 0048](../adr/0048-owner-configuration-plane.md), and recorded as v0.32 in
+[CHANGELOG.md](CHANGELOG.md). This section, the map entry, the destination row, N6 and the
+`Configuration` header entries stand together. The reset route in the table above is not conditional
+on the ADR and is not removed.
+
+The destination is `/ui/configuration`, titled "Configuration". It is persistent: it renders the
+current configuration and the applied generation from appliance state and the route. It is not the
+wizard, it does not depend on the wizard session, and it never clears the camera inventory.
+
+**Entry.** The header `Configuration` entry after the first run completes, the status page, and a
+direct URL. No entry is offered while setup is incomplete, because the first run owns those values.
+
+**One apply.** The page groups the curated values into sections and has one filled action,
+"Apply configuration". The action follows [copy.md](copy.md#sentence-rules): "Apply" is the product
+verb
+for writing a configuration, and the button names the object. The destination's one decision is the
+curated document. A validation failure re-renders the same destination at 422 with the values; an
+apply failure returns to the destination, names the failing step and the restored generation, and a
+reload does not repeat the apply. An apply that runs as an operation follows the
+[BIT-014](../plan/implementation-plan.md#bit-014-long-running-operation-progress) operation view and
+returns here. One apply also means one invalid section blocks every other change, including a valid
+time-zone change; the trade is recorded in
+[ADR 0048](../adr/0048-owner-configuration-plane.md#consequences).
+
+**Exit and persistent result.** A completed apply 303s to `/ui/configuration`. The destination
+shows the applied generation and apply time from the apply record, so a reload, a bookmark and a
+second tab show the same result. A one-shot flash is not the result. The other exit is the
+configuration reset destination for a destructive change
+([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)),
+with the difference stated before the link: configuration keeps the cameras, identity and secrets;
+reset does not. A retention or recording-mode change can still prune footage, so that warning belongs
+before the apply, not with the reset link. The reset link is deferred until
+[BIT-010](../plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton) lands the
+destination; until then the page must not claim or offer reset.
+
+**Linkability.** Persistent under F8. The route is the whole state, so it is safe to bookmark and
+share. The page has no object id and no query state.
+
+What this flow does not decide: the meaning of clip length versus retention
+([OQ-57](../open-questions.md#register)), the recording mode set
+([OQ-58](../open-questions.md#register)), the scope of automatic camera management
+([OQ-59](../open-questions.md#register)), whether detection off also stops events and alerts
+([OQ-60](../open-questions.md#register)), and the final header placement and the `Setup` removal
+([OQ-61](../open-questions.md#register), [OQ-32](../open-questions.md#register)
+and [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)).
+The reset destination and its routes remain
+[BIT-010](../plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton)'s and
+are not specified here.
+
+### The events flow (amendment EV1)
+
+Binding from 2026-12-14 on the acceptance of
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md), and recorded as v0.33 in
+[CHANGELOG.md](CHANGELOG.md). This section, the map entry, the destination row, the header entry, the
+transition rows and the linkability row stand together. ADR 0044's one wall and one cursor are not
+changed.
+
+The destination is `/ui/events`, titled "Events". It is persistent: it renders the day from the route
+and the review list from appliance state. It is not a variant of the recordings wall, and it does not
+add a camera-scoped recordings destination.
+
+**Entry.** The header `Events` entry after the first run completes, once a camera has applied
+recordings; the recordings page's `Events` link, which carries the visible day; a bookmark or pasted
+`?day=`; direct. A camera has applied recordings when it is enabled in the applied configuration and
+the recording service is configured for it. Footage need not exist: a day with no items is the page's
+empty state. Before that, the entry is absent under N1 because the list has no job.
+
+**One day, newest first.** The day is `?day=YYYY-MM-DD` in the appliance zone; an absent day is
+today. The day is scoped in the appliance zone; each row's time is rendered in the viewer's local
+zone through the shared time element, with the page naming that zone once. The list covers every managed camera and is sorted newest first in the agent, because the
+pinned review query orders by severity. The day control lists days inside the recording retained
+window that have at least one item, and a day with none is the named empty state. A day outside that
+window is a named out-of-window state, not a silent clamp. The list has no filter row in this slice:
+the day is the scope, and camera, object, zone and severity filtering are follow-ups. Severity is a
+word on the row, not a control. A day that reaches the review read's cap says so; the API has no
+offset paging.
+
+**One item, inline.** Selecting a row plays the review item in place, at its start, from the item's
+start to its end through the existing HLS range proxy. It does not navigate to a detail destination,
+the item is not a second URL state, and one player is open at a time. A row whose clip is gone has no
+play action; a 400, 404 or 502 is the named no-media state. Without JavaScript the play action is a
+link to the recordings page at the item's start minute, where the existing no-JavaScript form opens
+the range; the page does not promise inline playback without JavaScript.
+
+**The bands are the wall's.** The recordings rail draws review bands for the visible day and the
+cameras the wall shows, from the same review read as the list. The bands are a marker layer inside
+the existing range, not a second timeline, and they do not overlay the panes
+([PB9](patterns.md#recordings)). At day scale a
+30 to 40 second item is under one CSS pixel wide, so an item that cannot be drawn is aggregated into
+its hour: the band spans the hour and names the hour and the item count, and selecting it seeks the
+earliest item's start in that hour. A band that can be drawn spans the item's own start and end.
+Selecting any band seeks the existing cursor to the minute the band names. The rail stays the native
+range and the only arrow-key control ([PB10](patterns.md#recordings)); the existing disclosure
+repeats the bands as text and
+following one seeks the same cursor, so the pointer action has a keyboard path without a second
+arrow scope. The bands are fetched once per day and camera set, not on every cursor step. The
+one-pixel threshold is provisional and [OQ-64](../open-questions.md#register) records it.
+
+**Exit.** The header `Recordings` entry or the page's `Recordings` link at the visible day; status
+when the review list cannot be read; sign-in when the session ends. The inline player is not an exit:
+closing it returns the list.
+
+**Linkability.** `/ui/events?day=YYYY-MM-DD` is persistent and safe to bookmark or share. The open
+item is page state, not a destination: a reload returns the list, and the item has no URL in this
+slice. [OQ-65](../open-questions.md#register) decides whether a detail destination is needed. The
+thumbnail route under the destination is a read of the same state and is not a product destination.
 
 ## Flow rules
 
@@ -459,7 +582,11 @@ signed-out header shows only sign-in.
 | Camera remove success | 303 to `/ui/cameras?flash=removed` ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`); the list says the camera and its saved credential were removed. `verified`. | No change to the destination. A Back step after the removal must not land on a removed object; [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing) owns it. |
 | Camera remove, apply failure | The remove page re-renders at 200 with "The camera was not removed" ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`). `verified`; the reload repeating the destructive commit is `inferred`. | The failing remove step is rendered from a GET so a reload does not repeat the commit. Owning ticket: [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer), with [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing). |
 | Camera removed, credential delete failed | The error page at 500, with a hand-edit instruction and a filled "Open setup" ([cameras.go](../../agent/internal/ui/cameras.go), `removeCamera`; [error.html](../../ui/templates/error.html)). `verified`. | A remove result that names the credential failure and offers an in-product retry, with an exit to the camera list. Owning ticket: [BIT-029](../plan/implementation-plan.md#bit-029-multi-camera-inventory-and-add-from-listing), with [BIT-010](../plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton) for the credential path. |
-| Setup completion (administrator) | 303 to `/ui/wizard` ([auth.go](../../agent/internal/ui/auth.go), `setup`); welcome, step 1 of 6. `verified`. | The same destination on success. The header entry remains while the setup-complete marker is absent and drops after the apply (N1, N5); the replacement name is [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run). |
+| Configuration apply | No destination or handler exists; this is a target of amendment S1. | `POST /ui/configuration` validates and applies the curated document, then 303s to `/ui/configuration`; the applied generation and apply time are the persistent result. A validation failure is 422 on the same destination with the values; an apply failure returns to the destination, names the failing step and the restored generation, and a reload does not repeat the apply. Owning ticket: [BIT-026](../plan/implementation-plan.md#bit-026-camera-detector-and-owner-configuration). |
+| Open Events from Recordings | No destination or handler exists; this is a target of amendment EV1. | The recordings page's `Events` link, beside the `Live` exit, opens `/ui/events?day=<the visible day>`; the header `Events` entry opens `/ui/events` and resolves to today. The day carries; the camera does not, because the list is across the managed cameras. Owning ticket: [BIT-024](../plan/implementation-plan.md#bit-024-event-list-and-review). |
+| Return to Recordings from Events | No destination or handler exists; this is a target of amendment EV1. | The Events page's `Recordings` link, beside the day control, opens `/ui/recordings?day=<the visible day>`; the header `Recordings` entry does the same. The wall resolves that day's newest recorded minute under its normal absent-`at` rule, and a day with no recordings renders its named no-recording state. Owning ticket: [BIT-024](../plan/implementation-plan.md#bit-024-event-list-and-review). |
+| Open an event's playback | No destination or handler exists; this is a target of amendment EV1. | Selecting a row with JavaScript opens the inline player at the item's start, for the item's start and end through the existing HLS range proxy; it does not navigate to a second destination. Without JavaScript the play action is a link to the recordings page at the item's start minute. A `has_clip: false` row has no play action; a 400, 404 or 502 renders the named no-media state. Owning ticket: [BIT-024](../plan/implementation-plan.md#bit-024-event-list-and-review). |
+| Setup completion (administrator) | 303 to `/ui/wizard` ([auth.go](../../agent/internal/ui/auth.go), `setup`); welcome, step 1 of 6. `verified`. | The same destination on success. The header entry remains while the setup-complete marker is absent and drops after the apply (N1, N5); the replacement is the configuration destination in amendment S1, and the placement and removal are [OQ-32](../open-questions.md#register)'s. |
 | Login success | 303 to the validated `next`, else the device landing resolver: `/ui/wizard` before setup completes, `/ui/live` with a camera, `/ui/status` with none ([auth.go](../../agent/internal/ui/auth.go), `login`; [landing.go](../../agent/internal/ui/landing.go), `resolveLanding`). `verified` by `TestResolveLandingForEveryDeviceState` and the browser routing checks. | The same. The destination is stable and the sign-in handoff is transient, as F8 requires. |
 | Logout | 303 to `/ui/login` ([auth.go](../../agent/internal/ui/auth.go), `logout`). The signed-out header renders only the brand; the navigation is not offered ([base.html](../../ui/templates/base.html)). `verified`. | The same. |
 | Session expiry, GET | 303 to `/ui/login?next=<original URI>` ([auth.go](../../agent/internal/ui/auth.go), the unauthenticated case); sign-in returns to the original destination. `verified`. | No change. The `next` handoff returns the owner to the requested work. |
@@ -479,8 +606,9 @@ reset and prewarm writers remain with
 
 The navigation after every transition is unchanged today: the same three links, plus sign-out only
 when the owner is authenticated. The target is the table in
-[the navigation model](#the-navigation-model): `Setup` disappears after a successful apply, and the
-signed-out header shows only sign-in.
+[the navigation model](#the-navigation-model): `Setup` disappears after a successful apply, the
+configuration destination is offered after the first run completes (amendment S1), and
+the signed-out header shows only sign-in.
 
 ## Linkability
 
@@ -492,6 +620,8 @@ rendered for the owner who copied it.
 | Status, current | `/ui/status` | Yes | Renders the current status document. `?state=` is a preview-only switch and is not a product state. |
 | Camera list, current | `/ui/cameras` | Yes | Renders the current camera inventory. |
 | Recordings, current or linked minute | `/ui/recordings?day=YYYY-MM-DD&start=<epoch>&end=<epoch>&at=<epoch>` | Yes, persistent | Renders from appliance state plus the route: the viewer-local day's explicit start and end instants and the minute are the query string, so a reload, a bookmark and a second tab render the same minute. An absent day resolves to the newest retained day with recordings; an absent `at` resolves to that day's latest recorded minute. An explicitly asked day stays asked even when it is empty, and a minute the day has no recording for renders the named no-recording state and is never clamped silently. The day row's native time entry is a transient `time=HH:MM` request that redirects to the canonical `at` minute. The epoch form is unambiguous across a daylight-saving fall-back. The media path under it is a read of the same state and is not a product destination. |
+| Events, current or linked day | `/ui/events?day=YYYY-MM-DD` | Yes, persistent | Renders from appliance state plus the day in the route. An absent day is today in the appliance zone; a day with no items is the named empty state; a day outside the recording retained window is named rather than clamped. The open player is page state, not a URL state in this slice; a reload returns the list. The thumbnail path under it is a read of the same state and is not a product destination. |
+| Configuration, current | `/ui/configuration` | Yes, persistent | Renders the current configuration and the applied generation from appliance state. An apply returns here, and the applied generation is the persistent result rather than a one-shot message. |
 | Camera edit | `/ui/cameras/{id}/edit` | Yes, object scoped | Stable while the camera exists. After removal it names the missing camera and the next step. |
 | Camera remove | `/ui/cameras/{id}/remove` | Yes, object scoped | Same, and the effect statement names the camera. |
 | Update recovery confirmation | `/ui/status/updates/recovery` | Yes while a stuck state exists | Renders the detected state and one action; when nothing is stuck it says so and offers status, without inventing an action. |
@@ -536,12 +666,34 @@ The table above is the current assignment; that question records the recommendat
   fields and the disclosure. [BIT-028](../plan/implementation-plan.md#bit-028-camera-onboarding-ux)
   owns the form; this document owns the destinations around it.
 - Whether a configured appliance can ever re-enter the wizard. [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)
-  gives configuration reset as the reconfiguration path, so the answer here is no; the handler
+  keeps configuration reset for destructive reconfiguration, and amendment S1 gives the
+  curated reversible configuration its own destination; the answer here stays no. The handler
   change is not part of this document.
 - Whether the header shows the flow name or the current step label while the first run is
   incomplete. Either satisfies N1, and the choice belongs to the wizard ticket.
-- Which destination replaces `Setup` in the header after the first run completes. [OQ-32](../open-questions.md#oq-32-navigation-destination-after-first-run)
-  owns the decision; this document requires only that the completed flow is not offered (N5).
+- Which destination replaces `Setup` in the header after the first run completes. Amendment
+  S1 names `/ui/configuration` and a `Configuration` entry;
+  [OQ-32](../open-questions.md#register) owns the final placement and
+  the `Setup` removal, and [BIT-036](../plan/implementation-plan.md#bit-036-first-run-and-flow-contradictions-from-the-flow-layer)
+  owns the header wiring. This document requires only that the completed flow is not offered (N5).
+- The meaning of the curated configuration. [OQ-57](../open-questions.md#register) to
+  [OQ-60](../open-questions.md#register) own clip length versus retention, the recording mode set,
+  automatic camera management, and detection off; this document owns only the destination, entry,
+  exit and result.
+- The Events screen pattern and its state matrix.
+  [BIT-024](../plan/implementation-plan.md#bit-024-event-list-and-review) owns the front end, and the
+  pattern entry lands with it under the new-pattern class in
+  [evolution.md](evolution.md#change-classes); this document owns the destination, entries, exits,
+  transitions and linkability, as ADR 0027's one-way rule requires.
+- The acknowledgement state, severity filtering, the band aggregation threshold and whether an item
+  gets its own detail destination. [OQ-62](../open-questions.md#register) to
+  [OQ-65](../open-questions.md#register) own them; the provisional defaults are no acknowledgement,
+  no filter, one CSS pixel and no detail page.
+- The review read's cap and the exact copy of the capped and empty states. BIT-024 owns them; this
+  document records only that a capped day says so and that the thumbnail is private.
+- The reset destination and its routes. [BIT-010](../plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton)
+  owns them ([ADR 0017](../adr/0017-reset-levels-and-decommissioning.md)); the configuration flow
+  links to reset once that destination exists and does not define its screens.
 - Which states are stable URLs and which are transient. [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states)
   owns the state-by-state assignment; F8 and the class table above are binding.
 - The kiosk entry model. [OQ-25](../open-questions.md) is open, and the kiosk would inherit these
@@ -557,4 +709,5 @@ Related: [README.md](README.md), [patterns.md](patterns.md), [components.md](com
 [the interaction research](../research/2026-11-21-ui-design-interaction.md),
 [the precedents research](../research/2026-11-21-ui-design-precedents.md),
 [principles](../principles.md), [ADR 0017](../adr/0017-reset-levels-and-decommissioning.md),
-[ADR 0019](../adr/0019-ui-stack.md), [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md).
+[ADR 0019](../adr/0019-ui-stack.md), [ADR 0028](../adr/0028-missing-recording-drive-and-boot.md),
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md).

@@ -45,8 +45,9 @@ plan that says what is intentionally missing.
    Novelty is a maintenance cost. The appliance must remain updatable years after it is built.
 3. **One appliance, not a platform.** Bittern solves one job: a camera NVR for a home or small site.
    It is not a home automation hub, a general container host, or a multi-tenant service.
-4. **The UI carries the non-technical path.** First run, camera onboarding, status, updates, logs,
-   support bundle, and reset are reachable without a shell. Frigate UI remains the video interface.
+4. **The UI carries the non-technical path.** First run, camera onboarding, configuration,
+   status, updates, logs, support bundle, and reset are reachable without a shell. Frigate UI remains
+   the video interface.
 5. **Reversible operations.** Configuration changes and both update loops have a commit point and a
    rollback path. Destructive actions require confirmation and preserve a recovery route.
 6. **Documented decisions.** Significant choices are recorded as ADRs with context and consequences.
@@ -62,7 +63,8 @@ In scope:
 
 - A reproducible, signed Debian 13 image for a supported class of two-NIC x86 mini-PCs, built from
   git with mkosi.
-- A browser UI for first run, camera onboarding, health, updates, logs, support bundle, and reset.
+- A browser UI for first run, camera onboarding, configuration, health, updates, logs, support
+  bundle, and reset.
 - Frigate as the NVR engine, pinned by digest, in Docker with host networking and hardware decode.
 - Guided onboarding for at least four ONVIF/RTSP cameras, using ONVIF WS-Discovery where it works,
   plus unicast subnet scanning and RTSP probes, because ONVIF LAN discovery is not part of Frigate's

@@ -14,6 +14,11 @@ temporary directory and compares the tree byte for byte.
 | `no-cameras` | `no-cameras/appliance.yaml` | `no-cameras/expected/` | No Frigate config, compose file, or unit, because Frigate with zero cameras is not a valid service; chrony still serves the configured camera network |
 | `camera-role-absent` | Built in the test, with no `cam0` address | `camera-role-absent/expected/` | The chrony server is disabled with `port 0` rather than binding every address, no `allow` line is rendered, and nftables accepts no NTP packet |
 | `reserved-camera` | `reserved-camera/appliance.yaml` | `reserved-camera/expected/` | A camera inside the dynamic pool with a MAC renders `dnsmasq/reservations.conf` with one `dhcp-host` entry; a camera without a MAC is rejected |
+| `recording-continuous` | `recording-continuous/appliance.yaml` | `recording-continuous/expected/` | Default version 4 owner plane: continuous recording keeps the retention window in `record.continuous.days` and `record.motion.days`, the five second capture window is rendered, detection is on, and automatic camera management is on |
+| `recording-events` | `recording-events/appliance.yaml` | `recording-events/expected/` | Event-only recording sets continuous and motion retention to zero, keeps alert and detection retention, and renders the configured 8 and 12 second capture window |
+| `detection-disabled` | `detection-disabled/appliance.yaml` | `detection-disabled/expected/` | Global `detect.enabled: false` wins over an enabled camera and turns its per-camera `detect.enabled` off; the stored object list is still rendered non-empty |
+| `capture-window` | `capture-window/appliance.yaml` | `capture-window/expected/` | A changed pre- and post-capture window (12 and 30 seconds) reaches both `record.alerts` and `record.detections` |
+| `camera-management-off` | `camera-management-off/appliance.yaml` | `camera-management-off/expected/` | Automatic camera management off emits chrony `port 0` with no `allow` line, omits the dnsmasq NTP option, and renders no `dhcp-host` reservation file even for a camera with a MAC |
 | `overlap` | `overlap/appliance.yaml` | none | `lan0` and `cam0` overlap; validation fails at `$.network.lan0.subnet` with `network.subnet-overlap` and no file is written |
 
 The `overlap` case deliberately has no `expected/` directory. The test asserts that validation fails
@@ -39,16 +44,17 @@ as every other generated file.
 
 ## Frigate outputs
 
-A case with a camera MAC also has `dnsmasq/reservations.conf`, mapped to
-`/etc/dnsmasq.d/bittern-reservation.conf`. The file carries the generated header and one
-`dhcp-host` line per reserved camera. A camera with no MAC and an address inside the pool is a
-validation error.
+A case with a camera MAC and automatic camera management on also has `dnsmasq/reservations.conf`,
+mapped to `/etc/dnsmasq.d/bittern-reservation.conf`. The file carries the generated header and one
+`dhcp-host` line per reserved camera. When automatic camera management is off the file is not
+rendered, because the switch gates address assignment as well as time serving (ADR 0045 decision 8).
+A camera with no MAC and an address inside the pool is a validation error.
 
 A case with at least one enabled camera also has:
 
 | Path | Contract |
 | --- | --- |
-| `frigate/config.yml` | Cameras, direct RTSP URLs or `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholders, detector, decode, continuous and motion recording plus event retention from `retention_days`, snapshots, database path, and loopback listeners |
+| `frigate/config.yml` | Cameras, direct RTSP URLs or `{FRIGATE_CAMERA_<ID>_RTSP_URL}` placeholders, detector, decode, recording mode and capture window, global and per-camera detection, the object track list, snapshots, database path, and loopback listeners |
 | `compose/compose.yaml` | Pinned tag and digest, `pull_policy: missing`, host networking, selected devices and numeric group IDs, writable config directory with the managed config file mounted read-only inside it, media mount, cache tmpfs, restart policy, log rotation, and `no-new-privileges` |
 | `systemd/bittern-frigate.service` | Oneshot `/usr/bin/docker-compose --file ... up --detach` on start and `down` on stop, with config, compose and media conditions |
 

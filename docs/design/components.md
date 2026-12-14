@@ -4,7 +4,7 @@
 - Status: Accepted. The token layer and the component variants recorded through v0.4 are implemented
   in `ui/static/bittern.css` and the templates, and `make design-check` enforces the mechanical
   rules. The remaining extend and retire items are still targets; the v0.3 flow layer in
-  [flows.md](flows.md) remains proposed.
+  [flows.md](flows.md) is binding from v0.6.
 - Applies to: every template in `ui/templates/` and every class in `ui/static/bittern.css`.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md), [patterns.md](patterns.md),
   [professional-test.md](professional-test.md).

@@ -3,7 +3,8 @@
 *`/ui/recordings` shows the camera wall at one retained minute, moves that single minute forward or
 back, and reaches live in one labelled action, without event lists, clips or export.*
 
-- Status: Proposed
+- Status: Proposed; a separate event destination and the event list superseded in part by
+  [ADR 0046](./0046-event-review-and-review-bands-on-playback.md)
 - Date: 2026-12-05
 - Deciders: maintainer
 - Related: [ADR 0016](./0016-bittern-owns-frigate-config.md),
@@ -14,6 +15,7 @@ back, and reaches live in one labelled action, without event lists, clips or exp
   [ADR 0037](./0037-nvr-grid-per-pane-quality-and-full-screen.md),
   [ADR 0038](./0038-live-wall-controls-act-in-place.md),
   [ADR 0043](./0043-recorded-playback-uses-frigate-hls-through-the-agent.md),
+  [ADR 0046](./0046-event-review-and-review-bands-on-playback.md),
   [design system](../design/README.md), [patterns](../design/patterns.md),
   [flows](../design/flows.md), [copy](../design/copy.md),
   [implementation plan](../plan/implementation-plan.md),

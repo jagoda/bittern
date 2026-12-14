@@ -5,31 +5,35 @@ defines the version field, the shape of every section, allowed values, and the c
 UI, CLI, renderer, and fleet bundles. Schema versions and migrations live here, with examples used by
 tests and documentation.
 
-Status: schema version 3 is current, with a four-camera example, a POC example, a reference validator,
-the Go product validator in `agent/internal/config`, and pure v1 to v2 and v2 to v3 migrations.
-Version 1 and version 2 documents are migrated to version 3 before validation. The daemon, apply
-pipeline, and UI are implemented at the skeleton level described in the component READMEs.
+Status: schema version 4 is current, with a four-camera example, a POC example, a reference validator,
+the Go product validator in `agent/internal/config`, and pure v1 to v2, v2 to v3 and v3 to v4
+migrations. Version 1, version 2 and version 3 documents are migrated to version 4 before validation.
+Version 4 adds the owner configuration plane: recording mode and capture window, automatic camera
+management, and global object detection. The daemon, apply pipeline, and UI are implemented at the
+skeleton level described in the component READMEs.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
-| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 3 |
+| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 4 |
 | `versions/v1/appliance.schema.json` | Frozen version 1 schema kept for migration fixtures and old documents |
 | `versions/v2/appliance.schema.json` | Frozen version 2 schema kept for migration fixtures and old documents |
-| `examples/four-cameras.yaml` | Valid version 3 example with four cameras and a local recording mount point |
-| `examples/poc-gk41.yaml` | Valid version 3 POC profile with NIC matches, a recording member, and detector fields |
+| `versions/v3/appliance.schema.json` | Frozen version 3 schema kept for migration fixtures and old documents |
+| `examples/four-cameras.yaml` | Valid version 4 example with four cameras, the owner plane, and a local recording mount point |
+| `examples/poc-gk41.yaml` | Valid version 4 POC profile with NIC matches, a recording member, and detector fields |
 | `validation.md` | Validator contract, structural and semantic rules, migration contract |
-| [migrations/README.md](migrations/README.md) | Version 1 to version 2 and version 2 to version 3 migration rules, fixtures, and tests |
+| [migrations/README.md](migrations/README.md) | Version 1 to version 2, version 2 to version 3, and version 3 to version 4 migration rules, fixtures, and tests |
 
 ## Contract
 
 - `appliance.yaml` is the single source of truth for device configuration, as decided in
   [ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md).
-- `schema_version` is a required integer and version 3 is current. A version 1 or version 2
-  document is migrated to version 3 before validation and is never accepted as a version 3 document
-  without that migration. A missing, older, or newer version is rejected; it is never guessed or
-  migrated implicitly.
+- `schema_version` is a required integer and version 4 is current. A version 1, version 2 or
+  version 3 document is migrated to version 4 before validation and is never accepted as a version 4
+  document without that migration. A missing, older, or newer version is rejected; it is never
+  guessed or migrated implicitly. Frozen schemas under `versions/` are not part of the live check;
+  they exist only to validate migration inputs.
 - Unknown keys are rejected at every level. Adding a setting requires a schema change, documentation,
   a migration if the version changes, and a test.
 - Defaults are annotations in the schema and defaults for the UI and agent when they create a new
@@ -42,9 +46,9 @@ pipeline, and UI are implemented at the skeleton level described in the componen
   key names, never a password or username.
 - The camera schema has no credential fields. `additionalProperties: false` rejects `password`,
   `username`, `secret`, and every other unknown key with a JSON path.
-- Version 3 has no network-storage target, no mirror or RAID setting, and no backup target. The
+- Version 4 has no network-storage target, no mirror or RAID setting, and no backup target. The
   recording pool is local and follows [ADR 0018](../docs/adr/0018-recording-capacity-pool.md).
-- The schema does not encode open questions. See "Not in version 3" below.
+- The schema does not encode open questions. See "Not in version 4" below.
 
 ## Development prerequisites
 
@@ -72,11 +76,14 @@ message instead of silently passing.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `schema_version` | integer, constant `3` | yes | none | Document schema version |
+| `schema_version` | integer, constant `4` | yes | none | Document schema version |
 | `identity` | object | yes | none | Device name and time zone |
 | `network` | object | yes | none | The two fixed interface roles and optional NIC matches |
 | `cameras` | array | yes | `[]` | Camera inventory; may be empty on first boot |
 | `storage` | object | yes | none | Recording pool members and retention |
+| `recording` | object | yes | none | Owner recording mode and event capture window |
+| `camera_management` | object | yes | none | Owner policy for automatic camera services |
+| `detection` | object | yes | none | Owner object detection policy |
 | `updates` | object | yes | none | Release channel |
 | `privacy` | object | yes | none | Privacy-relevant settings that are decided |
 | `hardware` | object | no | none | Detector and video decode choices |
@@ -86,7 +93,7 @@ message instead of silently passing.
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
 | `hostname` | string, DNS label | yes | `bittern` | Hostname of the appliance |
-| `timezone` | string, IANA name | yes | `UTC` | Appliance, camera overlay, and recording-engine time zone; validated against the tz database, never silently defaulted |
+| `timezone` | string, IANA name | yes | `UTC` | Owner-editable IANA zone for the system, the recording engine and the camera overlays; validated against the tz database, never silently defaulted. The clock itself stays UTC |
 
 ## network
 
@@ -153,7 +160,7 @@ the display label. Addresses must be unique, must be on `cam0`, and must not be 
 | `enabled` | boolean | no | `true` | Whether the camera is enabled |
 | `rtsp_port` | integer, 1 to 65535 | no | `554` | Camera RTSP port |
 | `rtsp_path` | string, starts with `/` | no | `/` | RTSP path |
-| `mac` | string, MAC address | no | none | Camera MAC. When set, the camera is inside a Bittern-owned DHCP reservation and may use an address inside the dynamic pool |
+| `mac` | string, MAC address | no | none | Camera MAC. When set and automatic camera management is on, the camera is inside a Bittern-owned DHCP reservation and may use an address inside the dynamic pool |
 | `vendor` | string, 1 to 128 characters | no | none | Device-reported manufacturer from ONVIF discovery, shown in the camera list |
 | `model` | string, 1 to 128 characters | no | none | Device-reported model or name from ONVIF discovery, shown in the camera list |
 | `credentials_ref` | string, key pattern | no | none | Key in `/etc/bittern/secrets.yaml` for this camera's username and password, and optionally its separate ONVIF account; required when the camera needs authentication, never a credential value |
@@ -186,8 +193,9 @@ can also set a sub stream path in the camera settings; Bittern connects and veri
 saving it under `profiles.sub`, and a blank path removes it. A version 2 document migrates with no
 `profiles` key and therefore keeps the one-stream behaviour.
 
-A camera address inside the dynamic pool is accepted only when `mac` is set. The renderer then
-emits one `dhcp-host=<mac>,<address>` line into `/etc/dnsmasq.d/bittern-reservation.conf`.
+A camera address inside the dynamic pool is accepted only when `mac` is set. With automatic camera
+management on, the renderer then emits one `dhcp-host=<mac>,<address>` line into
+`/etc/dnsmasq.d/bittern-reservation.conf`.
 dnsmasq excludes a reserved address from dynamic allocation, so a camera adopted while it held a
 pool lease keeps the address. A camera outside the pool needs no MAC and no reservation. MAC
 addresses are unique across cameras. A reservation written by hand in another file is not
@@ -204,7 +212,7 @@ OS drive.
 | --- | --- | --- | --- | --- |
 | `mount_point` | string, absolute path | no | none | Single media path for the pool, normally `/var/lib/bittern/media` |
 | `drives` | array of selectors | yes | `[]` | Pool members; an empty list means no recording drive is configured |
-| `retention_days` | integer, 1 to 3650 | yes | `14` | Days of recordings kept before pruning |
+| `retention_days` | integer, 1 to 3650 | yes | `14` | Owner-editable days of recordings kept before pruning |
 | `free_space_reserve_gb` | integer, 1 to 100000 | yes | `50` | Free space kept on the recording pool in GiB |
 
 Each `drives` entry names exactly one member selector:
@@ -224,6 +232,53 @@ A `mount_point` is accepted only at `/var/lib/bittern/media` or under `/mnt`, `/
 `/run/media`. Every other path is rejected as an OS-drive path, including `/`, `/boot`, `/etc`,
 `/usr`, `/var`, `/var/lib/bittern`, and `/var/lib/bittern/backups`. The validator also normalizes
 `..` before checking, so a path cannot escape an accepted root.
+
+## recording
+
+`recording` is owner policy and produces no appliance service of its own. The renderer maps it to
+Frigate's `record` section. `mode: continuous` keeps 24/7 recording and uses `retention_days` for
+continuous and motion retention. `mode: events` sets continuous and motion retention to zero and
+keeps alert and detection event recordings for `retention_days`.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `mode` | string, `continuous` or `events` | yes | `continuous` | Continuous 24/7 recording or event-only recording |
+| `pre_capture_seconds` | integer, 0 to 60 | yes | `5` | Seconds before an event included in alert and detection recordings |
+| `post_capture_seconds` | integer, 0 to 60 | yes | `5` | Seconds after an event included in alert and detection recordings |
+
+Frigate 0.18.3 defines `record.alerts.pre_capture` and `record.detections.pre_capture` with
+`MAX_PRE_CAPTURE = 60` (checked 2026-12-14). Bittern rejects a larger value with a JSON-path error
+instead of clamping it. Post-capture has no Frigate maximum, but Bittern caps it at 60 for a bounded
+event window.
+
+## camera_management
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `automatic` | boolean | yes | `true` | Whether the appliance runs its automatic camera services |
+
+This block has no Frigate key and the renderer invents none. When `automatic` is true, the
+appliance serves NTP to the camera subnet, advertises itself as the DHCP NTP server, sets camera
+clocks, and renders the Bittern-owned dnsmasq `dhcp-host` reservations. When it is false, chrony
+still acquires time on `lan0` but the renderer emits `port 0` with no `bindaddress` or `allow` line,
+the dnsmasq NTP option is omitted, no `dhcp-host` reservation file is rendered, and the camera time
+runner performs no pass. The switch gates only actions that already exist; it does not add discovery
+or gate explicit discovery (ADR 0024).
+
+## detection
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enabled` | boolean | yes | `true` | Whether object detection is enabled for every camera |
+| `objects` | array of labels | yes | `[person]` | Frigate object labels to track |
+
+`objects` is the global Frigate `objects.track` list. A label is a lowercase identifier matching
+`^[a-z][a-z0-9_]{0,63}$`; the list is unique and must contain at least one entry while `enabled` is
+true. An empty list is valid only when detection is disabled, and the owner's last chosen list is
+kept in the document rather than cleared. The renderer emits top-level `detect.enabled` and also ANDs
+the global value into each camera's `detect.enabled`, because the per-camera key overrides the
+global one in Frigate. It never emits an empty `objects.track`: an empty stored list falls back to
+`person`, and `detect.enabled: false` is what stops detection.
 
 ## hardware
 
@@ -272,7 +327,7 @@ The privacy section currently carries only the remote-access settings decided in
 [ADR 0009](../docs/adr/0009-remote-access-via-tailscale.md). It is deliberately not a general
 telemetry or egress panel.
 
-## Not in version 3
+## Not in version 4
 
 These settings are open questions and must not be added as fields until an ADR resolves them:
 
@@ -307,11 +362,12 @@ are in [validation.md](validation.md). The fixture inputs and expected outcomes 
 style, bundle and Go test checks, offline and without reading secrets. The Go parity test
 `TestValidatorParityWithReference` reads the same manifest and asserts the same paths and rules.
 
-The v1 to v2 and v2 to v3 migrations are in `agent/internal/config/migrate.go` and are mirrored by
-`tests/checks/validate_config.py`. Their golden fixtures are under
-[migrations/v1_to_v2](migrations/v1_to_v2/) and [migrations/v2_to_v3](migrations/v2_to_v3/). The
-frozen v1 and v2 schemas are under [versions/v1](versions/v1/) and [versions/v2](versions/v2/). Run
-the migration tests with `make test`.
+The v1 to v2, v2 to v3 and v3 to v4 migrations are in `agent/internal/config/migrate.go` and are
+mirrored by `tests/checks/validate_config.py`. Their golden fixtures are under
+[migrations/v1_to_v2](migrations/v1_to_v2/), [migrations/v2_to_v3](migrations/v2_to_v3/), and
+[migrations/v3_to_v4](migrations/v3_to_v4/). The frozen v1, v2 and v3 schemas are under
+[versions/v1](versions/v1/), [versions/v2](versions/v2/), and [versions/v3](versions/v3/). Run the
+migration tests with `make test`.
 
 Related: [architecture](../docs/architecture.md),
 [ADR 0005](../docs/adr/0005-dual-nic-isolated-camera-network.md),

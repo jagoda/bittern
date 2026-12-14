@@ -79,16 +79,19 @@ camera resolution in the schema and is deliberately not invented here.
 
 ### Recording policy
 
-Continuous and motion recording are on. The renderer sets `record.continuous.days`,
-`record.motion.days`, `record.alerts.retain.days`, and `record.detections.retain.days` from
-`storage.recording.retention_days`. The POC profile is explicit evidence: two 4 MP cameras at 4 Mbps
-for three days is about 260 GB, which fits the 1 TB drive. The BOM, the milestone, and the owner test
-all assume 24/7 recording, so event-only recording is not the product default.
+Recording mode is owner configuration in `appliance.yaml`. The schema default is
+`recording.mode: continuous`, which sets `record.continuous.days` and `record.motion.days` from
+`storage.recording.retention_days`; the product default therefore still records 24/7. `mode: events`
+is the owner's opt-in to event-only recording: it sets both continuous and motion retention to zero
+and keeps alert and detection recordings for `retention_days`. The POC profile is explicit evidence
+that two 4 MP cameras at 4 Mbps for three days is about 260 GB, which fits the 1 TB drive.
 
-Snapshots are a separate Frigate section. Their enabled, overlay, and quality settings are product
-policy, and their retention currently follows the same `storage.recording.retention_days` value.
-Changing snapshot retention independently needs a schema field. Revisiting continuous versus
-event-only recording needs an open question and a new product decision before the code changes.
+`recording.pre_capture_seconds` and `recording.post_capture_seconds` are owner settings rendered into
+`record.alerts` and `record.detections`. Frigate 0.18.3 caps pre-capture at 60 seconds; Bittern uses
+the same maximum and rejects a larger value. Snapshots are a separate Frigate section. Their enabled,
+overlay, and quality settings are product policy, and their retention currently follows the same
+`storage.recording.retention_days` value. Changing snapshot retention independently needs a schema
+field.
 
 ### Admin authentication
 
@@ -112,8 +115,13 @@ config.
 
 ### Object tracking
 
-`objects.track: [person]` is provisional until the schema exposes object selection. It is a minimal
-usable default, not a product decision about which objects an owner may track.
+The tracked object list is owner configuration under `detection.objects`. The schema default is
+`[person]`, and global detection is on by default. `detection.enabled: false` emits top-level
+`detect.enabled: false` and turns every per-camera `detect.enabled` off as well, because the
+per-camera key overrides the global one. The object list must be non-empty and unique while detection
+is enabled; an empty list is valid only when detection is disabled. The renderer keeps
+`objects.track` non-empty by falling back to `person`, because detection is stopped by
+`detect.enabled`, not by an empty list.
 
 Frigate with zero enabled cameras is not a valid service. The renderer emits no Frigate config,
 compose file, or unit for that state, and first boot with an empty inventory therefore does not

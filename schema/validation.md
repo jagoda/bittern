@@ -1,6 +1,6 @@
 # Validator contract
 
-This document defines what "valid `appliance.yaml`" means for schema version 3. The JSON Schema is
+This document defines what "valid `appliance.yaml`" means for schema version 4. The JSON Schema is
 the structural contract. The reference validator in `tests/checks/validate_config.py` implements the
 structural rules and the semantic rules that JSON Schema cannot express, and is the executable
 example for the agent and renderer that come later.
@@ -80,8 +80,9 @@ Structural validation runs first. If any structural error exists, semantic check
 invalid type does not produce a pile of follow-on errors. Semantic checks run only on a structurally
 valid document.
 
-A version 1 or version 2 document is migrated before either validator runs structural checks. A
-version 3 document is validated as written. A missing or unsupported version is not migrated.
+A version 1, version 2 or version 3 document is migrated before either validator runs structural
+checks. A version 4 document is validated as written. A missing or unsupported version is not
+migrated.
 
 ## Structural rules
 
@@ -93,17 +94,19 @@ These rules come from `schema/appliance.schema.json`, draft 2020-12. The schema 
 | `schema.required` | `required` | missing property | A required property is absent |
 | `schema.unknown-key` | `additionalProperties` | unknown property | An unknown key is present; this also rejects camera password and username fields |
 | `schema.type` | `type` | value | A value has the wrong JSON type |
-| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 3` |
+| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 4` |
 | `schema.enum` | `enum` | value | A value is outside an allowed set, such as an update channel or detector type |
 | `schema.pattern` | `pattern` | value | A string does not match the required form, including a malformed MAC or PCI address |
 | `schema.format` | `format` | value | An IPv4 address is malformed |
 | `schema.minimum`, `schema.maximum` | numeric bounds | value | A number is outside its permitted range |
+| `schema.minItems` | `minItems` | array | An enabled detection block has an empty `objects` list |
+| `schema.uniqueItems` | `uniqueItems` | array | The `detection.objects` list repeats a label |
 | `schema.oneOf` | `oneOf` | containing object | A match sets both or neither of `mac` and `pci`, or a drive selector sets more than one or no selector |
 | `schema.not` | `not` | value | A profile path contains a scheme separator such as `://` |
 
 The schema also fixes the top-level sections: `schema_version`, `identity`, `network`, `cameras`,
-`storage`, `updates`, and `privacy`. `hardware` is optional. Missing required sections are
-`schema.required` errors.
+`storage`, `recording`, `camera_management`, `detection`, `updates`, and `privacy`. `hardware` is
+optional. Missing required sections are `schema.required` errors.
 
 ## Semantic rules
 
@@ -129,17 +132,33 @@ implemented in `tests/checks/validate_config.py` and must be implemented by the 
 | `cameras.address-network-or-broadcast` | `$.cameras[i].address` | A camera must not use a network or broadcast address |
 | `cameras.address-in-dhcp-pool` | `$.cameras[i].address` | An address inside the dynamic pool needs a camera `mac` for a Bittern-owned reservation |
 | `storage.os-drive-path` | `$.storage.recording.mount_point` | The recording mount point must be `/var/lib/bittern/media` or under `/mnt`, `/media`, or `/run/media`; every other path is on the OS drive |
+| `recording.pre-capture-out-of-range` | `$.recording.pre_capture_seconds` | The pre-capture window must not exceed the Frigate 0.18.3 maximum of 60 seconds |
 
 For a camera, the address is classified once. If it is on `lan0`, the validator reports
 `cameras.address-on-lan` and stops checking that camera. If it is outside `cam0`, it reports
 `cameras.address-outside-cam0` and stops. This avoids reporting the same address as three different
-problems. An address inside the dynamic pool is accepted when the camera carries `mac`, because that
-MAC renders a `dhcp-host` reservation. Without a MAC the existing
-`cameras.address-in-dhcp-pool` error remains.
+problems. An address inside the dynamic pool is accepted when the camera carries `mac`, because with
+automatic camera management on that MAC renders a `dhcp-host` reservation. Without a MAC the existing
+`cameras.address-in-dhcp-pool` error remains. When `camera_management.automatic` is false no
+`dhcp-host` lines are rendered, so an owner who turns it off must keep camera addresses outside the
+dynamic pool.
 
 The storage check normalizes the path before comparing it. A path such as
 `/var/lib/bittern/media/../../../etc` is rejected as an OS-drive path, not accepted because it starts
 with the media directory.
+
+### Owner configuration plane
+
+Schema version 4 adds three top-level blocks. `recording` carries `mode`, `pre_capture_seconds` and
+`post_capture_seconds`; the capture support is 0 to 60 and Frigate 0.18.3 defines
+`MAX_PRE_CAPTURE = 60` (checked 2026-12-14). The semantic rule above is the second line of defence:
+a value above the maximum is rejected with a JSON path, never clamped. `camera_management.automatic`
+has no Frigate key; it gates the appliance's NTP server, the DHCP NTP option, and the camera time
+runner. `detection` carries `enabled` and `objects`. The `objects` list is unique and is required to
+contain at least one label while detection is enabled; an empty list is valid only when detection is
+disabled. The renderer never emits an empty Frigate track list and falls back to `person`; detection
+is stopped by `detect.enabled`. `identity.timezone` and `storage.recording.retention_days` are
+owner-editable but keep their version 1 shape, so they need no schema change.
 
 ### Camera profiles
 
@@ -212,10 +231,10 @@ id, secret key, and env var name. `render.FrigateCameraEnvPath` names the genera
 
 ## Migration contract
 
-Schema version 3 is current. The supported path is version 1 to version 2, then version 2 to
-version 3. A version 1 or version 2 document is migrated before validation. A version 3 document is
-left unchanged. A missing or unsupported version is rejected with the version path and is never
-guessed.
+Schema version 4 is current. The supported path is version 1 to version 2, then version 2 to
+version 3, then version 3 to version 4. A version 1, version 2 or version 3 document is migrated
+before validation. A version 4 document is left unchanged. A missing or unsupported version is
+rejected with the version path and is never guessed.
 
 A migration is a pure function from one schema version to the next:
 
@@ -262,6 +281,20 @@ absent match keeps the logical interface name as the development and POC fallbac
 The migration is deterministic, performs no I/O, and does not mutate its input. It is a version-only
 step. Profiles are collected at adoption, not by the migration.
 
+### Version 3 to version 4
+
+| Change | Rule |
+| --- | --- |
+| Version | Set `schema_version` to `4` |
+| Recording policy | Add `recording` with `mode: continuous`, `pre_capture_seconds: 5`, and `post_capture_seconds: 5` |
+| Camera management | Add `camera_management` with `automatic: true` |
+| Detection | Add `detection` with `enabled: true` and `objects: [person]` |
+| Everything else | Preserve unchanged, including `identity.timezone`, `storage.recording.retention_days`, cameras, updates, privacy, and any unknown keys so validation can reject them |
+| Already version 4 | Return the document unchanged at this step |
+
+The added values are the schema defaults. The migration is deterministic, performs no I/O, does not
+mutate its input, and changes no owner value that the version 3 document already set.
+
 Every migration ships with a test that proves all of the following:
 
 | Test | Assertion |
@@ -277,14 +310,17 @@ Every migration ships with a test that proves all of the following:
 
 | Path | Purpose |
 | --- | --- |
-| `schema/appliance.schema.json` | Current schema, version 3 |
+| `schema/appliance.schema.json` | Current schema, version 4 |
 | `schema/versions/v1/appliance.schema.json` | Frozen version 1 schema kept for old documents and migration inputs |
 | `schema/versions/v2/appliance.schema.json` | Frozen version 2 schema kept for old documents and migration inputs |
+| `schema/versions/v3/appliance.schema.json` | Frozen version 3 schema kept for old documents and migration inputs |
 | `schema/migrations/README.md` | What changed and why |
 | `schema/migrations/v1_to_v2/input/*.yaml` | Valid version 1 fixtures |
 | `schema/migrations/v1_to_v2/expected/*.yaml` | Exact expected version 2 documents |
 | `schema/migrations/v2_to_v3/input/*.yaml` | Valid version 2 fixtures with a camera, credentials, and no cameras |
 | `schema/migrations/v2_to_v3/expected/*.yaml` | Exact expected version 3 documents |
+| `schema/migrations/v3_to_v4/input/*.yaml` | Valid version 3 fixtures with a camera and with no cameras |
+| `schema/migrations/v3_to_v4/expected/*.yaml` | Exact expected version 4 documents with the owner blocks |
 | `agent/internal/config/migration_test.go` | Pure-function, golden, no-mutation, and old-schema tests in Go |
 | `tests/checks/validate_config.py` | Python reference implementation of the same migration |
 
