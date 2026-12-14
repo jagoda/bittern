@@ -99,6 +99,10 @@ Against the pinned 0.18.3 review API, query parameters, response model and event
   the day scope stays in the appliance zone. The correction is editorial. The old claim that the
   appliance zone changes display and camera time only is superseded by ADR 0046, which makes
   `identity.timezone` drive the system zone, the rendered Frigate `TZ` and the camera overlays.
+- **Upstream inconsistency, deliberately not edited.** After origin's ADR 0046,
+  [ADR 0035](../adr/0035-appliance-as-time-authority.md) section 8 and the ADR index still describe
+  the zone as display-only. That was found during integration and is left as written because ADR
+  0035 is Accepted; this note records the gap rather than silently rewriting a decision.
 - **ADR number.** The event-review ADR moved from 0046 to
   [0047](../adr/0047-event-review-and-review-bands-on-playback.md) because origin's ADR 0046 owns
   the appliance time zone. The owner configuration plane moved from 0045 to

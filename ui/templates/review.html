@@ -68,7 +68,7 @@
     {{template "csrf" .}}
     <div class="field">
       <label for="setup-timezone">Time zone</label>
-      <p class="hint" id="setup-timezone-hint">The cameras follow this zone. Bittern keeps the appliance clock and its saved data in UTC, and each web page shows times in the browser's own zone.</p>
+      <p class="hint" id="setup-timezone-hint">This zone is applied to the appliance clock, the recording service and the camera overlays. Recordings store UTC timestamps, and each web page shows times in your browser's zone.</p>
       <input id="setup-timezone" name="timezone" type="text" value="{{.Timezone}}" autocomplete="off" spellcheck="false" aria-describedby="setup-timezone-hint" data-timezone-set="{{if .TimezoneSet}}true{{else}}false{{end}}" />
     </div>
     <div class="form-actions">

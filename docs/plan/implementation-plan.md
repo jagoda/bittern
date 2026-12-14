@@ -396,7 +396,8 @@ These are open after step 5. The first is the next action; the rest do not block
    Frigate container `TZ`, and the camera overlay tier; an unknown zone is a configuration error.
    See [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md) and
    [the timezone note](../notes/2026-12-12-camera-time-sync-and-timezone.md). The settings surface
-   after setup remains [OQ-56](../open-questions.md).
+   after setup is the configuration plane ([OQ-56](../open-questions.md) answered,
+   [ADR 0048](../adr/0048-owner-configuration-plane.md)).
 
 **Subsystem delivery order (2026-11-26, carrier revised 2026-11-29).** For the work this ADR
 creates, the order is: first the decision and the declaration carrier (now the version 1 manifest
