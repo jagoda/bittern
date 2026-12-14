@@ -2,7 +2,7 @@
 
 - Date: 2026-11-18; updated 2026-11-21
 - Status: Accepted. The token layer is implemented in `ui/static/bittern.css` and enforced by
-  `make design-check`; the v0.3 flow layer in [flows.md](flows.md) remains proposed.
+  `make design-check`; the v0.3 flow layer in [flows.md](flows.md) is binding from v0.6.
 - Applies to: `ui/static/bittern.css`, every template in `ui/templates/`, and the later kiosk
   surface.
 - Companion documents: [README.md](README.md), [components.md](components.md),

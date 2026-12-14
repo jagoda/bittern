@@ -29,6 +29,8 @@ type playbackFrigateStub struct {
 	summaryStatus    map[string]int
 	segments         map[string][]playbackSegment
 	recordingsStatus int
+	review           []reviewItem
+	reviewStatus     int
 
 	playlist       string
 	playlists      map[string]string
@@ -53,6 +55,27 @@ func (s *playbackFrigateStub) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
+	case path == "/api/review":
+		if s.reviewStatus != 0 {
+			w.WriteHeader(s.reviewStatus)
+			return
+		}
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+		rows := make([]reviewItem, 0, len(s.review))
+		for _, item := range s.review {
+			if item.StartTime >= float64(before) {
+				continue
+			}
+			if item.EndTime != nil && *item.EndTime <= float64(after) {
+				continue
+			}
+			if r.URL.Query().Get("cameras") != "" && !strings.Contains(r.URL.Query().Get("cameras")+",", item.Camera+",") {
+				continue
+			}
+			rows = append(rows, item)
+		}
+		_ = json.NewEncoder(w).Encode(rows)
 	case path == "/api/recordings/summary":
 		if s.daysStatus != 0 {
 			w.WriteHeader(s.daysStatus)
@@ -627,6 +650,139 @@ func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 	)
 	if strings.Contains(body, "<video") || strings.Contains(body, `id="playback-cursor"`) {
 		t.Fatal("the empty wall still renders a player or range")
+	}
+}
+
+func TestRecordingsPageReviewBandsUseTheVisibleCameraAndDay(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14,
+		playbackCameraSeed{ID: "front_door", Name: "Front door"},
+		playbackCameraSeed{ID: "driveway", Name: "Driveway"},
+	)
+	dayStart := playbackStart(t, time.UTC, 2026, 11, 14, 0, 0)
+	dayEnd := playbackStart(t, time.UTC, 2026, 11, 15, 0, 0)
+	railStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)
+	railEnd := playbackStart(t, time.UTC, 2026, 11, 14, 11, 59)
+	alertStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 30)
+	lateStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 45)
+	detectionStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 20)
+	outsideStart := playbackStart(t, time.UTC, 2026, 11, 14, 9, 0)
+	hours := []playbackHourSummary{{Hour: "10", Duration: 3600}, {Hour: "11", Duration: 3599}}
+	segments := []playbackSegment{{StartTime: float64(railStart), EndTime: float64(railEnd)}}
+	stub := &playbackFrigateStub{
+		days: map[string]bool{"2026-11-14": true},
+		summaries: map[string][]playbackDaySummary{
+			"front_door": {{Day: "2026-11-14", Hours: hours}},
+			"driveway":   {{Day: "2026-11-14", Hours: hours}},
+		},
+		segments: map[string][]playbackSegment{
+			"front_door": segments,
+			"driveway":   segments,
+		},
+		review: []reviewItem{
+			eventsStubItem("review-alert", "front_door", alertStart, alertStart+80, "alert",
+				[]string{"person"}, nil, []string{"event-alert"}),
+			eventsStubItem("review-detection", "driveway", detectionStart, detectionStart+60, "detection",
+				[]string{"car"}, nil, []string{"event-detection"}),
+			eventsStubItem("review-detection-late", "front_door", lateStart, lateStart+60, "detection",
+				[]string{"car"}, nil, []string{"event-detection-late"}),
+			eventsStubItem("review-early", "front_door", outsideStart, outsideStart+60, "detection",
+				[]string{"car"}, nil, []string{"event-early"}),
+			eventsStubItem("review-other-camera", "back_garden", detectionStart, detectionStart+60, "alert",
+				[]string{"person"}, nil, []string{"event-other"}),
+		},
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		FrigateURL:  frigate.URL,
+	})
+	jarURL, _ := url.Parse(server.URL)
+	client.Jar.SetCookies(jarURL, []*http.Cookie{{
+		Name:  liveLayoutCookieName,
+		Value: url.Values{"p": {"1"}, "t": {"front_door"}, "q": {""}}.Encode(),
+	}})
+
+	alertURL := strings.ReplaceAll(playbackSeekURL("2026-11-14", dayStart, dayEnd, alertStart), "&", "&amp;")
+	lateURL := strings.ReplaceAll(playbackSeekURL("2026-11-14", dayStart, dayEnd, lateStart), "&", "&amp;")
+	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(alertStart, 10))
+	assertContains(t, body,
+		`id="playback-review"`,
+		`data-review-start="`+strconv.FormatInt(railStart, 10)+`"`,
+		`data-review-end="`+strconv.FormatInt(railEnd, 10)+`"`,
+		`class="playback-review-band" data-severity="alert" data-start="`+strconv.FormatInt(alertStart, 10)+`" data-end="`+strconv.FormatInt(alertStart+80, 10)+`" data-hour="10"`,
+		`class="playback-review-band" data-severity="detection" data-start="`+strconv.FormatInt(lateStart, 10)+`" data-end="`+strconv.FormatInt(lateStart+60, 10)+`" data-hour="10"`,
+		`data-hour="10" data-review-count="2" data-review-alert="true" data-review-detection="true"`,
+		`<span class="playback-review-tick" data-severity="alert"></span>`,
+		`<span class="playback-review-tick" data-severity="detection"></span>`,
+		`<summary>Recorded coverage across all cameras</summary>`,
+		`<p class="playback-review-list-label">Alerts and detections</p>`,
+		`<a href="`+alertURL+`"><time datetime="2026-11-14T10:30:00Z" data-local-time="true" data-local-time-format="time">10:30 UTC</time>, Front door, Alert</a>`,
+		`<a href="`+lateURL+`"><time datetime="2026-11-14T10:45:00Z" data-local-time="true" data-local-time-format="time">10:45 UTC</time>, Front door, Detection</a>`,
+		`A band marks an alert or a detection in the recorded time.`,
+	)
+	if strings.Contains(body, `data-start="`+strconv.FormatInt(detectionStart, 10)+`"`) {
+		t.Fatal("the rail drew a band for a camera that is not on the wall")
+	}
+	if strings.Contains(body, "10:20, Driveway") {
+		t.Fatal("the details listed a camera that is not on the wall")
+	}
+	if strings.Contains(body, `data-start="`+strconv.FormatInt(outsideStart, 10)+`"`) {
+		t.Fatal("the rail drew a band that starts before the recorded range")
+	}
+
+	reviewRequests := make([]string, 0, 1)
+	for _, request := range stub.requests {
+		if strings.HasPrefix(request, "/api/review") {
+			reviewRequests = append(reviewRequests, request)
+		}
+	}
+	if len(reviewRequests) != 1 {
+		t.Fatalf("the page made %d review requests, want one bounded read: %v", len(reviewRequests), reviewRequests)
+	}
+	request := reviewRequests[0]
+	assertContains(t, request,
+		"/api/review?after="+strconv.FormatInt(dayStart, 10)+
+			"&before="+strconv.FormatInt(testNow.Unix(), 10)+
+			"&cameras=front_door",
+	)
+	if strings.Contains(request, "driveway") || strings.Contains(request, "offset=") || strings.Contains(request, "limit=") {
+		t.Fatalf("the review query was not the one bounded visible-camera read: %s", request)
+	}
+}
+
+func TestRecordingsPageReviewFailureKeepsThePlayer(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	start := playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)
+	end := playbackStart(t, time.UTC, 2026, 11, 14, 11, 59)
+	stub := &playbackFrigateStub{
+		days: map[string]bool{"2026-11-14": true},
+		summaries: map[string][]playbackDaySummary{
+			"front_door": {{Day: "2026-11-14", Hours: []playbackHourSummary{{Hour: "10", Duration: 3600}, {Hour: "11", Duration: 3599}}}},
+		},
+		segments: map[string][]playbackSegment{
+			"front_door": {{StartTime: float64(start), EndTime: float64(end)}},
+		},
+		reviewStatus: http.StatusInternalServerError,
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, FrigateURL: frigate.URL})
+
+	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(start, 10))
+	assertContains(t, body,
+		`id="playback-grid"`,
+		`<video class="playback-video"`,
+		`id="playback-cursor"`,
+		`id="playback-review-unavailable"`,
+		"Bittern cannot read the alerts and detections for this day right now. The recording still plays.",
+	)
+	if strings.Contains(body, `id="playback-review"`) || strings.Contains(body, `class="playback-review-band"`) || strings.Contains(body, `class="playback-review-tick"`) {
+		t.Fatal("a review read failure still drew a band or a tick")
+	}
+	if strings.Contains(body, "Alerts and detections</p>") {
+		t.Fatal("a review read failure still rendered the review list")
 	}
 }
 

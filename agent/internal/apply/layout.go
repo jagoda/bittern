@@ -148,6 +148,20 @@ func readManifest(root string, generation int) (*Manifest, error) {
 	return &manifest, nil
 }
 
+// CurrentManifest returns the applied generation and its manifest. The UI uses
+// it to show the generation and apply time; it never writes apply state.
+func CurrentManifest(root string) (*Manifest, int, error) {
+	if root == "" {
+		root = defaultStateRoot
+	}
+	generation, err := readCurrentGeneration(root)
+	if err != nil || generation == 0 {
+		return nil, generation, err
+	}
+	manifest, err := readManifest(root, generation)
+	return manifest, generation, err
+}
+
 func writeJSON(path string, value any, mode fs.FileMode) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {

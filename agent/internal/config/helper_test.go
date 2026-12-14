@@ -17,7 +17,7 @@ func readExample(t *testing.T) []byte {
 }
 
 // TestHelperViewReadsANewerSchemaWithOnlyItsStableFields models the stranded
-// device: a helper built for schema 2 reads the schema 3 document that a bundle
+// device: a helper built for schema 2 reads the schema 4 document that a bundle
 // already migrated. The helper must take only the fields it uses, mark the
 // document newer, and never rewrite it.
 func TestHelperViewReadsANewerSchemaWithOnlyItsStableFields(t *testing.T) {
@@ -27,10 +27,10 @@ func TestHelperViewReadsANewerSchemaWithOnlyItsStableFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !view.Newer {
-		t.Fatal("view.Newer = false, want true for a schema 3 document read by a schema 2 helper")
+		t.Fatal("view.Newer = false, want true for a schema 4 document read by a schema 2 helper")
 	}
-	if view.SchemaVersion != 3 {
-		t.Fatalf("schema version = %d, want 3", view.SchemaVersion)
+	if view.SchemaVersion != 4 {
+		t.Fatalf("schema version = %d, want 4", view.SchemaVersion)
 	}
 	if view.Channel != "stable" {
 		t.Fatalf("channel = %q, want stable", view.Channel)
@@ -52,14 +52,14 @@ func TestHelperViewReadsANewerSchemaWithOnlyItsStableFields(t *testing.T) {
 // TestHelperViewReadsAVersionItDoesNotKnow is the same rule for a document
 // above the current schema, with a field that only a newer version could add.
 func TestHelperViewReadsAVersionItDoesNotKnow(t *testing.T) {
-	data := strings.Replace(string(readExample(t)), "schema_version: 3", "schema_version: 4", 1)
+	data := strings.Replace(string(readExample(t)), "schema_version: 4", "schema_version: 5", 1)
 	data = strings.Replace(data, "privacy:", "future_section:\n  unknown: true\n\nprivacy:", 1)
 	view, err := ParseHelper([]byte(data), SchemaVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !view.Newer || view.SchemaVersion != 4 {
-		t.Fatalf("view = %+v, want a newer schema 4 view", view)
+	if !view.Newer || view.SchemaVersion != 5 {
+		t.Fatalf("view = %+v, want a newer schema 5 view", view)
 	}
 	if view.Channel != "stable" || view.RecordingMountPoint != "/var/lib/bittern/media" {
 		t.Fatalf("view = %+v, want the stable fields", view)
@@ -69,7 +69,7 @@ func TestHelperViewReadsAVersionItDoesNotKnow(t *testing.T) {
 // TestHelperViewRefusesANewerDocumentWithoutAStableField asserts the specific
 // reason and the action that helps. A bare config.invalid is not enough.
 func TestHelperViewRefusesANewerDocumentWithoutAStableField(t *testing.T) {
-	data := strings.Replace(string(readExample(t)), "schema_version: 3", "schema_version: 4", 1)
+	data := strings.Replace(string(readExample(t)), "schema_version: 4", "schema_version: 5", 1)
 	data = strings.Replace(data, "updates:\n  channel: stable", "updates:\n  release_channel: stable", 1)
 	_, err := ParseHelper([]byte(data), SchemaVersion)
 	if err == nil {

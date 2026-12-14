@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -32,6 +34,44 @@ type browserRouteManifestEntry struct {
 	Variant string `json:"variant,omitempty"`
 	Prepare string `json:"prepare,omitempty"`
 	Landing string `json:"landing,omitempty"`
+
+	// raw is the entry exactly as it appeared in the manifest. The browser
+	// check reads fields this struct does not model (actions, frigate,
+	// javaScript), and a refresh must not delete them. An entry created by the
+	// generator has no raw value and is encoded from the fields above.
+	raw json.RawMessage
+}
+
+func (entry *browserRouteManifestEntry) UnmarshalJSON(data []byte) error {
+	type plain browserRouteManifestEntry
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*entry = browserRouteManifestEntry(decoded)
+	entry.raw = append(json.RawMessage(nil), data...)
+	return nil
+}
+
+func (entry browserRouteManifestEntry) MarshalJSON() ([]byte, error) {
+	if len(entry.raw) != 0 {
+		return entry.raw, nil
+	}
+	type plain browserRouteManifestEntry
+	return json.Marshal(plain(entry))
+}
+
+// encodeBrowserRouteManifest writes the manifest in the repository's format.
+// HTML escaping is off because manifest paths carry literal query separators.
+func encodeBrowserRouteManifest(entries []browserRouteManifestEntry) ([]byte, error) {
+	var output bytes.Buffer
+	encoder := json.NewEncoder(&output)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(entries); err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
 }
 
 // TestBrowserRouteManifest keeps tests/browser/routes.json aligned with the
@@ -55,29 +95,102 @@ func TestBrowserRouteManifest(t *testing.T) {
 	}
 
 	problems := validateBrowserRouteManifest(manifest, responsive)
-	if len(problems) == 0 {
-		return
-	}
-	if updateBrowserRouteManifestRequested() {
-		updated := regenerateBrowserRouteManifest(manifest, responsive)
-		encoded, err := json.MarshalIndent(updated, "", "  ")
-		if err != nil {
-			t.Fatalf("encode %s: %v", browserRouteManifestFile, err)
-		}
-		encoded = append(encoded, '\n')
-		if err := os.WriteFile(browserRouteManifestFile, encoded, 0o644); err != nil {
-			t.Fatalf("write %s: %v", browserRouteManifestFile, err)
-		}
-		manifest = updated
-		problems = validateBrowserRouteManifest(manifest, responsive)
+	if !updateBrowserRouteManifestRequested() {
 		if len(problems) == 0 {
-			t.Logf("updated %s", browserRouteManifestFile)
 			return
 		}
+		t.Fatalf("tests/browser/routes.json has drifted from the Responsive uiRoutes\n"+
+			"run `%s` to regenerate it\n\n%s",
+			browserRouteManifestCmd, strings.Join(problems, "\n"))
+	}
+	// -update always rewrites the file, even when the check is clean, so the
+	// documented refresh command exercises the serializer on every run.
+	updated := regenerateBrowserRouteManifest(manifest, responsive)
+	encoded, err := encodeBrowserRouteManifest(updated)
+	if err != nil {
+		t.Fatalf("encode %s: %v", browserRouteManifestFile, err)
+	}
+	if err := os.WriteFile(browserRouteManifestFile, encoded, 0o644); err != nil {
+		t.Fatalf("write %s: %v", browserRouteManifestFile, err)
+	}
+	manifest = updated
+	problems = validateBrowserRouteManifest(manifest, responsive)
+	if len(problems) == 0 {
+		t.Logf("updated %s", browserRouteManifestFile)
+		return
 	}
 	t.Fatalf("tests/browser/routes.json has drifted from the Responsive uiRoutes\n"+
 		"run `%s` to regenerate it\n\n%s",
 		browserRouteManifestCmd, strings.Join(problems, "\n"))
+}
+
+func TestBrowserRouteManifestKeepsFieldsTheStructDoesNotModel(t *testing.T) {
+	const fixture = `{
+  "route": "recordings",
+  "path": "/ui/recordings?day=__PLAYBACK_DAY__&at=__PLAYBACK_PLAY_AT__",
+  "flow": "auth",
+  "variant": "paused",
+  "actions": [
+    {
+      "action": "pause",
+      "selector": "#recordings-play"
+    }
+  ],
+  "frigate": "stopped",
+  "javaScript": false
+}`
+	var entry browserRouteManifestEntry
+	if err := json.Unmarshal([]byte(fixture), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Route != "recordings" || entry.Path == "" || entry.Variant != "paused" {
+		t.Fatalf("modelled fields = %+v", entry)
+	}
+	encoded, err := encodeBrowserRouteManifest([]browserRouteManifestEntry{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(fixture), &want); err != nil {
+		t.Fatal(err)
+	}
+	var roundTrip []map[string]any
+	if err := json.Unmarshal(encoded, &roundTrip); err != nil {
+		t.Fatal(err)
+	}
+	if len(roundTrip) != 1 {
+		t.Fatalf("round trip produced %d entries", len(roundTrip))
+	}
+	got := roundTrip[0]
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("round trip changed the entry\n got: %#v\nwant: %#v", got, want)
+	}
+}
+
+func TestBrowserRouteManifestRefreshIsLossless(t *testing.T) {
+	data, err := os.ReadFile(browserRouteManifestFile)
+	if err != nil {
+		t.Fatalf("read %s: %v", browserRouteManifestFile, err)
+	}
+	var manifest []browserRouteManifestEntry
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatalf("parse %s: %v", browserRouteManifestFile, err)
+	}
+	responsive := make(map[string]route)
+	for _, entry := range uiRoutes {
+		if entry.Responsive {
+			responsive[entry.Name] = entry
+		}
+	}
+	updated := regenerateBrowserRouteManifest(manifest, responsive)
+	encoded, err := encodeBrowserRouteManifest(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, encoded) {
+		t.Fatalf("regenerating %s would change it; the refresh must round-trip every field",
+			browserRouteManifestFile)
+	}
 }
 
 func updateBrowserRouteManifestRequested() bool {

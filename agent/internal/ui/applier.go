@@ -76,15 +76,31 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 	if hostname := strings.TrimSpace(request.Hostname); hostname != "" {
 		cfg.Identity.Hostname = hostname
 	}
-	// The zone is display and camera-time only, but an unknown name is a
-	// configuration error rather than a silent UTC. The setup script submits a
-	// valid browser zone or the UTC fallback, so this refusal is for a crafted
-	// or stale form, not for a browser without JavaScript.
+	// The zone drives the system zone, the rendered Frigate TZ and the camera
+	// overlays (ADR 0046), and an unknown name is a configuration error rather
+	// than a silent UTC. The setup script submits a valid browser zone or the
+	// UTC fallback, so this refusal is for a crafted or stale form, not for a
+	// browser without JavaScript.
 	if zone := strings.TrimSpace(request.Timezone); zone != "" {
 		if err := timezone.Validate(zone); err != nil {
 			return apply.Result{}, fmt.Errorf("ui: %w", err)
 		}
 		cfg.Identity.Timezone = zone
+	}
+	// The owner configuration plane sends the curated fields it owns. A nil
+	// field keeps the stored value, and cameras stay untouched when the
+	// request does not name them.
+	if request.Recording != nil {
+		cfg.Recording = *request.Recording
+	}
+	if request.RetentionDays != nil {
+		cfg.Storage.Recording.RetentionDays = *request.RetentionDays
+	}
+	if request.CameraManagement != nil {
+		cfg.CameraManagement = *request.CameraManagement
+	}
+	if request.Detection != nil {
+		cfg.Detection = *request.Detection
 	}
 	if mode := strings.ToLower(strings.TrimSpace(request.LANMode)); mode != "" {
 		cfg.Network.LAN0.Mode = mode
@@ -108,7 +124,11 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 		cfg.Storage.Recording.MountPoint = &mountPoint
 		cfg.Storage.Recording.Drives = []config.Drive{}
 	}
-	cfg.Cameras = append([]config.Camera(nil), request.Cameras...)
+	// A settings-only request leaves Cameras nil and must keep the stored
+	// inventory. An explicit empty slice is a request to clear every camera.
+	if request.Cameras != nil {
+		cfg.Cameras = append([]config.Camera(nil), request.Cameras...)
+	}
 
 	data, err := yaml.Marshal(cfg)
 	if err != nil {

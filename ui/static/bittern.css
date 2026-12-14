@@ -619,6 +619,30 @@ details:not([open]) > :not(summary) {
   outline-offset: var(--focus-ring-offset);
 }
 
+/* A checkbox and a radio are controls, not text fields. The text-field
+   sizing above would stretch them across the field. */
+.field input[type="checkbox"],
+.field input[type="radio"] {
+  inline-size: var(--touch-target-min);
+  block-size: var(--touch-target-min);
+  max-inline-size: var(--touch-target-min);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--color-action);
+}
+
+.field label:has(input[type="checkbox"]),
+.field label:has(input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-block-size: var(--touch-target);
+  margin-block-end: 0;
+}
+
+
 .hint {
   max-inline-size: var(--measure-hint);
   color: var(--color-text-muted);
@@ -2121,29 +2145,6 @@ body.recordings-page .timezone-note {
   max-inline-size: var(--measure-hint);
 }
 
-.playback-readout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-4) var(--space-12);
-  min-inline-size: 0;
-}
-
-.playback-problem {
-  margin: 0;
-}
-
-.playback-transport-word,
-.playback-clock {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font: var(--type-label);
-}
-
-.playback-clock {
-  font-variant-numeric: tabular-nums;
-}
-
 .recordings-transport {
   display: flex;
   flex-wrap: wrap;
@@ -2247,6 +2248,89 @@ body.recordings-page .timezone-note {
 
 .playback-slice[data-recorded="gap"] {
   fill: var(--color-surface);
+}
+
+/* The review marks share the coverage track. The layer is an inert overlay in
+   the rail's grid cell: it takes no pointer events, focus or key handler, so
+   the native range keeps every event and its click-to-seek (PB9, PB10). The
+   coverage stays visible around a mark; a solid band is an alert and a
+   striped band is a detection. A band narrower than one CSS pixel is replaced
+   by one hour tick per severity, so a day-scale rail never claims a span it
+   cannot draw. The details disclosure repeats every item as text. */
+.playback-review {
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: center;
+  block-size: var(--space-8);
+  margin-inline: var(--border-width);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+
+.playback-review-bands {
+  position: absolute;
+  inset-block: var(--border-width);
+  inset-inline: 0;
+}
+
+.playback-review-band {
+  position: absolute;
+  inset-block: 0;
+  border-block: var(--border-width) solid var(--color-surface);
+  background: var(--color-text);
+}
+
+.playback-review-band[data-severity="detection"],
+.playback-review-tick[data-severity="detection"] {
+  background-color: var(--color-surface);
+  background-image: repeating-linear-gradient(
+    0deg,
+    var(--color-text) 0,
+    var(--color-text) var(--border-width),
+    var(--color-surface) var(--border-width),
+    var(--color-surface) calc(var(--border-width) * 3)
+  );
+}
+
+.playback-review-hours {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.playback-review-hour {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--border-width);
+  min-inline-size: 0;
+}
+
+.playback-review-tick {
+  display: block;
+  flex: 1 1 0;
+  border-inline: var(--border-width) solid var(--color-surface);
+  background: var(--color-text);
+}
+
+.playback-review-band[hidden],
+.playback-review-tick[hidden] {
+  display: none;
+}
+
+.playback-review-note {
+  margin: 0;
+}
+
+.playback-review-list-label {
+  margin: var(--space-8) 0 0;
+  font: var(--type-label);
+}
+
+.playback-review-list {
+  margin-block-start: 0;
 }
 
 #playback-cursor {
@@ -2416,7 +2500,149 @@ body.recordings-page .timezone-note {
 
   .playback-grid {
     flex: 1 1 auto;
+    /* Keep a floor so a short viewport scrolls instead of shrinking the wall
+       to nothing; the review marks share the rail and add no height. */
     min-block-size: 50dvh;
     aspect-ratio: auto;
+  }
+}
+
+/* Events page (ADR 0043). One appliance-zone day of Frigate review items,
+   newest first. A row stacks its thumbnail above the facts at phone width and
+   puts the thumbnail beside them at desktop width. The disclosure is the
+   existing component, not a second card. */
+.events-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  margin-block: 0 var(--space-16);
+  padding: var(--space-16);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+
+.events-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-8) var(--space-12);
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.events-filter-field {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  max-inline-size: var(--measure-control);
+}
+
+.events-filter-field label {
+  display: block;
+  font: var(--type-label);
+}
+
+.events-filter-field input,
+.events-filter-field select {
+  inline-size: 100%;
+  min-block-size: var(--touch-target);
+  padding: var(--space-8) var(--space-12);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.events-filter .button {
+  flex: none;
+}
+
+.events-pager {
+  margin-block: 0 var(--space-16);
+}
+
+.events-list {
+  display: grid;
+  gap: var(--space-16);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.events-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-16);
+  margin: 0;
+}
+
+.events-thumb {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: var(--measure-control);
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-unknown-surface);
+}
+
+.events-body {
+  min-inline-size: 0;
+}
+
+.events-camera {
+  margin-block: 0 var(--space-4);
+  font: var(--type-section);
+}
+
+.events-camera a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+}
+
+.events-time {
+  margin-block: 0 var(--space-8);
+  color: var(--color-text-muted);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.events-labels {
+  margin-block: 0 var(--space-8);
+}
+
+.events-clip {
+  margin-block: var(--space-12) 0;
+}
+
+.events-video {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  margin-block-end: var(--space-12);
+  background: var(--color-text);
+}
+
+.events-clip-state {
+  margin-block: var(--space-12) 0;
+  color: var(--color-text-muted);
+}
+
+.events-open {
+  margin-block: var(--space-8) 0;
+}
+
+@media (min-width: 64rem) {
+  .events-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    align-items: start;
   }
 }

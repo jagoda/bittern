@@ -4,7 +4,7 @@
 - Status: Accepted. The token layer and the component variants recorded through v0.4 are implemented
   in `ui/static/bittern.css` and the templates, and `make design-check` enforces the mechanical
   rules. The remaining extend and retire items are still targets; the v0.3 flow layer in
-  [flows.md](flows.md) remains proposed.
+  [flows.md](flows.md) is binding from v0.6.
 - Applies to: every template in `ui/templates/` and every class in `ui/static/bittern.css`.
 - Companion documents: [README.md](README.md), [tokens.md](tokens.md), [patterns.md](patterns.md),
   [professional-test.md](professional-test.md).
@@ -38,7 +38,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
-| Time range and marked spans | `.recordings-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage`, `.playback-slice`, `#playback-cursor`, `.playback-details` | Extend |
+| Time range and marked spans | `.recordings-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage`, `.playback-slice`, `.playback-review-*`, `#playback-cursor`, `.playback-details` | Extend |
 | Browser time | `time[data-local-time]`, `[data-local-time-zone]` | Added |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
@@ -785,7 +785,9 @@ Current evidence for the list:
   layer of hourly coverage cells; the readout, in an `<output>` or an equivalent value line; and a
   named `details` disclosure below the picture that repeats the union spans as text, headed
   "Recorded coverage across all cameras". The fill layer sits behind the input and takes no pointer
-  events. There is no second bar, marker layer, legend or playhead.
+  events. Review bands share the same track: a solid band is an alert, a striped band is a detection,
+  and an hour with a sub-pixel item keeps one tick per severity present. There is no second bar,
+  separate marker lane, legend or playhead.
 - Variants: one continuous span; several spans with gaps; no spans, which is the unavailable state;
   read-only, where the value is shown and the input is absent.
 - States: at rest, focus, held (pointer down or key held), settling, unavailable with a visible
@@ -807,8 +809,10 @@ Current evidence for the list:
   `aria-valuetext`; hide the fill layer from assistive technology and repeat its recorded spans as
   text in the named disclosure; announce the settled value once, not every step of a drag; use
   native range semantics and no custom key handler; set `font-variant-numeric: tabular-nums` on the
-  readout; keep the band 44 and the thumb 24; keep the disclosure below the picture and closed.
-- Don't: draw a second bar, a marker layer or a legend under the slider; draw one stroke per segment,
+  readout; keep the band 44 and the thumb 24; keep the disclosure below the picture and closed;
+  draw the review marks inside the same track, keep them inert so the native range keeps every
+  pointer and key action, and repeat every item in the disclosure.
+- Don't: draw a second bar, a separate marker lane or a legend under the slider; draw one stroke per segment,
   which turns a day into a barcode; draw a marked span where the data has none, or round a bound
   outwards to make the rail look tidier; sum overlapping camera durations, which can claim more
   recorded time than the window holds; use a state colour for a mark, which would turn presence into
@@ -821,9 +825,10 @@ Current evidence for the list:
   zone, a focus ring on the input, marks conveyed by fill, position and the text disclosure rather
   than by colour, and one announcement per settled value.
 - Check: Q5, Q6 and Q8 in [the professional test](professional-test.md); the keyboard pass; the
-  greyscale read of the fills; the browser check's 24-cell unit case; the layout-gap cells; the
-  browser check's warning list read by role; and the fixture that draws a continuous span, spans with
-  a real gap, and none.
+  greyscale read of the fills and of the solid alert against the striped detection; the browser
+  check's 24-cell unit case; the layout-gap cells; the browser check's warning list read by role; and
+  the fixture that draws a continuous span, spans with a real gap, and none, with review bands inside
+  the same track.
 
 The component is new because nothing in the template set carries a range. The nearest shapes are a
 native radio group, which has no cursor, and the table, which has no continuous axis. Two rules make

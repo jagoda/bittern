@@ -213,6 +213,16 @@ async function captureExpandedDisclosures({ page, screenshot, result }) {
     if (report.opened === 0) {
       return;
     }
+    // The default-state assertions may have scrolled the page or its main
+    // container; return both to the top so the expanded image shows the same
+    // heading and time-zone note as the default one.
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      const main = document.querySelector("main");
+      if (main) main.scrollTop = 0;
+    });
     await page.screenshot({ path: expandedScreenshot, fullPage: true });
     result.expanded = true;
   } catch (error) {
@@ -589,6 +599,17 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
     // Full-page capture is a review artifact, not a measurement change: the
     // layout assertions below still measure the viewport. Write the image
     // before any assertion so a failing screen still produces its screenshot.
+    // A locator wait scrolls its target into view, and the recordings page is
+    // a fixed-height shell whose main scrolls, so return the page and its
+    // scroll container to the top: the image must show the page heading and
+    // the shared time-zone note, not the control band alone.
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      const main = document.querySelector("main");
+      if (main) main.scrollTop = 0;
+    });
     await page.screenshot({ path: screenshot, fullPage: true });
     result.screenshot = true;
     await checkLocalTime(page, entry, result);

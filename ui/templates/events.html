@@ -1,0 +1,95 @@
+{{define "events"}}{{template "head" .}}
+<h1>Events</h1>
+{{with .Events}}
+{{if .NoCameras}}
+<p class="lede">Alerts and detections appear here when Bittern has a camera to record.</p>
+<section class="card" id="events-no-cameras">
+  <h2>No cameras yet</h2>
+  <p>Bittern has no camera to record, so there are no events to show. Add a camera and its alerts and detections appear here.</p>
+  <div class="form-actions"><a class="button secondary" href="/ui/wizard/camera">Add camera</a></div>
+</section>
+{{else}}
+<p class="lede">Every alert and detection Bittern recorded, newest first. Events are kept with the recordings for up to {{.Retention}} days, and older items can disappear sooner when the drive fills.</p>
+{{template "timezone-note" .}}
+<div class="events-controls">
+  <form class="events-filter" method="get" action="/ui/events">
+    <div class="events-filter-field">
+      <label for="events-day">Day</label>
+      <input type="date" id="events-day" name="day" value="{{.Day}}" min="{{.EarliestDay}}" max="{{.TodayDay}}" />
+    </div>
+    <button type="submit" class="button secondary">Show events</button>
+  </form>
+</div>
+{{if not .OutsideRetention}}
+<nav class="events-pager page-links" aria-label="Event days">
+  {{if .PrevURL}}<a href="{{.PrevURL}}" rel="prev">Previous day</a>{{end}}
+  {{if .TodayURL}}<a href="{{.TodayURL}}">Today</a>{{end}}
+  {{if .NextURL}}<a href="{{.NextURL}}" rel="next">Next day</a>{{end}}
+</nav>
+{{end}}
+
+{{if .Future}}
+<section class="card" id="events-future">
+  <h2>That day has not happened yet</h2>
+  <p>Bittern cannot list events for {{.DayLabel}}, because the day is still ahead.</p>
+  <div class="form-actions"><a class="button secondary" href="{{.TodayURL}}">Open today</a></div>
+</section>
+{{else if .OutsideRetention}}
+<section class="card" id="events-outside-retention">
+  <h2>That day is outside the events Bittern keeps</h2>
+  <p>Bittern does not list events for {{.DayLabel}}. Events are kept with the recordings for up to {{.Retention}} days, and older items can disappear sooner when the drive fills.</p>
+  <div class="form-actions"><a class="button secondary" href="{{.TodayURL}}">Open today</a></div>
+</section>
+{{else if .Unavailable}}
+<section class="card" id="events-unavailable">
+  <div class="section-heading">
+    <h2>Events are not available</h2>
+    <span class="state-badge state-failed">Not available</span>
+  </div>
+  <p>{{.UnavailableMessage}}</p>
+  <div class="form-actions"><a class="button secondary" href="/ui/status">Open status</a></div>
+</section>
+{{else if .Empty}}
+<section class="card" id="events-empty">
+  <h2>{{.EmptyTitle}}</h2>
+  <p>{{.EmptyMessage}}</p>
+  <div class="form-actions">
+    {{if .TodayURL}}<a class="button secondary" href="{{.TodayURL}}">Open today</a>{{else}}<a class="button secondary" href="/ui/recordings">Open Recordings</a>{{end}}
+  </div>
+</section>
+{{else}}
+{{if .Limited}}<p class="notice" role="status">{{.LimitedMessage}}</p>{{end}}
+{{if .ClipCheckFailed}}<p class="notice" role="status">Bittern could not check which clips are kept. Open a recording to play it.</p>{{end}}
+<ul class="events-list">
+  {{range .Rows}}
+  <li class="card events-row" data-events-id="{{.ID}}" data-events-camera="{{.CameraID}}" data-events-severity="{{.Severity}}" data-events-clip="{{.ClipState}}">
+    <img class="events-thumb" src="{{.ThumbURL}}" alt="Preview from {{.CameraName}} for this event" width="320" height="180" loading="lazy" decoding="async" />
+    <div class="events-body">
+      <h2 class="events-camera"><a href="{{.RecordingsURL}}">{{.CameraName}}</a></h2>
+      <p class="events-time">
+        {{localTimeClock .At}}
+        <span aria-hidden="true">·</span> {{.DurationLabel}}
+        <span aria-hidden="true">·</span> {{.SeverityLabel}}
+      </p>
+      {{if .Labels}}<p class="events-labels">{{.Labels}}</p>{{end}}
+      {{if .MediaURL}}
+      <details class="disclosure events-clip" data-events-clip-details>
+        <summary>Play clip</summary>
+        <video class="events-video" controls="controls" preload="none" muted="muted" playsinline="playsinline" src="{{.MediaURL}}" data-events-source="{{.MediaURL}}" aria-label="Clip from {{.CameraName}} for this event"></video>
+        <p class="hint events-clip-error" data-events-clip-error hidden="hidden">Clip unavailable. Open the recording instead.</p>
+      </details>
+      {{else}}
+      <p class="events-clip-state">{{.ClipText}}</p>
+      {{end}}
+      <p class="action-links events-open"><a href="{{.RecordingsURL}}">Open in Recordings</a></p>
+    </div>
+  </li>
+  {{end}}
+</ul>
+{{end}}
+{{end}}
+{{end}}
+{{if .Events.HasPlayable}}<script src="/ui/static/hls-1.7.4.min.js" defer="defer"></script>
+<script src="/ui/static/hls-attach.js" defer="defer"></script>
+<script src="/ui/static/events.js" defer="defer"></script>{{end}}
+{{template "foot" .}}{{end}}

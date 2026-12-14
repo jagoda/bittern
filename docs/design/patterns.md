@@ -3,8 +3,8 @@
 - Date: 2026-11-18; updated 2026-12-05
 - Status: Accepted. The token and component layer underneath these patterns is implemented in
   `ui/static/bittern.css` and the templates. The pattern rules remain the review target where the
-  current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) remains
-  proposed.
+  current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) is binding
+  from v0.6.
 - Applies to: the first-run wizard, the add-and-list step, status, camera list and detail, camera
   edit, a long-running operation, a destructive action, the live wall, the recordings wall, and a
   degraded or error state.
@@ -343,9 +343,9 @@ action either.
 
 **Components.** Page shell without the footer, as on the live wall; title block and lede; fieldset and
 field with its read-only value variant; [time range and marked spans](components.md#time-range-and-marked-spans)
-with its one coverage track; [time element](components.md#browser-time); button; link; page
-links; inline alert; status badge; live pane and compact pane overlay; the live player island for the
-recorded media element.
+with its one coverage track and its review bands; [time element](components.md#browser-time); button;
+link; page links; inline alert; status badge; live pane and compact pane overlay; the live player
+island for the recorded media element.
 
 **States.** The state matrix follows. Each row names where it renders, what the owner reads, and the
 one next action.
@@ -394,12 +394,14 @@ picture. Its browser cases are in `tests/browser/recordings.mjs`.
 | PB10 | The cursor is a native range: arrows move one minute, Home and End go to the first and last recorded minute, and the page adds no second arrow-key scope. The day row's native time entry resolves to the same `at` minute through the same "Open" action. The pane wall's arrow geometry applies only while the wall has focus. | Q6; the keyboard pass with the rail focused and then the wall focused, and the time-entry case. |
 | PB11 | Without JavaScript the page renders the day control, the readout, one "Open" submit, the sentence that playing a recording needs JavaScript, and the Live exit. It does not promise a still frame. | Q5 and Q14; the no-JavaScript browser case, which also checks that the rail, transport and wall are not visible. |
 | PB12 | The media box is reserved before the first frame, so changing the cursor never moves the layout and the transport stays usable while a pane opens. | Q4; the reserved-box check at four widths. |
-| PB13 | The rail is one control. Its own track is the coverage: hourly buckets wide enough to read, recorded cells filled and empty cells left as the track, with no per-segment stroke and no second bar, legend or marker layer. Contiguous footage is one continuous run; a gap shows only when a whole bucket has no footage. The exact ranges stay in the "Recorded coverage across all cameras" disclosure below the picture, and the track's ends are labelled in viewer-local time. Coverage is the union of the displayed cameras' segment intervals, never a sum. | Q5 and Q9; the 360 and 1280 screenshots, the 24-cell unit case, the layout-gap cells and the browser edge-label assertions. |
+| PB13 | The rail is one control. Its own track is the coverage: hourly buckets wide enough to read, recorded cells filled and empty cells left as the track, with no per-segment stroke and no second bar, legend or separate marker lane. Contiguous footage is one continuous run; a gap shows only when a whole bucket has no footage. The exact ranges stay in the "Recorded coverage across all cameras" disclosure below the picture, and the track's ends are labelled in viewer-local time. Coverage is the union of the displayed cameras' segment intervals, never a sum. | Q5 and Q9; the 360 and 1280 screenshots, the 24-cell unit case, the layout-gap cells and the browser edge-label assertions. |
 | PB14 | The recording day and its segment bounds are the viewer's local day, sent as explicit start and end instants. The page does not assume the appliance zone or a UTC calendar day. | Q5 and Q11; the daylight-saving unit cases and the browser fixture at local midnight. |
 | PB15 | One clock, from the media. The server sends the loaded segment's start instant; the readout, the rail value, the time entry and the one-minute links all derive from `mediaStart + currentTime`. A seek is applied and confirmed, and a clamped or earlier start is named as the minute actually shown. | Q5, Q11 and Q15; the browser clock agreement after load and after the back-minute seek, and the `currentTime` advance while Playing. |
 | PB16 | The page names a failed media load. If play does not start or a stall does not recover, the pane line and the page alert say "The browser could not start the recording." or the stopped-playing sentence, the status word says "Cannot play", and the next action stays visible; the page never leaves a black still behind a Pause label. | Q5 and Q7; the stalled, player-failure and opening-pause browser cases and their accessible status. |
 | PB17 | The player is the primary content. The controls sit in one compact toolbar, the exact ranges disclosure and the degraded band sit below the picture, and at 1280x800 the picture starts within 40 percent of the viewport. At 360x800 the picture is at least as tall as it is wide. | Q2 and Q4; the browser height-budget assertion at 1280x800 and the square-picture assertion at 360x800. |
 | PB18 | The picture is not text- or image-selectable and has no draggable still. A click on the picture toggles the same play/pause action, the video is keyboard reachable once it has a frame, and its accessible name starts "Recorded video from". | Q6 and Q8; the browser click, tabindex and accessible-name assertions. |
+| PB19 | The review marks share the one rail. The rail's own track draws the visible day's review bands for the wall's cameras: an alert is a solid band, a detection is a striped band, and no second timeline, marker lane, legend or playhead is added. The marks take no pointer events, focus or key handler; the native range keeps every pointer and arrow-key action, and one bounded review read covers the visible day and camera set. | Q1, Q3, Q6 and Q10; the template, the greyscale read, and the browser pointer and keyboard checks. |
+| PB20 | A band narrower than one CSS pixel is not drawn; its hour keeps one tick per severity present, spanning that hour, so a day-scale rail never claims a span it cannot show. A drawable band spans the item's own start and end. The disclosure lists every item as a viewer-local time link in the `?day=&at=` form, so the drawing is never the only record and the pointer mark keeps a keyboard path. | Q5 and Q8; the day-scale and hour-scale screenshots, the alert and detection greyscale read, and the details link assertions. |
 
 **Review checks.** Walk the state matrix with a fixture that has one continuous camera, one camera
 with a gap, one disabled camera, one stalled segment and no recording drive; read the four widths,

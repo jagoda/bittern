@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"bittern.invalid/agent/internal/assets"
+	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/discovery"
 	"bittern.invalid/agent/internal/render"
 	"bittern.invalid/agent/internal/status"
@@ -73,6 +74,55 @@ func newTestServer(t *testing.T, options Options) (*httptest.Server, *http.Clien
 func getPage(t *testing.T, client *http.Client, target string) (int, string) {
 	t.Helper()
 	response, err := client.Get(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, string(body)
+}
+
+// writeConfigCameras writes the appliance fixture with the given cameras block.
+func writeConfigCameras(t *testing.T, cameras string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "appliance.yaml")
+	stored := strings.Replace(applierFixture, "cameras: []\n", cameras, 1)
+	if err := os.WriteFile(path, []byte(stored), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// renderSignedInPage renders target through the real router and header with a
+// synthetic authenticated session. The route mux is served directly so the
+// test needs no login round trip; render reads the store only for its nil check.
+func renderSignedInPage(t *testing.T, options Options, target string) (int, string) {
+	t.Helper()
+	if options.Auth == nil {
+		options.Auth = &auth.Store{}
+	}
+	if options.Now == nil {
+		options.Now = func() time.Time { return testNow }
+	}
+	if options.StateRoot == "" {
+		options.StateRoot = t.TempDir()
+	}
+	if options.Status == nil {
+		options.Status = MockStatusProvider{Now: func() time.Time { return testNow }}
+	}
+	_, mux, err := newHandler(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(auth.WithSession(r.Context(), &auth.Session{Authenticated: true}))
+		mux.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	response, err := server.Client().Get(server.URL + target)
 	if err != nil {
 		t.Fatal(err)
 	}

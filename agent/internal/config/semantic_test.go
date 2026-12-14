@@ -203,3 +203,41 @@ func TestExplicitCameraValuesWinOverDefaults(t *testing.T) {
 		t.Errorf("rtsp_path = %q, want /live", camera.RTSPPathValue())
 	}
 }
+
+func TestMigrationAppliesOwnerPlaneDefaults(t *testing.T) {
+	cfg, errors := Parse([]byte(validMinimalDocument))
+	if len(errors) != 0 {
+		t.Fatalf("unexpected errors: %v", errors)
+	}
+	if cfg.Recording.ModeValue() != "continuous" ||
+		cfg.Recording.PreCaptureSeconds != 5 ||
+		cfg.Recording.PostCaptureSeconds != 5 {
+		t.Fatalf("recording defaults = %+v", cfg.Recording)
+	}
+	if !cfg.CameraManagement.AutomaticValue() {
+		t.Error("camera management default is not automatic")
+	}
+	if !cfg.Detection.Enabled {
+		t.Error("detection default is not enabled")
+	}
+	if got := cfg.Detection.ObjectsValue(); len(got) != 1 || got[0] != "person" {
+		t.Errorf("detection objects default = %v, want [person]", got)
+	}
+}
+
+func TestSemanticRejectsPreCaptureAboveFrigateMaximum(t *testing.T) {
+	cfg, errors := Parse([]byte(validMinimalDocument))
+	if len(errors) != 0 {
+		t.Fatalf("unexpected errors: %v", errors)
+	}
+	cfg.Recording.PreCaptureSeconds = frigateMaxPreCapture + 1
+	got := errorKeys(semanticErrors(cfg))
+	want := []string{"$.recording.pre_capture_seconds recording.pre-capture-out-of-range"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("errors = %v, want %v", got, want)
+	}
+	cfg.Recording.PreCaptureSeconds = frigateMaxPreCapture
+	if got := semanticErrors(cfg); len(got) != 0 {
+		t.Fatalf("the Frigate maximum was rejected: %v", got)
+	}
+}

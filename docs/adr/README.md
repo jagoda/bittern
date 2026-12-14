@@ -36,7 +36,8 @@ need an ADR. When in doubt, write a short one.
 - Files live in `docs/adr/` and are named `NNNN-short-title.md`, with a four-digit number.
 - Numbers are monotonic and are never reused, even when an ADR is rejected or deleted from use.
 - Accepted ADRs are immutable. Do not rewrite the decision in place. A changed decision gets a new
-  ADR that supersedes the old one.
+  ADR that supersedes the old one. An ADR that is implemented is set to `Accepted` at implementation
+  time, and a later change is a new ADR that supersedes it.
 - To supersede: write the new ADR with status `Accepted`, change the old ADR's status to
   `Superseded by ADR-NNNN`, add the reciprocal link, and update the index below.
 - The index is maintained by hand. Keep it in number order and keep summaries to 12 words or fewer.
@@ -89,10 +90,12 @@ need an ADR. When in doubt, write a short one.
 | 0040 | [Start the update in a transient unit from the active bundle](./0040-update-starts-from-the-active-bundle.md) | Accepted | 2026-11-28 | Transient start from the verified bundle; kit unit is compatibility. |
 | 0041 | [Keep the app bundle manifest at version 1](./0041-keep-the-app-bundle-manifest-at-version-1.md) | Accepted | 2026-11-29 | Declarations move to a signed payload file; manifest stays version 1. |
 | 0042 | [Declare an installer compatibility floor and refuse with the remedy](./0042-declare-an-installer-compatibility-floor.md) | Proposed | 2026-11-29 | Installer level declared once; packer derives the floor; refusal names the kit reinstall. |
-| 0043 | [Recorded playback uses Frigate HLS through the agent](./0043-recorded-playback-uses-frigate-hls-through-the-agent.md) | Proposed | 2026-12-05 | HLS VOD proxied under the session; pinned hls.js; no CSP change. |
-| 0044 | [Recordings is one wall with one time cursor](./0044-recordings-is-one-wall-with-one-time-cursor.md) | Proposed | 2026-12-05 | One wall, one minute cursor in the URL, one transport, no clips. |
+| 0043 | [Recorded playback uses Frigate HLS through the agent](./0043-recorded-playback-uses-frigate-hls-through-the-agent.md) | Proposed; event playback and event thumbnails superseded in part by 0047 | 2026-12-05 | HLS VOD proxied under the session; pinned hls.js; no CSP change. |
+| 0044 | [Recordings is one wall with one time cursor](./0044-recordings-is-one-wall-with-one-time-cursor.md) | Proposed; a separate event destination and the event list superseded in part by 0047 | 2026-12-05 | One wall, one minute cursor in the URL, one transport, no clips. |
 | 0045 | [Apply verifies the running engine and reconciles live drift](./0045-apply-verifies-live-engine-config.md) | Proposed | 2026-12-09 | Live files and the running record block are reconciled on every apply. |
 | 0046 | [The appliance zone drives camera overlays and the recording engine](./0046-appliance-zone-drives-camera-overlays.md) | Accepted | 2026-12-12 | One `identity.timezone`; system, Frigate `TZ`, and camera zone tiers. |
+| 0047 | [Event review and review bands on playback](./0047-event-review-and-review-bands-on-playback.md) | Accepted | 2026-12-14 | Events lists review items; HLS range plays them; recordings rail draws bands. |
+| 0048 | [Owner configuration plane](./0048-owner-configuration-plane.md) | Accepted | 2026-12-14 | One curated, reversible configuration destination, separate from first-run and reset. |
 
 ## Related documents
 

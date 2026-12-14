@@ -70,6 +70,31 @@ var goldenCases = []goldenCase{
 		configPath:  "tests/render/reserved-camera/appliance.yaml",
 		expectedDir: "tests/render/reserved-camera/expected",
 	},
+	{
+		name:        "recording-continuous",
+		configPath:  "tests/render/recording-continuous/appliance.yaml",
+		expectedDir: "tests/render/recording-continuous/expected",
+	},
+	{
+		name:        "recording-events",
+		configPath:  "tests/render/recording-events/appliance.yaml",
+		expectedDir: "tests/render/recording-events/expected",
+	},
+	{
+		name:        "detection-disabled",
+		configPath:  "tests/render/detection-disabled/appliance.yaml",
+		expectedDir: "tests/render/detection-disabled/expected",
+	},
+	{
+		name:        "capture-window",
+		configPath:  "tests/render/capture-window/appliance.yaml",
+		expectedDir: "tests/render/capture-window/expected",
+	},
+	{
+		name:        "camera-management-off",
+		configPath:  "tests/render/camera-management-off/appliance.yaml",
+		expectedDir: "tests/render/camera-management-off/expected",
+	},
 }
 
 // repoRoot walks up from the package directory until it finds the agent module,

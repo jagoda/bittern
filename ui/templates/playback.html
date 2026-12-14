@@ -56,6 +56,16 @@
             {{range .Coverage}}<rect class="playback-slice" data-hour="{{.Hour}}" data-recorded="{{.Recorded}}" data-label="{{.Label}}" x="{{printf "%.4f" .Left}}" y="0" width="{{printf "%.4f" .Width}}" height="1"></rect>{{end}}
           </svg>
         </div>
+        {{if .Reviews}}
+        <div id="playback-review" class="playback-review" aria-hidden="true" data-review-start="{{.RecordedStart}}" data-review-end="{{.RecordedEnd}}">
+          <div class="playback-review-bands">
+            {{range .Reviews}}<span class="playback-review-band" data-severity="{{.Severity}}" data-start="{{.Start}}" data-end="{{.End}}" data-hour="{{.Hour}}"></span>{{end}}
+          </div>
+          <div class="playback-review-hours">
+            {{range .ReviewHours}}<div class="playback-review-hour" data-hour="{{.Hour}}" data-review-count="{{.ReviewCount}}" data-review-alert="{{if .ReviewAlert}}true{{else}}false{{end}}" data-review-detection="{{if .ReviewDetection}}true{{else}}false{{end}}">{{if .ReviewAlert}}<span class="playback-review-tick" data-severity="alert"></span>{{end}}{{if .ReviewDetection}}<span class="playback-review-tick" data-severity="detection"></span>{{end}}</div>{{end}}
+          </div>
+        </div>
+        {{end}}
         <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" aria-valuetext="{{.Readout}}" />
       </div>
     </div>
@@ -115,11 +125,18 @@
   </article>
   {{end}}
 </div>
+{{if .ReviewUnavailable}}<p class="hint playback-review-note" id="playback-review-unavailable">{{.ReviewMessage}}</p>{{else if .Reviews}}<p class="hint playback-review-note" id="playback-review-legend">A band marks an alert or a detection in the recorded time. A solid band is an alert, a striped band is a detection, and a tick marks an hour that has either.</p>{{end}}
 <details class="disclosure playback-details">
   <summary>Recorded coverage across all cameras</summary>
   <ul>
     {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
   </ul>
+  {{if .Reviews}}
+  <p class="playback-review-list-label">Alerts and detections</p>
+  <ul class="playback-review-list">
+    {{range .Reviews}}<li><a href="{{.URL}}">{{localTimeClock .At}}, {{.CameraName}}, {{.SeverityLabel}}</a></li>{{end}}
+  </ul>
+  {{end}}
 </details>
 <p id="playback-problem" class="alert playback-problem" role="alert" hidden="hidden"></p>
 {{if .DegradedText}}<div id="recordings-degraded" class="notice notice-degraded recordings-degraded" hidden="hidden">

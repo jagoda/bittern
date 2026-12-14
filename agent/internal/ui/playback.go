@@ -83,6 +83,32 @@ type recordingCoverageBucket struct {
 	Label    string
 }
 
+// reviewBand is one review item drawn on the recorded rail. A review item is
+// non-overlapping per camera and carries a start and an end, so a band spans
+// the item's own time rather than a guessed minimum width. Its visible time is
+// rendered by the shared time element in the template, not stored here.
+type reviewBand struct {
+	ID            string
+	CameraName    string
+	Severity      string
+	SeverityLabel string
+	Start         int64
+	End           int64
+	At            time.Time
+	Hour          int
+	URL           string
+}
+
+// reviewHour is one wall-clock hour of the review track. When a band is
+// narrower than one CSS pixel the track draws one tick per severity present in
+// the hour, so a day-scale rail stays readable without claiming a span.
+type reviewHour struct {
+	Hour            int
+	ReviewCount     int
+	ReviewAlert     bool
+	ReviewDetection bool
+}
+
 // recordingsView is the whole recordings page data.
 type recordingsView struct {
 	Cameras  []config.Camera
@@ -90,6 +116,14 @@ type recordingsView struct {
 	Days     []recordingDayOption
 	Timeline []recordingRailSpan
 	Coverage []recordingCoverageBucket
+
+	// Reviews are the visible day's review items for the wall's cameras. The
+	// rail draws them as bands and the details repeats them as links. ReviewHours
+	// is the hour lane the marker layer falls back to at day scale.
+	Reviews           []reviewBand
+	ReviewHours       []reviewHour
+	ReviewUnavailable bool
+	ReviewMessage     string
 
 	Day           string
 	Cursor        int64
@@ -415,6 +449,22 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// One bounded review read covers the visible day and the wall's cameras.
+	// It never runs per marker and never runs when the page has no rail.
+	reviewCameras := make([]string, 0, len(displayed))
+	for _, camera := range displayed {
+		reviewCameras = append(reviewCameras, camera.ID)
+	}
+	reviewClient := newEventsFrigateClient(h.frigateURL)
+	reviewItems, reviewErr := reviewClient.reviewItemsFor(ctx, dayStart.Unix(), upper, reviewCameras)
+	if reviewErr != nil {
+		view.ReviewUnavailable = true
+		view.ReviewMessage = "Bittern cannot read the alerts and detections for this day right now. The recording still plays."
+	} else {
+		view.Reviews = playbackReviewBands(reviewItems, displayed, day, view.DayStart, view.DayEnd, location, minStart, maxEnd, now.Unix())
+		view.ReviewHours = playbackReviewHours(view.RailStart, view.RailEnd, view.Reviews)
+	}
+
 	h.renderRecordingsPage(w, r, view)
 }
 
@@ -681,14 +731,22 @@ func playbackDurationLabel(seconds int64) string {
 		return "less than a minute"
 	}
 	minutes := seconds / 60
+	remainderSeconds := seconds % 60
 	if minutes < 60 {
-		return playbackCount(minutes, "minute")
+		label := playbackCount(minutes, "minute")
+		if remainderSeconds != 0 {
+			label += " " + playbackCount(remainderSeconds, "second")
+		}
+		return label
 	}
 	hours := minutes / 60
-	remainder := minutes % 60
+	remainderMinutes := minutes % 60
 	label := playbackCount(hours, "hour")
-	if remainder != 0 {
-		label += " " + playbackCount(remainder, "minute")
+	if remainderMinutes != 0 {
+		label += " " + playbackCount(remainderMinutes, "minute")
+	}
+	if remainderSeconds != 0 {
+		label += " " + playbackCount(remainderSeconds, "second")
 	}
 	return label
 }
@@ -752,6 +810,118 @@ func playbackNameList(names []string) (string, bool) {
 	default:
 		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1], true
 	}
+}
+
+// playbackReviewBands turns the day's review rows into the bands the rail can
+// draw. It keeps only rows for the wall's cameras whose start falls inside the
+// recorded range, because the rail names starts: an item that began before the
+// first recorded minute cannot be sought from this rail and stays on Events.
+// The end is clamped to the rail so a band never claims time the rail does not
+// show. A review item is non-overlapping per camera, which is why its own start
+// and end are the band's span.
+func playbackReviewBands(items []reviewItem, cameras []config.Camera, day string, dayStart, dayEnd int64, location *time.Location, railStart, railEnd, now int64) []reviewBand {
+	names := make(map[string]string, len(cameras))
+	for _, camera := range cameras {
+		names[camera.ID] = camera.Name
+	}
+	bands := make([]reviewBand, 0, len(items))
+	for _, item := range items {
+		cameraName, ok := names[item.Camera]
+		if !ok {
+			continue
+		}
+		start := int64(math.Floor(item.StartTime))
+		if start < 0 || start < railStart || start >= railEnd {
+			continue
+		}
+		inProgress := item.EndTime == nil
+		end := now
+		if !inProgress {
+			end = int64(math.Ceil(*item.EndTime))
+		}
+		if end <= start {
+			if !inProgress {
+				continue
+			}
+			end = start + 1
+		}
+		if end > railEnd {
+			end = railEnd
+		}
+		if end <= start {
+			continue
+		}
+		severity := strings.ToLower(strings.TrimSpace(item.Severity))
+		pattern := "detection"
+		if severity == "alert" {
+			pattern = "alert"
+		}
+		local := time.Unix(start, 0).In(location)
+		bands = append(bands, reviewBand{
+			ID:            item.ID,
+			CameraName:    cameraName,
+			Severity:      pattern,
+			SeverityLabel: eventsSeverityLabel(severity),
+			Start:         start,
+			End:           end,
+			At:            local,
+			Hour:          local.Hour(),
+			URL:           playbackSeekURL(day, dayStart, dayEnd, start),
+		})
+	}
+	sort.SliceStable(bands, func(left, right int) bool {
+		if bands[left].Start != bands[right].Start {
+			return bands[left].Start < bands[right].Start
+		}
+		if bands[left].CameraName != bands[right].CameraName {
+			return bands[left].CameraName < bands[right].CameraName
+		}
+		return bands[left].ID < bands[right].ID
+	})
+	return bands
+}
+
+// playbackMarkReviewHours counts the bands that start in each timeline hour.
+// Each severity present in the hour keeps its own tick, so a day-scale hour
+// that holds both an alert and a detection draws both patterns; the details
+// list names every item and severity.
+func playbackMarkReviewHours(cells []reviewHour, bands []reviewBand) {
+	for _, band := range bands {
+		for index := range cells {
+			if cells[index].Hour != band.Hour {
+				continue
+			}
+			cells[index].ReviewCount++
+			if band.Severity == "alert" {
+				cells[index].ReviewAlert = true
+			} else {
+				cells[index].ReviewDetection = true
+			}
+		}
+	}
+}
+
+// playbackReviewHours builds the review lane's hour cells from the rail's
+// first and last recorded hour, then marks each hour a band starts in. The
+// lane is separate from the coverage spans, so it still has one cell per hour
+// when a day-scale span is the only drawn mark.
+func playbackReviewHours(railStart, railEnd time.Time, bands []reviewBand) []reviewHour {
+	if railEnd.Before(railStart) {
+		return nil
+	}
+	// The lane covers every wall-clock hour the rail touches. A rail that ends
+	// exactly on the hour does not touch the next one.
+	hours := int(railEnd.Sub(railStart).Hours())
+	if railEnd.Minute() == 0 && railEnd.Second() == 0 && railEnd.Nanosecond() == 0 && hours > 0 {
+		hours--
+	}
+	first := railStart.Hour()
+	cells := make([]reviewHour, 0, hours+1)
+	for offset := 0; offset <= hours; offset++ {
+		cells = append(cells, reviewHour{Hour: (first + offset) % 24})
+	}
+	playbackMarkReviewHours(cells, bands)
+	return cells
 }
 
 // playbackViewerZone reads the browser's resolved IANA zone from its cookie.

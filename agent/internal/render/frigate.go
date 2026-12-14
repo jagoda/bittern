@@ -103,8 +103,6 @@ type frigateConfigDefaults struct {
 	DatabasePath           string                  `yaml:"database_path"`
 	DetectFPS              int                     `yaml:"detect_fps"`
 	Snapshots              frigateSnapshotDefaults `yaml:"snapshots"`
-	Record                 frigateRecordDefaults   `yaml:"record"`
-	Objects                []string                `yaml:"objects"`
 }
 
 type frigateListenDefaults struct {
@@ -117,11 +115,6 @@ type frigateSnapshotDefaults struct {
 	Timestamp   bool `yaml:"timestamp"`
 	BoundingBox bool `yaml:"bounding_box"`
 	Quality     int  `yaml:"quality"`
-}
-
-type frigateRecordDefaults struct {
-	Continuous bool `yaml:"continuous"`
-	Motion     bool `yaml:"motion"`
 }
 
 type frigateDetectorDefaults struct {
@@ -171,9 +164,6 @@ func (d frigateDefaults) validate() error {
 	}
 	if d.Config.Snapshots.Quality < 0 || d.Config.Snapshots.Quality > 100 {
 		return fmt.Errorf("config snapshots quality must be between 0 and 100")
-	}
-	if len(d.Config.Objects) == 0 {
-		return fmt.Errorf("config objects must name at least one tracked label")
 	}
 	for _, name := range []string{"cpu", "openvino", "coral_usb", "hailo8"} {
 		detector, ok := d.Detectors[name]
@@ -494,6 +484,7 @@ type frigateConfigFile struct {
 	Detectors  map[string]frigateDetectorConfig `yaml:"detectors"`
 	Database   frigateDatabaseConfig            `yaml:"database"`
 	Snapshots  frigateSnapshotsConfig           `yaml:"snapshots"`
+	Detect     frigateDetectConfig              `yaml:"detect"`
 	Record     frigateRecordConfig              `yaml:"record"`
 	Objects    frigateObjectsConfig             `yaml:"objects"`
 	Go2RTC     frigateGo2RTCConfig              `yaml:"go2rtc"`
@@ -556,20 +547,26 @@ type frigateRetainDefault struct {
 	Default int `yaml:"default"`
 }
 
+type frigateDetectConfig struct {
+	Enabled bool `yaml:"enabled"`
+}
+
 type frigateRecordConfig struct {
 	Enabled    bool                      `yaml:"enabled"`
 	Continuous frigateRecordRetainConfig `yaml:"continuous"`
 	Motion     frigateRecordRetainConfig `yaml:"motion"`
-	Alerts     frigateReviewRetainConfig `yaml:"alerts"`
-	Detections frigateReviewRetainConfig `yaml:"detections"`
+	Alerts     frigateEventRetainConfig  `yaml:"alerts"`
+	Detections frigateEventRetainConfig  `yaml:"detections"`
 }
 
 type frigateRecordRetainConfig struct {
 	Days int `yaml:"days"`
 }
 
-type frigateReviewRetainConfig struct {
-	Retain frigateRecordRetainConfig `yaml:"retain"`
+type frigateEventRetainConfig struct {
+	Retain      frigateRecordRetainConfig `yaml:"retain"`
+	PreCapture  int                       `yaml:"pre_capture"`
+	PostCapture int                       `yaml:"post_capture"`
 }
 
 type frigateObjectsConfig struct {
@@ -603,12 +600,13 @@ type frigateCameraDetect struct {
 
 func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detector frigateDetectorDefaults, hardwareDevice string, decode frigateDecodeDefaults) (frigateConfigFile, error) {
 	retentionDays := cfg.Storage.Recording.RetentionDays
+	// Continuous mode keeps today's 24/7 recording. Events mode sets both
+	// continuous and motion retention to zero and keeps alert and detection
+	// event recordings for the retention window instead.
 	continuousDays := 0
-	if defaults.Config.Record.Continuous {
-		continuousDays = retentionDays
-	}
 	motionDays := 0
-	if defaults.Config.Record.Motion {
+	if !cfg.Recording.Events() {
+		continuousDays = retentionDays
 		motionDays = retentionDays
 	}
 	document := frigateConfigFile{
@@ -639,14 +637,23 @@ func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detect
 			Quality:     defaults.Config.Snapshots.Quality,
 			Retain:      frigateRetainDefault{Default: retentionDays},
 		},
+		Detect: frigateDetectConfig{Enabled: cfg.Detection.Enabled},
 		Record: frigateRecordConfig{
 			Enabled:    true,
 			Continuous: frigateRecordRetainConfig{Days: continuousDays},
 			Motion:     frigateRecordRetainConfig{Days: motionDays},
-			Alerts:     frigateReviewRetainConfig{Retain: frigateRecordRetainConfig{Days: retentionDays}},
-			Detections: frigateReviewRetainConfig{Retain: frigateRecordRetainConfig{Days: retentionDays}},
+			Alerts: frigateEventRetainConfig{
+				Retain:      frigateRecordRetainConfig{Days: retentionDays},
+				PreCapture:  cfg.Recording.PreCaptureSeconds,
+				PostCapture: cfg.Recording.PostCaptureSeconds,
+			},
+			Detections: frigateEventRetainConfig{
+				Retain:      frigateRecordRetainConfig{Days: retentionDays},
+				PreCapture:  cfg.Recording.PreCaptureSeconds,
+				PostCapture: cfg.Recording.PostCaptureSeconds,
+			},
 		},
-		Objects: frigateObjectsConfig{Track: append([]string(nil), defaults.Config.Objects...)},
+		Objects: frigateObjectsConfig{Track: cfg.Detection.ObjectsValue()},
 		Go2RTC:  frigateGo2RTCConfig{Streams: make(map[string]string, len(cfg.Cameras)*len(livestream.Profiles()))},
 		Cameras: make(map[string]frigateCameraConfig, len(cfg.Cameras)),
 	}
@@ -670,7 +677,9 @@ func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detect
 				Path:  path,
 				Roles: []string{"detect", "record"},
 			}}},
-			Detect: frigateCameraDetect{Enabled: camera.IsEnabled(), FPS: defaults.Config.DetectFPS},
+			// The per-camera key overrides the global one in Frigate, so a
+			// global detection switch must also turn every camera's key off.
+			Detect: frigateCameraDetect{Enabled: camera.IsEnabled() && cfg.Detection.Enabled, FPS: defaults.Config.DetectFPS},
 		}
 	}
 	return document, nil

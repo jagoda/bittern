@@ -217,6 +217,22 @@ var uiRoutes = []route{
 		Auth: true, Status: http.StatusBadRequest, Handler: routeHandler((*handler).servePlaybackMedia),
 	},
 	{
+		Name: "events", Method: http.MethodGet, Pattern: "/ui/events", Template: "events",
+		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showEvents),
+	},
+	{
+		Name: "events-thumb", Method: http.MethodGet, Pattern: "/ui/events/thumb/{id}",
+		Auth: true, Status: http.StatusBadRequest, Handler: routeHandler((*handler).showEventThumb),
+	},
+	{
+		Name: "configuration", Method: http.MethodGet, Pattern: "/ui/configuration", Template: "configuration",
+		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showConfiguration),
+	},
+	{
+		Name: "configuration-submit", Method: http.MethodPost, Pattern: "/ui/configuration", Template: "configuration",
+		Auth: true, Status: http.StatusUnprocessableEntity, Handler: routeHandler((*handler).submitConfiguration),
+	},
+	{
 		Name: "status", Method: http.MethodGet, Pattern: "/ui/status", Template: "status",
 		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showStatus),
 	},

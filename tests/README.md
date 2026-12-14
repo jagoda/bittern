@@ -23,8 +23,8 @@ Out of scope:
 - Performance benchmarking of Frigate beyond the modest appliance targets
 - Production monitoring and telemetry collection
 
-Status: local checks, the BIT-016 POC cleanup test, schema version 1 and 2 fixtures with the v1
-to v2 migration, the BIT-003
+Status: local checks, the BIT-016 POC cleanup test, schema version 1, 2, 3 and 4 fixtures with the
+v1 to v2, v2 to v3 and v3 to v4 migrations, the BIT-003
 golden render suite including Frigate config, compose and unit output, the BIT-011 apply and
 first-boot tests, the QEMU two-NIC harness, and the Frigate fixture bundle exist. The fixture config
 and compose files are still hand-written, while its firewall is the renderer golden plus the

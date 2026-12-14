@@ -1,7 +1,8 @@
 # Time client on lan0 and NTP server for cameras on cam0 (ADR 0035).
 #
-# The system clock and the hardware clock are UTC. This file never sets a
-# local time anywhere: the zone is a display and camera-time concern.
+# The system clock and the hardware clock keep the UTC instant. This file never
+# sets a local time: the zone is applied to the system zone, the recording service
+# and the camera overlays (ADR 0046).
 driftfile /var/lib/chrony/chrony.drift
 # Step a correction larger than one second, but only within the first three
 # clock updates after start. Later corrections slew at maxslewrate so a
@@ -25,13 +26,17 @@ local stratum 10
 
 # Serve NTP to the camera network only. There is no server socket on lan0 or
 # the tailnet, and no relay between the two segments.
-{{- if .CameraConfigured }}
+{{- if and .CameraConfigured .CameraManaged }}
 # The server socket is bound to the camera address, and the camera subnet is
 # the only allowed client set.
 bindaddress {{ .BindAddress }}
 allow {{ .CameraSubnet }}
-{{- else }}
+{{- else if not .CameraConfigured }}
 # No camera interface is configured. Disable the NTP server rather than
 # binding every address; a bare "allow" would admit every client.
+port 0
+{{- else }}
+# Automatic camera management is off. The appliance still acquires time on
+# lan0, but it does not serve the camera network.
 port 0
 {{- end }}

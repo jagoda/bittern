@@ -126,6 +126,59 @@ func TestAgentApplierPersistsWizardChangesAndCallsApply(t *testing.T) {
 	}
 }
 
+// TestAgentApplierCameraInventoryPresenceRules proves a settings-only request
+// keeps the stored camera inventory while an explicit empty slice clears it.
+func TestAgentApplierCameraInventoryPresenceRules(t *testing.T) {
+	withCamera := strings.Replace(
+		applierFixture,
+		"cameras: []\n",
+		"cameras:\n  - id: front_door\n    name: Front door\n    address: 10.77.0.20\n",
+		1,
+	)
+	cases := []struct {
+		name    string
+		cameras []config.Camera
+		want    int
+	}{
+		{name: "absent keeps the inventory", cameras: nil, want: 1},
+		{name: "explicit empty clears the inventory", cameras: []config.Camera{}, want: 0},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "appliance.yaml")
+			if err := os.WriteFile(configPath, []byte(withCamera), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var applied *config.Config
+			applier := AgentApplier{applyFn: func(cfg *config.Config, _ apply.Options) (apply.Result, error) {
+				applied = cfg
+				return apply.Result{Status: apply.StatusApplied, Generation: 1}, nil
+			}}
+			err := applier.Apply(context.Background(), ApplyRequest{
+				ConfigPath: configPath,
+				Hostname:   "kitchen",
+				Cameras:    testCase.cameras,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applied == nil || len(applied.Cameras) != testCase.want {
+				t.Fatalf("applied cameras = %+v, want %d", applied, testCase.want)
+			}
+			reloaded, validationErrors := config.Load(configPath)
+			if len(validationErrors) != 0 {
+				t.Fatalf("written config is invalid: %v", validationErrors)
+			}
+			if len(reloaded.Cameras) != testCase.want {
+				t.Fatalf("written cameras = %d, want %d", len(reloaded.Cameras), testCase.want)
+			}
+			if testCase.want == 1 && reloaded.Cameras[0].ID != "front_door" {
+				t.Fatalf("written camera = %+v, want front_door", reloaded.Cameras[0])
+			}
+		})
+	}
+}
+
 // TestAgentApplierTimezone proves an empty field keeps the first-boot UTC
 // value, a valid zone is written, and an unknown zone is refused instead of
 // being silently replaced. No path writes a local time and the schema is

@@ -22,6 +22,8 @@
   var grid = document.getElementById("playback-grid");
   if (!form || !grid) return;
 
+  var reviewLayer = document.getElementById("playback-review");
+
   var range = document.getElementById("playback-cursor");
   var clock = document.getElementById("playback-clock");
   var timeInput = document.getElementById("playback-time");
@@ -366,6 +368,59 @@
     }
     syncTimeEntry(epoch);
     updateSeekLinks(epoch);
+  }
+
+  // The review track has two honest forms, both measured against the rendered
+  // rail. At day scale an item of 30 to 40 seconds is about 0.1 to 0.7 CSS
+  // pixels wide (ADR 0047), so a band narrower than one CSS pixel is not drawn:
+  // the hour that holds it keeps a tick per severity present, each spanning
+  // that hour. An hour draws its items' own start and end only when every item
+  // in it is at least one CSS pixel wide, which is the hour scale: a rail whose
+  // recorded range is an hour, or a few hours on a wide screen. The details
+  // disclosure lists every item, so the drawing is never the only record.
+  function layoutReview() {
+    if (!reviewLayer) return;
+    var railStart = number(reviewLayer.getAttribute("data-review-start"), 0);
+    var railEnd = number(reviewLayer.getAttribute("data-review-end"), 0);
+    var span = railEnd - railStart;
+    var width = reviewLayer.clientWidth;
+    if (!(span > 0) || !(width > 0)) return;
+    var bands = reviewLayer.querySelectorAll(".playback-review-band");
+    var cells = reviewLayer.querySelectorAll(".playback-review-hour");
+    var aggregate = {};
+    var index;
+    for (index = 0; index < bands.length; index += 1) {
+      var at = number(bands[index].getAttribute("data-start"), 0);
+      var to = number(bands[index].getAttribute("data-end"), at);
+      var hour = bands[index].getAttribute("data-hour") || "";
+      if (!(to > at)) {
+        bands[index].hidden = true;
+        continue;
+      }
+      if (((to - at) / span) * width < 1) aggregate[hour] = true;
+    }
+    for (index = 0; index < bands.length; index += 1) {
+      var band = bands[index];
+      if (aggregate[band.getAttribute("data-hour") || ""]) {
+        band.hidden = true;
+        continue;
+      }
+      var bandStart = number(band.getAttribute("data-start"), railStart);
+      var bandEnd = number(band.getAttribute("data-end"), bandStart);
+      band.hidden = false;
+      band.style.left = ((bandStart - railStart) / span) * width + "px";
+      band.style.width = ((bandEnd - bandStart) / span) * width + "px";
+    }
+    for (index = 0; index < cells.length; index += 1) {
+      var cell = cells[index];
+      var cellHour = cell.getAttribute("data-hour") || "";
+      var ticks = cell.querySelectorAll(".playback-review-tick");
+      var hoursMode = aggregate[cellHour] === true;
+      for (var tickIndex = 0; tickIndex < ticks.length; tickIndex += 1) {
+        ticks[tickIndex].hidden = !hoursMode;
+      }
+      cell.setAttribute("data-review-mode", hoursMode ? "hours" : "bands");
+    }
   }
 
   function seekPlayer(player, epoch) {
@@ -915,6 +970,10 @@
   if (degraded) degraded.hidden = false;
   if (stateWord) stateWord.hidden = false;
   grid.hidden = false;
+  // Measure only after the form and rail are visible; a hidden form has no
+  // width, and a band positioned from zero would never paint.
+  layoutReview();
+  window.addEventListener("resize", layoutReview);
   Array.prototype.forEach.call(
     document.querySelectorAll("[data-playback-camera]"),
     function (pane) {

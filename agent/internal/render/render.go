@@ -107,6 +107,7 @@ func Render(cfg *config.Config) ([]File, error) {
 		NTPServer        string
 		ReservationStart string
 		ReservationEnd   string
+		CameraManaged    bool
 	}{
 		PoolStart:        cfg.Network.CAM0.DHCP.PoolStart,
 		PoolEnd:          cfg.Network.CAM0.DHCP.PoolEnd,
@@ -116,6 +117,7 @@ func Render(cfg *config.Config) ([]File, error) {
 		NTPServer:        cfg.Network.CAM0.DHCP.NTPServer,
 		ReservationStart: cfg.Network.CAM0.DHCP.ReservationStart,
 		ReservationEnd:   cfg.Network.CAM0.DHCP.ReservationEnd,
+		CameraManaged:    cfg.CameraManagement.AutomaticValue(),
 	})
 	if err != nil {
 		return nil, err
@@ -136,10 +138,12 @@ func Render(cfg *config.Config) ([]File, error) {
 		BindAddress      string
 		CameraSubnet     string
 		CameraConfigured bool
+		CameraManaged    bool
 	}{
 		BindAddress:      camPrefix.Addr().String(),
 		CameraSubnet:     camPrefix.Masked().String(),
 		CameraConfigured: camRole.configured,
+		CameraManaged:    cfg.CameraManagement.AutomaticValue(),
 	})
 	if err != nil {
 		return nil, err
@@ -191,7 +195,13 @@ func gatewayValue(gateway *string) string {
 // such a MAC, and the reservation keeps that lease stable across reboots. The
 // file is a separate dnsmasq include so a manual reservation in another file
 // remains visibly not Bittern's and cleanup can remove only this one.
+//
+// Automatic camera management owns address assignment (ADR 0048 decision 8),
+// so the file is not rendered when the owner turns that switch off.
 func reservationFile(cfg *config.Config) (*File, error) {
+	if !cfg.CameraManagement.AutomaticValue() {
+		return nil, nil
+	}
 	type reservation struct {
 		MAC     string
 		Address string

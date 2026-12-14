@@ -212,10 +212,18 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 		addCamera(t, client, server.URL, cameraFormValues("Front door", "10.77.0.20"))
 		disableRedirects(client)
 		return postPage(t, client, server.URL+path, url.Values{})
-	case "camera-edit", "camera-remove", "camera-picture", "live", "live-camera", "live-status", "recordings":
+	case "camera-edit", "camera-remove", "camera-picture", "live", "live-camera", "live-status", "recordings", "events":
 		configPath, secretsPath := writeCameraFixture(t)
 		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, MockPreview: true})
 		return getPage(t, client, server.URL+path)
+	case "configuration":
+		configPath, secretsPath := writeCameraFixture(t)
+		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+		return getPage(t, client, server.URL+path)
+	case "configuration-submit":
+		configPath, secretsPath := writeCameraFixture(t)
+		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+		return postPage(t, client, server.URL+path, url.Values{})
 	case "live-media", "recordings-media":
 		configPath, secretsPath := writeCameraFixture(t)
 		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, MockPreview: true})

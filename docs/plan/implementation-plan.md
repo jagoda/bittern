@@ -10,17 +10,18 @@ implemented. The links at the end are the required reading.
 
 ## Current state
 
-- Repository skeleton, local checks, schema version 3 with the v1 to v2 and v2 to v3 migrations, the BIT-004 QEMU
-  harness, the BIT-005 Frigate fixture bundle, the BIT-003 Go renderer library with golden tests,
-  read-only hardware detection, a resumable apply transaction, first-boot provisioning, a minimal
-  `bittern` CLI with `detect`, `render`, `first-boot` and `setup-token`, the BIT-006 read-only
-  status daemon, and the BIT-007 first-run wizard and status page exist. The renderer now emits
-  Frigate `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden coverage
-  for CPU, POC, Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose files are
-  still hand-written; its firewall is the renderer golden plus the harness-only SSH rule, so the guest
-  loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is loopback-only.
-  There is still no image build, reset path, or product container bundle; the app bundle update path
-  exists. CI phase one runs in [`.github/workflows/check.yml`](../../.github/workflows/check.yml) under
+- Repository skeleton, local checks, schema version 4 with the v1 to v2, v2 to v3 and v3 to v4
+  migrations, the BIT-004 QEMU harness, the BIT-005 Frigate fixture bundle, the BIT-003 Go renderer
+  library with golden tests, read-only hardware detection, a resumable apply transaction, first-boot
+  provisioning, a minimal `bittern` CLI with `detect`, `render`, `first-boot` and `setup-token`, the
+  BIT-006 read-only status daemon, and the BIT-007 first-run wizard and status page exist. The
+  renderer now emits Frigate `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden
+  coverage for CPU, POC, Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose
+  files are still hand-written; its firewall is the renderer golden plus the harness-only SSH rule,
+  so the guest loads the renderer's nftables golden rather than a hand-written fixture, and 8971 is
+  loopback-only. There is still no image build, reset path, or product container bundle; the app
+  bundle update path exists. CI phase one runs in
+  [`.github/workflows/check.yml`](../../.github/workflows/check.yml) under
   [ADR 0032](../adr/0032-continuous-integration-and-build-pipeline.md): `make check` on push to
   `main` and on every pull request, then an unsigned beta bundle test artifact.
 - The release manifest canonical form, verifier and offline `bittern-release` tool exist in
@@ -301,7 +302,7 @@ The maintainer fixed this order in session on 2026-11-22. It is recorded in
     live verification path. It follows the hardware Level 2 run and depends on BIT-015, BIT-019,
     BIT-020 and the clean-install fixes.
 18. **BIT-023 live view, BIT-024 event list and review, BIT-025 playback and timeline, BIT-026
-    camera and detector configuration.** These are the NVR product surfaces. BIT-023 follows
+    camera, detector and owner configuration.** These are the NVR product surfaces. BIT-023 follows
     [ADR 0034](../adr/0034-live-view-owned-by-bittern.md) and the grid, capacity and full-screen
     rules in [ADR 0037](../adr/0037-nvr-grid-per-pane-quality-and-full-screen.md) and can implement.
     BIT-025 and BIT-026 wait for BIT-012. They do not preempt any item above.
@@ -395,7 +396,8 @@ These are open after step 5. The first is the next action; the rest do not block
    Frigate container `TZ`, and the camera overlay tier; an unknown zone is a configuration error.
    See [ADR 0046](../adr/0046-appliance-zone-drives-camera-overlays.md) and
    [the timezone note](../notes/2026-12-12-camera-time-sync-and-timezone.md). The settings surface
-   after setup remains [OQ-56](../open-questions.md).
+   after setup is the configuration plane ([OQ-56](../open-questions.md) answered,
+   [ADR 0048](../adr/0048-owner-configuration-plane.md)).
 
 **Subsystem delivery order (2026-11-26, carrier revised 2026-11-29).** For the work this ADR
 creates, the order is: first the decision and the declaration carrier (now the version 1 manifest
@@ -1844,41 +1846,74 @@ migration, the renderer, and firewall evidence.
   stream, and recorded quality changes.
 
 ### BIT-024 Event list and review
-**Goal.** Let the owner review Frigate events, thumbnails, and clips in the Bittern UI with filters,
-acknowledgement, retention context, and the same authentication and responsive rules as the rest of
-the UI.
+**Status.** Revised 2026-12-14 by
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md). Proposed, not started. The old
+scope was written around per-object events, a filter set, a separate detail view and an
+acknowledgement store; this revision replaces it with the review-item slice the ADR decides.
+**Goal.** Let the owner see what happened on one day, newest first, play one review item inline
+through the existing HLS range proxy, and see where review items fall on the recordings timeline,
+with the same authentication and responsive rules as the rest of the UI.
 **Scope.**
-- Add an event list from the loopback Frigate event API through `bitternd`. Include camera, start and
-  end time, object labels, zones where reported, thumbnail, clip availability, and a stable event ID.
-- Add filters for camera, time range, object, zone, and acknowledgement or mark state, with
-  pagination and a clear empty or Frigate-unavailable state. Do not expose a direct Frigate URL or
-  bypass the Bittern session.
-- Add an event detail view with the snapshot, clip playback, event metadata, and an acknowledge or
-  mark action. Store acknowledgement and mark state in a Bittern-owned review store keyed by the
-  Frigate event ID; never write it to Frigate `config.yml` or Frigate's database. The store is
-  cleared by factory reset and wipe, and stale entries age out with retention.
-- Show the configured retention for the camera and the current media state from the status document
-  so an owner can see why an event or clip is no longer available.
-- Authenticate the list, thumbnails, clips, and mutations. Use the session and CSRF rules from the
-  existing UI, `no-store` for media responses, and no camera or Frigate credentials in the browser.
-- Keep the list and review pages responsive at phone and desktop widths: wrapping filters, readable
-  timestamps, touch targets, keyboard order, and no page-level horizontal scrolling.
-- Add fixtures for event JSON, thumbnails, and clips, plus a QEMU or virtual-camera event test. Cover
-  an expired clip, a missing thumbnail, Frigate unavailable, and an empty event list.
+- Add `/ui/events` fed by the loopback Frigate review API through `bitternd`. The unit is the review
+  item: id, camera, start, end, severity, thumbnail and clip availability. Do not build the list
+  from per-object events; they overlap and filter on start time, so the list would repeat minutes.
+- One bounded review query for the visible day and the managed cameras, with the day taken from the
+  review summary for the day control. Derive in-progress from a missing end, sort newest first in
+  the agent, cap the day and say when the list is capped, and do not rely on an `in_progress`
+  field, the API's order, event-level severity or offset pagination.
+- The list is one day at a time and linkable at `?day=YYYY-MM-DD` in the appliance zone; an absent
+  day is today. Show the camera, the start and end, severity as a word, the thumbnail and clip
+  availability. No filter row in this slice: camera, object, zone and severity filtering are
+  follow-ups. No acknowledgement, reviewed state or state store.
+- Play one item inline at a time through the existing HLS VOD range proxy from ADR 0043, with the
+  item's start and end. Do not use `/api/events/{id}/clip.mp4`; it has no `Range` support and is
+  generated on demand. A row with `has_clip: false` offers no play action. Handle 400, 404 and 502
+  at any time as named no-media states, and do not promise a review retention separate from the
+  recording retention.
+- Proxy every thumbnail under the administrator session as the `media` child of `/ui/events`:
+  private, never public, `no-store` for an in-progress item and `private, max-age=3600` for a
+  completed one. No Frigate URL, camera address or credential in the browser, the page or the logs.
+- Draw review bands on the recordings rail from the same review read for the visible day and camera
+  set. Aggregate sub-pixel items by hour rather than giving them a fake width; selecting a band
+  seeks the existing cursor and adds no second timeline or second keyboard scope
+  ([PB9](../design/patterns.md#recordings) and [PB10](../design/patterns.md#recordings)). Fetch the
+  bands once per day and camera set, not on every cursor step, and keep playback working when the
+  review read fails.
+- Without JavaScript the list, the day control and the thumbnails render; the play action is a link
+  to the recordings page at the item's start minute, where the existing no-JavaScript form opens
+  the range. The page does not promise inline playback without JavaScript.
+- Keep the page responsive at phone and desktop widths, with keyboard order, touch targets, readable
+  timestamps and no page-level horizontal scrolling.
+- Add fixtures for review JSON (in progress, completed alert, completed detection, `has_clip: false`,
+  missing thumbnail, empty day, capped day, several cameras, one review item with several
+  overlapping object events, and a pruned clip with a remaining thumbnail), a review summary
+  fixture for the day control, a thumbnail fixture, a media 400 and 404, and a 502 range. Reuse the
+  recordings HLS fixture for the item range. Add a QEMU or virtual-camera event test, or record the
+  missing test in this ticket if the harness cannot produce a review item yet.
+- Add the browser cases at 360 by 800, 390 by 844, 1280 by 800 and 1920 by 1080: the list, an
+  in-progress item, inline playback, a pruned clip, an empty day, the review read unavailable, the
+  bands at day scale, and the no-JavaScript form.
 **Acceptance.**
-- Events from configured cameras appear with the correct camera, time, object, and thumbnail.
-  Filters combine, pagination works, and an empty or unavailable state explains what happened.
-- An event opens in the Bittern UI, its snapshot and clip play, and an expired or missing clip gives
-  a clear message rather than a broken player.
-- Acknowledge and mark survive a reload and a daemon restart, can be cleared, and are not written to
-  Frigate config or its database. The retention and media state match the status document.
-- Unauthenticated requests to the list, a thumbnail, a clip, or an acknowledgement are refused, and
-  session expiry stops media access. No direct Frigate URL, camera credential, or secret appears in
-  the page, logs, status, or support bundle.
-- The pages pass the BIT-020 checks at 390 by 844 and 1280 by 800 and remain keyboard usable.
-- `make check` passes, with Go tests for filters, pagination, acknowledgement persistence, auth, and
-  redaction, plus the event fixture test.
-**Depends on.** BIT-008, BIT-020, BIT-023. **Size.** M.
+- A day of review items appears newest first, each with its camera, time, severity and thumbnail.
+  An in-progress item is named as in progress, and a day with more items than the bound says the
+  list is capped. Severity is a word, not a filter, and there is no acknowledgement control.
+- An item plays inline at its start through the HLS range path, a `has_clip: false` row has no play
+  action, and a 400, 404 or 502 is a clear no-media state rather than a broken player. No request to
+  `clip.mp4` is made.
+- Thumbnails are refused without the session, in-progress responses are `no-store`, completed
+  responses are private, and no Frigate URL, camera credential or secret appears in the page, logs,
+  status or support bundle.
+- The recordings rail draws review bands for the visible day and cameras, aggregates sub-pixel items
+  by hour, and seeks the existing cursor from a band without adding a second timeline or keyboard
+  scope. Playback still works when the review read fails.
+- A pruned clip is still listed while its thumbnail remains, the retention copy matches the recorded
+  retention and does not promise a separate review window.
+- The pages pass the BIT-020 checks at four widths, the no-JavaScript path works, `make check`
+  passes, and the fixture tests cover the review read, the sort, the cap, the thumbnail headers, the
+  auth refusal, the redaction and the band aggregation.
+**Depends on.** BIT-008, BIT-020, BIT-023, and the landed recordings-first slice of
+[BIT-025](#bit-025-playback-and-recording-timeline) for the HLS range proxy and the rail. BIT-025's
+remaining scope does not block this ticket. **Size.** M.
 
 ### BIT-025 Playback and recording timeline
 **Status.** In progress from 2026-12-05 as a recordings-first slice. The first slice landed on
@@ -1925,16 +1960,19 @@ the recordings wall at one retained minute, one shared cursor for every pane, pl
 minute back and one minute forward, the day control limited to days that have a recording
 inside the retained window, HLS playback through the agent, the no-recording, out-of-window, camera and
 media unavailable states, the retained-window copy, and the no-JavaScript form. Out, and deferred to a
-later BIT-025 slice: event clips and event playback, thumbnails from recordings, export, audio, a
-per-pane recorded quality choice, full screen, a camera-scoped recordings destination, and the
-nearest-recording jump that [BIT-047](#bit-047-nearest-recording-lookup) specifies.
+later BIT-025 slice: event clips, thumbnails from recordings, export, audio, a per-pane recorded
+quality choice, full screen, a camera-scoped recordings destination, and the nearest-recording jump
+that [BIT-047](#bit-047-nearest-recording-lookup) specifies. Event playback and event thumbnails are
+[BIT-024](#bit-024-event-list-and-review)'s under
+[ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md); the clip endpoint stays out of
+the product.
 
 The dependency on [BIT-024](#bit-024-event-list-and-review) does not block this slice. Clips sit inside
 event review, and the wall at a minute needs no event. The deviation is deliberate: the P4 criterion
 names playback on its own, the owner's first question about a recorder is what happened, and holding
 the one surface that answers it behind the event list would leave the appliance without the answer for
 another release. The dependency line below stays as written for the remainder of BIT-025, and the
-clips, thumbnails and export work keeps it.
+clips and export work keeps it.
 **Depends on.** BIT-012, BIT-023, BIT-024. **Size.** L.
 
 ### BIT-047 Nearest-recording lookup
@@ -1960,46 +1998,87 @@ window, so the page can offer a real jump and name a real minute without guessin
 - `make check` covers the four positions above, and the browser case reads the gap state at four widths.
 **Depends on.** BIT-025. **Size.** S.
 
-### BIT-026 Camera and detector configuration
+### BIT-026 Camera, detector and owner configuration
+**Status.** Proposed; partly landed. The owner configuration plane is
+[ADR 0048](../adr/0048-owner-configuration-plane.md), Accepted on 2026-12-14. The plane schema at
+version 4, its v3 to v4 migration and the plane renders landed on 2026-12-14; the
+`/ui/configuration` surface and the camera and detector settings follow. This ticket keeps its ID,
+and the sub-items below are its checklist, not new tickets.
 **Goal.** Move camera, detector, recording, retention, notification, and zone settings beyond
-adoption into the schema, renderer, apply transaction, and Bittern UI, with no raw Frigate
-passthrough.
-**Scope.**
-- Extend `appliance.yaml` with the curated fields for per-camera detector assignment, recording mode,
-  retention, notification settings, and zones or masks. Bump the schema version, add a migration and
-  migration fixtures, and keep the UI and CLI able to read older versions.
-- Render the new fields into the managed Frigate fragments and validate them before apply. Invalid
-  values fail with a path; a failed apply restores the previous generation. Do not expose a raw
-  Frigate config editor.
-- Add UI forms for the camera settings, detector selection, recording and retention, notification
-  channels, and zones or masks. Show validation errors, unsaved changes, and the apply result through
-  the BIT-014 operation view.
-- Notification secrets and camera credentials stay in `/etc/bittern/secrets.yaml`; no secret is
-  rendered, logged, shown in status, or included in the support bundle. Notification channels are
-  off by default and each external channel has a data-flow note.
-- Zone and mask editing is deferred by [ADR 0016](../adr/0016-bittern-owns-frigate-config.md) beyond
-  v1. This ticket starts by writing the ADR that revisits that dated exclusion; the zone editor lands
-  only after that ADR is accepted. If the exclusion stands, the rest of the camera and detector
-  settings land without it and zones stay a separate follow-up.
-- Add golden renders for every new field, schema migration tests, apply and rollback tests, UI
-  validation tests, and a QEMU or fixture run that changes detector, recording, retention, notification,
-  and zone settings and checks Frigate health.
+adoption into the schema, renderer, apply transaction, and Bittern UI, and give the owner one
+curated, reversible configuration destination, with no raw Frigate passthrough.
+**Scope split, 2026-12-14.**
+- **Plane: schema version 4 and migration.** Landed 2026-12-14. Add the curated fields for the
+  recording mode, the pre-capture and post-capture seconds, automatic camera management, and
+  detection and events. Reuse `identity.timezone` and `storage.recording.retention_days`; do not add
+  a second duration scalar or a second retention field. Bump the schema to version 4 with one v3 to
+  v4 migration and fixtures, defaulting to today's behaviour: continuous recording, 5 second capture,
+  detection on, automatic management on. A later [OQ-51](../open-questions.md#register) acceptance
+  puts its `rtsps` fields in version 5 with a v4 to v5 migration, not in version 4. Keep the UI and
+  CLI able to read older versions.
+- **Plane: renderer and validation.** Landed 2026-12-14. Render the mode through
+  `record.continuous.days`, `record.motion.days` and the `record.alerts` and `record.detections`
+  retain blocks; render the capture seconds through the alert and detection `pre_capture` and
+  `post_capture`; render detection enablement through `detect.enabled`; pass `identity.timezone` to
+  the container `TZ`, because Frigate 0.18.3 has no top-level timezone key
+  ([ADR 0048](../adr/0048-owner-configuration-plane.md), checked 2026-12-14); apply the off
+  behaviour [OQ-59](../open-questions.md#register) decides to the chrony, dnsmasq and reservation
+  outputs. Validate before apply, fail with a path, and restore the previous generation on a failed
+  apply. Add a golden render per mode and a Frigate config check.
+- **Plane: `/ui/configuration`.** Add the route, the one-page grouped form with one
+  "Apply configuration" action, the applied generation and time as the persistent result, validation
+  and apply failure states, and the reset exit once the BIT-010 destination exists. The page is signed
+  in and persistent. Add the route to the browser-check manifest, the four-width cases, the
+  no-JavaScript form, and the flow amendment S1 in
+  [flows](../design/flows.md#the-configuration-flow-amendment-s1).
+- **Plane: recording-loss warning and reset link.** Warn before an apply that lowers
+  `storage.recording.retention_days` or switches the mode to `events`, and name what will be pruned;
+  the warning is part of the acceptance test. Add the link to the reset destination only when
+  [BIT-010](#bit-010-factory-reset-and-support-bundle-skeleton) lands that destination; until then
+  the page must not claim or offer reset. This is a deferral, not a removal.
+- **Camera and detector settings.** Extend `appliance.yaml` with the curated fields for per-camera
+  detector assignment, recording and retention, notification settings, and zones or masks. Render
+  them into the managed Frigate fragments and validate them before apply. Add UI forms for the
+  camera settings, detector selection, recording and retention, notification channels, and zones or
+  masks; show validation errors, unsaved changes, and the apply result through the BIT-014 operation
+  view. Notification secrets and camera credentials stay in `/etc/bittern/secrets.yaml`; no secret
+  is rendered, logged, shown in status, or included in the support bundle. Notification channels are
+  off by default and each external channel has a data-flow note. Zone and mask editing remains
+  deferred by [ADR 0016](../adr/0016-bittern-owns-frigate-config.md); write the ADR that revisits
+  that dated exclusion first, and land the zone editor only after it is accepted. If the exclusion
+  stands, the rest of the camera and detector settings land without it.
+- **Tests.** Add the v3 to v4 migration tests and fixtures, golden renders for every new field and
+  mode, apply and rollback tests, the detection-off case that asserts recording continues and no
+  event or alert is produced, UI validation tests, the reload and bookmark cases, the redaction
+  tests, and a QEMU or fixture run that changes the plane and camera settings and checks Frigate
+  health.
 **Acceptance.**
-- An older schema version loads and migrates; the new version validates and unknown keys fail with a
-  path. The UI and CLI read both versions.
-- Camera, detector, recording, retention, and notification changes produce the expected
+- An older schema version loads and migrates; version 4 validates and unknown keys fail with a path.
+  The UI and CLI read both versions.
+- The owner changes the time zone, recording mode, clip capture, retention, automatic camera
+  management, and detection, applies once, and returns to `/ui/configuration` with the applied
+  generation and time visible after a reload and from a bookmark.
+- `events` keeps alert and detection clips only, `continuous` keeps all footage for the retention
+  window, and a detection-off apply produces no events or alerts while recording continues. A
+  retention decrease or a switch to `events` warns before the apply and names what will be pruned.
+  The reset link stays absent until [BIT-010](#bit-010-factory-reset-and-support-bundle-skeleton)
+  lands the reset destination.
+- A validation failure keeps the values and names the field; an apply failure names the failing step
+  and the restored generation and does not repeat on reload.
+- Camera, detector, recording, retention, notification, and zone changes produce the expected
   `appliance.yaml` and Frigate render, apply successfully, survive a reboot, and roll back on a
   rejected config.
-- The camera and detector pages show current settings, reject invalid input with a clear path, and
+- The plane and camera pages show current settings, reject invalid input with a clear path, and
   report the apply step through the operation view.
 - Notification secrets and camera credentials appear only in the secret store and never in rendered
   files, logs, status, or the support bundle. External notification channels are off by default.
 - The zone and mask editor is either backed by an accepted ADR that revisits ADR 0016 or is not
   shipped; the ticket records which outcome applies. OQ-25 kiosk mode remains deferred.
-- The forms and status pages pass the BIT-020 checks at phone and desktop widths and remain keyboard
-  usable.
+- The plane and the camera pages pass the BIT-020 checks at phone and desktop widths and remain
+  keyboard usable. No new browser-facing listener or port is added beyond 443.
 - `make check` passes, with golden render, migration, apply, UI, and redaction tests.
-**Depends on.** BIT-008, BIT-012, BIT-014, BIT-020. **Size.** L.
+**Depends on.** BIT-008, BIT-012, BIT-014, BIT-020, and
+[ADR 0048](../adr/0048-owner-configuration-plane.md) for the plane (Accepted). **Size.** L.
 
 ### BIT-027 Robust ONVIF profiles, PTZ, and field interoperability
 **Goal.** Support every ONVIF profile a camera advertises that maps to a Bittern use case, negotiate

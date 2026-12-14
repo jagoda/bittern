@@ -3,14 +3,16 @@
 `ui/` contains `bittern-ui`, the browser interface for appliance management. It is server-rendered
 Go `html/template` with HTMX for partial updates, and every page works without JavaScript
 ([ADR 0019](../docs/adr/0019-ui-stack.md)). It covers the first-run wizard, camera onboarding and
-management, live view, recordings, status and health, and update controls. Logs, the support bundle
-download, and reset actions are not implemented yet; they are scoped in
+management, live view, recordings, events, owner configuration, status and health, and update
+controls. Logs, the support bundle download, and reset actions are not implemented yet; they are
+scoped in
 [BIT-010](../docs/plan/implementation-plan.md#bit-010-factory-reset-and-support-bundle-skeleton),
 [BIT-030](../docs/plan/implementation-plan.md#bit-030-status-page-reboot-and-shutdown-actions), and
 [BIT-031](../docs/plan/implementation-plan.md#bit-031-diagnostics-packet-download). It talks to
 `bitternd` over a local API and never writes rendered system files itself; mutations go through the
-agent apply transaction. Live view follows [ADR 0034](../docs/adr/0034-live-view-owned-by-bittern.md), with the
-wall, per-pane quality and full-screen rules in
+agent apply transaction. Live view follows
+[ADR 0034](../docs/adr/0034-live-view-owned-by-bittern.md), with the wall, per-pane quality and
+full-screen rules in
 [ADR 0037](../docs/adr/0037-nvr-grid-per-pane-quality-and-full-screen.md). The six-pane layouts, the
 per-pane quality control, the capacity model, the overlay and full screen are implemented; the
 number of live panes is decided by the device class and its own dropped-frame counter. The Frigate UI
@@ -113,8 +115,25 @@ and the short-code material are removed and neither credential can be reused. La
 on the appliance terminal or over SSH.
 
 The header marks the current destination with `aria-current="page"`, omits `Setup` after the setup
-marker exists, and omits `Live` when the device has no configured camera. `Cameras` and `Status`
-remain available because their screens have useful empty and recovery states.
+marker exists, omits `Live` when the device has no configured camera, and adds `Configuration` once
+the first run is complete. `Cameras` and `Status` remain available because their screens have useful
+empty and recovery states.
+
+`Events` sits between `Recordings` and `Configuration` when at least one camera is configured.
+`/ui/events` lists one appliance-zone day of Frigate review items for every managed camera, newest
+first, with a day query, a proxied thumbnail per row, and inline playback through the existing
+recordings media route. A row whose clip was pruned says so and keeps its Recordings link. Every
+row links to the recordings page at that item's start without JavaScript.
+`/ui/events/thumb/{id}` looks the row up on the loopback API and proxies only the row's own path
+under `/media/frigate/clips/review/`.
+
+The Configuration destination renders the curated `appliance.yaml` values with one apply action: the
+time zone, the recording mode, the pre- and post-capture seconds, the retention window, automatic
+camera management, and detection and events. A validation failure re-renders the page at 422 with
+every value kept. A successful apply returns to the page with the applied generation and apply time
+from the generation manifest; a failed apply returns there with the failing step, the previous
+generation still running, and no repeated transaction on reload. The page never edits the camera
+inventory, and the one applier and apply transaction remain the only writer.
 
 The setup page keeps working with JavaScript disabled: the grouped token or short code is entered by
 hand. `ui/static/setup-fragment.js` only fills the field and clears the fragment when JavaScript is
@@ -180,6 +199,10 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | GET | `/ui/live/media/{camera}/{profile}/{kind...}` | - | Yes | No |
 | GET | `/ui/recordings` | `playback` | Yes | Yes |
 | GET | `/ui/recordings/media/{camera}/{start}/{end}/{file}` | - | Yes | No |
+| GET | `/ui/events` | `events` | Yes | Yes |
+| GET | `/ui/events/thumb/{id}` | - | Yes | No |
+| GET | `/ui/configuration` | `configuration` | Yes | Yes |
+| POST | `/ui/configuration` | `configuration` | Yes | No |
 | GET | `/ui/status` | `status` | Yes | Yes |
 | POST | `/ui/status/updates/check` | - | Yes | No |
 | POST | `/ui/status/updates/install` | - | Yes | No |
