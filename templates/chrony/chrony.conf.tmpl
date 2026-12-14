@@ -25,13 +25,17 @@ local stratum 10
 
 # Serve NTP to the camera network only. There is no server socket on lan0 or
 # the tailnet, and no relay between the two segments.
-{{- if .CameraConfigured }}
+{{- if and .CameraConfigured .CameraManaged }}
 # The server socket is bound to the camera address, and the camera subnet is
 # the only allowed client set.
 bindaddress {{ .BindAddress }}
 allow {{ .CameraSubnet }}
-{{- else }}
+{{- else if not .CameraConfigured }}
 # No camera interface is configured. Disable the NTP server rather than
 # binding every address; a bare "allow" would admit every client.
+port 0
+{{- else }}
+# Automatic camera management is off. The appliance still acquires time on
+# lan0, but it does not serve the camera network.
 port 0
 {{- end }}

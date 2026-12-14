@@ -8,7 +8,9 @@ dhcp-authoritative
 # Dynamic pool. Camera reservations are static addresses outside this pool.
 dhcp-range={{ .PoolStart }},{{ .PoolEnd }},{{ .Netmask }},{{ .LeaseTime }}
 dhcp-option=option:router,{{ .Gateway }}
+{{- if .CameraManaged }}
 dhcp-option=option:ntp-server,{{ .NTPServer }}
+{{- end }}
 dhcp-option=option:dns-server
 
 # Camera reservations belong to {{ .ReservationStart }} to {{ .ReservationEnd }}.

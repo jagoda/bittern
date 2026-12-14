@@ -197,6 +197,113 @@ const PLAYBACK_CAMERAS = {
   },
 };
 
+// The events fixture is anchored to the same captured day as the recordings
+// fixture. One row is an alert with a kept clip, one is a detection whose clip
+// was pruned, and one is still in progress on a third camera. The review rows
+// are review items, not per-object events, so two rows can carry the same
+// camera as long as their windows do not overlap.
+export const EVENTS_DAY = PLAYBACK_DAY;
+export const EVENTS_EMPTY_DAY = new Date(
+  Date.UTC(
+    PLAYBACK_CLOCK.getUTCFullYear(),
+    PLAYBACK_CLOCK.getUTCMonth(),
+    PLAYBACK_CLOCK.getUTCDate() - 1,
+  ),
+).toISOString().slice(0, 10);
+export const EVENTS_ALERT_AT = playbackEpoch(10, 30) + 5;
+const EVENTS_REVIEW = [
+  {
+    id: "review-front-door-alert",
+    camera: "front_door",
+    start_time: EVENTS_ALERT_AT,
+    end_time: playbackEpoch(10, 31) + 20,
+    severity: "alert",
+    objects: ["person"],
+    sub_labels: ["delivery"],
+    detections: ["event-front-door-alert"],
+  },
+  {
+    id: "review-driveway-detection",
+    camera: "driveway",
+    start_time: playbackEpoch(9, 10),
+    end_time: playbackEpoch(9, 11),
+    severity: "detection",
+    objects: ["car"],
+    sub_labels: [],
+    detections: ["event-driveway-detection"],
+  },
+  {
+    id: "review-side-gate-progress",
+    camera: "side_gate",
+    start_time: playbackEpoch(11, 45),
+    end_time: null,
+    severity: "detection",
+    objects: ["person"],
+    sub_labels: [],
+    detections: ["event-side-gate-progress"],
+  },
+];
+const EVENTS_CLIPS = {
+  "event-front-door-alert": true,
+  "event-driveway-detection": false,
+  "event-side-gate-progress": false,
+};
+
+function eventsReviewRows(after, before, cameras) {
+  return EVENTS_REVIEW.filter(
+    (item) =>
+      item.start_time < before &&
+      (item.end_time === null || item.end_time > after) &&
+      (cameras.length === 0 || cameras.includes(item.camera)),
+  ).map((item) => ({
+    id: item.id,
+    camera: item.camera,
+    start_time: item.start_time,
+    end_time: item.end_time,
+    severity: item.severity,
+    thumb_path: `/media/frigate/clips/review/thumb-${item.id}.webp`,
+    has_been_reviewed: false,
+    data: {
+      detections: item.detections,
+      objects: item.objects,
+      sub_labels: item.sub_labels,
+      zones: [],
+      audio: [],
+    },
+  }));
+}
+
+function eventsClipRows(after, before, cameras) {
+  return EVENTS_REVIEW.filter(
+    (item) =>
+      item.start_time > after &&
+      item.start_time < before &&
+      (cameras.length === 0 || cameras.includes(item.camera)),
+  ).map((item) => ({
+    id: item.detections[0],
+    camera: item.camera,
+    start_time: item.start_time,
+    label: item.objects[0] ?? "object",
+    has_clip: EVENTS_CLIPS[item.detections[0]] === true,
+  }));
+}
+
+function playbackSummary(camera) {
+  const fixture = PLAYBACK_CAMERAS[camera];
+  if (!fixture || fixture.unavailable) {
+    return null;
+  }
+  return [
+    {
+      day: PLAYBACK_DAY,
+      hours: Object.entries(fixture.hours).map(([hour, duration]) => ({
+        hour: String(hour).padStart(2, "0"),
+        duration,
+      })),
+    },
+  ];
+}
+
 function playbackSegmentsFor(camera, after, before) {
   const fixture = PLAYBACK_CAMERAS[camera];
   if (!fixture || fixture.unavailable) {
@@ -213,14 +320,17 @@ function playbackSegmentsFor(camera, after, before) {
   return segments;
 }
 
+const EVENTS_FIXTURE_DIR = path.join(HERE, "fixtures", "events");
+
 async function loadPlaybackFixture() {
-  const [master, index, init, segment] = await Promise.all([
+  const [master, index, init, segment, thumb] = await Promise.all([
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "master.m3u8")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "index-v1-a1.m3u8")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "init.mp4")),
     readFile(path.join(PLAYBACK_FIXTURE_DIR, "segment-0.m4s")),
+    readFile(path.join(EVENTS_FIXTURE_DIR, "thumb.jpg")),
   ]);
-  return { master, index, init, segment };
+  return { master, index, init, segment, thumb };
 }
 
 // A tiny Frigate stand-in for the recordings page and media proxy. It answers
@@ -254,6 +364,36 @@ export async function startFrigateStub() {
 
     if (url.pathname === "/api/recordings/summary") {
       json({ [PLAYBACK_RECORDED_DAY]: true });
+      return;
+    }
+    if (url.pathname === "/api/review") {
+      const after = Number(url.searchParams.get("after"));
+      const before = Number(url.searchParams.get("before"));
+      if (!Number.isFinite(after) || !Number.isFinite(before) || before <= after) {
+        send(400, "application/json; charset=utf-8", JSON.stringify({ error: "bounded window required" }));
+        return;
+      }
+      const cameras = (url.searchParams.get("cameras") ?? "")
+        .split(",")
+        .filter(Boolean);
+      json(eventsReviewRows(after, before, cameras));
+      return;
+    }
+    if (url.pathname === "/api/events") {
+      const after = Number(url.searchParams.get("after"));
+      const before = Number(url.searchParams.get("before"));
+      if (!Number.isFinite(after) || !Number.isFinite(before) || before <= after) {
+        send(400, "application/json; charset=utf-8", JSON.stringify({ error: "bounded window required" }));
+        return;
+      }
+      const cameras = (url.searchParams.get("cameras") ?? "")
+        .split(",")
+        .filter(Boolean);
+      json(eventsClipRows(after, before, cameras));
+      return;
+    }
+    if (url.pathname.startsWith("/clips/review/")) {
+      send(200, "image/jpeg", fixtures.thumb);
       return;
     }
     const summaryMatch = url.pathname.match(/^\/api\/([^/]+)\/recordings\/summary$/);

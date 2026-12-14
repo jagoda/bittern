@@ -1,0 +1,123 @@
+{{define "configuration"}}{{template "head" .}}
+<h1>Configuration</h1>
+<p class="lede">Change the settings Bittern applies to this appliance. Nothing changes until you apply.</p>
+{{template "preview-notice" .}}
+{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+{{if .ApplyError}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>The configuration was not applied</h2>
+  <p>{{.ApplyError}}</p>
+</div>
+{{end}}
+{{if .ErrorList}}
+<div class="alert" role="alert" tabindex="-1">
+  <h2>Check the configuration</h2>
+  <ul>
+    {{range .ErrorList}}<li><a href="#{{.Field}}">{{.Label}}: {{.Message}}</a></li>{{end}}
+  </ul>
+</div>
+{{end}}
+<div class="card">
+  <h2>Applied configuration</h2>
+  {{if .Configuration.Applied.Known}}
+  <dl class="facts">
+    <dt>Configuration</dt>
+    <dd data-configuration-generation="{{.Configuration.Applied.Generation}}">Generation {{.Configuration.Applied.Generation}}</dd>
+    <dt>Applied</dt>
+    <dd data-configuration-applied="{{.Configuration.Applied.AppliedAtUTC}}">{{if .Configuration.Applied.AppliedAt}}{{.Configuration.Applied.AppliedAt}}{{else}}Unknown{{end}}</dd>
+  </dl>
+  <p class="hint">This is the configuration the appliance is running now.</p>
+  {{else}}
+  <p>The applied configuration is not recorded yet.</p>
+  {{end}}
+  <details class="disclosure">
+    <summary>Technical details</summary>
+    <dl class="facts">
+      <dt>Configuration version</dt>
+      <dd>{{.Configuration.SchemaVersion}}</dd>
+      {{if .Configuration.Applied.AppliedAtUTC}}<dt>Applied at (UTC)</dt>
+      <dd><code>{{.Configuration.Applied.AppliedAtUTC}}</code></dd>{{end}}
+    </dl>
+  </details>
+</div>
+<form method="post" action="/ui/configuration">
+  {{template "csrf" .}}
+  <fieldset>
+    <legend>Time zone</legend>
+    <div class="field">
+      <label for="timezone">Time zone name</label>
+      <p class="hint" id="timezone-hint">Times you see and the time Bittern gives the cameras follow this zone. The appliance clock, the recordings and the recording service stay on UTC.</p>
+      {{if hasError .Errors "timezone"}}<p class="field-error" id="timezone-error">{{index .Errors "timezone"}}</p>{{end}}
+      <input id="timezone" name="timezone" type="text" value="{{.Configuration.Timezone}}" list="configuration-timezones" autocomplete="off" spellcheck="false" aria-describedby="timezone-hint{{if hasError .Errors "timezone"}} timezone-error{{end}}"{{if hasError .Errors "timezone"}} aria-invalid="true"{{end}} />
+      <datalist id="configuration-timezones">
+        {{range .Configuration.Zones}}<option value="{{.}}"></option>{{end}}
+      </datalist>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Recording</legend>
+    <p class="notice notice-degraded" id="recording-warning">Shortening retention, or switching to events, removes existing recorded footage outside the new recording window after the change is applied. Pruning runs periodically, and removed recordings cannot be recovered.</p>
+    <h3 id="recording-mode-heading">Recording mode</h3>
+    {{if hasError .Errors "recording_mode"}}<p class="field-error" id="recording_mode-error">{{index .Errors "recording_mode"}}</p>{{end}}
+    <div id="recording_mode" role="radiogroup" aria-labelledby="recording-mode-heading" tabindex="-1"{{if hasError .Errors "recording_mode"}} aria-describedby="recording_mode-error"{{end}}>
+      <div class="field">
+        <label for="recording-mode-continuous"><input id="recording-mode-continuous" name="recording_mode" type="radio" value="continuous"{{if eq .Configuration.Mode "continuous"}} checked="checked"{{end}} aria-describedby="recording-mode-continuous-hint" /> Continuous</label>
+        <p class="hint" id="recording-mode-continuous-hint">Keeps all footage for the retention window.</p>
+      </div>
+      <div class="field">
+        <label for="recording-mode-events"><input id="recording-mode-events" name="recording_mode" type="radio" value="events"{{if eq .Configuration.Mode "events"}} checked="checked"{{end}} aria-describedby="recording-mode-events-hint" /> Events</label>
+        <p class="hint" id="recording-mode-events-hint">Keeps event clips only. Footage outside an event is not recorded.</p>
+      </div>
+    </div>
+    <h3 id="clip-length-heading">Clip length</h3>
+    <p class="hint" id="clip-length-hint">Footage kept before and after an event. Enter a whole number of seconds from 0 to 60.</p>
+    <div class="field">
+      <label for="pre_capture_seconds">Pre-capture seconds</label>
+      <p class="hint" id="pre-capture-hint">Footage kept before an event. Enter 0 to 60.</p>
+      {{if hasError .Errors "pre_capture_seconds"}}<p class="field-error" id="pre_capture_seconds-error">{{index .Errors "pre_capture_seconds"}}</p>{{end}}
+      <input id="pre_capture_seconds" name="pre_capture_seconds" type="number" value="{{.Configuration.PreCapture}}" min="0" max="60" step="1" inputmode="numeric" aria-describedby="pre-capture-hint{{if hasError .Errors "pre_capture_seconds"}} pre_capture_seconds-error{{end}}"{{if hasError .Errors "pre_capture_seconds"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="post_capture_seconds">Post-capture seconds</label>
+      <p class="hint" id="post-capture-hint">Footage kept after an event. Enter 0 to 60.</p>
+      {{if hasError .Errors "post_capture_seconds"}}<p class="field-error" id="post_capture_seconds-error">{{index .Errors "post_capture_seconds"}}</p>{{end}}
+      <input id="post_capture_seconds" name="post_capture_seconds" type="number" value="{{.Configuration.PostCapture}}" min="0" max="60" step="1" inputmode="numeric" aria-describedby="post-capture-hint{{if hasError .Errors "post_capture_seconds"}} post_capture_seconds-error{{end}}"{{if hasError .Errors "post_capture_seconds"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="retention_days">Retention (days)</label>
+      <p class="hint" id="retention-hint">Days of recordings kept before the drive prunes old footage. Pruning is best effort: a full drive removes the oldest recordings first.</p>
+      {{if hasError .Errors "retention_days"}}<p class="field-error" id="retention_days-error">{{index .Errors "retention_days"}}</p>{{end}}
+      <input id="retention_days" name="retention_days" type="number" value="{{.Configuration.Retention}}" min="1" max="3650" step="1" inputmode="numeric" aria-describedby="retention-hint{{if hasError .Errors "retention_days"}} retention_days-error{{end}}"{{if hasError .Errors "retention_days"}} aria-invalid="true"{{end}} />
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Camera management</legend>
+    <div class="field">
+      <label for="automatic"><input id="automatic" name="automatic" type="checkbox" value="on"{{if .Configuration.Automatic}} checked="checked"{{end}} aria-describedby="automatic-hint" /> Automatic camera management</label>
+      <p class="hint" id="automatic-hint">Bittern sets the time on cameras and reserves their addresses on the camera network. It does not control the camera search, and the camera search still works when this is off.</p>
+      <p class="notice notice-degraded" id="automatic-warning">When automatic camera management is off, a camera that relied on its reserved address can come back on a different address and stop streaming. Keep camera addresses outside the range Bittern hands out.</p>
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Detection and events</legend>
+    <div class="field">
+      <label for="detection_enabled"><input id="detection_enabled" name="detection_enabled" type="checkbox" value="on"{{if .Configuration.Detection}} checked="checked"{{end}} aria-describedby="detection-hint" /> Object detection</label>
+      <p class="hint" id="detection-hint">Bittern produces events and alerts while detection is on. Turning it off stops them, but recording continues.</p>
+    </div>
+    <div id="detection_objects" role="group" aria-labelledby="tracked-objects-heading" tabindex="-1">
+      <h3 id="tracked-objects-heading">Tracked objects</h3>
+      <p class="hint" id="tracked-objects-hint">Bittern tracks these object types. Keep at least one object selected while detection is on.</p>
+      {{if hasError .Errors "detection_objects"}}<p class="field-error" id="detection_objects-error">{{index .Errors "detection_objects"}}</p>{{end}}
+      {{range .Configuration.Objects}}
+      <div class="field">
+        <label for="object-{{.Value}}"><input id="object-{{.Value}}" name="detection_objects" type="checkbox" value="{{.Value}}"{{if .Checked}} checked="checked"{{end}}{{if hasError $.Errors "detection_objects"}} aria-describedby="detection_objects-error"{{end}} /> {{.Label}}</label>
+      </div>
+      {{end}}
+    </div>
+  </fieldset>
+  <div class="form-actions">
+    <button type="submit">Apply configuration</button>
+    <a href="/ui/configuration">Cancel</a>
+  </div>
+</form>
+{{template "foot" .}}{{end}}

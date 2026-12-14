@@ -150,6 +150,76 @@ func TestLivePageWithoutCamerasOffersTheCameraStep(t *testing.T) {
 	)
 }
 
+func TestLiveNavigationRequiresAnEnabledCamera(t *testing.T) {
+	for _, testCase := range []struct {
+		name    string
+		cameras string
+		want    bool
+	}{
+		{
+			name:    "no cameras",
+			cameras: "cameras: []\n",
+		},
+		{
+			name: "only a disabled camera",
+			cameras: "cameras:\n" +
+				"  - id: front_door\n    name: Front door\n    address: 10.77.0.20\n    enabled: false\n",
+		},
+		{
+			name: "one enabled camera",
+			cameras: "cameras:\n" +
+				"  - id: front_door\n    name: Front door\n    address: 10.77.0.20\n",
+			want: true,
+		},
+		{
+			name: "one enabled and one disabled camera",
+			cameras: "cameras:\n" +
+				"  - id: front_door\n    name: Front door\n    address: 10.77.0.20\n" +
+				"  - id: driveway\n    name: Driveway\n    address: 10.77.0.21\n    enabled: false\n",
+			want: true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			configPath := writeConfigCameras(t, testCase.cameras)
+			status, body := renderSignedInPage(t, Options{
+				ConfigPath:  configPath,
+				MockPreview: true,
+			}, "/ui/status")
+			if status != http.StatusOK {
+				t.Fatalf("status page status = %d", status)
+			}
+			if got := strings.Contains(body, `href="/ui/live"`); got != testCase.want {
+				t.Fatalf("live navigation entry present = %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestLivePageListsEveryEnabledCamera(t *testing.T) {
+	configPath := writeConfigCameras(t, "cameras:\n"+
+		"  - id: front_door\n    name: Front door\n    address: 10.77.0.20\n"+
+		"  - id: driveway\n    name: Driveway\n    address: 10.77.0.21\n    enabled: false\n"+
+		"  - id: side_gate\n    name: Side gate\n    address: 10.77.0.22\n")
+	status, body := renderSignedInPage(t, Options{
+		ConfigPath:  configPath,
+		MockPreview: true,
+	}, "/ui/live")
+	if status != http.StatusOK {
+		t.Fatalf("live page status = %d", status)
+	}
+	if strings.Contains(body, "No cameras to watch") {
+		t.Fatal("the live page treated an enabled camera as absent")
+	}
+	for _, cameraID := range []string{"front_door", "side_gate"} {
+		if !strings.Contains(body, `data-camera-id="`+cameraID+`"`) {
+			t.Fatalf("the live page does not list enabled camera %q", cameraID)
+		}
+	}
+	if strings.Contains(body, `data-camera-id="driveway"`) {
+		t.Fatal("the live page lists a disabled camera")
+	}
+}
+
 func TestLiveStatusFragmentCarriesNoPlayer(t *testing.T) {
 	configPath, secretsPath := writeCameraFixture(t)
 	server, client := newTestServer(t, Options{

@@ -9,7 +9,7 @@
 </section>
 {{else}}
 {{template "timezone-note" .}}
-<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-zone-local="{{if .ZoneLocal}}true{{else}}false{{end}}" data-recordings-retention="{{.Retention}}">Recordings are kept for up to {{.Retention}} days.</p>
+<p class="meta" data-recordings-zone="{{.Zone}}" data-recordings-zone-local="{{if .ZoneLocal}}true{{else}}false{{end}}" data-recordings-retention="{{.Retention}}">Recordings are kept on the recording drive for up to {{.Retention}} days, and older footage can disappear sooner when the drive fills.</p>
 <div class="playback-controls">
   <form id="playback-day-form" method="get" action="/ui/recordings" class="playback-day-row">
     <div class="playback-day-field">
@@ -39,6 +39,16 @@
     <div class="playback-range">
       <label for="playback-cursor" class="playback-range-label">Recorded time</label>
       <div class="playback-rail">
+        {{if .Reviews}}
+        <div id="playback-review" class="playback-review" aria-hidden="true" data-review-start="{{.RecordedStart}}" data-review-end="{{.RecordedEnd}}">
+          <div class="playback-review-bands">
+            {{range .Reviews}}<span class="playback-review-band" data-severity="{{.Severity}}" data-start="{{.Start}}" data-end="{{.End}}" data-hour="{{.Hour}}"></span>{{end}}
+          </div>
+          <div class="playback-review-hours">
+            {{range .ReviewHours}}<div class="playback-review-hour" data-hour="{{.Hour}}" data-review-count="{{.ReviewCount}}" data-review-alert="{{if .ReviewAlert}}true{{else}}false{{end}}" data-review-detection="{{if .ReviewDetection}}true{{else}}false{{end}}">{{if .ReviewAlert}}<span class="playback-review-tick" data-severity="alert"></span>{{end}}{{if .ReviewDetection}}<span class="playback-review-tick" data-severity="detection"></span>{{end}}</div>{{end}}
+          </div>
+        </div>
+        {{end}}
         <input type="range" id="playback-cursor" name="at" min="{{.RecordedStart}}" max="{{.RecordedEnd}}" step="60" value="{{.Cursor}}" aria-valuetext="{{.Readout}}" />
         <div class="playback-coverage">
           <div class="playback-coverage-head">
@@ -58,11 +68,18 @@
           </div>
         </div>
       </div>
+      {{if .ReviewUnavailable}}<p class="hint playback-review-note" id="playback-review-unavailable">{{.ReviewMessage}}</p>{{else if .Reviews}}<p class="hint playback-review-note" id="playback-review-legend">A band marks an alert or a detection in the recorded time. A solid band is an alert, a striped band is a detection, and a tick marks an hour that has either.</p>{{end}}
       <details class="disclosure playback-details">
         <summary>Recorded coverage across all cameras</summary>
         <ul>
           {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
         </ul>
+        {{if .Reviews}}
+        <p class="playback-review-list-label">Alerts and detections</p>
+        <ul class="playback-review-list">
+          {{range .Reviews}}<li><a href="{{.URL}}">{{localTimeClock .At}}, {{.CameraName}}, {{.SeverityLabel}}</a></li>{{end}}
+        </ul>
+        {{end}}
       </details>
     </div>
   </form>

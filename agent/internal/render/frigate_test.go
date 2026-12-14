@@ -412,3 +412,54 @@ func TestGeneratedFilesContainNoCredentialURL(t *testing.T) {
 		})
 	}
 }
+
+// TestFrigateNeverEmitsEmptyObjectTrack proves a document with detection off
+// and no stored labels still renders a non-empty Frigate track list. Detection
+// is stopped by detect.enabled, not by an empty list.
+func TestFrigateNeverEmitsEmptyObjectTrack(t *testing.T) {
+	cfg, validationErrors := config.Load(filepath.Join(repoRoot(t), "tests/render/detection-disabled/appliance.yaml"))
+	if len(validationErrors) != 0 {
+		t.Fatalf("fixture did not validate: %v", validationErrors)
+	}
+	cfg.Detection.Objects = []string{}
+	files, err := Render(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configFile := fileNamed(t, files, "frigate/config.yml")
+	if strings.Contains(configFile, "track: []") {
+		t.Fatalf("config.yml emits an empty object track list:\n%s", configFile)
+	}
+	if !strings.Contains(configFile, "objects:\n    track:\n        - person") {
+		t.Fatalf("config.yml does not fall back to person:\n%s", configFile)
+	}
+}
+
+// TestReservationsFollowAutomaticCameraManagement proves the switch gates the
+// Bittern-owned dhcp-host lines as well as time serving (ADR 0045 decision 8).
+func TestReservationsFollowAutomaticCameraManagement(t *testing.T) {
+	configPath := filepath.Join(repoRoot(t), "tests/render/camera-management-off/appliance.yaml")
+	cfg, validationErrors := config.Load(configPath)
+	if len(validationErrors) != 0 {
+		t.Fatalf("fixture did not validate: %v", validationErrors)
+	}
+	files, err := Render(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.Path == "dnsmasq/reservations.conf" {
+			t.Fatalf("automatic camera management off still rendered a reservation:\n%s", file.Data)
+		}
+	}
+
+	cfg.CameraManagement.Automatic = true
+	files, err = Render(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservations := fileNamed(t, files, "dnsmasq/reservations.conf")
+	if !strings.Contains(reservations, "dhcp-host=aa:bb:cc:dd:ee:50,10.90.0.50") {
+		t.Fatalf("automatic camera management on did not render the reservation:\n%s", reservations)
+	}
+}

@@ -25,8 +25,10 @@ func cameraRoleAbsentConfig() *config.Config {
 			RetentionDays:      14,
 			FreeSpaceReserveGB: 50,
 		}},
-		Updates: config.Updates{Channel: "stable"},
-		Privacy: config.Privacy{Tailscale: config.Tailscale{Enabled: false}},
+		CameraManagement: config.CameraManagement{Automatic: true},
+		Detection:        config.Detection{Enabled: true, Objects: []string{"person"}},
+		Updates:          config.Updates{Channel: "stable"},
+		Privacy:          config.Privacy{Tailscale: config.Tailscale{Enabled: false}},
 	}
 }
 

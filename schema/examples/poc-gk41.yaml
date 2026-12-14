@@ -1,4 +1,4 @@
-# Bittern POC profile for a Minisforum GK41, schema version 3.
+# Bittern POC profile for a Minisforum GK41, schema version 4.
 #
 # This file is not the reference appliance configuration and is not a BOM
 # decision. It sizes a two-camera hardware-in-the-loop proof on a Celeron J4125
@@ -7,7 +7,7 @@
 #
 # Camera credentials are referenced by key and live in
 # /etc/bittern/secrets.yaml, which is mode 0600 and never committed.
-schema_version: 3
+schema_version: 4
 
 identity:
   hostname: bittern-poc
@@ -47,6 +47,24 @@ cameras:
     rtsp_port: 554
     rtsp_path: /stream1
     credentials_ref: cameras.poc_cam1
+
+# Owner recording policy: continuous 24/7 recording with a five second event
+# window. mode: events keeps only alert and detection recordings.
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+
+# Automatic camera management serves NTP to the camera network and sets camera
+# clocks. It has no Frigate key.
+camera_management:
+  automatic: true
+
+# Global object detection. The objects list is the Frigate track list.
+detection:
+  enabled: true
+  objects:
+    - person
 
 # One 1 TB recording drive, named by its /dev/disk/by-id path. The reserve is
 # 10 percent of the nominal drive size.

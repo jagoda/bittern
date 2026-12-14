@@ -168,6 +168,7 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 		frigateURL:  options.FrigateURL,
 		streamProbe: options.StreamProbe,
 		liveLimiter: newLiveLimiter(liveMaxConnections),
+		reviewCache: newEventsReviewCache(),
 	}
 
 	mux := newRouteMux()
@@ -199,6 +200,7 @@ type handler struct {
 	frigateURL  string
 	streamProbe cameraprofile.StreamProbe
 	liveLimiter *liveLimiter
+	reviewCache *eventsReviewCache
 }
 
 type pageData struct {
@@ -253,6 +255,8 @@ type pageData struct {
 	Recovery               *recoveryView
 	Live                   liveView
 	Recordings             recordingsView
+	Events                 eventsView
+	Configuration          configurationView
 	MockPreview            bool
 	StateOptions           []stateOption
 	CSRFToken              string
@@ -265,7 +269,9 @@ type pageData struct {
 	CurrentPath            string
 	NavSection             string
 	ShowSetupNav           bool
+	ShowConfigurationNav   bool
 	ShowLiveNav            bool
+	ShowEventsNav          bool
 	// Zone is the configured IANA time zone. Every browser-facing timestamp
 	// renders in it with a zone label; the clock itself stays UTC.
 	Zone string
@@ -343,7 +349,9 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	data.NavSection = navSection(r.URL.Path)
 	data.Zone = h.timezoneName()
 	data.ShowSetupNav = !h.setupInitialized()
-	data.ShowLiveNav = h.configuredCameraCount() > 0
+	data.ShowConfigurationNav = !data.ShowSetupNav
+	data.ShowLiveNav = h.enabledCameraCount() > 0
+	data.ShowEventsNav = data.ShowLiveNav
 	var output bytes.Buffer
 	if err := h.templates.ExecuteTemplate(&output, name, data); err != nil {
 		http.Error(w, "Bittern could not build this page. Restart the appliance and try again.", http.StatusInternalServerError)

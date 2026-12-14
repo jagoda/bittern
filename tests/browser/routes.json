@@ -255,6 +255,29 @@
     "javaScript": false
   },
   {
+    "route": "events",
+    "path": "/ui/events?day=__PLAYBACK_DAY__",
+    "flow": "auth"
+  },
+  {
+    "route": "events",
+    "path": "/ui/events?day=__PLAYBACK_DAY__",
+    "flow": "auth",
+    "variant": "no-javascript",
+    "javaScript": false
+  },
+  {
+    "route": "events",
+    "path": "/ui/events?day=__PLAYBACK_OLD_DAY__",
+    "flow": "auth",
+    "variant": "outside-retention"
+  },
+  {
+    "route": "configuration",
+    "path": "/ui/configuration",
+    "flow": "auth"
+  },
+  {
     "route": "status",
     "path": "/ui/status",
     "flow": "auth",

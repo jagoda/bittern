@@ -14,9 +14,11 @@ func migrateDocument(document any) any {
 	}
 	switch version {
 	case 1:
-		return migrateV2ToV3(migrateV1ToV2(root))
+		return migrateV3ToV4(migrateV2ToV3(migrateV1ToV2(root)))
 	case 2:
-		return migrateV2ToV3(root)
+		return migrateV3ToV4(migrateV2ToV3(root))
+	case 3:
+		return migrateV3ToV4(root)
 	default:
 		return document
 	}
@@ -55,6 +57,28 @@ func migrateV1ToV2(document map[string]any) map[string]any {
 func migrateV2ToV3(document map[string]any) map[string]any {
 	result := cloneDocument(document).(map[string]any)
 	result["schema_version"] = 3
+	return result
+}
+
+// migrateV3ToV4 adds the owner configuration plane with its product defaults:
+// continuous recording with a five second capture window, automatic camera
+// management, and person detection. Everything the version 3 document already
+// set, including retention and the time zone, is preserved unchanged.
+func migrateV3ToV4(document map[string]any) map[string]any {
+	result := cloneDocument(document).(map[string]any)
+	result["schema_version"] = 4
+	result["recording"] = map[string]any{
+		"mode":                 "continuous",
+		"pre_capture_seconds":  5,
+		"post_capture_seconds": 5,
+	}
+	result["camera_management"] = map[string]any{
+		"automatic": true,
+	}
+	result["detection"] = map[string]any{
+		"enabled": true,
+		"objects": []any{"person"},
+	}
 	return result
 }
 

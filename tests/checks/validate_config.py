@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reference validator for Bittern's appliance.yaml schema version 3.
+"""Reference validator for Bittern's appliance.yaml schema version 4.
 
 This is a development check, not the product CLI. It uses a real JSON Schema
 validator for structural rules and a small set of explicit cross-field checks
@@ -29,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "schema" / "appliance.schema.json"
 EXAMPLE_PATH = ROOT / "schema" / "examples" / "four-cameras.yaml"
 CASES_PATH = ROOT / "tests" / "schema" / "cases.json"
+# MAX_PRE_CAPTURE in the pinned Frigate 0.18.3 source (frigate/const.py),
+# verified 2026-12-14.
+MAX_PRE_CAPTURE = 60
 
 try:
     import yaml
@@ -87,6 +90,9 @@ def migrate_document(document: object) -> object:
     version = document.get("schema_version")
     if version == 2:
         document = migrate_v2_to_v3(document)
+    version = document.get("schema_version")
+    if version == 3:
+        document = migrate_v3_to_v4(document)
     return document
 
 
@@ -111,6 +117,23 @@ def migrate_v2_to_v3(document: dict) -> dict:
     """Version 2 to version 3 changes only the version and adds no profiles."""
     result = copy.deepcopy(document)
     result["schema_version"] = 3
+    return result
+
+
+def migrate_v3_to_v4(document: dict) -> dict:
+    """Version 3 to version 4 adds the owner configuration plane defaults.
+
+    Existing fields, including retention and the time zone, are preserved.
+    """
+    result = copy.deepcopy(document)
+    result["schema_version"] = 4
+    result["recording"] = {
+        "mode": "continuous",
+        "pre_capture_seconds": 5,
+        "post_capture_seconds": 5,
+    }
+    result["camera_management"] = {"automatic": True}
+    result["detection"] = {"enabled": True, "objects": ["person"]}
     return result
 
 
@@ -302,6 +325,14 @@ def semantic_errors(document: dict) -> list[tuple[list[object], str, str]]:
                 "cameras.address-in-dhcp-pool",
                 f"camera address {address} is inside the DHCP pool; add the camera mac for a reservation",
             )
+
+    if document["recording"]["pre_capture_seconds"] > MAX_PRE_CAPTURE:
+        add(
+            ["recording", "pre_capture_seconds"],
+            "recording.pre-capture-out-of-range",
+            f"pre_capture_seconds {document['recording']['pre_capture_seconds']} "
+            f"is above the Frigate maximum of {MAX_PRE_CAPTURE}",
+        )
 
     recording = document["storage"]["recording"]
     if "mount_point" in recording:

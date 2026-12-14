@@ -107,6 +107,14 @@ type ApplyRequest struct {
 	// stream sign-in is not accepted for time changes. It is written under the
 	// same credentials_ref, never a second secret store.
 	CameraONVIF map[string]ONVIFCredential
+	// Recording, RetentionDays, CameraManagement and Detection are the owner
+	// configuration plane. A nil field leaves the stored value unchanged, so
+	// a settings-only request cannot clear the camera inventory or any other
+	// document section.
+	Recording        *config.RecordingPolicy
+	RetentionDays    *int
+	CameraManagement *config.CameraManagement
+	Detection        *config.Detection
 }
 
 // ONVIFCredential is one optional separate camera time account.

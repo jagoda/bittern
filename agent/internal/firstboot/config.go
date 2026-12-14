@@ -85,6 +85,21 @@ type minimalStorage struct {
 	Recording minimalRecording `yaml:"recording"`
 }
 
+type minimalRecordingPolicy struct {
+	Mode               string `yaml:"mode"`
+	PreCaptureSeconds  int    `yaml:"pre_capture_seconds"`
+	PostCaptureSeconds int    `yaml:"post_capture_seconds"`
+}
+
+type minimalCameraManagement struct {
+	Automatic bool `yaml:"automatic"`
+}
+
+type minimalDetection struct {
+	Enabled bool     `yaml:"enabled"`
+	Objects []string `yaml:"objects"`
+}
+
 type minimalUpdates struct {
 	Channel string `yaml:"channel"`
 }
@@ -113,14 +128,17 @@ type minimalHardware struct {
 }
 
 type minimalDocument struct {
-	SchemaVersion int              `yaml:"schema_version"`
-	Identity      minimalIdentity  `yaml:"identity"`
-	Network       minimalNetwork   `yaml:"network"`
-	Cameras       []minimalCamera  `yaml:"cameras"`
-	Storage       minimalStorage   `yaml:"storage"`
-	Updates       minimalUpdates   `yaml:"updates"`
-	Privacy       minimalPrivacy   `yaml:"privacy"`
-	Hardware      *minimalHardware `yaml:"hardware,omitempty"`
+	SchemaVersion    int                     `yaml:"schema_version"`
+	Identity         minimalIdentity         `yaml:"identity"`
+	Network          minimalNetwork          `yaml:"network"`
+	Cameras          []minimalCamera         `yaml:"cameras"`
+	Storage          minimalStorage          `yaml:"storage"`
+	Recording        minimalRecordingPolicy  `yaml:"recording"`
+	CameraManagement minimalCameraManagement `yaml:"camera_management"`
+	Detection        minimalDetection        `yaml:"detection"`
+	Updates          minimalUpdates          `yaml:"updates"`
+	Privacy          minimalPrivacy          `yaml:"privacy"`
+	Hardware         *minimalHardware        `yaml:"hardware,omitempty"`
 }
 
 func minimalConfig(hostname string, recordingConfigured bool, inventory hardware.Inventory, channel string) minimalDocument {
@@ -174,7 +192,14 @@ func minimalConfig(hostname string, recordingConfigured bool, inventory hardware
 		},
 		Cameras: []minimalCamera{},
 		Storage: minimalStorage{Recording: recording},
-		Updates: minimalUpdates{Channel: channel},
+		Recording: minimalRecordingPolicy{
+			Mode:               "continuous",
+			PreCaptureSeconds:  5,
+			PostCaptureSeconds: 5,
+		},
+		CameraManagement: minimalCameraManagement{Automatic: true},
+		Detection:        minimalDetection{Enabled: true, Objects: []string{"person"}},
+		Updates:          minimalUpdates{Channel: channel},
 		Privacy: minimalPrivacy{Tailscale: minimalTailscale{
 			Enabled:           false,
 			CameraSubnetRoute: false,

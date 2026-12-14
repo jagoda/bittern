@@ -99,6 +99,24 @@ func (h *handler) configuredCameraCount() int {
 	return len(cfg.Cameras)
 }
 
+// enabledCameraCount counts the cameras the pages can actually offer. ADR 0046
+// offers Events once a camera has applied recordings; schema version 4 has no
+// per-camera recording toggle, so enabled is the condition, and the events and
+// live pages both filter on it.
+func (h *handler) enabledCameraCount() int {
+	cfg, validationErrors := config.Load(h.configPath())
+	if len(validationErrors) != 0 || cfg == nil {
+		return 0
+	}
+	count := 0
+	for _, camera := range cfg.Cameras {
+		if camera.IsEnabled() {
+			count++
+		}
+	}
+	return count
+}
+
 func (h *handler) landingPath() string {
 	return resolveLanding(h.setupInitialized(), h.configuredCameraCount())
 }
@@ -108,7 +126,7 @@ func navSection(path string) string {
 		path == BasePath+"/setup" {
 		return "setup"
 	}
-	for _, section := range []string{"live", "recordings", "cameras", "status"} {
+	for _, section := range []string{"live", "recordings", "events", "cameras", "configuration", "status"} {
 		prefix := BasePath + "/" + section
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return section

@@ -62,6 +62,9 @@ async function navState(page) {
     live: Array.from(document.querySelectorAll("nav a")).some(
       (link) => link.getAttribute("href") === "/ui/live",
     ),
+    configuration: Array.from(document.querySelectorAll("nav a")).some(
+      (link) => link.getAttribute("href") === "/ui/configuration",
+    ),
   }));
 }
 
@@ -128,6 +131,16 @@ async function runState(browser, binary, state, width) {
     if (state.cameras === 0 && nav.live) {
       failures.push(
         `${state.name} at ${width.width}px: the nav offers Live with no cameras`,
+      );
+    }
+    if (state.initialized && !nav.configuration) {
+      failures.push(
+        `${state.name} at ${width.width}px: the nav does not offer Configuration after setup`,
+      );
+    }
+    if (!state.initialized && nav.configuration) {
+      failures.push(
+        `${state.name} at ${width.width}px: the nav offers Configuration before setup completes`,
       );
     }
     await mkdir(SCREENSHOT_DIR, { recursive: true });

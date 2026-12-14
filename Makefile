@@ -40,7 +40,7 @@ KEY_ID ?= $(shell sha256sum $(KEY_PUB) | cut -d' ' -f1)
 OS_GENERATION_MIN ?= 1
 OS_GENERATION_MAX ?= 1
 SCHEMA_MIN ?= 1
-SCHEMA_MAX ?= 3
+SCHEMA_MAX ?= 4
 # compatibility.updater_min is not set here. The packer derives it from what a
 # release uses: the manifest version, its declared units and migrations, and
 # schema_max. A hand-maintained number is what let a bundle that needed the

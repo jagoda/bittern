@@ -86,6 +86,21 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 		}
 		cfg.Identity.Timezone = zone
 	}
+	// The owner configuration plane sends the curated fields it owns. A nil
+	// field keeps the stored value, and cameras stay untouched when the
+	// request does not name them.
+	if request.Recording != nil {
+		cfg.Recording = *request.Recording
+	}
+	if request.RetentionDays != nil {
+		cfg.Storage.Recording.RetentionDays = *request.RetentionDays
+	}
+	if request.CameraManagement != nil {
+		cfg.CameraManagement = *request.CameraManagement
+	}
+	if request.Detection != nil {
+		cfg.Detection = *request.Detection
+	}
 	if mode := strings.ToLower(strings.TrimSpace(request.LANMode)); mode != "" {
 		cfg.Network.LAN0.Mode = mode
 	}
@@ -108,7 +123,11 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 		cfg.Storage.Recording.MountPoint = &mountPoint
 		cfg.Storage.Recording.Drives = []config.Drive{}
 	}
-	cfg.Cameras = append([]config.Camera(nil), request.Cameras...)
+	// A settings-only request leaves Cameras nil and must keep the stored
+	// inventory. An explicit empty slice is a request to clear every camera.
+	if request.Cameras != nil {
+		cfg.Cameras = append([]config.Camera(nil), request.Cameras...)
+	}
 
 	data, err := yaml.Marshal(cfg)
 	if err != nil {

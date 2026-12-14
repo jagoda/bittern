@@ -147,6 +147,11 @@ func (r *Runner) RunOnce(ctx context.Context) []CameraResult {
 	if cfg == nil || len(validationErrors) != 0 {
 		return nil
 	}
+	// Automatic camera management owns the time push. When the owner turns it
+	// off, a pass is a no-op: no detection, no write, and no health update.
+	if !cfg.CameraManagement.AutomaticValue() {
+		return nil
+	}
 	now := r.options.Now().UTC()
 	health := status.LoadCameraHealth(r.options.StateRoot)
 	server := ""

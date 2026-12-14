@@ -57,16 +57,9 @@ config:
     timestamp: false
     bounding_box: false
     quality: 80
-  record:
-    # Continuous and motion recording are on. Continuous, motion, alert and
-    # detection retention all use storage.recording.retention_days. Event-only
-    # recording is not the product default.
-    continuous: true
-    motion: true
-  # Provisional until the schema exposes object selection. Tracking person is
-  # not yet a product decision.
-  objects:
-    - person
+  # Recording mode, event capture seconds, the tracked object list and the
+  # time zone are owner configuration in appliance.yaml. This file keeps only
+  # settings that are not owner choices.
 
 # Detector policy per hardware.detector.type. The config key and Frigate type
 # are product choices. devices and groups are passed to compose only for the

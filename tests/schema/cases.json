@@ -1,5 +1,5 @@
 {
-  "description": "Expected outcomes for the reference appliance.yaml validator. Paths are relative to this file. Version 1 and version 2 documents are migrated to version 3 before validation.",
+  "description": "Expected outcomes for the reference appliance.yaml validator. Paths are relative to this file. Version 1, version 2 and version 3 documents are migrated to version 4 before validation.",
   "cases": [
     {
       "name": "four-camera example",
@@ -30,6 +30,56 @@
       "name": "valid version 3 document with camera profiles",
       "file": "fixtures/valid-v3-profiles.yaml",
       "expected": []
+    },
+    {
+      "name": "valid version 4 continuous recording",
+      "file": "fixtures/valid-v4-continuous.yaml",
+      "expected": []
+    },
+    {
+      "name": "valid version 4 event recording",
+      "file": "fixtures/valid-v4-event-mode.yaml",
+      "expected": []
+    },
+    {
+      "name": "valid version 4 detection disabled with empty objects",
+      "file": "fixtures/valid-v4-detection-disabled.yaml",
+      "expected": []
+    },
+    {
+      "name": "valid version 3 document migrating to version 4",
+      "file": "fixtures/valid-v3-migrates-to-v4.yaml",
+      "expected": []
+    },
+    {
+      "name": "detection enabled with empty objects",
+      "file": "fixtures/invalid-v4-detection-enabled-empty-objects.yaml",
+      "expected": [
+        {
+          "path": "$.detection.objects",
+          "rule": "schema.minItems"
+        }
+      ]
+    },
+    {
+      "name": "pre-capture above the Frigate maximum",
+      "file": "fixtures/invalid-v4-pre-capture.yaml",
+      "expected": [
+        {
+          "path": "$.recording.pre_capture_seconds",
+          "rule": "schema.maximum"
+        }
+      ]
+    },
+    {
+      "name": "duplicate detection objects",
+      "file": "fixtures/invalid-v4-duplicate-objects.yaml",
+      "expected": [
+        {
+          "path": "$.detection.objects",
+          "rule": "schema.uniqueItems"
+        }
+      ]
     },
     {
       "name": "profile path contains userinfo",

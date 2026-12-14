@@ -22,6 +22,8 @@
         <li><a href="/ui/cameras"{{if eq .NavSection "cameras"}} aria-current="page"{{end}}>Cameras</a></li>
         {{if .ShowLiveNav}}<li><a href="/ui/live"{{if eq .NavSection "live"}} aria-current="page"{{end}}>Live</a></li>
         <li><a href="/ui/recordings"{{if eq .NavSection "recordings"}} aria-current="page"{{end}}>Recordings</a></li>{{end}}
+        {{if .ShowEventsNav}}<li><a href="/ui/events"{{if eq .NavSection "events"}} aria-current="page"{{end}}>Events</a></li>{{end}}
+        {{if .ShowConfigurationNav}}<li><a href="/ui/configuration"{{if eq .NavSection "configuration"}} aria-current="page"{{end}}>Configuration</a></li>{{end}}
         <li><a href="/ui/status"{{if eq .NavSection "status"}} aria-current="page"{{end}}>Status</a></li>
         <li>
           <form method="post" action="/ui/logout" class="inline-form">

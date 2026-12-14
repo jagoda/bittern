@@ -1,7 +1,7 @@
 # Minimal Bittern configuration written by first boot.
 # Change it through the wizard or CLI; the appliance re-renders managed files.
 
-schema_version: 3
+schema_version: 4
 identity:
     hostname: bittern
     timezone: UTC
@@ -35,6 +35,16 @@ storage:
             - by_id: /dev/disk/by-id/ata-test
         retention_days: 14
         free_space_reserve_gb: 50
+recording:
+    mode: continuous
+    pre_capture_seconds: 5
+    post_capture_seconds: 5
+camera_management:
+    automatic: true
+detection:
+    enabled: true
+    objects:
+        - person
 updates:
     channel: stable
 privacy:

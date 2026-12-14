@@ -13,6 +13,11 @@ import (
 // semanticErrors implements the cross-field rules in schema/validation.md. It
 // mirrors tests/checks/validate_config.py, including the order in which a
 // camera address is classified and reported only once.
+// frigateMaxPreCapture is MAX_PRE_CAPTURE in the pinned Frigate 0.18.3
+// source (frigate/const.py), verified 2026-12-14. A larger value is rejected
+// here rather than clamped, so the owner sees which field Frigate refuses.
+const frigateMaxPreCapture = 60
+
 func semanticErrors(document *Config) []Error {
 	var errors []Error
 	add := func(parts []string, rule, message string) {
@@ -226,6 +231,14 @@ func semanticErrors(document *Config) []Error {
 				fmt.Sprintf("camera address %s is inside the DHCP pool; add the camera mac for a reservation", address),
 			)
 		}
+	}
+
+	if document.Recording.PreCaptureSeconds > frigateMaxPreCapture {
+		add(
+			[]string{"recording", "pre_capture_seconds"},
+			"recording.pre-capture-out-of-range",
+			fmt.Sprintf("pre_capture_seconds %d is above the Frigate maximum of %d", document.Recording.PreCaptureSeconds, frigateMaxPreCapture),
+		)
 	}
 
 	if mountPoint := document.Storage.Recording.MountPoint; mountPoint != nil {

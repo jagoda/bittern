@@ -1,6 +1,6 @@
 // Package config loads, validates and type-checks appliance.yaml schema
-// version 3. A version 1 or version 2 document is migrated to version 3 before
-// validation.
+// version 4. A version 1, version 2 or version 3 document is migrated to version
+// 4 before validation.
 //
 // Validation runs in three stages: YAML parsing with duplicate-key rejection,
 // JSON Schema structural validation, and the cross-field semantic rules from
@@ -9,18 +9,21 @@
 package config
 
 // SchemaVersion is the appliance.yaml schema version this package understands.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // Config is a validated appliance.yaml document.
 type Config struct {
-	SchemaVersion int       `yaml:"schema_version"`
-	Identity      Identity  `yaml:"identity"`
-	Network       Network   `yaml:"network"`
-	Cameras       []Camera  `yaml:"cameras"`
-	Storage       Storage   `yaml:"storage"`
-	Updates       Updates   `yaml:"updates"`
-	Privacy       Privacy   `yaml:"privacy"`
-	Hardware      *Hardware `yaml:"hardware,omitempty"`
+	SchemaVersion    int              `yaml:"schema_version"`
+	Identity         Identity         `yaml:"identity"`
+	Network          Network          `yaml:"network"`
+	Cameras          []Camera         `yaml:"cameras"`
+	Storage          Storage          `yaml:"storage"`
+	Recording        RecordingPolicy  `yaml:"recording"`
+	CameraManagement CameraManagement `yaml:"camera_management"`
+	Detection        Detection        `yaml:"detection"`
+	Updates          Updates          `yaml:"updates"`
+	Privacy          Privacy          `yaml:"privacy"`
+	Hardware         *Hardware        `yaml:"hardware,omitempty"`
 }
 
 // Identity is the stable device identity.
@@ -154,7 +157,7 @@ func (c Camera) RTSPPathValue() string {
 	return *c.RTSPPath
 }
 
-// Storage holds the storage roles. Schema version 2 has one local recording
+// Storage holds the storage roles. Schema version 4 has one local recording
 // pool and no network storage.
 type Storage struct {
 	Recording Recording `yaml:"recording"`
@@ -193,6 +196,59 @@ func (r Recording) DeviceRoleValue() string {
 		}
 	}
 	return ""
+}
+
+// RecordingPolicy is the owner recording mode and event capture window.
+// Continuous mode keeps today's 24/7 recording; events mode records only alerts
+// and detections.
+type RecordingPolicy struct {
+	Mode               string `yaml:"mode"`
+	PreCaptureSeconds  int    `yaml:"pre_capture_seconds"`
+	PostCaptureSeconds int    `yaml:"post_capture_seconds"`
+}
+
+// ModeValue applies the schema default for recording.mode.
+func (r RecordingPolicy) ModeValue() string {
+	if r.Mode == "" {
+		return "continuous"
+	}
+	return r.Mode
+}
+
+// Events reports whether the owner chose event-only recording.
+func (r RecordingPolicy) Events() bool {
+	return r.ModeValue() == "events"
+}
+
+// CameraManagement gates the automatic camera services. The flag has no
+// Frigate key; it controls the appliance's NTP server and camera time pushes.
+type CameraManagement struct {
+	Automatic bool `yaml:"automatic"`
+}
+
+// AutomaticValue reports the automatic camera policy. A parsed document always
+// carries the required field; a directly built Config that omits it is treated
+// as off, so no automatic service starts without an explicit owner value.
+func (c CameraManagement) AutomaticValue() bool {
+	return c.Automatic
+}
+
+// Detection is the owner object detection policy.
+type Detection struct {
+	Enabled bool     `yaml:"enabled"`
+	Objects []string `yaml:"objects"`
+}
+
+// ObjectsValue returns the configured object labels. The renderer never emits
+// an empty Frigate track list: an empty list falls back to the schema default,
+// person. detect.enabled already stops detection, and the owner's last chosen
+// list is kept in the document rather than cleared when detection is turned
+// off.
+func (d Detection) ObjectsValue() []string {
+	if len(d.Objects) == 0 {
+		return []string{"person"}
+	}
+	return append([]string(nil), d.Objects...)
 }
 
 // Updates records the release channel.

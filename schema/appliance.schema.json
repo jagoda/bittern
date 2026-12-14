@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bittern:schema:appliance:3",
+  "$id": "urn:bittern:schema:appliance:4",
   "title": "Bittern appliance configuration",
-  "description": "Schema version 3 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials are referenced from /etc/bittern/secrets.yaml.",
+  "description": "Schema version 4 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials are referenced from /etc/bittern/secrets.yaml.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,14 +11,17 @@
     "network",
     "cameras",
     "storage",
+    "recording",
+    "camera_management",
+    "detection",
     "updates",
     "privacy"
   ],
   "properties": {
     "schema_version": {
       "type": "integer",
-      "const": 3,
-      "description": "Document schema version. Version 3 is current; version 1 and version 2 documents migrate to version 3 before validation."
+      "const": 4,
+      "description": "Document schema version. Version 4 is current; version 1, version 2 and version 3 documents migrate to version 4 before validation."
     },
     "identity": {
       "$ref": "#/$defs/identity"
@@ -36,6 +39,15 @@
     },
     "storage": {
       "$ref": "#/$defs/storage"
+    },
+    "recording": {
+      "$ref": "#/$defs/recordingPolicy"
+    },
+    "camera_management": {
+      "$ref": "#/$defs/cameraManagement"
+    },
+    "detection": {
+      "$ref": "#/$defs/detection"
     },
     "updates": {
       "$ref": "#/$defs/updates"
@@ -272,13 +284,110 @@
         }
       }
     },
+    "recordingPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "pre_capture_seconds",
+        "post_capture_seconds"
+      ],
+      "description": "Owner recording policy. Continuous mode records all the time and keeps the retention window; events mode records only alerts and detections with a pre- and post-capture window.",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "continuous",
+            "events"
+          ],
+          "default": "continuous",
+          "description": "continuous records all the time; events records only alerts and detections."
+        },
+        "pre_capture_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 5,
+          "description": "Seconds before an event included in alert and detection recordings. Frigate 0.18.3 accepts 0 to 60."
+        },
+        "post_capture_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 5,
+          "description": "Seconds after an event included in alert and detection recordings."
+        }
+      }
+    },
+    "cameraManagement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "automatic"
+      ],
+      "description": "Owner policy for automatic camera handling. It has no Frigate key; it gates the appliance services that manage cameras automatically.",
+      "properties": {
+        "automatic": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true the appliance serves NTP to the camera network and sets camera clocks. When false those automatic camera services are not rendered or run."
+        }
+      }
+    },
+    "detection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "objects"
+      ],
+      "description": "Owner object detection policy. objects is the global Frigate track list and must name at least one label while detection is enabled.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether object detection is enabled for every camera."
+        },
+        "objects": {
+          "type": "array",
+          "default": [
+            "person"
+          ],
+          "uniqueItems": true,
+          "description": "Frigate object labels to track, such as person, car, or dog. Labels are lowercase identifiers; at least one is required while detection is enabled.",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "description": "Frigate trackable object label."
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "objects": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
     "storage": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "recording"
       ],
-      "description": "Storage roles. Version 3 has a local recording pool and no network storage.",
+      "description": "Storage roles. Version 4 has a local recording pool and no network storage.",
       "properties": {
         "recording": {
           "$ref": "#/$defs/recording"

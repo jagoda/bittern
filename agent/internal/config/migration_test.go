@@ -133,7 +133,10 @@ func TestMigrationV2ToV3Golden(t *testing.T) {
 			if !reflect.DeepEqual(migrated, expected) {
 				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
 			}
-			structural, err := structuralErrors(migrated)
+			// The adjacent step produces a version 3 document. The full chain
+			// then adds the version 4 owner blocks.
+			current := migrateV3ToV4(migrated)
+			structural, err := structuralErrors(current)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,6 +158,87 @@ func TestMigrationV2ToV3Golden(t *testing.T) {
 	}
 }
 
+func TestMigrationV3ToV4Golden(t *testing.T) {
+	root := repoRoot(t)
+	migrationDir := filepath.Join(root, "schema", "migrations", "v3_to_v4")
+	v3Schema := filepath.Join(root, "schema", "versions", "v3", "appliance.schema.json")
+
+	for _, name := range []string{"camera", "no-cameras"} {
+		t.Run(name, func(t *testing.T) {
+			inputData, input := readYAMLValue(t, filepath.Join(migrationDir, "input", name+".yaml"))
+			_, expected := readYAMLValue(t, filepath.Join(migrationDir, "expected", name+".yaml"))
+			validateAgainstFrozenSchema(t, v3Schema, input)
+
+			before, err := yaml.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, ok := input.(map[string]any)
+			if !ok {
+				t.Fatal("version 3 fixture is not a mapping")
+			}
+			migrated := migrateV3ToV4(root)
+			after, err := yaml.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("migration mutated its input")
+			}
+			if !reflect.DeepEqual(migrated, expected) {
+				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
+			}
+			structural, err := structuralErrors(migrated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(structural) != 0 {
+				t.Fatalf("migrated document does not validate against schema version %d: %v", SchemaVersion, structural)
+			}
+
+			cfg, validationErrors := Parse(inputData)
+			if len(validationErrors) != 0 {
+				t.Fatalf("Parse rejected a valid version 3 document: %v", validationErrors)
+			}
+			if cfg.SchemaVersion != SchemaVersion {
+				t.Fatalf("parsed schema version = %d, want %d", cfg.SchemaVersion, SchemaVersion)
+			}
+			if cfg.Recording.ModeValue() != "continuous" ||
+				cfg.Recording.PreCaptureSeconds != 5 ||
+				cfg.Recording.PostCaptureSeconds != 5 {
+				t.Fatalf("recording defaults = %+v", cfg.Recording)
+			}
+			if !cfg.CameraManagement.AutomaticValue() {
+				t.Fatal("camera management did not migrate to automatic")
+			}
+			if !cfg.Detection.Enabled || !reflect.DeepEqual(cfg.Detection.Objects, []string{"person"}) {
+				t.Fatalf("detection defaults = %+v", cfg.Detection)
+			}
+		})
+	}
+}
+
+// TestMigrationV3ToV4PreservesOwnerValues proves the migration does not touch
+// retention, the time zone, the camera inventory or the camera sign-in key.
+func TestMigrationV3ToV4PreservesOwnerValues(t *testing.T) {
+	_, input := readYAMLValue(t,
+		filepath.Join(repoRoot(t), "schema", "migrations", "v3_to_v4", "input", "camera.yaml"))
+	migrated := migrateDocument(input).(map[string]any)
+	identity := migrated["identity"].(map[string]any)
+	if identity["timezone"] != "Europe/Berlin" {
+		t.Fatalf("time zone changed: %#v", identity)
+	}
+	storage := migrated["storage"].(map[string]any)["recording"].(map[string]any)
+	if storage["retention_days"] != 30 || storage["free_space_reserve_gb"] != 50 {
+		t.Fatalf("retention changed: %#v", storage)
+	}
+	cameras := migrated["cameras"].([]any)
+	camera := cameras[0].(map[string]any)
+	if camera["credentials_ref"] != "cameras.front_door.rtsp_url" {
+		t.Fatalf("camera reference changed: %#v", camera)
+	}
+}
+
 func TestMigrationV2ToV3AddsNoProfiles(t *testing.T) {
 	_, input := readYAMLValue(t,
 		filepath.Join(repoRoot(t), "schema", "migrations", "v2_to_v3", "input", "camera.yaml"))
@@ -170,21 +254,24 @@ func TestMigrationV2ToV3AddsNoProfiles(t *testing.T) {
 	if _, exists := camera["profiles"]; exists {
 		t.Fatalf("migration invented a profiles object: %#v", camera)
 	}
-	if migrated["schema_version"] != 3 {
-		t.Fatalf("schema version = %#v, want 3", migrated["schema_version"])
+	if migrated["schema_version"] != 4 {
+		t.Fatalf("schema version = %#v, want 4", migrated["schema_version"])
+	}
+	if _, exists := migrated["recording"]; !exists {
+		t.Fatal("the full migration chain did not add the recording block")
 	}
 }
 
-func TestMigrationLeavesV3Unchanged(t *testing.T) {
+func TestMigrationLeavesV4Unchanged(t *testing.T) {
 	_, input := readYAMLValue(t,
-		filepath.Join(repoRoot(t), "tests", "schema", "fixtures", "valid-v3-profiles.yaml"))
+		filepath.Join(repoRoot(t), "tests", "schema", "fixtures", "valid-v4-continuous.yaml"))
 	before := cloneDocument(input)
 	migrated := migrateDocument(input)
 	if !reflect.DeepEqual(migrated, before) {
-		t.Fatalf("version 3 document changed\nwant: %#v\ngot:  %#v", before, migrated)
+		t.Fatalf("version 4 document changed\nwant: %#v\ngot:  %#v", before, migrated)
 	}
 	if !reflect.DeepEqual(input, before) {
-		t.Fatal("migration mutated a version 3 document")
+		t.Fatal("migration mutated a version 4 document")
 	}
 }
 

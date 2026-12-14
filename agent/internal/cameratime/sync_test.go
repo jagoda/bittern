@@ -629,6 +629,89 @@ privacy:
 	}
 }
 
+func TestRunnerSkipsWhenCameraManagementIsOff(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "appliance.yaml")
+	secretsPath := filepath.Join(root, "secrets.yaml")
+	document := `schema_version: 4
+
+identity:
+  hostname: bittern
+  timezone: UTC
+
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.1.0/24
+  cam0:
+    mode: static
+    address: 10.77.0.1/24
+    dhcp:
+      pool_start: 10.77.0.50
+      pool_end: 10.77.0.199
+      reservation_start: 10.77.0.10
+      reservation_end: 10.77.0.49
+      gateway: 10.77.0.1
+      ntp_server: 10.77.0.1
+
+cameras:
+  - id: front_door
+    name: Front door
+    address: 10.77.0.20
+
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+
+camera_management:
+  automatic: false
+
+detection:
+  enabled: true
+  objects:
+    - person
+
+storage:
+  recording:
+    retention_days: 14
+    free_space_reserve_gb: 50
+    drives: []
+
+updates:
+  channel: stable
+
+privacy:
+  tailscale:
+    enabled: false
+`
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretsPath, []byte("schema_version: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	runner := NewRunner(RunnerOptions{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		StateRoot:   root,
+		ClientFor: func(string, onvif.Credentials) (*onvif.Device, error) {
+			called = true
+			return nil, nil
+		},
+	})
+	if results := runner.RunOnce(context.Background()); len(results) != 0 {
+		t.Fatalf("automatic camera management off still ran a pass: %+v", results)
+	}
+	if called {
+		t.Fatal("automatic camera management off still contacted a camera")
+	}
+	if health := status.LoadCameraHealth(root); len(health) != 0 {
+		t.Fatalf("automatic camera management off wrote camera health: %+v", health)
+	}
+}
+
 func timezonePOSIXForTest(t *testing.T, now time.Time) string {
 	t.Helper()
 	return "UTC0"

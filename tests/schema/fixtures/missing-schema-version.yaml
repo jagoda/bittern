@@ -19,6 +19,19 @@ network:
 
 cameras: []
 
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+
+camera_management:
+  automatic: true
+
+detection:
+  enabled: true
+  objects:
+    - person
+
 storage:
   recording:
     drives: []
