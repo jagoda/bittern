@@ -101,8 +101,8 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 `tests/browser/recordings.mjs` walks eighteen recordings variants at the four widths: the default
 recorded day, a retained empty day, a typed minute, playing, back one minute, the media end, paused,
 scrubbing, a four-camera gap, a one-camera gap from the saved layout, a minute gap, a stalled
-segment, a pause during opening, a rejected play, out-of-day, outside retention, media unavailable
-and no JavaScript.
+segment, a pause during opening, a rejected play, a clamped out-of-day minute, outside retention,
+media unavailable and no JavaScript.
 It checks the day, time, transport, rail and wall order; that the coverage is one track inside the
 rail, with hourly cells, a fill and no stroke, no second timeline or legend, and a real gap cell in
 the one-camera case; that the readout equals `mediaStart + currentTime` after load and after the

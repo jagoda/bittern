@@ -273,7 +273,8 @@ async function assertClockFollowsMedia(page, result, label) {
 export async function waitForRecordingsState(page, entry, result, frigate) {
   const variant = entry.variant;
   if (variant === "out-of-day") {
-    await page.locator("#recordings-out-of-day").waitFor({ state: "visible", timeout: 15_000 });
+    await page.locator("#recordings-clamped").waitFor({ state: "visible", timeout: 15_000 });
+    await page.locator("#playback-grid").waitFor({ state: "visible", timeout: 15_000 });
     return;
   }
   if (variant === "outside-retention") {
@@ -528,12 +529,20 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
   }
 
   if (variant === "out-of-day") {
-    const text = await page.locator("#recordings-out-of-day").innerText();
-    if (!text.includes("No recording at")) {
-      result.failures.push("the out-of-day card does not name the missing minute");
+    const notice = await page.locator("#recordings-clamped").innerText();
+    if (!notice.includes("No recording at 06:00. Opened the first recording at 08:00.")) {
+      result.failures.push(
+        `the out-of-day notice does not name both minutes: ${JSON.stringify(notice)}`,
+      );
     }
-    if (!(await page.locator("#recordings-out-of-day .form-actions a").count())) {
-      result.failures.push("the out-of-day card has no next action");
+    if (state.clock !== "08:00" || state.timeValue !== "08:00") {
+      result.failures.push(
+        `the clamped page reads ${JSON.stringify(state.clock)} and ` +
+          `${JSON.stringify(state.timeValue)} instead of 08:00`,
+      );
+    }
+    if (!state.grid || state.videos.length === 0) {
+      result.failures.push("the clamped page still has no player at the first recording");
     }
     return;
   }

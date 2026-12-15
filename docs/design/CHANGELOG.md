@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-12-14
-- Status: Accepted; v0.34 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.35 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,21 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.35: 2026-12-14
+
+- Class: pattern implementation
+- What changed: the Recordings pattern's out-of-day card is replaced by a boundary clamp. An
+  explicit minute outside a day's recorded range opens the nearest recorded minute, the readout and
+  the time entry show the minute actually opened, and a notice names the requested and opened
+  minutes. A retained day with no recordings keeps the named empty state. PB2, PB4 and the state
+  matrix now describe the clamp, and the recordings flow row matches.
+- Why: the old card hid the player and dead-ended a real appliance report when a day change carried
+  a stale time. The clamp keeps PB2's no-silent-replacement rule because the notice states both
+  values, and PB3 keeps the readout on the media's actual minute.
+- Evidence: the Go cases for the first, last and in-range minutes and the empty day, and the
+  `out-of-day` browser case at four widths. No screenshot is committed while
+  [OQ-28](../open-questions.md#register) is open.
 
 ## v0.34: 2026-12-14
 

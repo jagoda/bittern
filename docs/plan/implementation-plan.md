@@ -1918,9 +1918,9 @@ remaining scope does not block this ticket. **Size.** M.
 ### BIT-025 Playback and recording timeline
 **Status.** In progress from 2026-12-05 as a recordings-first slice. The first slice landed on
 2026-12-05: the wall at one retained minute, the shared time cursor, HLS playback through the agent,
-the day picker, the rail, and the gap, degraded, out-of-day, nothing-retained, media-unavailable and
-no-JavaScript states. Event clips, thumbnails from recordings, export, audio, full screen, a
-camera-scoped destination and the nearest-minute lookup remain. The browser cases are in
+the day picker, the rail, and the gap, degraded, out-of-range clamp, nothing-retained,
+media-unavailable and no-JavaScript states. Event clips, thumbnails from recordings, export, audio,
+full screen, a camera-scoped destination and the nearest-minute lookup remain. The browser cases are in
 `tests/browser/recordings.mjs`; the known limits are in the note. Design evidence:
 [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md),
 [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md), and

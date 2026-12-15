@@ -24,7 +24,7 @@
     <button type="submit" id="playback-show" class="button secondary">Open</button>
     <p class="visually-hidden" id="playback-time-hint">Leave the time blank to open the latest recording.</p>
   </form>
-  {{if or .HasRange .OutOfDay}}
+  {{if .HasRange}}
   <div class="playback-readout">
     <p id="playback-transport-state" class="playback-transport-word" role="status" aria-live="polite" hidden="hidden">Opening</p>
     <output id="playback-clock" class="playback-clock"{{if .HasRange}} for="playback-cursor"{{end}}>{{.Readout}}</output>
@@ -73,6 +73,7 @@
   {{end}}
 </div>
 {{if .HasRange}}<noscript><p class="hint">Playing a recording needs JavaScript.</p><div class="action-links"><a href="/ui/live">Live</a></div></noscript>{{end}}
+{{if .Clamped}}<p id="recordings-clamped" class="notice" role="status">{{.ClampedMessage}}</p>{{end}}
 {{if .Unavailable}}
 <section class="card" id="recordings-unavailable">
   <div class="section-heading">
@@ -105,12 +106,6 @@
   <h2>{{.EmptyTitle}}</h2>
   <p>{{.EmptyMessage}}</p>
   <div class="form-actions"><a class="button secondary" href="/ui/live">Open live</a></div>
-</section>
-{{else if .OutOfDay}}
-<section class="card" id="recordings-out-of-day" data-playback-cursor="{{.Cursor}}" data-out-of-day-target="{{.OutOfDayURL}}">
-  <h2>That time is outside the recordings</h2>
-  <p>{{.OutOfDayMessage}}</p>
-  <div class="form-actions"><a class="button" href="{{.OutOfDayURL}}">Open {{.OutOfDayClock}}</a><a class="button secondary" href="/ui/live">Open live</a></div>
 </section>
 {{else if .HasRange}}
 <div id="playback-grid" class="live-wall playback-grid" data-layout="{{.Layout}}" data-playback-window-end="{{.WindowEnd}}" role="group" aria-label="Recorded cameras" hidden="hidden">
