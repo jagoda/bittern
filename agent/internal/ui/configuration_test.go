@@ -16,6 +16,7 @@ import (
 
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/timezone"
 )
 
 const configurationFixture = `schema_version: 4
@@ -142,7 +143,9 @@ func TestConfigurationPageRendersEveryStoredValue(t *testing.T) {
 		t.Fatalf("configuration status = %d\n%s", statusCode, body)
 	}
 	assertContains(t, body,
-		`value="Europe/Berlin"`,
+		`<select id="timezone" name="timezone"`,
+		`<option value="Europe/Berlin" selected="selected">Europe/Berlin</option>`,
+		`<option value="UTC">UTC</option>`,
 		`value="events" checked="checked"`,
 		`value="7"`,
 		`value="9"`,
@@ -177,6 +180,82 @@ func TestConfigurationPageRendersEveryStoredValue(t *testing.T) {
 	}
 	if strings.Contains(body, `id="detection-warning"`) {
 		t.Fatal("the detection note is still a separate paragraph")
+	}
+	if strings.Contains(body, `<datalist`) || strings.Contains(body, `list="configuration-timezones"`) {
+		t.Fatal("the time zone field still renders a datalist")
+	}
+}
+
+func TestConfigurationTimeZonesAreTheSortedFullList(t *testing.T) {
+	if len(configurationTimezones) < 400 {
+		t.Fatalf("time zone list has %d entries, want the full IANA list", len(configurationTimezones))
+	}
+	seen := make(map[string]bool, len(configurationTimezones))
+	for index, zone := range configurationTimezones {
+		if zone == "" || strings.HasPrefix(zone, "#") {
+			t.Fatalf("time zone list entry %d is not a zone: %q", index, zone)
+		}
+		if seen[zone] {
+			t.Fatalf("time zone %q appears twice", zone)
+		}
+		seen[zone] = true
+		if index > 0 && configurationTimezones[index-1] >= zone {
+			t.Fatalf("time zone list is not sorted at %q and %q", configurationTimezones[index-1], zone)
+		}
+		if err := timezone.Validate(zone); err != nil {
+			t.Fatalf("time zone %q does not pass the existing validation: %v", zone, err)
+		}
+	}
+	for _, zone := range []string{"UTC", "Europe/Berlin", "America/New_York", "Asia/Kolkata", "Australia/Sydney"} {
+		if !seen[zone] {
+			t.Fatalf("time zone list is missing %q", zone)
+		}
+	}
+}
+
+func TestConfigurationZoneChoicesKeepAndMarkAnUnknownStoredValue(t *testing.T) {
+	choices := configurationZoneChoices("Europe/Berlin")
+	selected := 0
+	for _, choice := range choices {
+		if choice.Selected {
+			selected++
+			if choice.Value != "Europe/Berlin" || choice.Label != "Europe/Berlin" {
+				t.Fatalf("selected zone = %+v, want Europe/Berlin", choice)
+			}
+		}
+	}
+	if selected != 1 {
+		t.Fatalf("selected zones = %d, want exactly one", selected)
+	}
+
+	choices = configurationZoneChoices("Mars/Olympus_Mons")
+	selected = 0
+	marked := false
+	for _, choice := range choices {
+		if choice.Selected {
+			selected++
+			if choice.Value != "Mars/Olympus_Mons" {
+				t.Fatalf("selected zone = %q, want the stored value", choice.Value)
+			}
+			marked = choice.Label == "Mars/Olympus_Mons (not in the list)"
+		}
+	}
+	if selected != 1 || !marked {
+		t.Fatalf("unknown stored zone selected %d times, marked %v", selected, marked)
+	}
+
+	choices = configurationZoneChoices("")
+	selected = 0
+	for _, choice := range choices {
+		if choice.Selected {
+			selected++
+			if choice.Value != "UTC" {
+				t.Fatalf("blank stored zone selected %q, want UTC", choice.Value)
+			}
+		}
+	}
+	if selected != 1 {
+		t.Fatalf("blank stored zone selected %d choices, want UTC only", selected)
 	}
 }
 
@@ -304,8 +383,8 @@ func TestConfigurationValidationKeepsEveryValueAndWritesNothing(t *testing.T) {
 		{
 			name:      "unknown time zone",
 			change:    func(values url.Values) { values.Set("timezone", "Mars/Olympus_Mons") },
-			wantError: "Enter a time zone Bittern knows",
-			wantValue: `value="Mars/Olympus_Mons"`,
+			wantError: "Choose a time zone Bittern knows",
+			wantValue: `<option value="Mars/Olympus_Mons" selected="selected">Mars/Olympus_Mons (not in the list)</option>`,
 			field:     "timezone",
 		},
 		{

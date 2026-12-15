@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"bittern.invalid/agent/internal/apply"
+	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/timezone"
 )
@@ -40,32 +42,35 @@ var configurationCommonObjects = []string{
 
 var configurationObjectPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
-// configurationCommonZones feeds the datalist. The input stays a text field,
-// so a zone outside this list is still accepted when time.LoadLocation knows it.
-var configurationCommonZones = []string{
-	"UTC",
-	"Europe/London",
-	"Europe/Berlin",
-	"Europe/Paris",
-	"Europe/Madrid",
-	"Europe/Rome",
-	"Europe/Amsterdam",
-	"Europe/Stockholm",
-	"Europe/Warsaw",
-	"America/New_York",
-	"America/Chicago",
-	"America/Denver",
-	"America/Los_Angeles",
-	"America/Toronto",
-	"America/Sao_Paulo",
-	"Asia/Tokyo",
-	"Asia/Shanghai",
-	"Asia/Singapore",
-	"Asia/Kolkata",
-	"Australia/Sydney",
-	"Australia/Perth",
-	"Pacific/Auckland",
-	"Africa/Johannesburg",
+// configurationTimezoneListPath is the checked-in IANA list. The select needs
+// the full list, and the file is generated from tzdata by
+// agent/scripts/generate-timezones.sh.
+const configurationTimezoneListPath = "defaults/timezones.txt"
+
+// configurationTimezones is read once from the embedded defaults. A missing or
+// empty file still leaves UTC selectable, so the form cannot render empty.
+var configurationTimezones = loadConfigurationTimezones()
+
+func loadConfigurationTimezones() []string {
+	data, err := assets.Defaults.ReadFile(configurationTimezoneListPath)
+	if err != nil {
+		return []string{timezone.Default}
+	}
+	seen := make(map[string]bool)
+	zones := make([]string, 0, 500)
+	for _, line := range strings.Split(string(data), "\n") {
+		zone := strings.TrimSpace(line)
+		if zone == "" || strings.HasPrefix(zone, "#") || seen[zone] {
+			continue
+		}
+		seen[zone] = true
+		zones = append(zones, zone)
+	}
+	if !seen[timezone.Default] {
+		zones = append(zones, timezone.Default)
+	}
+	sort.Strings(zones)
+	return zones
 }
 
 // configurationView is the template-facing form. The strings keep what the
@@ -79,9 +84,15 @@ type configurationView struct {
 	Automatic     bool
 	Detection     bool
 	Objects       []configurationObjectChoice
-	Zones         []string
+	Zones         []configurationZoneChoice
 	Applied       configurationApplyRecord
 	SchemaVersion int
+}
+
+type configurationZoneChoice struct {
+	Value    string
+	Label    string
+	Selected bool
 }
 
 type configurationObjectChoice struct {
@@ -225,9 +236,44 @@ func configurationViewFromForm(cfg *config.Config, form configurationFormState) 
 		Automatic:     form.Automatic,
 		Detection:     form.Detection,
 		Objects:       configurationObjectChoices(form.Objects),
-		Zones:         configurationCommonZones,
+		Zones:         configurationZoneChoices(form.Timezone),
 		SchemaVersion: cfg.SchemaVersion,
 	}
+}
+
+// configurationZoneChoices marks the stored zone selected and sorts the full
+// list. A stored zone that is valid but outside the checked-in list is kept as
+// its own marked option, so opening the form can never replace the value with
+// a different zone. A blank stored value selects UTC.
+func configurationZoneChoices(current string) []configurationZoneChoice {
+	current = strings.TrimSpace(current)
+	if current == "" {
+		current = timezone.Default
+	}
+	found := false
+	choices := make([]configurationZoneChoice, 0, len(configurationTimezones)+1)
+	for _, zone := range configurationTimezones {
+		selected := zone == current
+		if selected {
+			found = true
+		}
+		choices = append(choices, configurationZoneChoice{
+			Value:    zone,
+			Label:    zone,
+			Selected: selected,
+		})
+	}
+	if !found {
+		choices = append(choices, configurationZoneChoice{
+			Value:    current,
+			Label:    current + " (not in the list)",
+			Selected: true,
+		})
+		sort.SliceStable(choices, func(i, j int) bool {
+			return choices[i].Value < choices[j].Value
+		})
+	}
+	return choices
 }
 
 func configurationFormFromRequest(r *http.Request) configurationFormState {
@@ -327,7 +373,7 @@ func parseConfigurationForm(r *http.Request) (configurationValues, map[string]st
 	}
 	fieldErrors := map[string]string{}
 	if !timezone.Valid(form.Timezone) {
-		fieldErrors[configurationTimezoneField] = "Enter a time zone Bittern knows, for example Europe/Berlin."
+		fieldErrors[configurationTimezoneField] = "Choose a time zone Bittern knows, for example Europe/Berlin."
 	}
 	switch form.Mode {
 	case "continuous", "events":

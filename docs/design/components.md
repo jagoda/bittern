@@ -383,7 +383,10 @@ weight so it is lighter than a button.
 - Accessibility: `label for` and `id`, `aria-describedby` for hint and error, `aria-invalid` on
   error, `fieldset` and `legend` for a radio group, error text in the accessible description.
 - Check: Q7 and Q8 in [the professional test](professional-test.md); submit tests and a 360
-  screenshot.
+  screenshot. A checkbox and a radio keep an explicit physical 24 px box (`width`, `height`,
+  `min-width`, `max-width` from `--touch-target-min`) and `flex: 0 0 auto`, and the wrapping label
+  is `justify-content: flex-start`, so a browser cannot stretch the control away from its label;
+  the browser check measures both at a Configuration page.
 
 The field component is extended because the current camera form nests bordered fieldsets inside a
 disclosure and puts required stream fields in an "Advanced settings" group whose hint says

@@ -544,6 +544,137 @@ async function checkLocalTime(page, entry, result) {
   }
 }
 
+// A checkbox and a radio are 24 px controls with the label text beside them.
+// Chromium resolves the physical width rule the same way at every width; the
+// assertion also catches a future logical-only sizing rule that leaves the
+// control stretched in a browser that resolves the cascade per property.
+async function checkConfigurationControls(page, result) {
+  const controls = await page.evaluate(() => {
+    return Array.from(
+      document.querySelectorAll('.field input[type="checkbox"], .field input[type="radio"]'),
+    ).map((input) => {
+      const box = input.getBoundingClientRect();
+      const label = input.closest("label");
+      let labelEdge = null;
+      if (label) {
+        // The label wraps the control on these fields, so the label's visible
+        // left edge is the first non-blank character after the control. A
+        // separate label keeps its own box edge.
+        if (label.contains(input)) {
+          for (const node of label.childNodes) {
+            if (node === input || node.nodeType !== Node.TEXT_NODE) continue;
+            const match = /\S/.exec(node.textContent || "");
+            if (!match) continue;
+            const range = document.createRange();
+            range.setStart(node, match.index);
+            range.setEnd(node, match.index + 1);
+            labelEdge = range.getBoundingClientRect().left;
+            break;
+          }
+        } else {
+          labelEdge = label.getBoundingClientRect().left;
+        }
+      }
+      return {
+        name: input.id || input.name || input.type,
+        width: box.width,
+        right: box.right,
+        labelEdge,
+      };
+    });
+  });
+  if (controls.length === 0) {
+    result.failures.push("the configuration form has no checkbox or radio control");
+    return;
+  }
+  for (const control of controls) {
+    if (control.width <= 0 || control.width > 32) {
+      result.failures.push(
+        `configuration ${control.name} is ${Math.round(control.width)}px wide; ` +
+          "a checkbox or radio must be at most 32px",
+      );
+    }
+    if (control.labelEdge === null) {
+      result.failures.push(`configuration ${control.name} has no label`);
+      continue;
+    }
+    const gap = control.labelEdge - control.right;
+    if (gap < -1 || gap > 24) {
+      result.failures.push(
+        `configuration ${control.name} label edge is ${Math.round(gap)}px ` +
+          "from the control; it must be within 24px",
+      );
+    }
+  }
+  const widest = Math.max(...controls.map((control) => control.width));
+  const farthest = Math.max(
+    ...controls.map((control) => control.labelEdge - control.right),
+  );
+  result.notes.push(
+    `configuration checkbox/radio: ${controls.length} controls, widest ` +
+      `${Math.round(widest)}px, farthest label gap ${Math.round(farthest)}px`,
+  );
+}
+
+// The events filter is one line at 640 px and wider: the day control and the
+// Show events button share the row. At phone widths the button stacks below
+// the day control. The form is a plain GET, so the no-JavaScript route measures
+// the same geometry.
+async function checkEventsFilter(page, result) {
+  const geometry = await page.evaluate(() => {
+    const field = document.querySelector(".events-filter-field");
+    const input = field ? field.querySelector("input") : null;
+    const button = document.querySelector(".events-filter .button");
+    if (!field || !input || !button) return null;
+    const fieldBox = field.getBoundingClientRect();
+    const inputBox = input.getBoundingClientRect();
+    const buttonBox = button.getBoundingClientRect();
+    return {
+      viewportWidth: window.innerWidth,
+      fieldTop: fieldBox.top,
+      fieldBottom: fieldBox.bottom,
+      fieldWidth: fieldBox.width,
+      inputWidth: inputBox.width,
+      buttonTop: buttonBox.top,
+      buttonBottom: buttonBox.bottom,
+    };
+  });
+  if (!geometry) {
+    result.failures.push("the events filter is missing its day control or button");
+    return;
+  }
+  if (geometry.viewportWidth >= 640) {
+    const sameRow =
+      geometry.buttonTop < geometry.fieldBottom &&
+      geometry.buttonBottom > geometry.fieldTop;
+    if (!sameRow) {
+      result.failures.push(
+        `the events Show events button drops below the day control at ` +
+          `${geometry.viewportWidth}px (field bottom ${Math.round(geometry.fieldBottom)}, ` +
+          `button top ${Math.round(geometry.buttonTop)})`,
+      );
+    }
+    if (geometry.fieldWidth > 512 || geometry.inputWidth > 512) {
+      result.failures.push(
+        `the events day control is ${Math.round(geometry.fieldWidth)}px wide; ` +
+          "the day picker must keep a sane control width",
+      );
+    }
+  } else if (geometry.buttonTop < geometry.fieldBottom - 1) {
+    result.failures.push(
+      `the events filter does not stack at ${geometry.viewportWidth}px ` +
+        `(field bottom ${Math.round(geometry.fieldBottom)}, ` +
+        `button top ${Math.round(geometry.buttonTop)})`,
+    );
+  }
+  result.notes.push(
+    `events filter at ${geometry.viewportWidth}px: field ` +
+      `${Math.round(geometry.fieldWidth)}px wide, button top ` +
+      `${Math.round(geometry.buttonTop)}px, field bottom ` +
+      `${Math.round(geometry.fieldBottom)}px`,
+  );
+}
+
 async function runEntry({ page, entry, width, baseURL, results, server }) {
   const slug = slugFor(entry);
   const entryPath = expandPlaybackPath(entry.path);
@@ -630,6 +761,12 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
         result,
         server ? server.frigate : null,
       );
+    }
+    if (entry.route === "configuration") {
+      await checkConfigurationControls(page, result);
+    }
+    if (entry.route === "events") {
+      await checkEventsFilter(page, result);
     }
     if (entry.live === "refresh") {
       try {

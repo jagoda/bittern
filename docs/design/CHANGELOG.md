@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-12-14
-- Status: Accepted; v0.33 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.34 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,20 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.34: 2026-12-14
+
+- Class: component implementation correction
+- What changed: the [field and fieldset](components.md#fieldset-and-field) checkbox and radio keep
+  an explicit physical 24 px box (`width`, `height`, `min-width`, `max-width`) and `flex: 0 0 auto`,
+  and their wrapping label is `justify-content: flex-start`. The events day filter stays on one row
+  with its Show events button at 640 px and wider and stacks at phone width. The Configuration time
+  zone is a native select over the checked-in IANA list in `defaults/timezones.txt`.
+- Why: Safari resolved the physical `.field input` width over the logical checkbox and radio size,
+  so the control became a wide box with the native glyph centred and the label at the far edge. The
+  events field also grew by `flex: 1 1 auto` until the button wrapped below it.
+- Evidence: [the config and events UI defects note](../notes/2026-12-14-config-and-events-ui-defects.md),
+  the Chromium browser check at 360, 390, 1280 and 1920, and the Go configuration tests.
 
 ## v0.33: 2026-12-14
 
