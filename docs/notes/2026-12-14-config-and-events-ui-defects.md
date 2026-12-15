@@ -1,8 +1,8 @@
 # Configuration and Events UI defects from the appliance
 
 - Date: 2026-12-14
-- Status: fixed on `ui-defects`; the Chromium browser check and the Go configuration tests are the
-  evidence.
+- Status: fixed on `ui-defects` and `recordings-clamp`; the Chromium browser check, the Go
+  configuration tests and the recordings playback tests are the evidence.
 - Surface: `/ui/configuration` and `/ui/events` at 360x800, 390x844, 1280x800 and 1920x1080, in
   Chromium. Safari is not available in this container.
 - Related: [recordings player defects](2026-12-13-recordings-player-defects.md),
@@ -11,8 +11,8 @@
   [ADR 0048](../adr/0048-owner-configuration-plane.md).
 
 The owner reported five defects from the appliance. This change fixes reports 1 to 3 and checks
-report 4. The recordings player is the other worker's change and is cross-referenced, not
-duplicated here.
+report 4. Report 5 is the other worker's player fix and report 6 is the clamp landed by
+`recordings-clamp`; both are cross-referenced rather than duplicated here.
 
 | # | Report | Disposition |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ duplicated here.
 | 3 | The Events filter row wraps: the day field fills the row and Show events drops below it at desktop width. | Fixed with a fixed day control at 640 px and wider; the same stack remains at phone width. |
 | 4 | The Events lede and empty-state card may be stranded against a very wide edge at 1920. | Checked; the reading measure holds and no CSS change was needed. |
 | 5 | Recordings playback: the bar was a barcode, a still frame claimed to play, the clocks disagreed, and the controls ate the picture. | Other worker. See [the recordings note](2026-12-13-recordings-player-defects.md). |
+| 6 | A time outside a day's recordings rendered "That time is outside the recordings" with no player. | Fixed in `recordings-clamp`; see section 5. |
 
 ## 1. The control gap
 
@@ -77,6 +78,19 @@ stays full width and its content starts at the card's own gutter. The browser sh
 the measure at 1280 and 1920, and the screenshots show no text stranded at the far edge. No CSS
 change was needed.
 
+## 5. The recordings clamp
+
+- Report: on a day whose recordings end at 09:27, `?day=<day>&at=19:00` rendered "That time is
+  outside the recordings" with no player. A day change that carried a stale time reached the same
+  dead end.
+- Fix: the out-of-day card is replaced by a boundary clamp. The nearest recorded minute opens, a
+  notice names the requested and opened minutes, and the readout, time field and rail show the
+  minute actually opened. A retained day with no recordings keeps its named empty state. The
+  [patterns](../design/patterns.md) text and the [flows](../design/flows.md) row describe the
+  clamp.
+- Evidence: the Go cases for the first, last and in-range minutes and the empty day, and the
+  `out-of-day` browser case at four widths.
+
 ## Browser evidence
 
 New assertions in `tests/browser/check.mjs`:
@@ -91,7 +105,8 @@ New assertions in `tests/browser/check.mjs`:
 
 Screenshots read at 360x800, 390x844, 1280x800 and 1920x1080, including the four Configuration
 `-expanded` images: `configuration-*.png`, `configuration-*-expanded.png`, `events-*.png`,
-`events-no-javascript-*.png` and `events-outside-retention-*.png`.
+`events-no-javascript-*.png` and `events-outside-retention-*.png`. The recordings clamp is read in
+`recordings-out-of-day-*.png`.
 
 ## Checks
 
