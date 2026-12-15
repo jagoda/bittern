@@ -10,7 +10,7 @@
   [field component](../design/components.md#fieldset-and-field), and
   [ADR 0048](../adr/0048-owner-configuration-plane.md).
 
-The owner reported five defects from the appliance. This change fixes reports 1 to 3 and checks
+The owner reported six defects from the appliance. This change fixes reports 1 to 3 and checks
 report 4. Report 5 is the other worker's player fix and report 6 is the clamp landed by
 `recordings-clamp`; both are cross-referenced rather than duplicated here.
 
@@ -21,7 +21,7 @@ report 4. Report 5 is the other worker's player fix and report 6 is the clamp la
 | 3 | The Events filter row wraps: the day field fills the row and Show events drops below it at desktop width. | Fixed with a fixed day control at 640 px and wider; the same stack remains at phone width. |
 | 4 | The Events lede and empty-state card may be stranded against a very wide edge at 1920. | Checked; the reading measure holds and no CSS change was needed. |
 | 5 | Recordings playback: the bar was a barcode, a still frame claimed to play, the clocks disagreed, and the controls ate the picture. | Other worker. See [the recordings note](2026-12-13-recordings-player-defects.md). |
-| 6 | A time outside a day's recordings rendered "That time is outside the recordings" with no player. | Fixed in `recordings-clamp`; see section 5. |
+| 6 | A time outside a day's recordings rendered "That time is outside the recordings" with no player. | Fixed in `recordings-clamp`; see section 6. |
 
 ## 1. The control gap
 
@@ -78,7 +78,7 @@ stays full width and its content starts at the card's own gutter. The browser sh
 the measure at 1280 and 1920, and the screenshots show no text stranded at the far edge. No CSS
 change was needed.
 
-## 5. The recordings clamp
+## 6. The recordings clamp
 
 - Report: on a day whose recordings end at 09:27, `?day=<day>&at=19:00` rendered "That time is
   outside the recordings" with no player. A day change that carried a stale time reached the same
