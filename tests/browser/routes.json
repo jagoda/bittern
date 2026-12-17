@@ -167,6 +167,12 @@
     "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
+    "variant": "starved"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
     "variant": "seek-back",
     "actions": [
       {

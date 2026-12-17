@@ -259,30 +259,76 @@ async function readPlayingMedia(page) {
 }
 
 // The clock must be the media's own position: the loaded segment's start
-// instant plus currentTime. The test reads the video and the readout in the
-// same page evaluation so a real advance cannot mask a stale UI value.
+// instant plus the media time of a frame the browser actually presented. The
+// test waits for one presented frame and reads the readout after it, so a
+// media clock that runs ahead of the picture cannot pass by moving both sides
+// of the comparison.
 async function assertClockFollowsMedia(page, result, label) {
-  const reading = await page.evaluate(() => {
+  const reading = await page.evaluate(async () => {
     const clock = document.getElementById("playback-clock");
-    const videos = Array.from(document.querySelectorAll("[data-playback-camera]"))
-      .map((pane) => {
-        const video = pane.querySelector("video");
-        return {
-          state: pane.getAttribute("data-playback-state"),
-          mediaStart: Number(pane.getAttribute("data-playback-media-start") || 0),
-          currentTime: video ? video.currentTime : -1,
-          paused: video ? video.paused : true,
-          ended: video ? video.ended : false,
-        };
-      })
-      .filter((video) => video.state === "playing" && !video.paused && !video.ended);
+    const pane = Array.from(document.querySelectorAll("[data-playback-camera]")).find(
+      (element) => {
+        const video = element.querySelector("video");
+        return (
+          element.getAttribute("data-playback-state") === "playing" &&
+          video &&
+          !video.paused &&
+          !video.ended
+        );
+      },
+    );
+    if (!pane) {
+      return {
+        clock: clock ? clock.textContent.trim() : "",
+        hasPane: false,
+        presented: null,
+      };
+    }
+    const video = pane.querySelector("video");
+    let presented = null;
+    if (typeof video.requestVideoFrameCallback === "function") {
+      presented = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 1500);
+        video.requestVideoFrameCallback((now, metadata) => {
+          clearTimeout(timer);
+          resolve({ mediaTime: metadata.mediaTime });
+        });
+      });
+    }
     return {
       clock: clock ? clock.textContent.trim() : "",
-      media: videos.map((video) => video.mediaStart + video.currentTime),
+      mediaStart: Number(pane.getAttribute("data-playback-media-start") || 0),
+      presented: presented || video.__checkLastPresented || null,
+      currentTime: video.currentTime,
+      hasPane: true,
+      canReportFrames: typeof video.requestVideoFrameCallback === "function",
+      state: pane.getAttribute("data-playback-state"),
+      paused: video.paused,
+      ended: video.ended,
+      readyState: video.readyState,
+      quality:
+        typeof video.getVideoPlaybackQuality === "function"
+          ? video.getVideoPlaybackQuality().totalVideoFrames
+          : -1,
     };
   });
-  if (!reading.clock || reading.media.length === 0) return;
-  const want = clockFor(reading.media[0]);
+  if (!reading.clock || !reading.hasPane) return;
+  if (!reading.presented && reading.canReportFrames) {
+    result.failures.push(
+      `${label}: no presented frame arrived for the clock check, so the readout cannot follow the picture ` +
+        `(state ${reading.state}, paused ${reading.paused}, ended ${reading.ended}, ` +
+        `readyState ${reading.readyState}, frames ${reading.quality})`,
+    );
+    return;
+  }
+  const mediaTime = reading.presented
+    ? reading.presented.mediaTime
+    : reading.currentTime;
+  if (!isFinite(mediaTime)) {
+    result.failures.push(`${label}: the presented frame carried no media time`);
+    return;
+  }
+  const want = clockFor(reading.mediaStart + mediaTime);
   let difference = 0;
   try {
     const [wantHour, wantMinute] = want.split(":").map(Number);
@@ -294,7 +340,7 @@ async function assertClockFollowsMedia(page, result, label) {
   }
   if (Math.abs(difference) > 1) {
     result.failures.push(
-      `${label}: the readout ${JSON.stringify(reading.clock)} is not the media clock ` +
+      `${label}: the readout ${JSON.stringify(reading.clock)} is not the presented frame's clock ` +
         `${JSON.stringify(want)} (${difference} minute difference)`,
     );
   }
@@ -340,6 +386,29 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
       () =>
         document.getElementById("playback-transport-state")?.textContent.trim() ===
         "End of recording",
+      null,
+      { timeout: 25_000 },
+    );
+    return;
+  }
+  if (variant === "starved") {
+    await page.waitForFunction(
+      () => {
+        const word = document.getElementById("playback-transport-state");
+        const note = Array.from(
+          document.querySelectorAll("[data-playback-showing]"),
+        ).find(
+          (element) =>
+            element.getClientRects().length > 0 &&
+            window.getComputedStyle(element).visibility !== "hidden",
+        );
+        return (
+          word &&
+          word.textContent.trim() === "Picture not keeping up" &&
+          note &&
+          /picture is not keeping up/.test(note.textContent)
+        );
+      },
       null,
       { timeout: 25_000 },
     );
@@ -748,6 +817,69 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
         .map((video) => `${video.camera}@${video.mediaStart}:${video.currentTime.toFixed(1)}`)
         .join(", ")}`,
     );
+  }
+
+  if (variant === "starved") {
+    const readStarved = () =>
+      page.evaluate(() => {
+        const word = document.getElementById("playback-transport-state");
+        const clock = document.getElementById("playback-clock");
+        const pane = Array.from(document.querySelectorAll("[data-playback-camera]")).find(
+          (element) => element.getAttribute("data-playback-state") === "playing",
+        );
+        const video = pane ? pane.querySelector("video") : null;
+        const note = Array.from(document.querySelectorAll("[data-playback-showing]")).find(
+          (element) =>
+            element.getClientRects().length > 0 &&
+            window.getComputedStyle(element).visibility !== "hidden",
+        );
+        const quality =
+          video && typeof video.getVideoPlaybackQuality === "function"
+            ? video.getVideoPlaybackQuality()
+            : null;
+        return {
+          word: word ? word.textContent.trim() : "",
+          clock: clock ? clock.textContent.trim() : "",
+          note: note ? note.textContent.trim() : "",
+          currentTime: video ? video.currentTime : -1,
+          frames: quality ? quality.totalVideoFrames : -1,
+        };
+      });
+    const before = await readStarved();
+    await sleep(1500);
+    const after = await readStarved();
+    if (before.word === "Playing" || after.word === "Playing") {
+      result.failures.push("the starved picture still says Playing");
+    }
+    if (after.word !== "Picture not keeping up") {
+      result.failures.push(
+        `the starved picture says ${JSON.stringify(after.word)} instead of ` +
+          `"Picture not keeping up"`,
+      );
+    }
+    if (
+      !before.note.includes("picture is not keeping up") ||
+      !/(frame|frames) per second/.test(before.note)
+    ) {
+      result.failures.push(
+        `the starved pane does not name the picture and its rate: ${JSON.stringify(before.note)}`,
+      );
+    }
+    if (!(after.currentTime > before.currentTime + 0.5)) {
+      result.failures.push(
+        "the starved fixture's media clock did not advance, so the clock and picture split was not exercised",
+      );
+    }
+    if (before.frames !== after.frames) {
+      result.failures.push(
+        "the starved fixture's frame report moved, so it is not a frozen picture",
+      );
+    }
+    if (before.clock !== after.clock) {
+      result.failures.push(
+        `the readout moved from ${before.clock} to ${after.clock} with no presented frames`,
+      );
+    }
   }
 
   if (variant === "ended") {
@@ -1326,7 +1458,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
 
   if (
     hasPlayer &&
-    ["playing", "paused", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back"].includes(
+    ["playing", "paused", "starved", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back"].includes(
       variant,
     )
   ) {
