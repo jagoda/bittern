@@ -87,10 +87,11 @@ facts that decide this ADR are:
    `blob:` script.
 5. The range the agent asks Frigate for is bounded to the asked minute and the retained day, and it
    never widens past the window the page is showing. That bound is a request detail and never moves
-   the cursor: a cursor outside the day's recordings is a named state on the page, not a silent clamp
-   (PB2). A range with no media is the same named state: Frigate answers 502 for a range it cannot
-   build a playlist for, and the agent maps that to the page's no-recording state rather than to an
-   error page.
+   the cursor silently: a cursor outside the day's recorded range opens the nearest recorded minute,
+   and the page names the requested minute and the minute it actually opened (PB2, PB15). A retained
+   day with no recordings keeps its named no-recording state. A range with no media is the same named
+   state: Frigate answers 502 for a range it cannot build a playlist for, and the agent maps that to
+   the page's no-recording state rather than to an error page.
 6. Out of scope, and named so a reader does not infer them: event clips, event playback, export,
    audio, per-stream quality choice, downloads, and thumbnails from recordings.
 

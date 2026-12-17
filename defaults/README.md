@@ -29,11 +29,16 @@ Out of scope:
 | --- | --- |
 | `frigate.yaml` | Pinned Frigate image and runtime policy, detector and decode mappings, compose device and group lists, and the rendered `config.yml` policy that is not owner configuration |
 | `release.yaml` | Release page base URL, release list API URL, update-check interval, and on-demand minimum check interval; the channel and tag scheme are in ADR 0031 |
+| `timezones.txt` | Sorted IANA time zones for the owner's time-zone select, generated from tzdata by `agent/scripts/generate-timezones.sh` |
 
-`frigate.yaml` and `release.yaml` are embedded into the agent with the templates and schema. The
-generated copy lives in `agent/internal/assets/defaults/`, is gitignored, and is checked for drift
-by `agent/internal/assets/assets_test.go`. Run `make assets` or `agent/scripts/sync-assets.sh` after
-editing a default.
+`frigate.yaml`, `release.yaml` and `timezones.txt` are embedded into the agent with the templates
+and schema. The generated copy lives in `agent/internal/assets/defaults/`, is gitignored, and is
+checked for drift by `agent/internal/assets/assets_test.go`. Run `make assets` or
+`agent/scripts/sync-assets.sh` after editing a default.
+
+`timezones.txt` is generated, not hand-edited. Re-run
+`agent/scripts/generate-timezones.sh` after a tzdata update; the file records the tzdata version it
+came from, and a Go test checks that every entry passes the existing IANA validation.
 
 ## Release policy
 

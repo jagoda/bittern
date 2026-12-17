@@ -101,9 +101,9 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 `tests/browser/recordings.mjs` walks twenty-three recordings variants at the four widths: the
 default recorded day, a retained empty day, a typed minute, playing, a starved picture, back one
 minute, the media end, paused, scrubbing, a four-camera gap, a one-camera gap from the saved
-layout, a minute gap, a stalled segment, a pause during opening, a rejected play, out-of-day,
-outside retention, media unavailable, no JavaScript, a layout change, a camera change, a two-camera
-wall with spare cells, and a sixteen-slot wall with one visible pane. A separate daemon with only
+layout, a minute gap, a stalled segment, a pause during opening, a rejected play, a clamped
+out-of-day minute, outside retention, media unavailable, no JavaScript, a layout change, a camera
+change, a two-camera wall with spare cells, and a sixteen-slot wall with one visible pane. A separate daemon with only
 the two fixture cameras runs the two-camera wall check itself, because the auto layout's spare cells
 are a property of the inventory; it writes `recordings-two-cameras-1280x800.png`.
 It checks the day, time, transport, rail and wall order; that the coverage is one track inside the

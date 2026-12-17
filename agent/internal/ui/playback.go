@@ -188,10 +188,8 @@ type recordingsView struct {
 	NearestDayLabel         string
 	NearestDayURL           string
 
-	OutOfDay        bool
-	OutOfDayMessage string
-	OutOfDayClock   string
-	OutOfDayURL     string
+	Clamped        bool
+	ClampedMessage string
 
 	BackURL        string
 	ForwardURL     string
@@ -217,9 +215,9 @@ type playbackInterval struct {
 // showRecordings renders the recorded wall for one local day and one shared
 // wall-clock cursor. The server owns the camera selection, the range bounds,
 // and the playlist start; the browser only seeks by loading this page again.
-// A requested day or minute is never silently replaced. A value outside the
-// retained or recorded range renders a named state with the nearest useful
-// action instead.
+// A requested day or minute is never silently replaced. A day outside the
+// retained range keeps its named state; a minute outside the day's recorded
+// range opens the nearest recorded minute and names the adjustment.
 func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	cameras, ok := h.liveCameras(w, r)
 	if !ok {
@@ -395,8 +393,30 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		lastMinute = firstMinute
 	}
 	cursor := lastMinute
+	requestedClock := ""
 	if atGiven {
 		cursor = requestedAt
+		requestedClock = time.Unix(requestedAt, 0).In(location).Format("15:04")
+	}
+	// An explicit minute outside the day's recorded range is a request, not a
+	// dead end. Open the nearest recorded minute and name both values, so the
+	// readout, the time field and the URL carry the minute actually opened
+	// (PB2, PB3, PB15). A day with no recordings at all keeps its empty state.
+	switch {
+	case cursor < firstMinute:
+		view.Clamped = true
+		view.ClampedMessage = fmt.Sprintf(
+			"No recording at %s. Opened the first recording at %s.",
+			requestedClock, time.Unix(firstMinute, 0).In(location).Format("15:04"),
+		)
+		cursor = firstMinute
+	case cursor > lastMinute:
+		view.Clamped = true
+		view.ClampedMessage = fmt.Sprintf(
+			"No recording at %s. Opened the last recording at %s.",
+			requestedClock, time.Unix(lastMinute, 0).In(location).Format("15:04"),
+		)
+		cursor = lastMinute
 	}
 	localCursor := playbackSetCursor(&view, cursor, location)
 	if atGiven {
@@ -406,29 +426,6 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	view.RecordedEnd = recordedEnd
 	view.RailStart = time.Unix(firstMinute, 0).In(location)
 	view.RailEnd = time.Unix(recordedEnd, 0).In(location)
-	if cursor < firstMinute || cursor > lastMinute {
-		view.OutOfDay = true
-		targetMinute := lastMinute
-		targetLocal := time.Unix(lastMinute, 0).In(location)
-		if cursor < firstMinute {
-			targetMinute = firstMinute
-			targetLocal = time.Unix(firstMinute, 0).In(location)
-			view.OutOfDayMessage = fmt.Sprintf(
-				"No recording at %s on this day. The first recording that day is at %s.",
-				localCursor.Format("15:04"), targetLocal.Format("15:04"),
-			)
-		} else {
-			view.OutOfDayMessage = fmt.Sprintf(
-				"No recording at %s on this day. The last recording that day is at %s.",
-				localCursor.Format("15:04"), targetLocal.Format("15:04"),
-			)
-		}
-		view.OutOfDayClock = targetLocal.Format("15:04")
-		view.OutOfDayURL = playbackSeekURL(day, view.DayStart, view.DayEnd, targetMinute)
-		view.TimeValue = localCursor.Format("15:04")
-		h.renderRecordingsPage(w, r, view)
-		return
-	}
 	view.Coverage = buildPlaybackCoverageBuckets(intervals, firstMinute, recordedEnd, dayStart)
 	view.CoverageLine = playbackCoverageLine(intervals, dayStart)
 	view.EventsURL = eventsDayURL(day)
@@ -732,24 +729,40 @@ func buildPlaybackCoverageBuckets(intervals []playbackInterval, start, end int64
 	return buckets
 }
 
-// playbackCoveringSegment returns the latest recording row that contains the
-// selected minute. The latest start wins when rows overlap, because that is
-// the row whose file the VOD request can begin at without a long clipFrom.
+// playbackCoveringSegment returns the recording row the media window should
+// start from for the selected minute. A row that starts a few seconds into
+// the minute still covers it, so the first and last minute of a day are not
+// reported as gaps just because Frigate opened a segment mid-minute. The
+// latest row at or before the minute wins, because it is the shortest pre-roll
+// whose file the VOD request can begin at. When every overlapping row starts
+// after the minute, the earliest of those is the fallback.
 func playbackCoveringSegment(segments []playbackSegment, minute int64) (playbackSegment, bool) {
-	var best playbackSegment
-	found := false
+	var before playbackSegment
+	var after playbackSegment
+	haveBefore := false
+	haveAfter := false
 	for _, segment := range segments {
 		start := int64(math.Floor(segment.StartTime))
 		finish := int64(math.Ceil(segment.EndTime))
-		if start > minute || finish <= minute {
+		if start >= minute+60 || finish <= minute {
 			continue
 		}
-		if !found || start > int64(math.Floor(best.StartTime)) {
-			best = segment
-			found = true
+		if start <= minute {
+			if !haveBefore || start > int64(math.Floor(before.StartTime)) {
+				before = segment
+				haveBefore = true
+			}
+			continue
+		}
+		if !haveAfter || start < int64(math.Floor(after.StartTime)) {
+			after = segment
+			haveAfter = true
 		}
 	}
-	return best, found
+	if haveBefore {
+		return before, true
+	}
+	return after, haveAfter
 }
 
 // playbackMediaStart is the first instant the VOD playlist can be asked for

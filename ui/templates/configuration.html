@@ -46,13 +46,12 @@
   <fieldset>
     <legend>Time zone</legend>
     <div class="field">
-      <label for="timezone">Time zone name</label>
+      <label for="timezone">Time zone</label>
       <p class="hint" id="timezone-hint">This zone sets the appliance clock, the time zone the recording service runs in, and the time the cameras show in their picture. Recordings keep UTC timestamps in their data, and times are shown in your browser's zone.</p>
       {{if hasError .Errors "timezone"}}<p class="field-error" id="timezone-error">{{index .Errors "timezone"}}</p>{{end}}
-      <input id="timezone" name="timezone" type="text" value="{{.Configuration.Timezone}}" list="configuration-timezones" autocomplete="off" spellcheck="false" aria-describedby="timezone-hint{{if hasError .Errors "timezone"}} timezone-error{{end}}"{{if hasError .Errors "timezone"}} aria-invalid="true"{{end}} />
-      <datalist id="configuration-timezones">
-        {{range .Configuration.Zones}}<option value="{{.}}"></option>{{end}}
-      </datalist>
+      <select id="timezone" name="timezone" aria-describedby="timezone-hint{{if hasError .Errors "timezone"}} timezone-error{{end}}"{{if hasError .Errors "timezone"}} aria-invalid="true"{{end}}>
+        {{range .Configuration.Zones}}<option value="{{.Value}}"{{if .Selected}} selected="selected"{{end}}>{{.Label}}</option>{{end}}
+      </select>
     </div>
   </fieldset>
   <fieldset>

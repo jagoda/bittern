@@ -620,12 +620,19 @@ details:not([open]) > :not(summary) {
 }
 
 /* A checkbox and a radio are controls, not text fields. The text-field
-   sizing above would stretch them across the field. */
+   sizing above would stretch them across the field. The physical width,
+   height, min-width and max-width are intentional: a browser that resolves
+   the cascade per property, rather than mapping the logical aliases, must
+   still see the 24 px control, or the glyph centres in a wide box and the
+   label sits at the far edge. Flex none keeps the control out of the label's
+   growth. */
 .field input[type="checkbox"],
 .field input[type="radio"] {
-  inline-size: var(--touch-target-min);
-  block-size: var(--touch-target-min);
-  max-inline-size: var(--touch-target-min);
+  flex: 0 0 auto;
+  width: var(--touch-target-min);
+  height: var(--touch-target-min);
+  min-width: var(--touch-target-min);
+  max-width: var(--touch-target-min);
   margin: 0;
   padding: 0;
   border: 0;
@@ -637,6 +644,7 @@ details:not([open]) > :not(summary) {
 .field label:has(input[type="radio"]) {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--space-8);
   min-block-size: var(--touch-target);
   margin-block-end: 0;
@@ -2563,11 +2571,20 @@ body.recordings-page .timezone-note {
 
 .events-filter-field {
   display: flex;
-  flex: 1 1 auto;
+  /* The day control owns the first row at phone width. At 40rem it becomes a
+     fixed, sane date width and the Show events button sits beside it instead
+     of the field growing until the button wraps. */
+  flex: 1 1 100%;
   flex-direction: column;
   gap: var(--space-4);
   min-inline-size: 0;
   max-inline-size: var(--measure-control);
+}
+
+@media (min-width: 40rem) {
+  .events-filter-field {
+    flex: 0 0 calc(var(--measure-control) / 2);
+  }
 }
 
 .events-filter-field label {

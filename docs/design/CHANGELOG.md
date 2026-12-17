@@ -1,7 +1,7 @@
 # Design system changelog
 
 - Date: 2026-12-17
-- Status: Accepted; v0.35 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Status: Accepted; v0.37 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -19,7 +19,30 @@ Versions are internal to the design documents. Bittern does not publish a packag
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
 
-## v0.34: 2026-12-15
+## v0.37: 2026-12-17
+
+- Class: pattern and corrected field behaviour
+- What changed: the [Recordings](patterns.md#recordings) rules PB15 and PB16 now make the readout
+  follow the last frame the browser presented, not the media clock on its own, and name a starved
+  picture as its own state. The pane says the picture is not keeping up and gives the observed rate,
+  the transport word says "Picture not keeping up", the last frame stays visible, and the load is not
+  treated as failed. A buffering stall, a failed load, an incompatible codec and the end of the
+  recording keep their own sentences. The browser case `recordings-starved` freezes the frame report
+  while `currentTime` advances, and the clock assertion compares the readout with a presented frame's
+  media time instead of repeating `mediaStart + currentTime`.
+- Why: the owner's `Screenshot_2026-12-17_08-32-57.png` showed "Playing 05:49" beside a frame whose
+  burned-in clock read 05:47:29, about 91 seconds of media clock ahead of the picture. The fixture
+  measured 10 presented frames per second at 1x in the harness, so the page cannot produce the
+  reported 1/30 crawl; a frozen frame report with a running clock reproduces the symptom and the page
+  on HEAD kept saying "Playing". The product remedy for the starvation at its source is a playable
+  recorded profile or a transcode ([OQ-53](../open-questions.md#register)), not a player trick.
+- Evidence: [the starved picture note](../notes/2026-12-17-recordings-starved-picture.md) with the
+  measured table, [OQ-46](../open-questions.md#register) for the counter question, the four-width
+  browser run (0 failures, including `recordings-starved`, `recordings-playing`,
+  `recordings-paused`, `recordings-seek-back` and `recordings-time-entry`), and the Go checks. The
+  `recordings-starved` case fails against `edc323b` and passes here.
+
+## v0.36: 2026-12-15
 
 - Class: component and pattern
 - What changed: the Recordings pattern's coverage disclosure is gone. The merged union is one
@@ -47,28 +70,34 @@ a date-stamped batch of class changes; the date is how it maps to an app release
   [the recordings wall parity note](../notes/2026-12-15-recordings-wall-parity.md). No screenshot is
   committed while [OQ-28](../open-questions.md#register) is open.
 
-## v0.35: 2026-12-17
+## v0.35: 2026-12-14
 
-- Class: pattern and corrected field behaviour
-- What changed: the [Recordings](patterns.md#recordings) rules PB15 and PB16 now make the readout
-  follow the last frame the browser presented, not the media clock on its own, and name a starved
-  picture as its own state. The pane says the picture is not keeping up and gives the observed rate,
-  the transport word says "Picture not keeping up", the last frame stays visible, and the load is not
-  treated as failed. A buffering stall, a failed load, an incompatible codec and the end of the
-  recording keep their own sentences. The browser case `recordings-starved` freezes the frame report
-  while `currentTime` advances, and the clock assertion compares the readout with a presented frame's
-  media time instead of repeating `mediaStart + currentTime`.
-- Why: the owner's `Screenshot_2026-12-17_08-32-57.png` showed "Playing 05:49" beside a frame whose
-  burned-in clock read 05:47:29, about 91 seconds of media clock ahead of the picture. The fixture
-  measured 10 presented frames per second at 1x in the harness, so the page cannot produce the
-  reported 1/30 crawl; a frozen frame report with a running clock reproduces the symptom and the page
-  on HEAD kept saying "Playing". The product remedy for the starvation at its source is a playable
-  recorded profile or a transcode ([OQ-53](../open-questions.md#register)), not a player trick.
-- Evidence: [the starved picture note](../notes/2026-12-17-recordings-starved-picture.md) with the
-  measured table, [OQ-46](../open-questions.md#register) for the counter question, the four-width
-  browser run (0 failures, including `recordings-starved`, `recordings-playing`,
-  `recordings-paused`, `recordings-seek-back` and `recordings-time-entry`), and the Go checks. The
-  `recordings-starved` case fails against `edc323b` and passes here.
+- Class: pattern implementation
+- What changed: the Recordings pattern's out-of-day card is replaced by a boundary clamp. An
+  explicit minute outside a day's recorded range opens the nearest recorded minute, the readout and
+  the time entry show the minute actually opened, and a notice names the requested and opened
+  minutes. A retained day with no recordings keeps the named empty state. PB2, PB4 and the state
+  matrix now describe the clamp, and the recordings flow row matches.
+- Why: the old card hid the player and dead-ended a real appliance report when a day change carried
+  a stale time. The clamp keeps PB2's no-silent-replacement rule because the notice states both
+  values, and PB3 keeps the readout on the media's actual minute.
+- Evidence: the Go cases for the first, last and in-range minutes and the empty day, and the
+  `out-of-day` browser case at four widths. No screenshot is committed while
+  [OQ-28](../open-questions.md#register) is open.
+
+## v0.34: 2026-12-14
+
+- Class: component implementation correction
+- What changed: the [field and fieldset](components.md#fieldset-and-field) checkbox and radio keep
+  an explicit physical 24 px box (`width`, `height`, `min-width`, `max-width`) and `flex: 0 0 auto`,
+  and their wrapping label is `justify-content: flex-start`. The events day filter stays on one row
+  with its Show events button at 640 px and wider and stacks at phone width. The Configuration time
+  zone is a native select over the checked-in IANA list in `defaults/timezones.txt`.
+- Why: Safari resolved the physical `.field input` width over the logical checkbox and radio size,
+  so the control became a wide box with the native glyph centred and the label at the far edge. The
+  events field also grew by `flex: 1 1 auto` until the button wrapped below it.
+- Evidence: [the config and events UI defects note](../notes/2026-12-14-config-and-events-ui-defects.md),
+  the Chromium browser check at 360, 390, 1280 and 1920, and the Go configuration tests.
 
 ## v0.33: 2026-12-14
 

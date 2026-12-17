@@ -335,23 +335,36 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 
 	body = getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at=1")
 	assertContains(t, body,
-		`id="recordings-out-of-day"`,
-		`data-playback-cursor="0"`,
-		`data-out-of-day-target="/ui/recordings?day=2026-11-14&amp;start=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 0, 0), 10)+`&amp;end=`+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 15, 0, 0), 10)+`&amp;at=1794643800"`,
-		"No recording at 00:00 on this day. The first recording that day is at 08:10.",
-		`Open 08:10`,
+		`id="recordings-clamped"`,
+		`role="status"`,
+		"No recording at 00:00. Opened the first recording at 08:10.",
+		`aria-valuetext="08:10"`,
+		`>08:10</output>`,
+		`id="playback-time" name="time" step="60" value="08:10"`,
+		`id="playback-grid"`,
+		`<video`,
 		`id="playback-day"`,
 	)
-	if strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, `id="playback-timeline"`) || strings.Contains(body, `<video`) {
-		t.Fatal("an out-of-day minute still renders a range, rail or player")
+	if strings.Contains(body, `id="recordings-out-of-day"`) {
+		t.Fatal("an out-of-day minute still renders the old dead end")
+	}
+	min, max, cursor = playbackCursorValues(t, body)
+	if min != recordMin || max != recordMax || cursor != recordMin {
+		t.Fatalf("first clamp range = %d..%d at %d, want %d..%d at %d", min, max, cursor, recordMin, recordMax, recordMin)
 	}
 	body = getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at=9999999999")
 	assertContains(t, body,
-		`id="recordings-out-of-day"`,
-		"No recording at ",
-		"The last recording that day is at 11:58.",
-		`Open 11:58`,
+		`id="recordings-clamped"`,
+		"No recording at 17:46. Opened the last recording at 11:58.",
+		`aria-valuetext="11:58"`,
+		`>11:58</output>`,
+		`id="playback-time" name="time" step="60" value="11:58"`,
+		`id="playback-grid"`,
 	)
+	min, max, cursor = playbackCursorValues(t, body)
+	if min != recordMin || max != recordMax || cursor != wantCursor {
+		t.Fatalf("last clamp range = %d..%d at %d, want %d..%d at %d", min, max, cursor, recordMin, recordMax, wantCursor)
+	}
 
 	for _, asked := range []string{"2020-01-01", "2030-01-01"} {
 		body = getPageBody(t, client, server.URL+"/ui/recordings?day="+asked)
@@ -366,6 +379,78 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		if strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, `id="playback-timeline"`) || strings.Contains(body, `<video`) {
 			t.Fatal("a day outside retention still renders a range, rail or player")
 		}
+	}
+}
+
+func TestRecordingsPageClampsToTheNearestRecordedMinute(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	segments := map[string][]playbackSegment{
+		"front_door": {{
+			// The row runs through 09:30 and 30 seconds, so 09:30 is the last
+			// minute that carries footage and 09:27 is the first.
+			StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 9, 27)),
+			EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 9, 30) + 30),
+		}},
+	}
+	stub := &playbackFrigateStub{
+		days:     map[string]bool{"2026-11-14": true},
+		segments: segments,
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		FrigateURL:  frigate.URL,
+	})
+	at := func(hour, minute int) int64 {
+		return playbackStart(t, time.UTC, 2026, 11, 14, hour, minute)
+	}
+
+	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(at(19, 0), 10))
+	assertContains(t, body,
+		`id="recordings-clamped"`,
+		"No recording at 19:00. Opened the last recording at 09:30.",
+		`aria-valuetext="09:30"`,
+		`>09:30</output>`,
+		`id="playback-time" name="time" step="60" value="09:30"`,
+		`id="playback-grid"`,
+	)
+	if min, max, cursor := playbackCursorValues(t, body); min != at(9, 27) || max != at(9, 31) || cursor != at(9, 30) {
+		t.Fatalf("last clamp range = %d..%d at %d", min, max, cursor)
+	}
+
+	body = getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(at(1, 0), 10))
+	assertContains(t, body,
+		`id="recordings-clamped"`,
+		"No recording at 01:00. Opened the first recording at 09:27.",
+		`aria-valuetext="09:27"`,
+		`>09:27</output>`,
+		`id="playback-time" name="time" step="60" value="09:27"`,
+		`id="playback-grid"`,
+	)
+	if min, max, cursor := playbackCursorValues(t, body); min != at(9, 27) || max != at(9, 31) || cursor != at(9, 27) {
+		t.Fatalf("first clamp range = %d..%d at %d", min, max, cursor)
+	}
+
+	body = getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(at(9, 28), 10))
+	if strings.Contains(body, `id="recordings-clamped"`) {
+		t.Fatal("an in-range explicit minute was reported as clamped")
+	}
+	assertContains(t, body,
+		`aria-valuetext="09:28"`,
+		`>09:28</output>`,
+		`id="playback-time" name="time" step="60" value="09:28"`,
+		`id="playback-grid"`,
+	)
+
+	body = getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-13&at="+strconv.FormatInt(at(19, 0), 10))
+	assertContains(t, body,
+		`id="recordings-no-recordings"`,
+		"Bittern has no recording on 13 Nov 2026.",
+	)
+	if strings.Contains(body, `id="recordings-clamped"`) || strings.Contains(body, `id="playback-grid"`) {
+		t.Fatal("a day with no recordings was clamped to a player")
 	}
 }
 
@@ -1065,6 +1150,37 @@ func TestPlaybackMediaStartUsesTheCoveringSegment(t *testing.T) {
 	}
 	if _, ok := playbackCoveringSegment([]playbackSegment{covering}, playbackStart(t, time.UTC, 2026, 11, 14, 10, 45)); ok {
 		t.Fatal("a minute after the segment still reported coverage")
+	}
+
+	// A row that opens a few seconds into a minute still overlaps that minute.
+	// The first clamp must not land on a minute the page then renders as a gap.
+	midMinute := playbackSegment{
+		StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 30) + 3),
+		EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 31)),
+	}
+	segment, ok = playbackCoveringSegment([]playbackSegment{midMinute}, playbackStart(t, time.UTC, 2026, 11, 14, 10, 30))
+	if !ok || segment.StartTime != midMinute.StartTime {
+		t.Fatalf("mid-minute segment = %+v, %t", segment, ok)
+	}
+	if start := playbackMediaStart(segment, playbackStart(t, time.UTC, 2026, 11, 14, 10, 30), windowEnd); start != playbackStart(t, time.UTC, 2026, 11, 14, 10, 30) {
+		t.Fatalf("mid-minute media start = %d, want the cursor minute", start)
+	}
+	if _, ok := playbackCoveringSegment([]playbackSegment{midMinute}, playbackStart(t, time.UTC, 2026, 11, 14, 10, 31)); ok {
+		t.Fatal("a minute after the mid-minute segment still reported coverage")
+	}
+
+	// When a row that began before the minute overlaps it too, that row is the
+	// shortest pre-roll and the one the media window starts from.
+	beforeMinute := playbackSegment{
+		StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 29) + 53),
+		EndTime:   float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 30) + 3),
+	}
+	segment, ok = playbackCoveringSegment([]playbackSegment{midMinute, beforeMinute}, playbackStart(t, time.UTC, 2026, 11, 14, 10, 30))
+	if !ok || segment.StartTime != beforeMinute.StartTime {
+		t.Fatalf("overlapping segment = %+v, %t, want the pre-minute row", segment, ok)
+	}
+	if start := playbackMediaStart(segment, playbackStart(t, time.UTC, 2026, 11, 14, 10, 30), windowEnd); start != playbackStart(t, time.UTC, 2026, 11, 14, 10, 29)+53 {
+		t.Fatalf("overlapping media start = %d, want the pre-minute row start", start)
 	}
 
 	long := playbackSegment{

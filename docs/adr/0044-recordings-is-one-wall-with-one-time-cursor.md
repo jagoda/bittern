@@ -84,16 +84,18 @@ The facts that shape the surface:
    transport is one row: play and pause, one minute back, one minute forward, and "Live".
 4. The cursor and the day are the page's URL state: `?day=YYYY-MM-DD&at=HH:MM` in the appliance zone.
    The destination is **persistent** under flow rule F8: a reload, a bookmark or a second tab renders
-   the same minute, and a minute the day has no recording for renders the named no-recording state
-   rather than a silent clamp.
+   the same minute. A minute outside the day's recorded range opens the nearest recorded minute and
+   names the adjustment; a retained day with no recordings renders the named no-recording state.
+   Neither case is a silent replacement.
 5. The day control lists only days inside the retained window that have at least one recording, so the
    empty and out-of-window states are reached by a stale bookmark, a pruned day or a direct URL.
 6. The rail spans the day's first to last recorded minute and draws the recorded spans and the gaps
    inside it. Minute precision at both ends is asserted only where the bounded per-camera queries
    return it; where they do not, the page does not name a minute.
 7. A gap is a fact, not an instruction. The gap state says "No recording at HH:MM." and the rail shows
-   where footage is. This slice does not promise a nearest recorded minute, and the lookup that would
-   prove one is its own ticket.
+   where footage is. Inside a gap this slice does not promise a nearest recorded minute, and the
+   lookup that would prove one is its own ticket. A requested minute outside the day's first and last
+   recorded minute is not a gap: it opens that boundary and names the adjustment (decision 4).
 8. The page works without JavaScript in a gated form: the day control, the readout, one "Open" submit,
    the sentence that playing a recording needs JavaScript, and the "Live" exit. It does not fall back
    to a still frame, because no endpoint provides one for an arbitrary minute.
