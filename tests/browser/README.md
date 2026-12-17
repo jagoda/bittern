@@ -98,19 +98,20 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 
 ## Recordings checks
 
-`tests/browser/recordings.mjs` walks twenty-two recordings variants at the four widths: the default
-recorded day, a retained empty day, a typed minute, playing, back one minute, the media end, paused,
-scrubbing, a four-camera gap, a one-camera gap from the saved layout, a minute gap, a stalled
-segment, a pause during opening, a rejected play, out-of-day, outside retention, media unavailable,
-no JavaScript, a layout change, a camera change, a two-camera wall with spare cells, and a
-sixteen-slot wall with one visible pane. A separate daemon with only the two fixture cameras runs
-the two-camera wall check itself, because the auto layout's spare cells are a property of the
-inventory; it writes `recordings-two-cameras-1280x800.png`.
+`tests/browser/recordings.mjs` walks twenty-three recordings variants at the four widths: the
+default recorded day, a retained empty day, a typed minute, playing, a starved picture, back one
+minute, the media end, paused, scrubbing, a four-camera gap, a one-camera gap from the saved
+layout, a minute gap, a stalled segment, a pause during opening, a rejected play, out-of-day,
+outside retention, media unavailable, no JavaScript, a layout change, a camera change, a two-camera
+wall with spare cells, and a sixteen-slot wall with one visible pane. A separate daemon with only
+the two fixture cameras runs the two-camera wall check itself, because the auto layout's spare cells
+are a property of the inventory; it writes `recordings-two-cameras-1280x800.png`.
 It checks the day, time, transport, rail and wall order; that the coverage is one track inside the
 rail, with hourly cells, a fill and no stroke, no second timeline or legend, and a real gap cell in
-the one-camera case; that the readout equals `mediaStart + currentTime` after load and after the
-back-minute seek and that `currentTime` advances while Playing; that the media end holds the last
-frame and offers Play again; that a failed play names "The
+the one-camera case; that the readout follows the last presented frame's media time after load and
+after the back-minute seek, that `currentTime` advances while Playing, and that a starved picture is
+named "Picture not keeping up" with its observed rate while the readout holds; that the media end
+holds the last frame and offers Play again; that a failed play names "The
 browser could not start the recording." in the status and the alert; that the picture is not
 selectable or draggable, is keyboard reachable after its first frame, keeps its accessible name and
 toggles the transport on a click; that the controls start the picture within 40 percent of 1280x800
