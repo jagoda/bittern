@@ -19,6 +19,34 @@ Versions are internal to the design documents. Bittern does not publish a packag
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
 
+## v0.34: 2026-12-15
+
+- Class: component and pattern
+- What changed: the Recordings pattern's coverage disclosure is gone. The merged union is one
+  bounded line below the picture ("Recorded coverage 08:00 to 11:00, 3 hours."), naming at most
+  three spans and then "and more", with an `Open events` link for the visible day; PB13, PB17 and
+  PB20 state it. The [recordings wall](patterns.md#recordings) reuses the live wall's per-pane
+  camera chooser and its six-layout picker, built from the existing live pane and overlay markup and
+  classes, with a server round trip that returns to the same canonical recordings URL and minute.
+  The layout picker sits below the wall rather than over it, because the recorded wall is square at
+  phone width and a floating bar would cover the pictures and their choosers, above the 30 percent
+  overlay budget in [the live player island](components.md#live-player-island). The camera chooser
+  keeps live's no-JavaScript "Use this camera" button in the markup and hides it once the change
+  itself submits, so a pane overlay stays one glyph tall. The [time range and marked
+  spans](components.md#time-range-and-marked-spans) anatomy loses the disclosure and gains the
+  bounded coverage line.
+- Why: the owner reported the disclosure as useless and its list as huge, could not find how to
+  choose a different camera or show more cameras, and asked for the live wall's layout controls.
+  PB13's text-restatement intent survives in one bounded line; alerts and detections are read on
+  Events, so the wall no longer repeats them as rows.
+- Evidence: the recordings browser cases at 360x800, 390x844, 768x1024, 1280x800 and 1920x1080 (no
+  twistie, one coverage line, a layout change and a camera change that keep the minute, sixteen
+  slots whose requests cover only visible occupied panes, and a two-camera wall with spare-cell
+  placeholders and the layout picker); the Go coverage-line union and cap cases; and the recordings
+  next-validator cases. The dated note is
+  [the recordings wall parity note](../notes/2026-12-15-recordings-wall-parity.md). No screenshot is
+  committed while [OQ-28](../open-questions.md#register) is open.
+
 ## v0.33: 2026-12-14
 
 - Class: pattern

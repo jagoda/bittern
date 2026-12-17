@@ -20,10 +20,16 @@ import {
   checkRecordingsPage,
   expandPlaybackPath,
   pauseRecordings,
+  runRecordingsTwoCameraCheck,
   waitForRecordingsState,
 } from "./recordings.mjs";
 import { ROUTING_CHECK_COUNT, runRoutingChecks } from "./routing.mjs";
-import { LIVE_APPLIANCE_YAML, PLAYBACK_ZONE, startBitternd } from "./server.mjs";
+import {
+  LIVE_APPLIANCE_YAML,
+  PLAYBACK_ZONE,
+  TWO_CAMERA_APPLIANCE_YAML,
+  startBitternd,
+} from "./server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -69,6 +75,24 @@ const ACTIONS = {
       throw new Error("fill action needs a string value");
     }
     await page.locator(action.selector).first().fill(action.value);
+  },
+  // A pane's camera chooser is live's glyph select: once the script runs, the
+  // change itself is the server round trip, so this action waits for its load.
+  choose: async (page, action) => {
+    if (typeof action.value !== "string") {
+      throw new Error("choose action needs a string value");
+    }
+    const loaded = page.waitForEvent("load", { timeout: ACTION_TIMEOUT });
+    await page.locator(action.selector).first().selectOption(action.value);
+    await loaded;
+  },
+  // Submit a form whose answer is a 303 and a page load. The load listener is
+  // armed first, so a round trip that returns to the same URL (a layout or
+  // camera change at the same minute) is still waited for.
+  submit: async (page, action) => {
+    const loaded = page.waitForEvent("load", { timeout: ACTION_TIMEOUT });
+    await page.locator(action.selector).first().click();
+    await loaded;
   },
   pause: async (page, action, result) => {
     await page.locator(action.selector).first();
@@ -1024,6 +1048,38 @@ async function main() {
       baseURL: liveServer.baseURL,
       adminPassword: liveServer.adminPassword,
     });
+    // The two-camera recordings wall needs a daemon whose inventory is those
+    // two cameras, so the auto layout's spare cells are the real owner case.
+    let twoCameraFailures = [];
+    let twoCameraServer = null;
+    try {
+      twoCameraServer = await startBitternd({
+        binary,
+        applianceYAML: TWO_CAMERA_APPLIANCE_YAML,
+      });
+      const twoCameraSetup = await browser.newContext();
+      try {
+        const setupPage = await twoCameraSetup.newPage();
+        await setupPage.goto(`${twoCameraServer.baseURL}/ui/setup`, { waitUntil: "load" });
+        await completeSetup(
+          setupPage,
+          twoCameraServer.setupToken,
+          twoCameraServer.adminPassword,
+        );
+      } finally {
+        await twoCameraSetup.close();
+      }
+      twoCameraFailures = await runRecordingsTwoCameraCheck({
+        browser,
+        baseURL: twoCameraServer.baseURL,
+        adminPassword: twoCameraServer.adminPassword,
+      });
+    } finally {
+      if (twoCameraServer) {
+        await twoCameraServer.stop();
+      }
+    }
+    liveFailures.push(...twoCameraFailures);
     if (liveFailures.length > 0) {
       failureCount += liveFailures.length;
       console.log(`FAIL live-view (${LIVE_CHECK_COUNT} player, ceiling and grid checks)`);

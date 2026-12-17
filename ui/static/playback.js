@@ -20,7 +20,38 @@
 
   var form = document.getElementById("playback-controls");
   var grid = document.getElementById("playback-grid");
-  if (!form || !grid) return;
+  if (!grid) return;
+  var overlay = document.querySelector("[data-live-overlay-panel]");
+
+  // The camera chooser is live's form: a camera glyph over the native select.
+  // With script running a change is the submit, so the no-JavaScript "Use this
+  // camera" button is hidden and the pane overlay stays one glyph tall. Without
+  // script the button remains the submit path.
+  Array.prototype.forEach.call(
+    document.querySelectorAll("[data-live-camera-form]"),
+    function (cameraForm) {
+      Array.prototype.forEach.call(
+        cameraForm.querySelectorAll("[data-live-inline-hide]"),
+        function (control) {
+          control.hidden = true;
+        },
+      );
+      var select = cameraForm.querySelector("[data-live-camera-select]");
+      if (!select) return;
+      select.addEventListener("change", function () {
+        cameraForm.submit();
+      });
+    },
+  );
+
+  if (!form) {
+    // Every visible pane is empty, so there is no rail or transport, but the
+    // wall still carries live's placeholders and camera choosers. The forms are
+    // the no-JavaScript path, so showing the wall is all this script does.
+    grid.hidden = false;
+    if (overlay) overlay.hidden = false;
+    return;
+  }
 
   var reviewLayer = document.getElementById("playback-review");
 
@@ -970,6 +1001,7 @@
   if (degraded) degraded.hidden = false;
   if (stateWord) stateWord.hidden = false;
   grid.hidden = false;
+  if (overlay) overlay.hidden = false;
   // Measure only after the form and rail are visible; a hidden form has no
   // width, and a band positioned from zero would never paint.
   layoutReview();
@@ -977,6 +1009,9 @@
   Array.prototype.forEach.call(
     document.querySelectorAll("[data-playback-camera]"),
     function (pane) {
+      // A slot beyond the layout stays in the DOM and keeps its camera, but it
+      // must not open an HLS session the owner cannot see.
+      if (pane.hidden) return;
       var player = attachPlayer(pane);
       if (player) players.push(player);
     },

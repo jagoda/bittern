@@ -100,44 +100,71 @@
     <a class="button secondary" href="/ui/live">Open live</a>
   </div>
 </section>
-{{else if .Empty}}
-<section class="card" id="recordings-empty">
-  <h2>{{.EmptyTitle}}</h2>
-  <p>{{.EmptyMessage}}</p>
-  <div class="form-actions"><a class="button secondary" href="/ui/live">Open live</a></div>
-</section>
 {{else if .OutOfDay}}
 <section class="card" id="recordings-out-of-day" data-playback-cursor="{{.Cursor}}" data-out-of-day-target="{{.OutOfDayURL}}">
   <h2>That time is outside the recordings</h2>
   <p>{{.OutOfDayMessage}}</p>
   <div class="form-actions"><a class="button" href="{{.OutOfDayURL}}">Open {{.OutOfDayClock}}</a><a class="button secondary" href="/ui/live">Open live</a></div>
 </section>
-{{else if .HasRange}}
-<div id="playback-grid" class="live-wall playback-grid" data-layout="{{.Layout}}" data-playback-window-end="{{.WindowEnd}}" role="group" aria-label="Recorded cameras" hidden="hidden">
-  {{range .Tiles}}
-  <article class="live-pane {{.Area}} playback-pane" data-playback-camera="{{.CameraID}}" data-playback-state="{{.State}}" data-playback-gap="{{.GapText}}" data-playback-media-start="{{.MediaStart}}">
+{{else if or .HasRange .Empty}}
+{{with .Wall}}{{$wall := .}}
+<div id="playback-grid" class="live-wall playback-grid" data-recordings-wall="true" data-layout="{{.Layout}}" data-live-layout-value="{{.LayoutValue}}" data-live-auto-layout="{{.AutoLayout}}" data-device-prior="{{.Prior}}" data-playback-window-end="{{$.Recordings.WindowEnd}}" role="group" aria-label="Recorded cameras" hidden="hidden">
+  {{range .Panes}}
+  <div class="live-pane {{.Area}}{{if .Empty}} live-pane-is-empty{{end}} playback-pane" id="{{.PaneID}}" data-playback-pane="{{.Number}}" data-live-visible="{{if .Visible}}true{{else}}false{{end}}" data-live-occupied="{{if .Occupied}}true{{else}}false{{end}}" data-camera-id="{{.CameraID}}" data-camera-name="{{.CameraName}}" role="group" aria-label="{{if .Occupied}}{{.CameraName}}{{else}}Choose a camera for pane {{.Number}}{{end}}"{{if not .Visible}} hidden="hidden"{{end}}{{if and .Visible .Occupied}} data-playback-camera="{{.Tile.CameraID}}" data-playback-state="{{.Tile.State}}" data-playback-gap="{{.Tile.GapText}}" data-playback-media-start="{{.Tile.MediaStart}}"{{end}}>
+    {{if and .Visible .Occupied}}{{with .Tile}}
     {{if .MediaURL}}<video class="playback-video" muted="muted" playsinline="playsinline" preload="none" draggable="false" aria-label="Recorded video from {{.CameraName}}" src="{{.MediaURL}}"></video>{{end}}
     <div class="playback-state" data-playback-state-text role="status" aria-live="polite">{{.StateText}}</div>
     <div class="live-pane-content">
       <p class="live-pane-name playback-camera-name">{{.CameraName}}</p>
       <p class="live-pane-note playback-showing" data-playback-showing hidden="hidden"></p>
     </div>
-  </article>
+    {{end}}{{else if .Visible}}
+    <span class="live-placeholder" data-live-placeholder="true" aria-hidden="true">
+      <svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+      <span>Choose camera</span>
+    </span>
+    {{end}}
+    {{if .Visible}}
+    <div class="live-pane-overlay" data-live-pane-overlay="true" data-live-pane-overlay-state="shown" role="group" aria-label="Controls for {{if .Occupied}}{{.CameraName}}{{else}}pane {{.Number}}{{end}}">
+      <form method="post" action="{{$wall.PaneURL}}" class="live-pane-camera-form" data-live-camera-form="true">
+        <input type="hidden" name="csrf_token" value="{{$wall.CSRF}}" />
+        <input type="hidden" name="pane" value="{{.Number}}" />
+        <input type="hidden" name="action" value="camera" />
+        <input type="hidden" name="next" value="{{$wall.NextURL}}" />
+        <label class="live-camera-choice">
+          <span class="live-camera-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2h6l2 2h3v10H4z" /><circle cx="12" cy="13" r="3" /></svg></span>
+          <span class="visually-hidden">Camera for {{if .Occupied}}{{.CameraName}}{{else}}pane {{.Number}}{{end}}</span>
+          <select name="camera" data-live-camera-select="true">
+            <option value="">No camera</option>
+            {{range .Cameras}}<option value="{{.ID}}"{{if .Selected}} selected="selected"{{end}}>{{.Name}}</option>{{end}}
+          </select>
+        </label>
+        <button type="submit" class="button secondary" data-live-inline-hide="true">Use this camera</button>
+      </form>
+    </div>
+    {{end}}
+  </div>
   {{end}}
 </div>
+<div class="live-overlay" data-live-overlay-panel="true" role="group" aria-label="Wall controls" hidden="hidden">
+  <div class="live-overlay-controls">
+    <form method="post" action="{{.LayoutURL}}" class="live-layout-form" data-live-layout-form="true">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}" />
+      <input type="hidden" name="next" value="{{.NextURL}}" />
+      <div class="live-layout-buttons" data-live-layout-buttons="true">
+        <p class="live-overlay-legend" id="live-layout-legend">Layout</p>
+        <div class="live-layout-actions" role="group" aria-labelledby="live-layout-legend">
+          {{range .Layouts}}<button type="submit" name="layout" value="{{.Value}}" class="live-layout-button" aria-pressed="{{if .Current}}true{{else}}false{{end}}"><span class="live-layout-icon" aria-hidden="true">{{.Icon}}</span><span class="visually-hidden">{{.Name}}</span></button>{{end}}
+        </div>
+      </div>
+    </form>
+  </div>
+  {{if .NotInWall}}<p class="live-hint">{{.NotInWall}} enabled cameras are not in the wall. This wall shows sixteen at a time.</p>{{end}}
+</div>
+{{end}}
 {{if .ReviewUnavailable}}<p class="hint playback-review-note" id="playback-review-unavailable">{{.ReviewMessage}}</p>{{else if .Reviews}}<p class="hint playback-review-note" id="playback-review-legend">A band marks an alert or a detection in the recorded time. A solid band is an alert, a striped band is a detection, and a tick marks an hour that has either.</p>{{end}}
-<details class="disclosure playback-details">
-  <summary>Recorded coverage across all cameras</summary>
-  <ul>
-    {{range .Timeline}}{{if .Text}}<li>{{.Text}}</li>{{end}}{{end}}
-  </ul>
-  {{if .Reviews}}
-  <p class="playback-review-list-label">Alerts and detections</p>
-  <ul class="playback-review-list">
-    {{range .Reviews}}<li><a href="{{.URL}}">{{localTimeClock .At}}, {{.CameraName}}, {{.SeverityLabel}}</a></li>{{end}}
-  </ul>
-  {{end}}
-</details>
+{{if .CoverageLine}}<p class="playback-coverage-line">{{.CoverageLine}}</p>{{end}}
+{{if .EventsURL}}<div class="action-links"><a href="{{.EventsURL}}">Open events</a></div>{{end}}
 <p id="playback-problem" class="alert playback-problem" role="alert" hidden="hidden"></p>
 {{if .DegradedText}}<div id="recordings-degraded" class="notice notice-degraded recordings-degraded" hidden="hidden">
   <p>{{.DegradedText}}</p>

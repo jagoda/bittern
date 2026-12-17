@@ -32,16 +32,51 @@ const (
 
 // recordingTile is one camera in the recorded wall. MediaURL is empty for a
 // gap or an unavailable camera, so the page never renders a player that cannot
-// play.
+// play. A hidden pane never gets a tile, so no media session is opened for it.
 type recordingTile struct {
 	CameraID   string
 	CameraName string
-	Area       string
 	State      string
 	StateText  string
 	GapText    string
 	MediaURL   string
 	MediaStart int64
+}
+
+// recordingPane is one slot of the recordings wall. It mirrors livePane so the
+// page reuses live's wall markup and CSS: a visible occupied pane carries the
+// recorded tile, a visible empty pane keeps live's placeholder and camera
+// chooser, and a hidden slot carries neither and stays hidden (ADR 0044
+// decision 2).
+type recordingPane struct {
+	Number     int
+	Area       string
+	PaneID     string
+	Visible    bool
+	Occupied   bool
+	Empty      bool
+	CameraID   string
+	CameraName string
+	Cameras    []liveCameraOption
+	Tile       recordingTile
+}
+
+// recordingWall is the recordings page's wall chrome. It is resolved from the
+// same liveGrid the live wall uses, so the layout cookie, the six layouts and
+// the per-pane camera assignment stay one mechanism. The chrome keeps the
+// layout picker and carries no full-screen control (ADR 0044 decision 2).
+type recordingWall struct {
+	Layout      int
+	Layouts     []liveLayoutChoice
+	LayoutURL   string
+	PaneURL     string
+	CSRF        string
+	NextURL     string
+	NotInWall   int
+	AutoLayout  int
+	LayoutValue string
+	Prior       int
+	Panes       []recordingPane
 }
 
 // recordingDayOption is one entry in the day picker. Start and End are the
@@ -55,19 +90,6 @@ type recordingDayOption struct {
 	Selected bool
 	Recorded bool
 	Disabled bool
-}
-
-// recordingRailSpan is one positioned mark on the day rail. A gap is drawn as
-// well as a recorded span, so the rail shows where footage exists and where it
-// does not.
-type recordingRailSpan struct {
-	Start    int64
-	End      int64
-	Recorded string
-	Label    string
-	Text     string
-	Left     float64
-	Width    float64
 }
 
 // recordingCoverageBucket is one fixed-width cell of the slider's coverage
@@ -114,12 +136,20 @@ type recordingsView struct {
 	Cameras  []config.Camera
 	Tiles    []recordingTile
 	Days     []recordingDayOption
-	Timeline []recordingRailSpan
 	Coverage []recordingCoverageBucket
 
+	// Wall is the recorded wall: live's sixteen pane slots plus the camera and
+	// layout controls. CoverageLine restates the merged union as one bounded
+	// sentence below the picture, and EventsURL carries the visible day to the
+	// review list (PB13, PB20).
+	Wall         recordingWall
+	CoverageLine string
+	EventsURL    string
+
 	// Reviews are the visible day's review items for the wall's cameras. The
-	// rail draws them as bands and the details repeats them as links. ReviewHours
-	// is the hour lane the marker layer falls back to at day scale.
+	// rail draws them as bands; the coverage line carries the same day to Events,
+	// where every item is a row. ReviewHours is the hour lane the marker layer
+	// falls back to at day scale.
 	Reviews           []reviewBand
 	ReviewHours       []reviewHour
 	ReviewUnavailable bool
@@ -142,16 +172,11 @@ type recordingsView struct {
 	ZoneLocal     bool
 	Retention     int
 
-	Layout      int
-	LayoutValue string
-
 	HasRange    bool
 	NoCameras   bool
 	Empty       bool
 	Unavailable bool
 
-	EmptyTitle         string
-	EmptyMessage       string
 	UnavailableMessage string
 
 	NoRecordings            bool
@@ -213,7 +238,7 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	location := timezone.Load(zone)
 	now := h.now()
 	retention := cfg.Storage.Recording.RetentionDays
-	grid := resolveLiveGrid(liveLayoutFromRequest(r), cameras, "")
+	grid := resolveLiveGrid(liveLayoutFromRequest(r), cameras, liveCSRF(r))
 	displayed := displayedRecordingCameras(grid, cameras)
 	query := r.URL.Query()
 
@@ -233,22 +258,25 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 	retained := !dayStart.Before(earliest) && !dayStart.After(today)
 
 	view := recordingsView{
-		Cameras:     displayed,
-		Days:        playbackDayOptions(now, location, retention, nil, day),
-		Day:         day,
-		Now:         now.Unix(),
-		DayStart:    dayStart.Unix(),
-		DayEnd:      dayEnd.Unix(),
-		Zone:        zone,
-		ZoneLocal:   zoneLocal,
-		Retention:   retention,
-		Layout:      grid.Layout,
-		LayoutValue: grid.LayoutValue,
+		Cameras:   displayed,
+		Days:      playbackDayOptions(now, location, retention, nil, day),
+		Day:       day,
+		Now:       now.Unix(),
+		DayStart:  dayStart.Unix(),
+		DayEnd:    dayEnd.Unix(),
+		Zone:      zone,
+		ZoneLocal: zoneLocal,
+		Retention: retention,
+		Wall: newRecordingWall(grid, playbackDayHref(day,
+			dayStart.Unix(), dayEnd.Unix())),
 	}
 	if len(displayed) == 0 {
+		// Every visible pane is empty, but cameras exist. The wall still renders
+		// with live's placeholders and camera choosers so a camera can be put on
+		// it, and only a device with no camera at all keeps the card above
+		// (mirrors LV18). There is no recorded range, so no rail or transport.
 		view.Empty = true
-		view.EmptyTitle = "No cameras on this wall"
-		view.EmptyMessage = "Open Live to see the wall."
+		view.Wall.Panes = recordingPanes(grid, nil)
 		playbackSetCursor(&view, now.Unix(), location)
 		h.renderRecordingsPage(w, r, view)
 		return
@@ -401,22 +429,23 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 		h.renderRecordingsPage(w, r, view)
 		return
 	}
-	view.Timeline = buildPlaybackRailSpans(intervals, firstMinute, recordedEnd, dayStart)
 	view.Coverage = buildPlaybackCoverageBuckets(intervals, firstMinute, recordedEnd, dayStart)
+	view.CoverageLine = playbackCoverageLine(intervals, dayStart)
+	view.EventsURL = eventsDayURL(day)
 
 	windowEnd := playbackWindowEnd(cursor, now.Unix())
 	view.HasRange = true
 	view.WindowEnd = windowEnd
 	view.BackURL = playbackSeekURL(day, view.DayStart, view.DayEnd, cursor-60)
 	view.ForwardURL = playbackSeekURL(day, view.DayStart, view.DayEnd, cursor+60)
+	view.Wall.NextURL = playbackSeekURL(day, view.DayStart, view.DayEnd, cursor)
 
-	areas := recordingAreas(grid)
+	tilesByCamera := make(map[string]recordingTile, len(recordings))
 	for _, recording := range recordings {
 		gapText := fmt.Sprintf("No recording at %s.", localCursor.Format("15:04"))
 		tile := recordingTile{
 			CameraID:   recording.camera.ID,
 			CameraName: recording.camera.Name,
-			Area:       areas[recording.camera.ID],
 			State:      "gap",
 			StateText:  gapText,
 			GapText:    gapText,
@@ -439,7 +468,16 @@ func (h *handler) showRecordings(w http.ResponseWriter, r *http.Request) {
 			tile.MediaStart = mediaStart
 			tile.MediaURL = playbackMediaURL(recording.camera.ID, mediaStart, windowEnd)
 		}
-		view.Tiles = append(view.Tiles, tile)
+		tilesByCamera[recording.camera.ID] = tile
+	}
+	view.Wall.Panes = recordingPanes(grid, tilesByCamera)
+	for _, pane := range grid.Panes {
+		if !pane.Visible || !pane.Occupied {
+			continue
+		}
+		if tile, ok := tilesByCamera[pane.CameraID]; ok {
+			view.Tiles = append(view.Tiles, tile)
+		}
 	}
 	view.DegradedText = playbackDegradedText(view.Tiles, localCursor)
 	for _, tile := range view.Tiles {
@@ -481,7 +519,7 @@ func (h *handler) renderRecordingsUnavailable(w http.ResponseWriter, r *http.Req
 	view.UnavailableMessage = message
 	view.HasRange = false
 	view.Tiles = nil
-	view.Timeline = nil
+	view.Wall.Panes = nil
 	h.renderRecordingsPage(w, r, view)
 }
 
@@ -504,14 +542,48 @@ func displayedRecordingCameras(grid liveGrid, cameras []config.Camera) []config.
 	return displayed
 }
 
-func recordingAreas(grid liveGrid) map[string]string {
-	areas := make(map[string]string, len(grid.Panes))
-	for _, pane := range grid.Panes {
-		if pane.Occupied {
-			areas[pane.CameraID] = pane.Area
-		}
+// newRecordingWall copies live's wall chrome for the recordings page: the six
+// layouts, the layout and pane form actions, the form token, the automatic
+// layout and the device prior. NextURL is where both forms return after a
+// no-JavaScript submit, so a layout or camera change keeps the minute.
+func newRecordingWall(grid liveGrid, next string) recordingWall {
+	return recordingWall{
+		Layout:      grid.Layout,
+		Layouts:     grid.Layouts,
+		LayoutURL:   grid.LayoutURL,
+		PaneURL:     grid.PaneURL,
+		CSRF:        grid.CSRF,
+		NextURL:     next,
+		NotInWall:   grid.NotInWall,
+		AutoLayout:  grid.AutoLayout,
+		LayoutValue: grid.LayoutValue,
+		Prior:       grid.Prior,
 	}
-	return areas
+}
+
+// recordingPanes renders all sixteen slots the way live does. A hidden slot
+// keeps no tile, so its camera opens no media session even though it stays
+// assigned; a visible empty slot keeps live's placeholder and camera chooser.
+func recordingPanes(grid liveGrid, tiles map[string]recordingTile) []recordingPane {
+	panes := make([]recordingPane, 0, len(grid.Panes))
+	for _, pane := range grid.Panes {
+		recording := recordingPane{
+			Number:     pane.Number,
+			Area:       pane.Area,
+			PaneID:     pane.PaneID,
+			Visible:    pane.Visible,
+			Occupied:   pane.Occupied,
+			Empty:      pane.Empty,
+			CameraID:   pane.CameraID,
+			CameraName: pane.CameraName,
+			Cameras:    pane.Cameras,
+		}
+		if pane.Visible && pane.Occupied {
+			recording.Tile = tiles[pane.CameraID]
+		}
+		panes = append(panes, recording)
+	}
+	return panes
 }
 
 // playbackAggregateSegments merges the displayed cameras' segments into one
@@ -568,66 +640,41 @@ func playbackAggregateSegments(recordings []cameraRecording, lower, upper int64)
 	return merged, minStart, maxEnd, true
 }
 
-// buildPlaybackRailSpans positions the recorded intervals and the gaps
-// between them by their real time, not by one equal cell per recorded hour.
-func buildPlaybackRailSpans(intervals []playbackInterval, start, end int64, dayStart time.Time) []recordingRailSpan {
-	if end <= start || len(intervals) == 0 {
-		return nil
+// playbackCoverageLine restates the rail's coverage as one bounded sentence.
+// The union is already merged, so overlapping cameras count once and the
+// duration is the union's total, never a sum of camera durations. At most
+// three spans are named and the rest is "and more", because one row per span
+// turned the page into a long list (PB13). The alerts and detections live on
+// Events, which the page links beside this line (PB20).
+func playbackCoverageLine(intervals []playbackInterval, dayStart time.Time) string {
+	if len(intervals) == 0 {
+		return ""
 	}
+	const maxNamedSpans = 3
 	location := dayStart.Location()
-	total := float64(end - start)
-	spans := make([]recordingRailSpan, 0, len(intervals)*2)
-	cursor := start
-	appendSpan := func(from, to int64, recorded string) {
+	parts := make([]string, 0, len(intervals))
+	total := int64(0)
+	for _, interval := range intervals {
+		from := playbackRoundMinute(int64(math.Floor(interval.Start)))
+		to := playbackCeilMinute(int64(math.Ceil(interval.End)))
 		if to <= from {
-			return
+			continue
 		}
-		label := fmt.Sprintf(
+		total += to - from
+		parts = append(parts, fmt.Sprintf(
 			"%s to %s",
 			time.Unix(from, 0).In(location).Format("15:04"),
 			time.Unix(to, 0).In(location).Format("15:04"),
-		)
-		span := recordingRailSpan{
-			Start:    from,
-			End:      to,
-			Recorded: recorded,
-			Label:    label,
-			Left:     float64(from-start) / total * 100,
-			Width:    float64(to-from) / total * 100,
-		}
-		if recorded == "recorded" {
-			span.Text = fmt.Sprintf("%s, %s recorded", label, playbackDurationLabel(to-from))
-		}
-		spans = append(spans, span)
+		))
 	}
-	for _, interval := range intervals {
-		// The control is minute-granular. Round the span bounds to the same
-		// minute grid so the text and the rail label cannot disagree at an
-		// eight second segment boundary.
-		from := playbackRoundMinute(int64(math.Floor(interval.Start)))
-		to := playbackCeilMinute(int64(math.Ceil(interval.End)))
-		if from < start {
-			from = start
-		}
-		if to > end {
-			to = end
-		}
-		if to <= from || to <= cursor {
-			continue
-		}
-		if from < cursor {
-			from = cursor
-		}
-		if from > cursor {
-			appendSpan(cursor, from, "gap")
-		}
-		appendSpan(from, to, "recorded")
-		cursor = to
+	if len(parts) == 0 {
+		return ""
 	}
-	if cursor < end {
-		appendSpan(cursor, end, "gap")
+	named := strings.Join(parts, ", ")
+	if len(parts) > maxNamedSpans {
+		named = strings.Join(parts[:maxNamedSpans], ", ") + " and more"
 	}
-	return spans
+	return fmt.Sprintf("Recorded coverage %s, %s.", named, playbackDurationLabel(total))
 }
 
 // buildPlaybackCoverageBuckets rasterises the merged intervals into hourly
