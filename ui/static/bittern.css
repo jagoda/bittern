@@ -2160,6 +2160,15 @@ body.recordings-page .timezone-note {
   gap: var(--space-8);
 }
 
+/* The readout and the transport word are the page's one clock, taken from the
+   media element. Tabular figures keep the minutes from shifting as it moves;
+   the word starts hidden and follows the player's media events. */
+.playback-clock,
+.playback-transport-word {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .recordings-transport[hidden],
 .recordings-transport .button[hidden],
 .playback-grid[hidden],
@@ -2332,13 +2341,12 @@ body.recordings-page .timezone-note {
   margin: 0;
 }
 
-.playback-review-list-label {
-  margin: var(--space-8) 0 0;
-  font: var(--type-label);
-}
-
-.playback-review-list {
-  margin-block-start: 0;
+/* The recorded coverage is one bounded sentence below the picture: the rail's
+   coverage track is the visual, and this line is its text restatement. The
+   alerts and detections live on Events, so the line carries that link instead
+   of one row per span (PB13, PB20). */
+.playback-coverage-line {
+  margin: 0;
 }
 
 #playback-cursor {
@@ -2386,17 +2394,6 @@ body.recordings-page .timezone-note {
   background: var(--color-surface);
 }
 
-.playback-details {
-  margin: 0;
-}
-
-.playback-details ul {
-  max-inline-size: var(--measure-prose);
-  margin: 0;
-  padding-inline-start: var(--space-24);
-  font: var(--type-body);
-}
-
 .recordings-retention {
   margin: 0;
 }
@@ -2418,7 +2415,38 @@ body.recordings-page .timezone-note {
   inline-size: 100%;
   min-inline-size: 0;
   flex: 0 0 auto;
+  /* The wall renders all sixteen slots and every layout keeps equal tracks, so
+     a spare cell holds live's placeholder at the same size as an occupied one
+     instead of collapsing the grid. At phone width the wall stays square. */
   aspect-ratio: 1 / 1;
+}
+
+/* The layout picker is live's wall overlay placed below the wall rather than
+   over it. On recordings the picture is the primary content, the wall is square
+   at phone width and there is no full screen, so a floating bar would cover the
+   top row of pictures and their per-pane camera choosers. The markup, classes
+   and control set are live's; only the position changes. */
+.playback-grid + .live-overlay {
+  position: static;
+  max-block-size: none;
+  overflow: visible;
+  margin-block-start: var(--space-8);
+  margin-inline: auto;
+}
+
+/* The layout picker joins the wall only when the script runs; without it the
+   page keeps the no-JavaScript form and no hidden-wall controls (PB11). */
+.live-overlay[hidden] {
+  display: none;
+}
+
+/* A recorded pane's overlay holds one control, the camera glyph, because the
+   pane carries no stream choice. It shrinks to that glyph instead of drawing a
+   full-width bar over the picture. */
+.playback-pane .live-pane-overlay {
+  inset-inline: auto var(--space-4);
+  inline-size: max-content;
+  max-inline-size: calc(100% - var(--space-8));
 }
 
 .playback-video {
@@ -2450,7 +2478,9 @@ body.recordings-page .timezone-note {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-48) var(--space-8) var(--space-8);
+  /* The bottom inset clears the pane's camera glyph, so the state sentence is
+     never written under the one control a recorded pane carries. */
+  padding: var(--space-48) var(--space-8) calc(var(--touch-target-min) + var(--space-8));
   overflow: hidden;
   background: var(--color-text);
   color: var(--color-on-scrim);

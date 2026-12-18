@@ -38,7 +38,7 @@ pattern in [patterns.md](patterns.md), not a component here.
 | Button | `.button`, `button`, `.button.secondary`, `.button.destructive`, `.button.quiet`, `.link-button` | Extend |
 | Link | `a`, `.page-links`, `.action-links`, `.quiet-destructive` | Extend |
 | Fieldset and field | `fieldset`, `.field`, `label`, `.hint`, `.field-error` | Extend |
-| Time range and marked spans | `.recordings-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage`, `.playback-slice`, `.playback-review-*`, `#playback-cursor`, `.playback-details` | Extend |
+| Time range and marked spans | `.recordings-controls`, `.playback-range`, `.playback-rail`, `.playback-coverage`, `.playback-slice`, `.playback-review-*`, `.playback-coverage-line`, `#playback-cursor` | Extend |
 | Browser time | `time[data-local-time]`, `[data-local-time-zone]` | Added |
 | Disclosure | `.disclosure`, `details`, `.candidate-evidence`, `.camera-details` | Extend |
 | Table and table wrapper | `.table-wrap`, `table` | Extend |
@@ -785,12 +785,12 @@ Current evidence for the list:
   inside that range and where they do not.
 - Anatomy, in order: a visible label; the range ends in the viewer's local time, using the shared
   time element; one track, 8 CSS pixels tall, carrying the native `input type="range"` over a fill
-  layer of hourly coverage cells; the readout, in an `<output>` or an equivalent value line; and a
-  named `details` disclosure below the picture that repeats the union spans as text, headed
-  "Recorded coverage across all cameras". The fill layer sits behind the input and takes no pointer
-  events. Review bands share the same track: a solid band is an alert, a striped band is a detection,
-  and an hour with a sub-pixel item keeps one tick per severity present. There is no second bar,
-  separate marker lane, legend or playhead.
+  layer of hourly coverage cells; the readout, in an `<output>` or an equivalent value line; and one
+  bounded coverage line below the picture that restates the merged union in at most three spans and
+  then "and more", with the events link for the visible day beside it. The fill layer sits behind the
+  input and takes no pointer events. Review bands share the same track: a solid band is an alert, a
+  striped band is a detection, and an hour with a sub-pixel item keeps one tick per severity present.
+  There is no second bar, separate marker lane, legend, playhead, twistie or per-item list.
 - Variants: one continuous span; several spans with gaps; no spans, which is the unavailable state;
   read-only, where the value is shown and the input is absent.
 - States: at rest, focus, held (pointer down or key held), settling, unavailable with a visible
@@ -808,13 +808,13 @@ Current evidence for the list:
   last to whole minutes; rasterise the union into hourly cells clipped to those bounds, at most 25
   on a 25 hour day; fill every recorded cell and leave an empty cell as the track; make adjacent
   recorded cells touch so contiguous footage is one continuous run; merge overlapping camera
-  intervals before writing the disclosure, so the union counts once; set the readout as the input's
+  intervals before writing the coverage line, so the union counts once; set the readout as the input's
   `aria-valuetext`; hide the fill layer from assistive technology and repeat its recorded spans as
-  text in the named disclosure; announce the settled value once, not every step of a drag; use
-  native range semantics and no custom key handler; set `font-variant-numeric: tabular-nums` on the
-  readout; keep the band 44 and the thumb 24; keep the disclosure below the picture and closed;
-  draw the review marks inside the same track, keep them inert so the native range keeps every
-  pointer and key action, and repeat every item in the disclosure.
+  one bounded text line; announce the settled value once, not every step of a drag; use native range
+  semantics and no custom key handler; set `font-variant-numeric: tabular-nums` on the readout;
+  keep the band 44 and the thumb 24; keep the coverage line below the picture; draw the review marks
+  inside the same track and keep them inert so the native range keeps every pointer and key action;
+  the keyboard path for the marks is the events link for the visible day, not a per-item list.
 - Don't: draw a second bar, a separate marker lane or a legend under the slider; draw one stroke per segment,
   which turns a day into a barcode; draw a marked span where the data has none, or round a bound
   outwards to make the rail look tidier; sum overlapping camera durations, which can claim more
@@ -822,31 +822,33 @@ Current evidence for the list:
   a health state; promise a finer step than the data supports, which at a day of minutes is one
   minute and never a second; position marks with an inline style, which the content security policy
   blocks; add a second thumb or a range selection in v1; use a shadow or a floating tooltip; make the
-  control's only affordance a hover; sit the control over media so it covers the picture, which the
+  control's only affordance a hover; render one row per recorded span, which turns the coverage
+  restatement into a second list; sit the control over media so it covers the picture, which the
   30 percent overlay budget in [the live player island](#live-player-island) forbids at every width.
 - Accessibility: visible label, `for` and `id`, `aria-valuetext` in the owner's time format with its
-  zone, a focus ring on the input, marks conveyed by fill, position and the text disclosure rather
-  than by colour, and one announcement per settled value.
+  zone, a focus ring on the input, marks conveyed by fill, position and the bounded coverage line
+  rather than by colour, one announcement per settled value, and the events link as the keyboard
+  path for the pointer marks.
 - Check: Q5, Q6 and Q8 in [the professional test](professional-test.md); the keyboard pass; the
   greyscale read of the fills and of the solid alert against the striped detection; the browser
-  check's 24-cell unit case; the layout-gap cells; the browser check's warning list read by role; and
-  the fixture that draws a continuous span, spans with a real gap, and none, with review bands inside
-  the same track.
+  check's 24-cell unit case; the layout-gap cells; the browser check's warning list read by role; the
+  coverage-line cap and union case; and the fixture that draws a continuous span, spans with a real
+  gap, and none, with review bands inside the same track.
 
 The component is new because nothing in the template set carries a range. The nearest shapes are a
 native radio group, which has no cursor, and the table, which has no continuous axis. Two rules make
 it a design-system asset rather than a one-off: the bounds are the data's bounds, and the readout is
 the only precise value the owner is shown. A rail of 1,440 minutes is about 0.23 pixels per minute at
 360 CSS pixels and about 0.86 at 1280, so the rail is a coarse control at every acceptance width,
-never only on a phone; the coverage is bucketed for the same reason and the text disclosure carries
-the exact ranges.
+never only on a phone; the coverage is bucketed for the same reason and the bounded text line carries
+the ranges.
 
 The bucket width is the readable unit. A full day at 360 CSS pixels leaves about 13.7 pixels per
 hour, so the 2026-12-13 correction kept 24 hourly cells on phone and desktop rather than removing
 the visual strip; the one-camera fixture's three-hour rail shows a one-hour gap at a glance at 360.
 A quarter-hour cell is about 3.4 pixels at 360 and returns to the old noise. The rule for a later
 narrower surface is: when a bucket would be under about 6 CSS pixels, remove the visual coverage and
-keep the text disclosure, do not shrink or subdivide the cells. The fill layer is one SVG inside the
+keep the bounded text line, do not shrink or subdivide the cells. The fill layer is one SVG inside the
 track, with one `rect` per hourly cell and a fill, not the deleted second-bar SVG and not a stroke per
 segment. It is not a second control.
 

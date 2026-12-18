@@ -256,7 +256,6 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`<label for="playback-cursor" class="playback-range-label">Recorded time</label>`,
 		`data-local-time-format="time">08:10 UTC</time>`,
 		`data-local-time-format="time">11:59 UTC</time>`,
-		`<summary>Recorded coverage across all cameras</summary>`,
 		`aria-label="Recording controls"`,
 	)
 	if strings.Contains(body, "11:58:00") {
@@ -268,8 +267,10 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	if strings.Contains(body, "Show this time") {
 		t.Fatal("recordings page still uses the old submit label")
 	}
-	if strings.Contains(body, `name="csrf_token"`) {
-		t.Fatal("a GET form carries a CSRF token")
+	for _, form := range regexp.MustCompile(`(?s)<form[^>]*method="get"[^>]*>.*?</form>`).FindAllString(body, -1) {
+		if strings.Contains(form, `name="csrf_token"`) {
+			t.Fatal("a GET form carries a CSRF token")
+		}
 	}
 	if strings.Contains(body, `controls="controls"`) {
 		t.Fatal("a tile video has its own transport controls")
@@ -301,8 +302,30 @@ func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 		`data-hour="8" data-recorded="recorded"`,
 		`data-hour="11" data-recorded="recorded"`,
 		`/ui/recordings/media/front_door/`+strconv.FormatInt(mediaStart, 10)+`/`+strconv.FormatInt(testNow.Unix(), 10)+`/master.m3u8`,
-		`08:10 to 11:59, 3 hours 49 minutes recorded`,
+		`<p class="playback-coverage-line">Recorded coverage 08:10 to 11:59, 3 hours 49 minutes.`,
+		`href="/ui/events?day=2026-11-14">Open events</a>`,
+		`data-recordings-wall="true"`,
+		`data-layout="1"`,
+		`data-live-layout-value="auto"`,
+		`data-live-layout-form="true"`,
+		`data-live-layout-buttons="true"`,
+		`name="next" value="`+strings.ReplaceAll(playbackSeekURL("2026-11-14",
+			playbackStart(t, time.UTC, 2026, 11, 14, 0, 0),
+			playbackStart(t, time.UTC, 2026, 11, 15, 0, 0),
+			wantCursor), "&", "&amp;")+`"`,
 	)
+	if strings.Contains(body, `class="disclosure playback-details"`) {
+		t.Fatal("the recordings wall still renders the coverage disclosure")
+	}
+	if strings.Contains(body, `data-live-layout-radios="true"`) {
+		t.Fatal("the recordings layout form still renders live's hidden radio group")
+	}
+	if count := strings.Count(body, `data-playback-pane=`); count != 16 {
+		t.Fatalf("the wall rendered %d pane slots, want all sixteen", count)
+	}
+	if count := strings.Count(body, `hidden="hidden"`); count == 0 {
+		t.Fatal("a one-pane wall did not render its hidden slots")
+	}
 
 	asked := playbackStart(t, time.UTC, 2026, 11, 14, 8, 30)
 	_, _, cursor = playbackCursorValues(t, getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(asked, 10)))
@@ -544,7 +567,7 @@ func TestPlaybackRequestedDayUsesExplicitInstantsAndDST(t *testing.T) {
 	}
 }
 
-func TestRecordingsPageTimelineAggregatesDisplayedCameras(t *testing.T) {
+func TestRecordingsPageCoverageLineAggregatesDisplayedCameras(t *testing.T) {
 	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14,
 		playbackCameraSeed{ID: "front_door", Name: "Front door"},
 		playbackCameraSeed{ID: "back_yard", Name: "Back yard"},
@@ -584,10 +607,20 @@ func TestRecordingsPageTimelineAggregatesDisplayedCameras(t *testing.T) {
 		`data-playback-camera="back_yard"`,
 		`data-hour="8" data-recorded="recorded"`,
 		`data-hour="11" data-recorded="recorded"`,
-		`08:00 to 12:00, 4 hours recorded`,
+		`<p class="playback-coverage-line">Recorded coverage 08:00 to 12:00, 4 hours.`,
+		`href="/ui/events?day=2026-11-14">Open events</a>`,
 	)
 	if count := strings.Count(body, `data-playback-camera=`); count != 2 {
 		t.Fatalf("recorded wall has %d cameras, want 2", count)
+	}
+	if count := strings.Count(body, `data-playback-pane=`); count != 16 {
+		t.Fatalf("recorded wall rendered %d pane slots, want all sixteen", count)
+	}
+	if count := strings.Count(body, `data-live-placeholder="true"`); count != 2 {
+		t.Fatalf("the four-pane wall has %d spare-cell placeholders, want 2", count)
+	}
+	if strings.Contains(body, `id="recordings-empty"`) {
+		t.Fatal("a wall with occupied panes rendered the empty-wall card")
 	}
 }
 
@@ -613,21 +646,21 @@ func TestPlaybackCoverageIsTheUnionOfDisplayedCameras(t *testing.T) {
 			cameras:       [][]playbackInterval{{span(8, 0, 8, 40)}, {span(8, 10, 8, 50)}},
 			wantIntervals: 1,
 			wantSeconds:   50 * 60,
-			wantTexts:     []string{"08:00 to 08:50, 50 minutes recorded"},
+			wantTexts:     []string{"Recorded coverage 08:00 to 08:50, 50 minutes."},
 		},
 		{
 			name:          "disjoint cameras are both kept",
 			cameras:       [][]playbackInterval{{span(8, 0, 8, 20)}, {span(8, 40, 9, 0)}},
 			wantIntervals: 2,
 			wantSeconds:   40 * 60,
-			wantTexts:     []string{"08:00 to 08:20, 20 minutes recorded", "08:40 to 09:00, 20 minutes recorded"},
+			wantTexts:     []string{"Recorded coverage 08:00 to 08:20, 08:40 to 09:00, 40 minutes."},
 		},
 		{
 			name:          "one camera fills the hour",
 			cameras:       [][]playbackInterval{{span(8, 0, 9, 0)}},
 			wantIntervals: 1,
 			wantSeconds:   60 * 60,
-			wantTexts:     []string{"08:00 to 09:00, 1 hour recorded"},
+			wantTexts:     []string{"Recorded coverage 08:00 to 09:00, 1 hour."},
 		},
 		{
 			name: "three staggered 50 minute cameras fill one hour",
@@ -638,7 +671,7 @@ func TestPlaybackCoverageIsTheUnionOfDisplayedCameras(t *testing.T) {
 			},
 			wantIntervals: 1,
 			wantSeconds:   60 * 60,
-			wantTexts:     []string{"08:00 to 09:00, 1 hour recorded"},
+			wantTexts:     []string{"Recorded coverage 08:00 to 09:00, 1 hour."},
 		},
 		{
 			name: "coverage outside the selected day does not leak in",
@@ -649,7 +682,7 @@ func TestPlaybackCoverageIsTheUnionOfDisplayedCameras(t *testing.T) {
 			}},
 			wantIntervals: 1,
 			wantSeconds:   20 * 60,
-			wantTexts:     []string{"08:00 to 08:20, 20 minutes recorded"},
+			wantTexts:     []string{"Recorded coverage 08:00 to 08:20, 20 minutes."},
 		},
 	}
 	for _, testCase := range tests {
@@ -662,7 +695,7 @@ func TestPlaybackCoverageIsTheUnionOfDisplayedCameras(t *testing.T) {
 				}
 				recordings = append(recordings, cameraRecording{segments: segments, available: true})
 			}
-			intervals, minStart, maxEnd, ok := playbackAggregateSegments(recordings, lower, upper)
+			intervals, _, _, ok := playbackAggregateSegments(recordings, lower, upper)
 			if !ok {
 				t.Fatal("coverage was empty")
 			}
@@ -676,20 +709,12 @@ func TestPlaybackCoverageIsTheUnionOfDisplayedCameras(t *testing.T) {
 			if total != testCase.wantSeconds {
 				t.Fatalf("covered seconds = %.0f, want %.0f", total, testCase.wantSeconds)
 			}
-			spans := buildPlaybackRailSpans(intervals, playbackRoundMinute(minStart), playbackCeilMinute(maxEnd), dayStart)
-			var texts []string
-			for _, item := range spans {
-				if item.Text != "" {
-					texts = append(texts, item.Text)
-				}
+			spans := playbackCoverageLine(intervals, dayStart)
+			if len(testCase.wantTexts) != 1 {
+				t.Fatalf("case %q needs one consolidated sentence", testCase.name)
 			}
-			if len(texts) != len(testCase.wantTexts) {
-				t.Fatalf("span texts = %v, want %v", texts, testCase.wantTexts)
-			}
-			for index, want := range testCase.wantTexts {
-				if texts[index] != want {
-					t.Fatalf("span text = %q, want %q", texts[index], want)
-				}
+			if spans != testCase.wantTexts[0] {
+				t.Fatalf("coverage line = %q, want %q", spans, testCase.wantTexts[0])
 			}
 		})
 	}
@@ -728,13 +753,29 @@ func TestRecordingsPageEmptyDayAndUnavailableMedia(t *testing.T) {
 	}})
 	body = getPageBody(t, client, server.URL+"/ui/recordings")
 	assertContains(t, body,
-		`id="recordings-empty"`,
-		"No cameras on this wall",
-		"Open Live to see the wall.",
-		`href="/ui/live">Open live</a>`,
+		`id="playback-grid"`,
+		`data-layout="1"`,
+		`data-live-placeholder="true"`,
+		`data-live-camera-form="true"`,
+		`class="live-layout-form"`,
+		`>Use this camera</button>`,
+		`Choose camera`,
 	)
-	if strings.Contains(body, "<video") || strings.Contains(body, `id="playback-cursor"`) {
+	if strings.Contains(body, `id="recordings-empty"`) {
+		t.Fatal("an empty visible wall still renders the no-cameras card")
+	}
+	if strings.Contains(body, "<video") || strings.Contains(body, `id="playback-cursor"`) || strings.Contains(body, `id="playback-controls"`) {
 		t.Fatal("the empty wall still renders a player or range")
+	}
+
+	// A device with no camera at all keeps the card: there is no camera to put
+	// on the wall, so the placeholders would be a dead end.
+	noCameraConfig, noCameraSecrets := writePlaybackFixture(t, "UTC", 14)
+	noCameraServer, noCameraClient := newTestServer(t, Options{ConfigPath: noCameraConfig, SecretsPath: noCameraSecrets})
+	body = getPageBody(t, noCameraClient, noCameraServer.URL+"/ui/recordings")
+	assertContains(t, body, "No cameras to record", `href="/ui/wizard/camera"`)
+	if strings.Contains(body, `id="playback-grid"`) {
+		t.Fatal("a device with no camera rendered a wall")
 	}
 }
 
@@ -744,7 +785,6 @@ func TestRecordingsPageReviewBandsUseTheVisibleCameraAndDay(t *testing.T) {
 		playbackCameraSeed{ID: "driveway", Name: "Driveway"},
 	)
 	dayStart := playbackStart(t, time.UTC, 2026, 11, 14, 0, 0)
-	dayEnd := playbackStart(t, time.UTC, 2026, 11, 15, 0, 0)
 	railStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)
 	railEnd := playbackStart(t, time.UTC, 2026, 11, 14, 11, 59)
 	alertStart := playbackStart(t, time.UTC, 2026, 11, 14, 10, 30)
@@ -789,8 +829,6 @@ func TestRecordingsPageReviewBandsUseTheVisibleCameraAndDay(t *testing.T) {
 		Value: url.Values{"p": {"1"}, "t": {"front_door"}, "q": {""}}.Encode(),
 	}})
 
-	alertURL := strings.ReplaceAll(playbackSeekURL("2026-11-14", dayStart, dayEnd, alertStart), "&", "&amp;")
-	lateURL := strings.ReplaceAll(playbackSeekURL("2026-11-14", dayStart, dayEnd, lateStart), "&", "&amp;")
 	body := getPageBody(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(alertStart, 10))
 	assertContains(t, body,
 		`id="playback-review"`,
@@ -801,17 +839,18 @@ func TestRecordingsPageReviewBandsUseTheVisibleCameraAndDay(t *testing.T) {
 		`data-hour="10" data-review-count="2" data-review-alert="true" data-review-detection="true"`,
 		`<span class="playback-review-tick" data-severity="alert"></span>`,
 		`<span class="playback-review-tick" data-severity="detection"></span>`,
-		`<summary>Recorded coverage across all cameras</summary>`,
-		`<p class="playback-review-list-label">Alerts and detections</p>`,
-		`<a href="`+alertURL+`"><time datetime="2026-11-14T10:30:00Z" data-local-time="true" data-local-time-format="time">10:30 UTC</time>, Front door, Alert</a>`,
-		`<a href="`+lateURL+`"><time datetime="2026-11-14T10:45:00Z" data-local-time="true" data-local-time-format="time">10:45 UTC</time>, Front door, Detection</a>`,
+		`<p class="playback-coverage-line">Recorded coverage 10:00 to 11:59, 1 hour 59 minutes.`,
+		`href="/ui/events?day=2026-11-14">Open events</a>`,
 		`A band marks an alert or a detection in the recorded time.`,
 	)
+	if strings.Contains(body, `class="disclosure playback-details"`) {
+		t.Fatal("the wall still renders the coverage disclosure")
+	}
+	if strings.Contains(body, `class="playback-review-list"`) {
+		t.Fatal("the wall still lists every review item as a row")
+	}
 	if strings.Contains(body, `data-start="`+strconv.FormatInt(detectionStart, 10)+`"`) {
 		t.Fatal("the rail drew a band for a camera that is not on the wall")
-	}
-	if strings.Contains(body, "10:20, Driveway") {
-		t.Fatal("the details listed a camera that is not on the wall")
 	}
 	if strings.Contains(body, `data-start="`+strconv.FormatInt(outsideStart, 10)+`"`) {
 		t.Fatal("the rail drew a band that starts before the recorded range")
@@ -871,32 +910,33 @@ func TestRecordingsPageReviewFailureKeepsThePlayer(t *testing.T) {
 	}
 }
 
-func TestPlaybackRailSpansAreMinutePrecise(t *testing.T) {
+func TestPlaybackCoverageLineCapsSpansAndKeepsTheUnion(t *testing.T) {
 	dayStart := time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)
-	start := playbackStart(t, time.UTC, 2026, 11, 14, 8, 0)
-	end := playbackStart(t, time.UTC, 2026, 11, 14, 10, 45)
+	interval := func(startHour, startMinute, endHour, endMinute int) playbackInterval {
+		return playbackInterval{
+			Start: float64(playbackStart(t, time.UTC, 2026, 11, 14, startHour, startMinute)),
+			End:   float64(playbackStart(t, time.UTC, 2026, 11, 14, endHour, endMinute)),
+		}
+	}
+	// Segment ends carry seconds from a real recorder. The line floors the
+	// first minute and ceils the last, the same grid the rail draws.
 	intervals := []playbackInterval{
-		{Start: float64(start), End: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 45))},
-		{Start: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)), End: float64(end)},
+		{Start: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 0)) + 3, End: float64(playbackStart(t, time.UTC, 2026, 11, 14, 8, 20)) - 3},
+		interval(9, 0, 9, 20),
+		interval(10, 0, 10, 20),
+		interval(11, 0, 11, 20),
+		interval(12, 0, 12, 20),
 	}
-	spans := buildPlaybackRailSpans(intervals, start, end, dayStart)
-	if len(spans) != 3 {
-		t.Fatalf("spans = %d, want recorded, gap, recorded", len(spans))
+	line := playbackCoverageLine(intervals, dayStart)
+	want := "Recorded coverage 08:00 to 08:20, 09:00 to 09:20, 10:00 to 10:20 and more, 1 hour 40 minutes."
+	if line != want {
+		t.Fatalf("coverage line = %q, want %q", line, want)
 	}
-	if spans[0].Recorded != "recorded" || spans[0].Label != "08:00 to 08:45" {
-		t.Fatalf("first span = %+v", spans[0])
+	if strings.Count(line, " to ") != 3 {
+		t.Fatalf("the line named %d spans, want a bounded three", strings.Count(line, " to "))
 	}
-	if spans[1].Recorded != "gap" || spans[1].Label != "08:45 to 10:00" {
-		t.Fatalf("gap span = %+v", spans[1])
-	}
-	if spans[2].Recorded != "recorded" || spans[2].Label != "10:00 to 10:45" {
-		t.Fatalf("last span = %+v", spans[2])
-	}
-	if spans[1].Width <= spans[0].Width {
-		t.Fatalf("gap width %.2f is not wider than a 45 minute span %.2f", spans[1].Width, spans[0].Width)
-	}
-	if spans := buildPlaybackRailSpans(nil, start, end, dayStart); len(spans) != 0 {
-		t.Fatalf("empty intervals returned %d spans", len(spans))
+	if line := playbackCoverageLine(nil, dayStart); line != "" {
+		t.Fatalf("an empty union produced %q", line)
 	}
 }
 
@@ -1150,5 +1190,141 @@ func TestPlaybackMediaStartUsesTheCoveringSegment(t *testing.T) {
 	start := playbackMediaStart(long, playbackStart(t, time.UTC, 2026, 11, 14, 11, 58), windowEnd)
 	if got := windowEnd - start; got != playbackMediaMaxWindow {
 		t.Fatalf("media window = %d seconds, want the %d second ceiling", got, playbackMediaMaxWindow)
+	}
+}
+
+// TestRecordingsWallLayoutReturnsToTheMinute proves the recordings wall's
+// layout picker is the live wall's form plus the page's return target: a layout
+// change is a server round trip that lands back on the canonical recordings URL
+// with the same day and minute.
+func TestRecordingsWallLayoutReturnsToTheMinute(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14,
+		playbackCameraSeed{ID: "front_door", Name: "Front door"},
+		playbackCameraSeed{ID: "back_yard", Name: "Back yard"},
+	)
+	server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+	disableRedirects(client)
+	dayStart := playbackStart(t, time.UTC, 2026, 11, 14, 0, 0)
+	dayEnd := playbackStart(t, time.UTC, 2026, 11, 15, 0, 0)
+	at := playbackStart(t, time.UTC, 2026, 11, 14, 10, 30)
+	next := playbackSeekURL("2026-11-14", dayStart, dayEnd, at)
+
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/ui/live/layout",
+		strings.NewReader(url.Values{"layout": {"6"}, "next": {next}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	_ = readBody(t, response)
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("layout POST status = %d, want 303", response.StatusCode)
+	}
+	if location := response.Header.Get("Location"); location != next {
+		t.Fatalf("layout POST landed on %q, want the recordings minute %q", location, next)
+	}
+	var saved *http.Cookie
+	for _, cookie := range response.Cookies() {
+		if cookie.Name == liveLayoutCookieName && cookie.Value != "" {
+			saved = cookie
+		}
+	}
+	if saved == nil {
+		t.Fatal("layout POST did not save the layout cookie")
+	}
+	stored, err := url.ParseQuery(saved.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if layout := stored.Get("p"); layout != "6" {
+		t.Fatalf("saved layout = %q, want 6 from the single layout field", layout)
+	}
+}
+
+// TestRecordingsWallPaneReturnsToTheMinute proves a camera swap on one pane
+// keeps the minute through the same validator the layout form uses.
+func TestRecordingsWallPaneReturnsToTheMinute(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14,
+		playbackCameraSeed{ID: "front_door", Name: "Front door"},
+		playbackCameraSeed{ID: "back_yard", Name: "Back yard"},
+	)
+	server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+	disableRedirects(client)
+	dayStart := playbackStart(t, time.UTC, 2026, 11, 14, 0, 0)
+	dayEnd := playbackStart(t, time.UTC, 2026, 11, 15, 0, 0)
+	at := playbackStart(t, time.UTC, 2026, 11, 14, 10, 30)
+	next := playbackSeekURL("2026-11-14", dayStart, dayEnd, at)
+
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/ui/live/pane",
+		strings.NewReader(url.Values{
+			"pane": {"2"}, "action": {"camera"}, "camera": {"back_yard"}, "next": {next},
+		}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	_ = readBody(t, response)
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("pane POST status = %d, want 303", response.StatusCode)
+	}
+	if location := response.Header.Get("Location"); location != next {
+		t.Fatalf("pane POST landed on %q, want the recordings minute %q", location, next)
+	}
+}
+
+// TestRecordingsWallNextRejectsForeignTargets keeps the return target to the
+// canonical recordings URL. A next that names another destination, carries an
+// unknown parameter, or holds a value the page cannot read falls back to live,
+// never to an open redirect.
+func TestRecordingsWallNextRejectsForeignTargets(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14,
+		playbackCameraSeed{ID: "front_door", Name: "Front door"},
+	)
+	server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+	disableRedirects(client)
+	dayStart := playbackStart(t, time.UTC, 2026, 11, 14, 0, 0)
+	dayEnd := playbackStart(t, time.UTC, 2026, 11, 15, 0, 0)
+	good := playbackSeekURL("2026-11-14", dayStart, dayEnd, dayStart+10*3600)
+	cases := map[string]string{
+		"absolute url":     "https://evil.example/ui/recordings?day=2026-11-14&at=1",
+		"network path":     "//evil.example" + good,
+		"another page":     "/ui/status",
+		"live page":        "/ui/live",
+		"unknown param":    good + "&next=/ui/live",
+		"unreadable day":   "/ui/recordings?day=not-a-day",
+		"unreadable at":    "/ui/recordings?day=2026-11-14&at=soon",
+		"unreadable start": "/ui/recordings?day=2026-11-14&start=abc",
+		"fragment":         good + "#recorded",
+	}
+	for name, next := range cases {
+		t.Run(name, func(t *testing.T) {
+			request, err := http.NewRequest(http.MethodPost, server.URL+"/ui/live/layout",
+				strings.NewReader(url.Values{"layout": {"4"}, "next": {next}}.Encode()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			_ = readBody(t, response)
+			if response.StatusCode != http.StatusSeeOther {
+				t.Fatalf("layout POST status = %d, want 303", response.StatusCode)
+			}
+			if location := response.Header.Get("Location"); location != BasePath+"/live" {
+				t.Fatalf("next %q landed on %q, want the live wall", next, location)
+			}
+		})
 	}
 }

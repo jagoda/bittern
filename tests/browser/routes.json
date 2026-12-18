@@ -167,6 +167,12 @@
     "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
+    "variant": "starved"
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
     "variant": "seek-back",
     "actions": [
       {
@@ -185,8 +191,84 @@
     "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
+    "variant": "wall-layout",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=4&t=front_door&t=driveway&t=side_gate&t=back_garden&q=&q=&q=&q=",
+        "path": "/ui"
+      },
+      {
+        "action": "submit",
+        "selector": "[data-live-layout-form] button[name='layout'][value='6']"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "wall-camera",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=4&t=front_door&q=",
+        "path": "/ui"
+      },
+      {
+        "action": "choose",
+        "selector": "[data-playback-pane='1'] select[name='camera']",
+        "value": "driveway"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "wall-spare",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=4&t=front_door&t=driveway&q=&q=",
+        "path": "/ui"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
+    "variant": "wall-hidden",
+    "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=1&t=front_door&t=driveway&t=side_gate&t=back_garden&q=&q=&q=&q=",
+        "path": "/ui"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
     "variant": "paused",
     "actions": [
+      {
+        "action": "cookie",
+        "selector": "body",
+        "name": "bittern_live_layout",
+        "value": "p=4&t=front_door&t=driveway&t=side_gate&t=back_garden&q=&q=&q=&q=",
+        "path": "/ui"
+      },
       {
         "action": "pause",
         "selector": "#recordings-play"

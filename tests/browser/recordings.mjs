@@ -5,6 +5,10 @@
 // cursor, one transport, one media clock, one coverage track, the pane states,
 // and the media requests the player actually made.
 
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import {
   PLAYBACK_DAY,
   PLAYBACK_EARLY_AT,
@@ -26,6 +30,8 @@ const PLAYBACK_TOKENS = {
   PLAYBACK_STALL_AT,
 };
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCREENSHOT_DIR = path.resolve(HERE, "../../build/ui-screenshots");
 const PLAYER_SCRIPT = /playback\.js(?:\?|$)/;
 const CLOCK_FORMAT = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
@@ -66,7 +72,7 @@ async function readRecordingsState(page) {
     const word = document.getElementById("playback-transport-state");
     const wall = document.getElementById("playback-grid");
     const coverage = document.getElementById("playback-coverage");
-    const details = document.querySelector(".playback-details");
+    const coverageLine = document.querySelector(".playback-coverage-line");
     const retention = document.querySelector(".recordings-retention");
     const problem = document.getElementById("playback-problem");
     const selected = document.getElementById("playback-day");
@@ -94,8 +100,12 @@ async function readRecordingsState(page) {
       ),
       problem: problem ? problem.textContent.trim() : "",
       problemVisible: Boolean(problem && !problem.hidden),
-      detailsOpen: Boolean(details && details.open),
-      details: details ? details.textContent.replace(/\s+/g, " ").trim() : "",
+      coverageLine: coverageLine
+        ? coverageLine.textContent.replace(/\s+/g, " ").trim()
+        : "",
+      hasCoverageDetails: Boolean(
+        document.querySelector(".playback-details, #playback-grid details.disclosure"),
+      ),
       retention: retention ? retention.textContent.replace(/\s+/g, " ").trim() : "",
       edges: Array.from(document.querySelectorAll(".playback-coverage-edge")).map(
         (edge) => edge.textContent.trim(),
@@ -130,13 +140,17 @@ async function readRecordingsState(page) {
             top: gridRect.top,
             width: gridRect.width,
             height: gridRect.height,
-            detailsAfter:
-              details && wall
-                ? Boolean(
-                    wall.compareDocumentPosition(details) &
-                      Node.DOCUMENT_POSITION_FOLLOWING,
-                  )
-                : false,
+            slots: wall.querySelectorAll("[data-playback-pane]").length,
+            visiblePanes: wall.querySelectorAll("[data-playback-pane]:not([hidden])")
+              .length,
+            hiddenPanes: wall.querySelectorAll("[data-playback-pane][hidden]").length,
+            placeholders: wall.querySelectorAll('[data-live-placeholder="true"]').length,
+            cameraForms: wall.querySelectorAll("[data-live-camera-form]").length,
+            layoutForms: document.querySelectorAll("[data-live-layout-form]").length,
+            layoutButtons: document.querySelectorAll(
+              "[data-live-layout-form] button[name='layout']",
+            ).length,
+            layoutValue: wall.getAttribute("data-live-layout-value"),
           }
         : null,
       videos: wall
@@ -208,6 +222,22 @@ async function waitForMediaRequest(frigate, predicate, timeout = 10_000) {
   return false;
 }
 
+// readMediaCameras reads the recorded media requests this document made. A
+// hidden slot must not open an HLS session, so its camera never appears here;
+// the resource timing entries belong to the current document, so a page before
+// an action's reload cannot leak in.
+async function readMediaCameras(page) {
+  return page.evaluate(() => {
+    const cameras = new Set();
+    for (const entry of performance.getEntriesByType("resource")) {
+      if (!entry.name.includes("/ui/recordings/media/")) continue;
+      const parts = new URL(entry.name).pathname.split("/");
+      if (parts.length > 4) cameras.add(decodeURIComponent(parts[4]));
+    }
+    return [...cameras].sort();
+  });
+}
+
 async function readPlayingMedia(page) {
   return page.evaluate(() => {
     const playing = Array.from(document.querySelectorAll("video")).filter(
@@ -229,30 +259,76 @@ async function readPlayingMedia(page) {
 }
 
 // The clock must be the media's own position: the loaded segment's start
-// instant plus currentTime. The test reads the video and the readout in the
-// same page evaluation so a real advance cannot mask a stale UI value.
+// instant plus the media time of a frame the browser actually presented. The
+// test waits for one presented frame and reads the readout after it, so a
+// media clock that runs ahead of the picture cannot pass by moving both sides
+// of the comparison.
 async function assertClockFollowsMedia(page, result, label) {
-  const reading = await page.evaluate(() => {
+  const reading = await page.evaluate(async () => {
     const clock = document.getElementById("playback-clock");
-    const videos = Array.from(document.querySelectorAll("[data-playback-camera]"))
-      .map((pane) => {
-        const video = pane.querySelector("video");
-        return {
-          state: pane.getAttribute("data-playback-state"),
-          mediaStart: Number(pane.getAttribute("data-playback-media-start") || 0),
-          currentTime: video ? video.currentTime : -1,
-          paused: video ? video.paused : true,
-          ended: video ? video.ended : false,
-        };
-      })
-      .filter((video) => video.state === "playing" && !video.paused && !video.ended);
+    const pane = Array.from(document.querySelectorAll("[data-playback-camera]")).find(
+      (element) => {
+        const video = element.querySelector("video");
+        return (
+          element.getAttribute("data-playback-state") === "playing" &&
+          video &&
+          !video.paused &&
+          !video.ended
+        );
+      },
+    );
+    if (!pane) {
+      return {
+        clock: clock ? clock.textContent.trim() : "",
+        hasPane: false,
+        presented: null,
+      };
+    }
+    const video = pane.querySelector("video");
+    let presented = null;
+    if (typeof video.requestVideoFrameCallback === "function") {
+      presented = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 1500);
+        video.requestVideoFrameCallback((now, metadata) => {
+          clearTimeout(timer);
+          resolve({ mediaTime: metadata.mediaTime });
+        });
+      });
+    }
     return {
       clock: clock ? clock.textContent.trim() : "",
-      media: videos.map((video) => video.mediaStart + video.currentTime),
+      mediaStart: Number(pane.getAttribute("data-playback-media-start") || 0),
+      presented: presented || video.__checkLastPresented || null,
+      currentTime: video.currentTime,
+      hasPane: true,
+      canReportFrames: typeof video.requestVideoFrameCallback === "function",
+      state: pane.getAttribute("data-playback-state"),
+      paused: video.paused,
+      ended: video.ended,
+      readyState: video.readyState,
+      quality:
+        typeof video.getVideoPlaybackQuality === "function"
+          ? video.getVideoPlaybackQuality().totalVideoFrames
+          : -1,
     };
   });
-  if (!reading.clock || reading.media.length === 0) return;
-  const want = clockFor(reading.media[0]);
+  if (!reading.clock || !reading.hasPane) return;
+  if (!reading.presented && reading.canReportFrames) {
+    result.failures.push(
+      `${label}: no presented frame arrived for the clock check, so the readout cannot follow the picture ` +
+        `(state ${reading.state}, paused ${reading.paused}, ended ${reading.ended}, ` +
+        `readyState ${reading.readyState}, frames ${reading.quality})`,
+    );
+    return;
+  }
+  const mediaTime = reading.presented
+    ? reading.presented.mediaTime
+    : reading.currentTime;
+  if (!isFinite(mediaTime)) {
+    result.failures.push(`${label}: the presented frame carried no media time`);
+    return;
+  }
+  const want = clockFor(reading.mediaStart + mediaTime);
   let difference = 0;
   try {
     const [wantHour, wantMinute] = want.split(":").map(Number);
@@ -264,7 +340,7 @@ async function assertClockFollowsMedia(page, result, label) {
   }
   if (Math.abs(difference) > 1) {
     result.failures.push(
-      `${label}: the readout ${JSON.stringify(reading.clock)} is not the media clock ` +
+      `${label}: the readout ${JSON.stringify(reading.clock)} is not the presented frame's clock ` +
         `${JSON.stringify(want)} (${difference} minute difference)`,
     );
   }
@@ -311,6 +387,29 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
       () =>
         document.getElementById("playback-transport-state")?.textContent.trim() ===
         "End of recording",
+      null,
+      { timeout: 25_000 },
+    );
+    return;
+  }
+  if (variant === "starved") {
+    await page.waitForFunction(
+      () => {
+        const word = document.getElementById("playback-transport-state");
+        const note = Array.from(
+          document.querySelectorAll("[data-playback-showing]"),
+        ).find(
+          (element) =>
+            element.getClientRects().length > 0 &&
+            window.getComputedStyle(element).visibility !== "hidden",
+        );
+        return (
+          word &&
+          word.textContent.trim() === "Picture not keeping up" &&
+          note &&
+          /picture is not keeping up/.test(note.textContent)
+        );
+      },
       null,
       { timeout: 25_000 },
     );
@@ -613,21 +712,24 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if (await page.locator("#playback-controls").isVisible()) {
       result.failures.push("the no-JavaScript page still shows the rail form");
     }
+    if (await page.locator("[data-live-overlay-panel]").isVisible()) {
+      result.failures.push("the no-JavaScript page still shows the wall layout picker");
+    }
     return;
   }
 
   if (["playing", "paused", "ended", "gap", "layout-gap", "minute-gap", "scrubbing", "time-entry", "seek-back"].includes(variant)) {
     checkCoverage(state, result, variant);
     checkHeightBudget(state, page, result, variant);
-    if (state.grid && !state.grid.detailsAfter) {
-      result.failures.push(`${variant}: the exact ranges disclosure is not below the picture`);
+    if (state.hasCoverageDetails) {
+      result.failures.push(`${variant}: the coverage disclosure twistie still exists`);
     }
-    if (state.detailsOpen) {
-      result.failures.push(`${variant}: the exact ranges disclosure starts open`);
+    if ((await page.locator(".playback-coverage-line a").count()) !== 0) {
+      result.failures.push(`${variant}: the coverage line still carries a second inline link`);
     }
-    if (!state.details.includes("Recorded coverage across all cameras")) {
+    if (!state.coverageLine.includes("Recorded coverage")) {
       result.failures.push(
-        `${variant}: the disclosure does not name the all-camera coverage`,
+        `${variant}: the page has no bounded coverage line (${JSON.stringify(state.coverageLine)})`,
       );
     }
     if (!state.retention.includes("Recordings are kept for up to 14 days.")) {
@@ -653,10 +755,10 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
   }
 
   if (variant === "playing") {
-    const text = state.details;
-    if (!text.includes("08:00 to 11:00, 3 hours recorded")) {
+    const text = state.coverageLine;
+    if (!text.includes("08:00 to 11:00, 3 hours")) {
       result.failures.push(
-        `the four-camera union is ${JSON.stringify(text)} instead of 08:00 to 11:00, 3 hours recorded`,
+        `the four-camera union is ${JSON.stringify(text)} instead of 08:00 to 11:00, 3 hours`,
       );
     }
     if (state.edges.join(" ") !== "08:00 11:00") {
@@ -724,6 +826,69 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
         .map((video) => `${video.camera}@${video.mediaStart}:${video.currentTime.toFixed(1)}`)
         .join(", ")}`,
     );
+  }
+
+  if (variant === "starved") {
+    const readStarved = () =>
+      page.evaluate(() => {
+        const word = document.getElementById("playback-transport-state");
+        const clock = document.getElementById("playback-clock");
+        const pane = Array.from(document.querySelectorAll("[data-playback-camera]")).find(
+          (element) => element.getAttribute("data-playback-state") === "playing",
+        );
+        const video = pane ? pane.querySelector("video") : null;
+        const note = Array.from(document.querySelectorAll("[data-playback-showing]")).find(
+          (element) =>
+            element.getClientRects().length > 0 &&
+            window.getComputedStyle(element).visibility !== "hidden",
+        );
+        const quality =
+          video && typeof video.getVideoPlaybackQuality === "function"
+            ? video.getVideoPlaybackQuality()
+            : null;
+        return {
+          word: word ? word.textContent.trim() : "",
+          clock: clock ? clock.textContent.trim() : "",
+          note: note ? note.textContent.trim() : "",
+          currentTime: video ? video.currentTime : -1,
+          frames: quality ? quality.totalVideoFrames : -1,
+        };
+      });
+    const before = await readStarved();
+    await sleep(1500);
+    const after = await readStarved();
+    if (before.word === "Playing" || after.word === "Playing") {
+      result.failures.push("the starved picture still says Playing");
+    }
+    if (after.word !== "Picture not keeping up") {
+      result.failures.push(
+        `the starved picture says ${JSON.stringify(after.word)} instead of ` +
+          `"Picture not keeping up"`,
+      );
+    }
+    if (
+      !before.note.includes("picture is not keeping up") ||
+      !/(frame|frames) per second/.test(before.note)
+    ) {
+      result.failures.push(
+        `the starved pane does not name the picture and its rate: ${JSON.stringify(before.note)}`,
+      );
+    }
+    if (!(after.currentTime > before.currentTime + 0.5)) {
+      result.failures.push(
+        "the starved fixture's media clock did not advance, so the clock and picture split was not exercised",
+      );
+    }
+    if (before.frames !== after.frames) {
+      result.failures.push(
+        "the starved fixture's frame report moved, so it is not a frozen picture",
+      );
+    }
+    if (before.clock !== after.clock) {
+      result.failures.push(
+        `the readout moved from ${before.clock} to ${after.clock} with no presented frames`,
+      );
+    }
   }
 
   if (variant === "ended") {
@@ -860,19 +1025,34 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     result.failures.push(`the recordings page shows ${transports} transport rows`);
   }
 
-  const paneFocus = await page.evaluate(() => {
-    const selector = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
+  // A recorded pane's only controls are its picture and the live wall's
+  // per-pane camera chooser. It carries no transport: the wall has one.
+  const paneControls = await page.evaluate(() => {
+    const selector =
+      "a[href], button, input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])";
     return Array.from(document.querySelectorAll("[data-playback-camera]")).flatMap((pane) =>
       Array.from(pane.querySelectorAll(selector)).map((control) => {
         const tag = control.tagName.toLowerCase();
-        const id = control.id ? `#${control.id}` : "";
-        return `${tag}${id} in ${pane.getAttribute("data-playback-camera")}`;
+        return {
+          control:
+            tag === "video"
+              ? "video"
+              : control.closest("[data-live-pane-overlay]")
+                ? "camera chooser"
+                : tag,
+          pane: pane.getAttribute("data-playback-camera"),
+        };
       }),
     );
   });
-  const unexpectedFocus = paneFocus.filter((control) => !control.startsWith("video in "));
+  const unexpectedFocus = paneControls.filter(
+    (control) => control.control !== "video" && control.control !== "camera chooser",
+  );
   if (unexpectedFocus.length > 0) {
-    result.failures.push(`a recorded pane carries its own control: ${unexpectedFocus.join(", ")}`);
+    result.failures.push(
+      "a recorded pane carries a control that is not its camera chooser: " +
+        unexpectedFocus.map((control) => `${control.control} in ${control.pane}`).join(", "),
+    );
   }
   if (
     state.videos
@@ -956,6 +1136,193 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     if (!unavailablePane || unavailablePane.state !== "unavailable") {
       result.failures.push(
         `the side_gate pane is ${unavailablePane ? unavailablePane.state : "missing"} instead of unavailable`,
+      );
+    }
+  }
+
+  if (variant === "wall-layout") {
+    const urlAt = new URL(page.url()).searchParams.get("at") || "";
+    if (urlAt !== PLAYBACK_PLAY_AT) {
+      result.failures.push(
+        `the layout change lost the minute: at=${urlAt || "absent"} instead of ${PLAYBACK_PLAY_AT}`,
+      );
+    }
+    if (!state.grid) {
+      result.failures.push("the layout change rendered no wall");
+    } else {
+      if (state.grid.visiblePanes !== 6) {
+        result.failures.push(
+          `the six-pane layout shows ${state.grid.visiblePanes} visible panes`,
+        );
+      }
+      if (state.grid.layoutValue !== "6") {
+        result.failures.push(
+          `the stored layout is ${state.grid.layoutValue || "absent"} instead of 6`,
+        );
+      }
+      if (state.grid.placeholders !== 2) {
+        result.failures.push(
+          `the six-pane layout has ${state.grid.placeholders} spare cells instead of 2`,
+        );
+      }
+      if (state.grid.layoutForms !== 1 || state.grid.layoutButtons < 7) {
+        result.failures.push("the wall lost its layout picker");
+      }
+    }
+    if (state.cursor !== PLAYBACK_PLAY_AT) {
+      result.failures.push(
+        `the wall cursor is ${state.cursor || "absent"} after the layout change`,
+      );
+    }
+    if (state.clock !== clockFor(Number(PLAYBACK_PLAY_AT))) {
+      result.failures.push(
+        `the readout is ${JSON.stringify(state.clock)} after the layout change`,
+      );
+    }
+  }
+
+  if (variant === "wall-camera") {
+    const urlAt = new URL(page.url()).searchParams.get("at") || "";
+    if (urlAt !== PLAYBACK_PLAY_AT) {
+      result.failures.push(
+        `the camera change lost the minute: at=${urlAt || "absent"} instead of ${PLAYBACK_PLAY_AT}`,
+      );
+    }
+    const pane = await page.evaluate(() => {
+      const element = document.querySelector('[data-playback-pane="1"]');
+      return {
+        camera: element ? element.getAttribute("data-camera-id") : "",
+        name: element ? element.getAttribute("data-camera-name") : "",
+        placeholder: Boolean(element && element.querySelector("[data-live-placeholder]")),
+        chooser: Boolean(element && element.querySelector("[data-live-camera-form]")),
+      };
+    });
+    if (pane.camera !== "driveway" || pane.name !== "Driveway") {
+      result.failures.push(
+        `pane 1 is ${JSON.stringify(pane.name || pane.camera || "missing")} instead of Driveway`,
+      );
+    }
+    if (!pane.chooser) {
+      result.failures.push("the changed pane has no camera chooser to change it again");
+    }
+    if (state.grid && state.grid.visiblePanes !== 4) {
+      result.failures.push(
+        `the four-pane layout shows ${state.grid.visiblePanes} visible panes`,
+      );
+    }
+    if (state.clock !== clockFor(Number(PLAYBACK_PLAY_AT))) {
+      result.failures.push(
+        `the readout is ${JSON.stringify(state.clock)} after the camera change`,
+      );
+    }
+
+    // The glyph must be the select's hit area, not a decorative overlay: a real
+    // pointer click has to land on the native select and give it focus, which is
+    // also where the platform camera chooser opens. No keyboard, no script.
+    const glyph = page
+      .locator('[data-playback-pane="1"] .live-camera-choice')
+      .first();
+    await glyph.scrollIntoViewIfNeeded();
+    const glyphBox = await glyph.boundingBox();
+    if (!glyphBox) {
+      result.failures.push("the pane camera glyph has no box to click");
+    } else {
+      await page.mouse.click(
+        glyphBox.x + glyphBox.width / 2,
+        glyphBox.y + glyphBox.height / 2,
+      );
+      const reachable = await page.evaluate(() => {
+        const pane = document.querySelector('[data-playback-pane="1"]');
+        const select = pane ? pane.querySelector('select[name="camera"]') : null;
+        return {
+          tag: document.activeElement ? document.activeElement.tagName : "",
+          focused: Boolean(select && document.activeElement === select),
+          chooser: Boolean(
+            document.activeElement &&
+              document.activeElement.closest &&
+              document.activeElement.closest("[data-live-camera-form]"),
+          ),
+        };
+      });
+      if (!reachable.focused) {
+        result.failures.push(
+          `the pane camera glyph did not give the native select focus ` +
+            `(${JSON.stringify(reachable)}); the glyph is not the select hit area`,
+        );
+      } else {
+        (result.notes ||= []).push(
+          "a pointer click on the pane camera glyph focused its native select",
+        );
+      }
+      await page.keyboard.press("Escape");
+    }
+  }
+
+  if (variant === "wall-spare") {
+    if (!state.grid) {
+      result.failures.push("the two-camera wall rendered no wall");
+    } else {
+      if (state.grid.slots !== 16) {
+        result.failures.push(`the wall rendered ${state.grid.slots} slots instead of 16`);
+      }
+      if (state.grid.visiblePanes !== 4) {
+        result.failures.push(
+          `the four-pane wall shows ${state.grid.visiblePanes} visible panes`,
+        );
+      }
+      if (state.grid.placeholders !== 2) {
+        result.failures.push(
+          `the two-camera wall shows ${state.grid.placeholders} placeholders instead of 2`,
+        );
+      }
+      if (state.grid.cameraForms !== 4) {
+        result.failures.push(
+          `the wall has ${state.grid.cameraForms} pane camera choosers instead of one per visible pane`,
+        );
+      }
+      if (state.grid.layoutForms !== 1 || state.grid.layoutButtons !== 7) {
+        result.failures.push("the two-camera wall has no complete layout picker");
+      }
+    }
+    const placeholder = await page
+      .locator('[data-live-placeholder="true"]')
+      .first()
+      .innerText()
+      .catch(() => "");
+    if (!placeholder.includes("Choose camera")) {
+      result.failures.push(
+        `the spare cell does not say how to add a camera: ${JSON.stringify(placeholder)}`,
+      );
+    }
+  }
+
+  if (variant === "wall-hidden") {
+    if (!state.grid) {
+      result.failures.push("the hidden-slot wall rendered no wall");
+    } else {
+      if (state.grid.slots !== 16) {
+        result.failures.push(`the wall rendered ${state.grid.slots} slots instead of 16`);
+      }
+      if (state.grid.visiblePanes !== 1) {
+        result.failures.push(
+          `the one-pane wall shows ${state.grid.visiblePanes} visible panes`,
+        );
+      }
+      if (state.grid.hiddenPanes !== 15) {
+        result.failures.push(
+          `the one-pane wall keeps ${state.grid.hiddenPanes} hidden slots instead of 15`,
+        );
+      }
+    }
+    const requested = await readMediaCameras(page);
+    if (requested.join(",") !== "front_door") {
+      result.failures.push(
+        `the hidden slots requested recorded media for ${JSON.stringify(requested)} instead of only front_door`,
+      );
+    }
+    if (state.videos.length !== 1) {
+      result.failures.push(
+        `the one-pane wall attached ${state.videos.length} players instead of 1`,
       );
     }
   }
@@ -1100,7 +1467,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
 
   if (
     hasPlayer &&
-    ["playing", "paused", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back"].includes(
+    ["playing", "paused", "starved", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back"].includes(
       variant,
     )
   ) {
@@ -1143,4 +1510,99 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
       }
     }
   }
+}
+
+// The two-camera appliance is a different daemon, so this check runs against
+// the live fixture server instead of a route manifest entry. It proves the wall
+// a two-camera owner sees: the auto layout is four, two cells are real panes and
+// two are spare cells with live's placeholder, every visible pane keeps its
+// camera chooser, and the layout picker offers all seven choices.
+export async function runRecordingsTwoCameraCheck({ browser, baseURL, adminPassword }) {
+  const failures = [];
+  await mkdir(SCREENSHOT_DIR, { recursive: true });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    timezoneId: PLAYBACK_ZONE,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${baseURL}/ui/login`, { waitUntil: "load" });
+    await page.fill("#login-username", "admin");
+    await page.fill("#login-password", adminPassword);
+    await Promise.all([
+      page.waitForURL(
+        (url) => ["/ui/wizard", "/ui/live", "/ui/status"].includes(url.pathname),
+        { timeout: 15_000 },
+      ),
+      page.click("button[type='submit']"),
+    ]);
+    await page.goto(
+      `${baseURL}/ui/recordings?day=${PLAYBACK_RECORDED_DAY}&at=${PLAYBACK_PLAY_AT}`,
+      { waitUntil: "load", timeout: 15_000 },
+    );
+    await page.locator("#playback-grid").waitFor({ state: "visible", timeout: 15_000 });
+    const state = await page.evaluate(() => ({
+      slots: document.querySelectorAll("[data-playback-pane]").length,
+      visible: document.querySelectorAll("[data-playback-pane]:not([hidden])").length,
+      occupied: document.querySelectorAll(
+        '[data-playback-pane][data-live-occupied="true"]',
+      ).length,
+      placeholders: document.querySelectorAll('[data-live-placeholder="true"]').length,
+      placeholderText:
+        document.querySelector("[data-live-placeholder]")?.textContent.replace(/\s+/g, " ").trim() ||
+        "",
+      choosers: document.querySelectorAll("[data-live-camera-form]").length,
+      layoutForms: document.querySelectorAll("[data-live-layout-form]").length,
+      layoutButtons: document.querySelectorAll(
+        "[data-live-layout-form] button[name='layout']",
+      ).length,
+      layoutValue: document
+        .getElementById("playback-grid")
+        ?.getAttribute("data-live-layout-value"),
+      names: Array.from(
+        document.querySelectorAll('[data-playback-pane][data-live-occupied="true"]'),
+      ).map((pane) => pane.getAttribute("data-camera-name")),
+    }));
+    if (state.slots !== 16) {
+      failures.push(`two-camera wall: ${state.slots} slots rendered instead of 16`);
+    }
+    if (state.visible !== 4) {
+      failures.push(`two-camera wall: ${state.visible} visible panes instead of 4`);
+    }
+    if (state.occupied !== 2) {
+      failures.push(`two-camera wall: ${state.occupied} occupied panes instead of 2`);
+    }
+    if (state.placeholders !== 2) {
+      failures.push(
+        `two-camera wall: ${state.placeholders} spare-cell placeholders instead of 2`,
+      );
+    }
+    if (!state.placeholderText.includes("Choose camera")) {
+      failures.push(
+        `two-camera wall: the spare cell does not say how to add a camera (${JSON.stringify(state.placeholderText)})`,
+      );
+    }
+    if (state.choosers !== 4) {
+      failures.push(
+        `two-camera wall: ${state.choosers} pane camera choosers instead of one per visible pane`,
+      );
+    }
+    if (state.layoutForms !== 1 || state.layoutButtons !== 7) {
+      failures.push("two-camera wall: the layout picker is missing or incomplete");
+    }
+    if (state.names.join(",") !== "Front door,Driveway") {
+      failures.push(
+        `two-camera wall: the occupied panes are ${JSON.stringify(state.names)} instead of the two cameras`,
+      );
+    }
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, "recordings-two-cameras-1280x800.png"),
+      fullPage: true,
+    });
+  } catch (error) {
+    failures.push(`two-camera wall check could not finish: ${error.message}`);
+  } finally {
+    await context.close();
+  }
+  return failures;
 }

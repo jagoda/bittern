@@ -8,6 +8,11 @@
 
   var OPENING_TIMEOUT = 12000;
   var STALL_TIMEOUT = 10000;
+  // The picture can starve while the media clock, driven by the audio track,
+  // keeps running at 1x. Below three presented frames per second over a four
+  // second window, the pane says so instead of claiming to play.
+  var STARVE_WINDOW = 4000;
+  var STARVE_FPS = 3;
 
   // The recordings day is the viewer's local day. Before a player starts, make
   // sure the server rendered this day with the browser's own IANA zone and with
@@ -20,7 +25,38 @@
 
   var form = document.getElementById("playback-controls");
   var grid = document.getElementById("playback-grid");
-  if (!form || !grid) return;
+  if (!grid) return;
+  var overlay = document.querySelector("[data-live-overlay-panel]");
+
+  // The camera chooser is live's form: a camera glyph over the native select.
+  // With script running a change is the submit, so the no-JavaScript "Use this
+  // camera" button is hidden and the pane overlay stays one glyph tall. Without
+  // script the button remains the submit path.
+  Array.prototype.forEach.call(
+    document.querySelectorAll("[data-live-camera-form]"),
+    function (cameraForm) {
+      Array.prototype.forEach.call(
+        cameraForm.querySelectorAll("[data-live-inline-hide]"),
+        function (control) {
+          control.hidden = true;
+        },
+      );
+      var select = cameraForm.querySelector("[data-live-camera-select]");
+      if (!select) return;
+      select.addEventListener("change", function () {
+        cameraForm.submit();
+      });
+    },
+  );
+
+  if (!form) {
+    // Every visible pane is empty, so there is no rail or transport, but the
+    // wall still carries live's placeholders and camera choosers. The forms are
+    // the no-JavaScript path, so showing the wall is all this script does.
+    grid.hidden = false;
+    if (overlay) overlay.hidden = false;
+    return;
+  }
 
   var reviewLayer = document.getElementById("playback-review");
 
@@ -238,6 +274,13 @@
       player.hls = null;
     }
     if (!player.video) return;
+    if (
+      player.frameRequest &&
+      typeof player.video.cancelVideoFrameCallback === "function"
+    ) {
+      player.video.cancelVideoFrameCallback(player.frameRequest);
+    }
+    player.frameRequest = 0;
     player.video.pause();
     if (!player.usesNative) {
       player.video.removeAttribute("src");
@@ -260,12 +303,129 @@
     player.openingTimer = null;
   }
 
+  // watchFrames records the media time of the last frame the compositor
+  // actually presented. The media clock can run ahead of it: currentTime is
+  // driven by the audio track while a starved decoder delivers almost no
+  // picture. The readout uses this time when the browser exposes it, so the
+  // page cannot claim a minute the picture never reached.
+  function watchFrames(player) {
+    var video = player.video;
+    if (!video || typeof video.requestVideoFrameCallback !== "function") return;
+    function onFrame(now, metadata) {
+      if (player.failed || !player.video) return;
+      if (metadata) {
+        // A frame the compositor presents before a seek completes still
+        // belongs to the old position; the readout must not fall back to it.
+        if (isFinite(metadata.mediaTime) && !player.seekPending) {
+          player.presentedMediaTime = metadata.mediaTime;
+        }
+        if (isFinite(metadata.presentedFrames)) {
+          player.rvfcFrames = metadata.presentedFrames;
+        }
+      }
+      if (typeof player.video.requestVideoFrameCallback === "function") {
+        player.frameRequest = player.video.requestVideoFrameCallback(onFrame);
+      }
+    }
+    player.frameRequest = video.requestVideoFrameCallback(onFrame);
+  }
+
+  // framesPresented is the browser's own count of presented frames. Firefox
+  // and Safari expose no getVideoPlaybackQuality, so the rVFC count is the
+  // fallback; when neither exists the frame test stays off rather than
+  // guessing.
+  function framesPresented(player) {
+    var video = player.video;
+    if (!video) return null;
+    if (typeof video.getVideoPlaybackQuality === "function") {
+      var quality = video.getVideoPlaybackQuality();
+      if (quality && isFinite(quality.totalVideoFrames)) {
+        return quality.totalVideoFrames;
+      }
+    }
+    if (player.rvfcFrames >= 0) return player.rvfcFrames;
+    return null;
+  }
+
+  function starveText(rate) {
+    if (rate < 0.5) {
+      return (
+        "The recording is playing but the picture is not keeping up: " +
+        "under 1 frame per second."
+      );
+    }
+    var rounded = rate < 10 ? Math.round(rate * 10) / 10 : Math.round(rate);
+    var frames = rounded === 1 ? "1 frame" : rounded + " frames";
+    return (
+      "The recording is playing but the picture is not keeping up: about " +
+      frames +
+      " per second."
+    );
+  }
+
+  function markStarved(player, rate) {
+    player.starved = true;
+    if (player.showing) {
+      player.showing.textContent = starveText(rate);
+      player.showing.hidden = false;
+    }
+    if (transport.state === "playing") setStateWord("Picture not keeping up");
+  }
+
+  function clearStarved(player) {
+    if (!player.starved) return;
+    player.starved = false;
+    if (player.showing && !transport.scrubbing) {
+      player.showing.textContent = "";
+      player.showing.hidden = true;
+    }
+    if (transport.state !== "playing") return;
+    // A buffering player owns the waiting word, not this test.
+    if (player.video && player.video.readyState < 3) return;
+    for (var index = 0; index < players.length; index += 1) {
+      if (players[index].starved) return;
+    }
+    setStateWord("Playing");
+  }
+
+  function bufferedAhead(video) {
+    var position = video.currentTime;
+    for (var index = 0; index < video.buffered.length; index += 1) {
+      if (
+        video.buffered.start(index) <= position + 0.25 &&
+        video.buffered.end(index) > position
+      ) {
+        return video.buffered.end(index) - position;
+      }
+    }
+    return 0;
+  }
+
+  function resetProgress(player, now) {
+    var position = player.video ? player.video.currentTime : player.lastProgress;
+    player.lastProgress = position;
+    player.progressSince = now;
+    player.lastFrames = null;
+    player.starveSince = 0;
+    player.starveFrames = 0;
+    player.starveClockStart = position;
+  }
+
   function startProgressWatch(player) {
-    stopProgressWatch(player);
     if (!player.video) return;
+    // A repeated playing event is not evidence that frames moved. Keep the
+    // existing stall and starve windows; only the samples reset them.
+    if (player.progressTimer !== null) return;
     player.lastProgress = player.video.currentTime;
     player.progressSince = Date.now();
     player.progressTick = Date.now();
+    player.lastFrames = null;
+    player.starveSince = 0;
+    player.starveFrames = 0;
+    player.starveClockStart = player.video.currentTime;
+    if (player.presentedMediaTime === null) {
+      player.presentedMediaTime = player.video.currentTime;
+    }
     player.progressTimer = window.setInterval(function () {
       if (player.failed || !player.video) return;
       var now = Date.now();
@@ -274,32 +434,84 @@
       // A suspended or throttled page can jump the wall clock without
       // advancing the video. That is not evidence of a stalled segment, so
       // the window restarts instead of raising a false failure.
-      if (elapsed > 3000) {
-        player.lastProgress = player.video.currentTime;
-        player.progressSince = now;
+      if (elapsed > 3000 || document.hidden) {
+        resetProgress(player, now);
         return;
       }
       if (player.video.paused || player.video.ended) {
-        player.lastProgress = player.video.currentTime;
-        player.progressSince = now;
+        clearStarved(player);
+        resetProgress(player, now);
         return;
       }
-      if (player.video.currentTime > player.lastProgress + 0.05) {
-        player.lastProgress = player.video.currentTime;
+      var position = player.video.currentTime;
+      var frames = framesPresented(player);
+      var frameDelta = 0;
+      if (frames !== null) {
+        if (player.lastFrames === null) {
+          player.lastFrames = frames;
+        } else if (frames > player.lastFrames) {
+          frameDelta = frames - player.lastFrames;
+          player.lastFrames = frames;
+          // Without rVFC the sample position is the last frame the page can
+          // prove was presented; it never advances between frame increases.
+          if (player.rvfcFrames < 0) player.presentedMediaTime = position;
+        } else if (frames < player.lastFrames) {
+          player.lastFrames = frames;
+        }
+      }
+      if (position > player.lastProgress + 0.05) {
+        player.lastProgress = position;
         player.progressSince = now;
+      }
+      if (now - player.progressSince >= STALL_TIMEOUT) {
+        player.failed = true;
+        player.failureKind = "play";
+        var name = player.cameraName;
+        var stoppedText = name
+          ? "The recording from " + name + " stopped playing at " +
+            timeText(playerEpoch(player)) + "."
+          : "The recording stopped playing at " +
+            timeText(playerEpoch(player)) + ".";
+        player.failureText = stoppedText;
+        setPaneState(player, "unavailable", stoppedText);
+        stopPlayer(player);
+        settleIfNothingPlays();
         return;
       }
-      if (now - player.progressSince < STALL_TIMEOUT) return;
-      player.failed = true;
-      player.failureKind = "play";
-      var name = player.cameraName;
-      var stoppedText = name
-        ? "The recording from " + name + " stopped playing at " + timeText(player.mediaStart + player.video.currentTime) + "."
-        : "The recording stopped playing at " + timeText(player.mediaStart + player.video.currentTime) + ".";
-      player.failureText = stoppedText;
-      setPaneState(player, "unavailable", stoppedText);
-      stopPlayer(player);
-      settleIfNothingPlays();
+      // Not a stall yet; the picture test below decides the other way a
+      // recording can stop moving.
+      if (frames === null) return;
+      // No segments arriving is a buffering stall, named by the waiting state
+      // and the stall timer. A starved picture is the other case: the data is
+      // here, the media clock runs, and the frames do not reach the screen.
+      if (player.video.readyState < 3 && bufferedAhead(player.video) < 1) {
+        player.starveSince = 0;
+        player.starveFrames = 0;
+        player.starveClockStart = position;
+        clearStarved(player);
+        return;
+      }
+      if (player.starveSince === 0) {
+        player.starveSince = now;
+        player.starveFrames = 0;
+        player.starveClockStart = position;
+        return;
+      }
+      player.starveFrames += frameDelta;
+      var span = now - player.starveSince;
+      if (span < STARVE_WINDOW) return;
+      var rate = player.starveFrames / (span / 1000);
+      var clockMoved = position - player.starveClockStart;
+      // The media clock is running but the picture is not. A slow but honest
+      // stream (a camera below three frames per second) is not accused.
+      if (clockMoved > (span / 1000) * 0.5 && rate < STARVE_FPS) {
+        markStarved(player, rate);
+      } else {
+        clearStarved(player);
+      }
+      player.starveSince = now;
+      player.starveFrames = 0;
+      player.starveClockStart = position;
     }, 1000);
   }
 
@@ -332,10 +544,22 @@
   }
 
   // currentEpoch is the leader media element's wall clock. There is no second
-  // cursor: the loaded segment's start plus currentTime is the one clock.
+  // cursor: the loaded segment's start plus the last presented frame is the
+  // one clock when the browser reports frames, and currentTime is the fallback
+  // when it does not. A media clock that runs without the picture cannot move
+  // the readout.
+  function playerEpoch(player) {
+    if (!player.video) return player.mediaStart;
+    var presented = player.presentedMediaTime;
+    if (presented === null || !isFinite(presented)) {
+      return player.mediaStart + player.video.currentTime;
+    }
+    return player.mediaStart + presented;
+  }
+
   function currentEpoch() {
     var player = leader();
-    if (player) return player.mediaStart + player.video.currentTime;
+    if (player) return playerEpoch(player);
     return transport.frozen;
   }
 
@@ -432,6 +656,14 @@
     }
     try {
       player.video.currentTime = offset;
+      player.seekPending = true;
+      // The requested position is the best the page can prove until a frame at
+      // it presents. It is a position, never a running clock.
+      player.presentedMediaTime = player.video.currentTime;
+      player.lastFrames = null;
+      player.starveSince = 0;
+      player.starveFrames = 0;
+      player.starveClockStart = player.video.currentTime;
     } catch (error) {
       // The media may not have metadata yet. It seeks on the next ready event.
     }
@@ -580,7 +812,7 @@
     setPaneState(player, "ended");
     if (another) return;
     transport.state = "paused";
-    transport.frozen = minuteEpoch(player.mediaStart + player.video.currentTime);
+    transport.frozen = minuteEpoch(playerEpoch(player));
     setStateWord("End of recording");
     if (playButton) {
       playButton.textContent = "Play";
@@ -710,6 +942,15 @@
       lastProgress: 0,
       progressSince: 0,
       progressTick: 0,
+      lastFrames: null,
+      rvfcFrames: -1,
+      frameRequest: 0,
+      presentedMediaTime: null,
+      seekPending: false,
+      starveSince: 0,
+      starveFrames: 0,
+      starveClockStart: 0,
+      starved: false,
       playRetryUsed: false,
       pendingRetry: false,
     };
@@ -723,6 +964,7 @@
     video.defaultMuted = true;
     video.playsInline = true;
     video.draggable = false;
+    watchFrames(player);
     video.addEventListener("loadeddata", function () {
       mediaReady(player);
     });
@@ -744,6 +986,8 @@
     });
     video.addEventListener("seeked", function () {
       if (player.failed || !player.video) return;
+      player.seekPending = false;
+      player.presentedMediaTime = player.video.currentTime;
       var actual = player.mediaStart + player.video.currentTime;
       if (player === leader()) renderClock(actual);
       if (Math.abs(actual - cursor) > 2 && player.showing) {
@@ -970,6 +1214,7 @@
   if (degraded) degraded.hidden = false;
   if (stateWord) stateWord.hidden = false;
   grid.hidden = false;
+  if (overlay) overlay.hidden = false;
   // Measure only after the form and rail are visible; a hidden form has no
   // width, and a band positioned from zero would never paint.
   layoutReview();
@@ -977,6 +1222,9 @@
   Array.prototype.forEach.call(
     document.querySelectorAll("[data-playback-camera]"),
     function (pane) {
+      // A slot beyond the layout stays in the DOM and keeps its camera, but it
+      // must not open an HLS session the owner cannot see.
+      if (pane.hidden) return;
       var player = attachPlayer(pane);
       if (player) players.push(player);
     },

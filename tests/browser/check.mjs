@@ -20,10 +20,16 @@ import {
   checkRecordingsPage,
   expandPlaybackPath,
   pauseRecordings,
+  runRecordingsTwoCameraCheck,
   waitForRecordingsState,
 } from "./recordings.mjs";
 import { ROUTING_CHECK_COUNT, runRoutingChecks } from "./routing.mjs";
-import { LIVE_APPLIANCE_YAML, PLAYBACK_ZONE, startBitternd } from "./server.mjs";
+import {
+  LIVE_APPLIANCE_YAML,
+  PLAYBACK_ZONE,
+  TWO_CAMERA_APPLIANCE_YAML,
+  startBitternd,
+} from "./server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -69,6 +75,24 @@ const ACTIONS = {
       throw new Error("fill action needs a string value");
     }
     await page.locator(action.selector).first().fill(action.value);
+  },
+  // A pane's camera chooser is live's glyph select: once the script runs, the
+  // change itself is the server round trip, so this action waits for its load.
+  choose: async (page, action) => {
+    if (typeof action.value !== "string") {
+      throw new Error("choose action needs a string value");
+    }
+    const loaded = page.waitForEvent("load", { timeout: ACTION_TIMEOUT });
+    await page.locator(action.selector).first().selectOption(action.value);
+    await loaded;
+  },
+  // Submit a form whose answer is a 303 and a page load. The load listener is
+  // armed first, so a round trip that returns to the same URL (a layout or
+  // camera change at the same minute) is still waited for.
+  submit: async (page, action) => {
+    const loaded = page.waitForEvent("load", { timeout: ACTION_TIMEOUT });
+    await page.locator(action.selector).first().click();
+    await loaded;
   },
   pause: async (page, action, result) => {
     await page.locator(action.selector).first();
@@ -721,6 +745,70 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
         };
       });
     }
+    // The clock check compares the readout with a frame the browser actually
+    // presented. Keep the last presented media time on the element so the
+    // comparison still works when a short fixture ends before the assertion.
+    if (
+      entry.route === "recordings" &&
+      ["playing", "paused", "seek-back", "time-entry"].includes(entry.variant)
+    ) {
+      await page.addInitScript(() => {
+        const watch = (video) => {
+          if (video.__checkFrameWatch) return;
+          video.__checkFrameWatch = true;
+          const loop = (now, metadata) => {
+            if (metadata && typeof metadata.mediaTime === "number") {
+              video.__checkLastPresented = {
+                mediaTime: metadata.mediaTime,
+                presentedFrames: metadata.presentedFrames,
+                at: now,
+              };
+            }
+            if (typeof video.requestVideoFrameCallback === "function") {
+              video.requestVideoFrameCallback(loop);
+            }
+          };
+          video.requestVideoFrameCallback(loop);
+        };
+        const scan = () => document.querySelectorAll("video").forEach(watch);
+        document.addEventListener("DOMContentLoaded", () => {
+          scan();
+          new MutationObserver(scan).observe(document.body, {
+            childList: true,
+            subtree: true,
+          });
+        });
+      });
+    }
+    // A browser that reports no new presented frames while the media clock
+    // keeps running is the reported starvation: the decoder presents almost
+    // nothing while currentTime advances at 1x on the audio track.
+    if (entry.route === "recordings" && entry.variant === "starved") {
+      // addInitScript outlives this entry, so the stub installs on the first
+      // document only. Later recordings entries in the same tab need the real
+      // frame counters.
+      await page.addInitScript(() => {
+        try {
+          if (sessionStorage.getItem("bittern-check-starved-frames") === "done") {
+            return;
+          }
+        } catch (error) {
+          return;
+        }
+        HTMLVideoElement.prototype.getVideoPlaybackQuality = function () {
+          return {
+            totalVideoFrames: 0,
+            droppedVideoFrames: 0,
+            corruptedVideoFrames: 0,
+            creationTime: 0,
+            totalAudioFrames: 0,
+          };
+        };
+        HTMLVideoElement.prototype.requestVideoFrameCallback = function () {
+          return 0;
+        };
+      });
+    }
     await page.goto(target, { waitUntil: "load", timeout: 15_000 });
     await waitForPage(page);
     await runActions(page, entry, result);
@@ -779,6 +867,13 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
   } catch (error) {
     result.failures.push(`could not load the page: ${error.message}`);
   } finally {
+    // The starve stub is installed by an init script that outlives this entry.
+    // Mark the tab so later entries get the browser's real frame counters.
+    if (entry.route === "recordings" && entry.variant === "starved") {
+      await page
+        .evaluate(() => sessionStorage.setItem("bittern-check-starved-frames", "done"))
+        .catch(() => {});
+    }
     if (stopFrigate && server.frigate && !server.frigate.running) {
       await server.frigate.start();
     }
@@ -1161,6 +1256,38 @@ async function main() {
       baseURL: liveServer.baseURL,
       adminPassword: liveServer.adminPassword,
     });
+    // The two-camera recordings wall needs a daemon whose inventory is those
+    // two cameras, so the auto layout's spare cells are the real owner case.
+    let twoCameraFailures = [];
+    let twoCameraServer = null;
+    try {
+      twoCameraServer = await startBitternd({
+        binary,
+        applianceYAML: TWO_CAMERA_APPLIANCE_YAML,
+      });
+      const twoCameraSetup = await browser.newContext();
+      try {
+        const setupPage = await twoCameraSetup.newPage();
+        await setupPage.goto(`${twoCameraServer.baseURL}/ui/setup`, { waitUntil: "load" });
+        await completeSetup(
+          setupPage,
+          twoCameraServer.setupToken,
+          twoCameraServer.adminPassword,
+        );
+      } finally {
+        await twoCameraSetup.close();
+      }
+      twoCameraFailures = await runRecordingsTwoCameraCheck({
+        browser,
+        baseURL: twoCameraServer.baseURL,
+        adminPassword: twoCameraServer.adminPassword,
+      });
+    } finally {
+      if (twoCameraServer) {
+        await twoCameraServer.stop();
+      }
+    }
+    liveFailures.push(...twoCameraFailures);
     if (liveFailures.length > 0) {
       failureCount += liveFailures.length;
       console.log(`FAIL live-view (${LIVE_CHECK_COUNT} player, ceiling and grid checks)`);

@@ -580,6 +580,28 @@ export const LIVE_APPLIANCE_YAML = APPLIANCE_YAML
         rtsp_path: /stream2_sub
 `,
   );
+// The two-camera appliance is the live fixture without the two cameras only
+// the four-camera fixture uses. The recordings wall check runs on it so the
+// spare cells and the layout picker are the wall a two-camera owner sees.
+export const TWO_CAMERA_APPLIANCE_YAML = LIVE_APPLIANCE_YAML
+  .replace(
+    `  - id: side_gate
+    name: Side gate
+    address: 10.77.0.22
+    rtsp_port: 554
+    rtsp_path: /stream3
+`,
+    "",
+  )
+  .replace(
+    `  - id: back_garden
+    name: Back garden
+    address: 10.77.0.23
+    rtsp_port: 554
+    rtsp_path: /stream4
+`,
+    "",
+  );
 export const CAMERA_APPLIANCE_YAML = APPLIANCE_YAML;
 export const NO_CAMERA_APPLIANCE_YAML = APPLIANCE_YAML.replace(
   /cameras:\n(?:  - .*\n(?:    .*\n)*)+/,

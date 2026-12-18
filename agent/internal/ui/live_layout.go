@@ -12,6 +12,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/livestream"
 	"bittern.invalid/agent/internal/render"
+	"bittern.invalid/agent/internal/timezone"
 )
 
 // The live layout is data (ADR 0037 sections 1 and 3). The set of layouts is
@@ -762,6 +763,12 @@ func (h *handler) setLiveLayout(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if redirect := h.safeRecordingsNext(r, r.PostFormValue("next")); redirect != "" {
+		// The recordings wall reuses this form, so a layout change there returns
+		// to the same recorded minute instead of leaving for live.
+		http.Redirect(w, r, redirect, http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, BasePath+"/live", http.StatusSeeOther)
 }
 
@@ -834,6 +841,10 @@ func (h *handler) setLivePane(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if redirect := h.safeRecordingsNext(r, r.PostFormValue("next")); redirect != "" {
+		http.Redirect(w, r, redirect, http.StatusSeeOther)
+		return
+	}
 	if redirect := safeLiveNext(r.PostFormValue("next")); redirect != "" {
 		http.Redirect(w, r, redirect, http.StatusSeeOther)
 		return
@@ -852,6 +863,61 @@ func safeLiveNext(value string) string {
 	}
 	if strings.Contains(value, "..") || strings.Contains(value, "//") || strings.Contains(value, "?") {
 		return ""
+	}
+	return value
+}
+
+// safeRecordingsNext accepts only the canonical recordings URL, with only its
+// day, start, end and at parameters, as the return target of a layout or pane
+// change on the recordings wall. The parameters are read with the same
+// functions the page uses, so a value the page cannot read is refused rather
+// than echoed into a redirect. Everything else, including an absolute URL and
+// a parameter outside those four, is rejected; live's own return target stays
+// safeLiveNext.
+func (h *handler) safeRecordingsNext(r *http.Request, value string) string {
+	if h == nil || r == nil {
+		return ""
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil ||
+		parsed.Opaque != "" || parsed.Fragment != "" {
+		return ""
+	}
+	if parsed.Path != playbackBasePath {
+		return ""
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return ""
+	}
+	for name := range query {
+		switch name {
+		case "day", "start", "end", "at":
+		default:
+			return ""
+		}
+	}
+	zone, _ := playbackViewerZone(r)
+	location := timezone.Load(zone)
+	if _, _, _, ok := playbackRequestedDay(query, h.now(), location); !ok {
+		return ""
+	}
+	for _, name := range []string{"start", "end"} {
+		if strings.TrimSpace(query.Get(name)) == "" {
+			continue
+		}
+		if _, ok := playbackRequestedEpoch(query, name); !ok {
+			return ""
+		}
+	}
+	if strings.TrimSpace(query.Get("at")) != "" {
+		if _, ok := playbackRequestedAt(query); !ok {
+			return ""
+		}
 	}
 	return value
 }
