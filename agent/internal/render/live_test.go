@@ -41,11 +41,16 @@ func TestRendererWritesTwoStreamsFromProfiles(t *testing.T) {
 	if got := driveway.Live.Streams["Sub stream"]; got != "driveway_sub" {
 		t.Fatalf("sub live mapping = %q", got)
 	}
-	if len(driveway.FFmpeg.Inputs) != 1 || driveway.FFmpeg.Inputs[0].Path != mainSource {
-		t.Fatalf("ffmpeg input = %+v, want the main profile path", driveway.FFmpeg.Inputs)
+	if len(driveway.FFmpeg.Inputs) != 2 {
+		t.Fatalf("ffmpeg inputs = %+v, want separate record and detect inputs", driveway.FFmpeg.Inputs)
 	}
-	if got := driveway.FFmpeg.Inputs[0].Roles; len(got) != 2 || got[0] != "detect" || got[1] != "record" {
-		t.Fatalf("ffmpeg roles = %v, want detect and record", got)
+	recordInput := driveway.FFmpeg.Inputs[0]
+	if recordInput.Path != mainSource || len(recordInput.Roles) != 1 || recordInput.Roles[0] != "record" {
+		t.Fatalf("record input = %+v, want the main profile path with only the record role", recordInput)
+	}
+	detectInput := driveway.FFmpeg.Inputs[1]
+	if detectInput.Path != subSource || len(detectInput.Roles) != 1 || detectInput.Roles[0] != "detect" {
+		t.Fatalf("detect input = %+v, want the distinct sub profile path with only the detect role", detectInput)
 	}
 }
 
@@ -69,8 +74,57 @@ func TestRendererWritesOnePathWithoutProfiles(t *testing.T) {
 		sideGate.Live.Streams["Sub stream"] != "side_gate_sub" {
 		t.Fatalf("live mappings = %#v, want both friendly names", sideGate.Live.Streams)
 	}
-	if len(sideGate.FFmpeg.Inputs) != 1 || sideGate.FFmpeg.Inputs[0].Path != source {
-		t.Fatalf("ffmpeg input = %+v, want the camera path", sideGate.FFmpeg.Inputs)
+	if len(sideGate.FFmpeg.Inputs) != 2 {
+		t.Fatalf("ffmpeg inputs = %+v, want separate record and detect inputs", sideGate.FFmpeg.Inputs)
+	}
+	for _, input := range sideGate.FFmpeg.Inputs {
+		if input.Path != source {
+			t.Fatalf("ffmpeg input = %+v, want the camera path on both inputs", input)
+		}
+	}
+	if got := sideGate.FFmpeg.Inputs[0].Roles; len(got) != 1 || got[0] != "record" {
+		t.Fatalf("record roles = %v, want only record", got)
+	}
+	if got := sideGate.FFmpeg.Inputs[1].Roles; len(got) != 1 || got[0] != "detect" {
+		t.Fatalf("detect roles = %v, want only detect", got)
+	}
+}
+
+func TestRendererIsolatesRecordFromDetect(t *testing.T) {
+	files := loadRenderFixture(t, "tests/render/profiles/appliance.yaml")
+	configFile := fileNamed(t, files, "frigate/config.yml")
+
+	var document frigateConfigFile
+	if err := yaml.Unmarshal([]byte(configFile), &document); err != nil {
+		t.Fatalf("generated Frigate config is not valid YAML: %v", err)
+	}
+
+	driveway := document.Cameras["driveway"]
+	if len(driveway.FFmpeg.Inputs) != 2 {
+		t.Fatalf("driveway inputs = %+v, want separate record and detect inputs", driveway.FFmpeg.Inputs)
+	}
+	record := driveway.FFmpeg.Inputs[0]
+	detect := driveway.FFmpeg.Inputs[1]
+	if record.Path != "{FRIGATE_CAMERA_DRIVEWAY_RTSP_URL}" ||
+		len(record.Roles) != 1 || record.Roles[0] != "record" {
+		t.Fatalf("record input = %+v, want main path with only record", record)
+	}
+	if detect.Path != "{FRIGATE_CAMERA_DRIVEWAY_SUB_RTSP_URL}" ||
+		len(detect.Roles) != 1 || detect.Roles[0] != "detect" {
+		t.Fatalf("detect input = %+v, want distinct sub path with only detect", detect)
+	}
+
+	sideGate := document.Cameras["side_gate"]
+	if len(sideGate.FFmpeg.Inputs) != 2 {
+		t.Fatalf("side_gate inputs = %+v, want separate record and detect inputs", sideGate.FFmpeg.Inputs)
+	}
+	if sideGate.FFmpeg.Inputs[0].Path != "{FRIGATE_CAMERA_SIDE_GATE_RTSP_URL}" ||
+		len(sideGate.FFmpeg.Inputs[0].Roles) != 1 || sideGate.FFmpeg.Inputs[0].Roles[0] != "record" {
+		t.Fatalf("side_gate record input = %+v", sideGate.FFmpeg.Inputs[0])
+	}
+	if sideGate.FFmpeg.Inputs[1].Path != "{FRIGATE_CAMERA_SIDE_GATE_RTSP_URL}" ||
+		len(sideGate.FFmpeg.Inputs[1].Roles) != 1 || sideGate.FFmpeg.Inputs[1].Roles[0] != "detect" {
+		t.Fatalf("side_gate detect input = %+v, want main path with only detect", sideGate.FFmpeg.Inputs[1])
 	}
 }
 

@@ -288,6 +288,10 @@
   }
 
   function showUnavailable(player, message) {
+    if (!player.failureLogged) {
+      player.failureLogged = true;
+      reportPlaybackDiagnostic(player, "unavailable", 0);
+    }
     player.failed = true;
     player.failureKind = "unavailable";
     var name = player.cameraName;
@@ -301,6 +305,10 @@
 
   function showPlaybackFailure(player) {
     if (player.failed) return;
+    if (!player.failureLogged) {
+      player.failureLogged = true;
+      reportPlaybackDiagnostic(player, "play-failed", 0);
+    }
     player.failed = true;
     player.failureKind = "play";
     var name = player.cameraName;
@@ -351,48 +359,191 @@
     player.openingTimer = null;
   }
 
-  // watchFrames records the media time of the last frame the compositor
+  // watchFrames records the media time and count of frames the compositor
   // actually presented. The media clock can run ahead of it: currentTime is
   // driven by the audio track while a starved decoder delivers almost no
-  // picture. The readout uses this time when the browser exposes it, so the
-  // page cannot claim a minute the picture never reached.
+  // picture. The readout and the starvation test use this count when the
+  // browser exposes it, so a healthy picture is never accused from a broken
+  // decoder counter.
   function watchFrames(player) {
     var video = player.video;
     if (!video || typeof video.requestVideoFrameCallback !== "function") return;
     function onFrame(now, metadata) {
       if (player.failed || !player.video) return;
+      player.rvfcFrames += 1;
       if (metadata) {
         // A frame the compositor presents before a seek completes still
         // belongs to the old position; the readout must not fall back to it.
         if (isFinite(metadata.mediaTime) && !player.seekPending) {
           player.presentedMediaTime = metadata.mediaTime;
-        }
-        if (isFinite(metadata.presentedFrames)) {
-          player.rvfcFrames = metadata.presentedFrames;
+          player.rvfcMediaTimeSeen = true;
         }
       }
       if (typeof player.video.requestVideoFrameCallback === "function") {
         player.frameRequest = player.video.requestVideoFrameCallback(onFrame);
       }
     }
-    player.frameRequest = video.requestVideoFrameCallback(onFrame);
+    try {
+      player.frameRequest = video.requestVideoFrameCallback(onFrame);
+      player.rvfcSupported = true;
+    } catch (error) {
+      player.rvfcSupported = false;
+    }
   }
 
-  // framesPresented is the browser's own count of presented frames. Firefox
-  // and Safari expose no getVideoPlaybackQuality, so the rVFC count is the
-  // fallback; when neither exists the frame test stays off rather than
-  // guessing.
+  // framesPresented counts presented frames, not decoded frames. Some Safari
+  // and Firefox builds expose getVideoPlaybackQuality().totalVideoFrames but
+  // leave it at zero, and on Chromium it counts frames the decoder produced
+  // even when the compositor cannot present them. requestVideoFrameCallback is
+  // the only cross-browser presentation counter, so it wins when present; the
+  // quality counter stays the fallback for browsers without rVFC, and when
+  // neither exists the frame test stays off rather than guessing.
   function framesPresented(player) {
+    if (!player.video) return null;
+    if (player.rvfcSupported) return player.rvfcFrames;
     var video = player.video;
-    if (!video) return null;
     if (typeof video.getVideoPlaybackQuality === "function") {
-      var quality = video.getVideoPlaybackQuality();
-      if (quality && isFinite(quality.totalVideoFrames)) {
-        return quality.totalVideoFrames;
+      try {
+        var quality = video.getVideoPlaybackQuality();
+        if (quality && isFinite(quality.totalVideoFrames)) {
+          return quality.totalVideoFrames;
+        }
+      } catch (error) {
+        return null;
       }
     }
-    if (player.rvfcFrames >= 0) return player.rvfcFrames;
     return null;
+  }
+
+  function roundDiagnostic(value, places) {
+    var factor = Math.pow(10, places);
+    var parsed = Number(value);
+    if (!isFinite(parsed)) return 0;
+    return Math.round(parsed * factor) / factor;
+  }
+
+  // mediaNetworkSummary names the recent recorded media requests without a
+  // URL, query or credential, so the console diagnostic stays safe to paste.
+  function mediaNetworkSummary(player) {
+    var requests = [];
+    try {
+      if (
+        !window.performance ||
+        typeof window.performance.getEntriesByType !== "function"
+      ) {
+        return null;
+      }
+      var resources = window.performance.getEntriesByType("resource");
+      for (var index = 0; index < resources.length; index += 1) {
+        var entry = resources[index];
+        var name = entry && entry.name ? String(entry.name) : "";
+        if (name.indexOf("/ui/recordings/media/") === -1) continue;
+        var path = name.split("?")[0];
+        try {
+          path = new URL(name, window.location.href).pathname;
+        } catch (error) {
+          // Keep the query-free string when URL parsing is unavailable.
+        }
+        if (player.mediaPathPrefix && path.indexOf(player.mediaPathPrefix) !== 0) continue;
+        requests.push({
+          file: path.substring(path.lastIndexOf("/") + 1),
+          ms: roundDiagnostic(entry.duration, 0),
+          waitMs: roundDiagnostic(
+            Math.max(0, (entry.responseStart || 0) - (entry.requestStart || 0)),
+            0,
+          ),
+          bytes: roundDiagnostic(
+            entry.transferSize || entry.encodedBodySize || 0,
+            0,
+          ),
+        });
+      }
+    } catch (error) {
+      return null;
+    }
+    var slowest = 0;
+    var totalBytes = 0;
+    for (var count = 0; count < requests.length; count += 1) {
+      if (requests[count].ms > slowest) slowest = requests[count].ms;
+      totalBytes += requests[count].bytes;
+    }
+    return {
+      requests: requests.length,
+      slowestMs: slowest,
+      totalBytes: totalBytes,
+      recent: requests.slice(-4),
+    };
+  }
+
+  function codecFamily(codecs) {
+    var value = String(codecs || "").toLowerCase();
+    if (
+      value.indexOf("hev1") !== -1 ||
+      value.indexOf("hvc1") !== -1 ||
+      value.indexOf("hevc") !== -1
+    ) {
+      return "hevc";
+    }
+    if (value.indexOf("avc1") !== -1 || value.indexOf("avc3") !== -1) {
+      return "h264";
+    }
+    if (value.indexOf("av01") !== -1) return "av1";
+    return "";
+  }
+
+  // playbackDiagnostic is the non-secret fact set for an owner report: what
+  // the browser is decoding, what it claims to present, and how the media
+  // arrived. It carries no URL, query, credential, host or user name.
+  function playbackDiagnostic(player, reason, rate) {
+    var video = player.video || {};
+    var quality = null;
+    try {
+      if (typeof video.getVideoPlaybackQuality === "function") {
+        quality = video.getVideoPlaybackQuality();
+      }
+    } catch (error) {
+      quality = null;
+    }
+    return {
+      reason: reason,
+      engine: player.usesNative ? "native-hls" : player.hls ? "hls.js" : "none",
+      codecs: player.codecs || "",
+      codecFamily: codecFamily(player.codecs),
+      bitrate: player.bitrate || 0,
+      width: video.videoWidth || 0,
+      height: video.videoHeight || 0,
+      readyState: video.readyState || 0,
+      hlsError: player.lastHlsError || "",
+      codecError: player.codecError || "",
+      mediaError: video.error ? video.error.code : 0,
+      currentTime: roundDiagnostic(video.currentTime, 2),
+      presentedMediaTime: roundDiagnostic(player.presentedMediaTime, 2),
+      playbackRate: roundDiagnostic(video.playbackRate, 2),
+      observedFps: roundDiagnostic(rate, 1),
+      rvfcFrames: player.rvfcSupported ? player.rvfcFrames : null,
+      totalVideoFrames:
+        quality && isFinite(quality.totalVideoFrames)
+          ? quality.totalVideoFrames
+          : null,
+      droppedVideoFrames:
+        quality && isFinite(quality.droppedVideoFrames)
+          ? quality.droppedVideoFrames
+          : null,
+      bufferedAhead: roundDiagnostic(bufferedAhead(video), 1),
+      network: mediaNetworkSummary(player),
+    };
+  }
+
+  function reportPlaybackDiagnostic(player, reason, rate) {
+    if (!window.console || typeof window.console.info !== "function") return;
+    try {
+      var diagnostic = playbackDiagnostic(player, reason, rate);
+      window.console.info(
+        "[bittern recordings] " + JSON.stringify(diagnostic),
+      );
+    } catch (error) {
+      // Diagnostics are best effort and never change playback behavior.
+    }
   }
 
   function starveText(rate) {
@@ -412,7 +563,9 @@
   }
 
   function markStarved(player, rate) {
+    var wasStarved = player.starved;
     player.starved = true;
+    if (!wasStarved) reportPlaybackDiagnostic(player, "starved", rate);
     if (player.showing) {
       player.showing.textContent = starveText(rate);
       player.showing.hidden = false;
@@ -500,9 +653,10 @@
         } else if (frames > player.lastFrames) {
           frameDelta = frames - player.lastFrames;
           player.lastFrames = frames;
-          // Without rVFC the sample position is the last frame the page can
-          // prove was presented; it never advances between frame increases.
-          if (player.rvfcFrames < 0) player.presentedMediaTime = position;
+          // Without a presented-frame timestamp the sample position is the
+          // last frame the page can prove was presented; it never advances
+          // between frame increases.
+          if (!player.rvfcMediaTimeSeen) player.presentedMediaTime = position;
         } else if (frames < player.lastFrames) {
           player.lastFrames = frames;
         }
@@ -998,10 +1152,18 @@
       progressSince: 0,
       progressTick: 0,
       lastFrames: null,
-      rvfcFrames: -1,
+      rvfcSupported: false,
+      rvfcFrames: 0,
+      rvfcMediaTimeSeen: false,
       frameRequest: 0,
       presentedMediaTime: null,
       seekPending: false,
+      mediaPathPrefix: "",
+      codecs: "",
+      bitrate: 0,
+      lastHlsError: "",
+      codecError: "",
+      failureLogged: false,
       starveSince: 0,
       starveFrames: 0,
       starveClockStart: 0,
@@ -1010,6 +1172,14 @@
       pendingRetry: false,
     };
     pane.setAttribute("data-playback-engine", "none");
+    try {
+      player.mediaPathPrefix = new URL(source, window.location.href).pathname.replace(
+        /[^/]*$/,
+        "",
+      );
+    } catch (error) {
+      player.mediaPathPrefix = "";
+    }
     if (!source) {
       showUnavailable(player);
       return player;
@@ -1118,11 +1288,25 @@
           showGap(player);
           return;
         }
+        var level = levels[0];
+        if (level) {
+          var codecs = level.videoCodec || (level.attrs && level.attrs.CODECS) || "";
+          if (
+            level.audioCodec &&
+            codecs.indexOf(level.audioCodec) === -1
+          ) {
+            codecs = codecs ? codecs + "," + level.audioCodec : level.audioCodec;
+          }
+          player.codecs = codecs;
+          player.bitrate = Number(level.bitrate) || 0;
+        }
         seekPlayer(player, cursor);
         playVideo(player, cursor);
       });
       hls.on(HlsClass.Events.ERROR, function (event, data) {
-        if (!data || !data.fatal) return;
+        if (!data) return;
+        if (data.details) player.lastHlsError = String(data.details);
+        if (!data.fatal) return;
         var code = hlsResponseCode(data);
         if (code === 401) {
           signIn();
@@ -1131,6 +1315,14 @@
         if (code === 404 || code === 502) {
           showGap(player);
           return;
+        }
+        if (
+          data.reason &&
+          (data.details === "manifestIncompatibleCodecsError" ||
+            data.details === "bufferAddCodecError" ||
+            data.details === "bufferIncompatibleCodecsError")
+        ) {
+          player.codecError = String(data.reason);
         }
         showUnavailable(player);
       });

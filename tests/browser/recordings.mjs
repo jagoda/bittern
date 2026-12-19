@@ -443,6 +443,26 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
     );
     return;
   }
+  if (variant === "quality-zero") {
+    await waitForAnyPlaybackState(page);
+    await page.waitForFunction(
+      () => {
+        const word = document.getElementById("playback-transport-state");
+        const videos = Array.from(document.querySelectorAll("video"));
+        return (
+          word &&
+          word.textContent.trim() === "Playing" &&
+          videos.some((video) => video.readyState >= 3 && video.currentTime > 0)
+        );
+      },
+      null,
+      { timeout: 20_000 },
+    );
+    // The starvation window is four seconds; a healthy picture with a broken
+    // decoder counter must stay Playing past a whole window.
+    await sleep(6000);
+    return;
+  }
   await waitForAnyPlaybackState(
     page,
     variant === "stalled" || variant === "player-failure" ? 20_000 : 15_000,
@@ -783,6 +803,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     "stalled",
     "player-failure",
     "speed",
+    "quality-zero",
   ];
   if (state.speed) {
     if (state.speed.label !== "Speed") {
@@ -827,7 +848,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     result.failures.push(`${variant}: the Speed control is missing`);
   }
 
-  if (["playing", "paused", "ended", "gap", "layout-gap", "minute-gap", "scrubbing", "time-entry", "seek-back", "speed"].includes(variant)) {
+  if (["playing", "paused", "ended", "gap", "layout-gap", "minute-gap", "scrubbing", "time-entry", "seek-back", "speed", "quality-zero"].includes(variant)) {
     checkCoverage(state, result, variant);
     checkHeightBudget(state, page, result, variant);
     if (state.hasCoverageDetails) {
@@ -1059,6 +1080,47 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     (result.notes ||= []).push("speed control measured 2x and 1.5x without seeking");
   }
 
+  if (variant === "quality-zero") {
+    if (state.word !== "Playing") {
+      result.failures.push(
+        `quality-zero: a healthy picture with a zero decoder counter says ` +
+          `${JSON.stringify(state.word)} instead of Playing`,
+      );
+    }
+    const playing = state.videos.filter(
+      (video) =>
+        video.state === "playing" &&
+        !video.paused &&
+        !video.ended &&
+        video.currentTime > 1 &&
+        video.readyState >= 3,
+    );
+    if (playing.length === 0) {
+      result.failures.push(
+        "quality-zero: no recorded pane was playing after a whole starve window",
+      );
+    }
+    const starvedNote = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("[data-playback-showing]"))
+        .filter(
+          (note) =>
+            note.getClientRects().length > 0 &&
+            window.getComputedStyle(note).visibility !== "hidden",
+        )
+        .map((note) => note.textContent.trim())
+        .find((text) => text.includes("picture is not keeping up")),
+    );
+    if (starvedNote) {
+      result.failures.push(
+        `quality-zero: a healthy picture was called starved: ${JSON.stringify(starvedNote)}`,
+      );
+    }
+    await assertClockFollowsMedia(page, result, "quality-zero");
+    (result.notes ||= []).push(
+      "zero getVideoPlaybackQuality counter did not trigger starvation",
+    );
+  }
+
   if (variant === "starved") {
     const readStarved = () =>
       page.evaluate(() => {
@@ -1232,7 +1294,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
   }
 
-  if (["playing", "paused", "gap", "scrubbing", "seek-back", "speed"].includes(variant)) {
+  if (["playing", "paused", "gap", "scrubbing", "seek-back", "speed", "quality-zero"].includes(variant)) {
     const band = page.locator("#recordings-degraded");
     if (!(await band.isVisible())) {
       result.failures.push("the degraded band is missing while one pane cannot play");

@@ -661,7 +661,6 @@ func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detect
 		document.FFmpeg = &frigateFFmpegConfig{HwaccelArgs: decode.HwaccelArgs}
 	}
 	for _, camera := range cfg.Cameras {
-		path := cameraRTSPPath(camera)
 		liveStreams := make(map[string]string, len(livestream.Profiles()))
 		for _, stream := range LiveStreams(camera) {
 			// The renderer owns the go2rtc stream names. Both keys are always
@@ -673,16 +672,34 @@ func frigateConfigDocument(cfg *config.Config, defaults *frigateDefaults, detect
 		document.Cameras[camera.ID] = frigateCameraConfig{
 			Enabled: camera.IsEnabled(),
 			Live:    frigateCameraLiveConfig{Streams: liveStreams},
-			FFmpeg: frigateCameraFFmpeg{Inputs: []frigateCameraInput{{
-				Path:  path,
-				Roles: []string{"detect", "record"},
-			}}},
+			FFmpeg:  frigateCameraFFmpeg{Inputs: frigateCameraInputs(camera)},
 			// The per-camera key overrides the global one in Frigate, so a
 			// global detection switch must also turn every camera's key off.
 			Detect: frigateCameraDetect{Enabled: camera.IsEnabled() && cfg.Detection.Enabled, FPS: defaults.Config.DetectFPS},
 		}
 	}
 	return document, nil
+}
+
+// frigateCameraInputs keeps recording isolated from detection. Frigate 0.18.3
+// builds one ffmpeg command per input with all of that input's roles; a shared
+// detect+record input decodes the main stream for detection and also copies it
+// to the recording segment, so a stalled detect decoder or decode-surface hang
+// stalls the record output and wallclock timestamps arrive in bursts. A
+// record-only input copies the main stream without decoding it, while the
+// detect-only input decodes the distinct sub stream when the camera has one
+// and otherwise the main stream. Both paths carry the same placeholder and
+// credential rules as the live streams.
+func frigateCameraInputs(camera config.Camera) []frigateCameraInput {
+	recordPath := cameraRTSPPath(camera)
+	detectPath := recordPath
+	if hasDistinctSubProfile(camera) {
+		detectPath = cameraStreamSource(camera, livestream.ProfileSub)
+	}
+	return []frigateCameraInput{
+		{Path: recordPath, Roles: []string{"record"}},
+		{Path: detectPath, Roles: []string{"detect"}},
+	}
 }
 
 func cameraRTSPPath(camera config.Camera) string {

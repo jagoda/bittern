@@ -1585,6 +1585,33 @@ func TestPlaybackScriptKeepsDefaultRateAndNativeSpeedControls(t *testing.T) {
 	}
 }
 
+func TestPlaybackScriptCountsPresentedFramesAndLogsNonSecretDiagnostics(t *testing.T) {
+	data, err := assets.UI.ReadFile("ui/static/playback.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	for _, marker := range []string{
+		"player.rvfcFrames += 1;",
+		"if (player.rvfcSupported) return player.rvfcFrames;",
+		"if (!player.rvfcMediaTimeSeen) player.presentedMediaTime = position;",
+		"reportPlaybackDiagnostic(player, \"starved\", rate);",
+		"\"[bittern recordings] \" + JSON.stringify(diagnostic)",
+		"codecs: player.codecs || \"\"",
+		"codecFamily: codecFamily(player.codecs)",
+		"width: video.videoWidth || 0",
+		"height: video.videoHeight || 0",
+		"observedFps: roundDiagnostic(rate, 1)",
+		"totalVideoFrames:",
+		"droppedVideoFrames:",
+		"network: mediaNetworkSummary(player)",
+	} {
+		if !strings.Contains(script, marker) {
+			t.Errorf("playback.js is missing the presented-frame diagnostic contract %q", marker)
+		}
+	}
+}
+
 func TestNoTemplateReferencesAnExternalURL(t *testing.T) {
 	err := fs.WalkDir(assets.UI, "ui/templates", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

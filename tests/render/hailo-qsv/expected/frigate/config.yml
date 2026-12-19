@@ -67,8 +67,10 @@ cameras:
             inputs:
                 - path: rtsp://10.99.0.30:8554/stream1
                   roles:
-                    - detect
                     - record
+                - path: rtsp://10.99.0.30:8554/stream1
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
@@ -82,8 +84,10 @@ cameras:
             inputs:
                 - path: rtsp://10.99.0.31:554/h264
                   roles:
-                    - detect
                     - record
+                - path: rtsp://10.99.0.31:554/h264
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5

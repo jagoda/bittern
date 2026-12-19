@@ -62,8 +62,10 @@ cameras:
             inputs:
                 - path: rtsp://10.90.0.50:554/stream1
                   roles:
-                    - detect
                     - record
+                - path: rtsp://10.90.0.50:554/stream1
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5

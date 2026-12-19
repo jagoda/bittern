@@ -67,8 +67,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_POC_CAM0_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_POC_CAM0_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
@@ -82,8 +84,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_POC_CAM1_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_POC_CAM1_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5

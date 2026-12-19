@@ -728,6 +728,17 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
   };
 
   const stopFrigate = entry.frigate === "stopped" && server && server.frigate;
+  const recordingDiagnostics = [];
+  const onConsole = (message) => {
+    if (
+      entry.route === "recordings" &&
+      message.type() === "info" &&
+      message.text().startsWith("[bittern recordings] ")
+    ) {
+      recordingDiagnostics.push(message.text());
+    }
+  };
+  if (entry.route === "recordings") page.on("console", onConsole);
   try {
     if (stopFrigate) {
       await server.frigate.stop();
@@ -816,6 +827,29 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
         };
       });
     }
+    // Safari and Firefox expose getVideoPlaybackQuality() but leave its
+    // totalVideoFrames at zero while the element presents real frames through
+    // rVFC. A healthy picture must not be reported as starved in that shape.
+    if (entry.route === "recordings" && entry.variant === "quality-zero") {
+      await page.addInitScript(() => {
+        try {
+          if (sessionStorage.getItem("bittern-check-zero-frames") === "done") {
+            return;
+          }
+        } catch (error) {
+          return;
+        }
+        HTMLVideoElement.prototype.getVideoPlaybackQuality = function () {
+          return {
+            totalVideoFrames: 0,
+            droppedVideoFrames: 0,
+            corruptedVideoFrames: 0,
+            creationTime: 0,
+            totalAudioFrames: 0,
+          };
+        };
+      });
+    }
     await page.goto(target, { waitUntil: "load", timeout: 15_000 });
     await waitForPage(page);
     await runActions(page, entry, result);
@@ -857,6 +891,61 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
         server ? server.frigate : null,
       );
     }
+    if (entry.route === "recordings" && entry.variant === "starved") {
+      const line = recordingDiagnostics.find((text) =>
+        text.includes('"reason":"starved"'),
+      );
+      if (!line) {
+        result.failures.push(
+          "the starved picture did not log its non-secret playback diagnostic",
+        );
+      } else {
+        try {
+          const diagnostic = JSON.parse(line.slice("[bittern recordings] ".length));
+          for (const key of [
+            "engine",
+            "codecs",
+            "width",
+            "height",
+            "observedFps",
+            "totalVideoFrames",
+            "droppedVideoFrames",
+            "network",
+          ]) {
+            if (!(key in diagnostic)) {
+              result.failures.push(
+                `the starved playback diagnostic is missing ${key}: ${line}`,
+              );
+            }
+          }
+          if (diagnostic.width <= 0 || diagnostic.height <= 0) {
+            result.failures.push(
+              `the starved playback diagnostic has no decoded resolution: ${line}`,
+            );
+          }
+          if (
+            !diagnostic.network ||
+            !Array.isArray(diagnostic.network.recent) ||
+            diagnostic.network.recent.length === 0
+          ) {
+            result.failures.push(
+              `the starved playback diagnostic has no media network facts: ${line}`,
+            );
+          }
+        } catch (error) {
+          result.failures.push(
+            `the starved playback diagnostic is not JSON: ${error.message}`,
+          );
+        }
+      }
+    }
+    if (entry.route === "recordings" && entry.variant === "quality-zero") {
+      if (recordingDiagnostics.some((text) => text.includes('"reason":"starved"'))) {
+        result.failures.push(
+          "a zero getVideoPlaybackQuality counter falsely reported starvation",
+        );
+      }
+    }
     if (entry.route === "configuration") {
       await checkConfigurationControls(page, result);
     }
@@ -874,11 +963,17 @@ async function runEntry({ page, entry, width, baseURL, results, server }) {
   } catch (error) {
     result.failures.push(`could not load the page: ${error.message}`);
   } finally {
+    if (entry.route === "recordings") page.off("console", onConsole);
     // The starve stub is installed by an init script that outlives this entry.
     // Mark the tab so later entries get the browser's real frame counters.
     if (entry.route === "recordings" && entry.variant === "starved") {
       await page
         .evaluate(() => sessionStorage.setItem("bittern-check-starved-frames", "done"))
+        .catch(() => {});
+    }
+    if (entry.route === "recordings" && entry.variant === "quality-zero") {
+      await page
+        .evaluate(() => sessionStorage.setItem("bittern-check-zero-frames", "done"))
         .catch(() => {});
     }
     if (stopFrigate && server.frigate && !server.frigate.running) {

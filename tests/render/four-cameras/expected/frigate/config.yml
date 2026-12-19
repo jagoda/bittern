@@ -68,8 +68,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_BACK_GARDEN_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_BACK_GARDEN_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
@@ -83,8 +85,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_DRIVEWAY_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_DRIVEWAY_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
@@ -98,8 +102,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
@@ -113,8 +119,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_SIDE_GATE_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_SIDE_GATE_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5

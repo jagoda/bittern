@@ -62,8 +62,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_FRONT_DOOR_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5

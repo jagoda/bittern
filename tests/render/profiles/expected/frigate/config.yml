@@ -64,8 +64,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_DRIVEWAY_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_DRIVEWAY_SUB_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
@@ -79,8 +81,10 @@ cameras:
             inputs:
                 - path: '{FRIGATE_CAMERA_SIDE_GATE_RTSP_URL}'
                   roles:
-                    - detect
                     - record
+                - path: '{FRIGATE_CAMERA_SIDE_GATE_RTSP_URL}'
+                  roles:
+                    - detect
         detect:
             enabled: true
             fps: 5
