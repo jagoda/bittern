@@ -179,6 +179,29 @@ func RenderQR(w io.Writer, payload string) error {
 	return nil
 }
 
+// RenderSVG writes the setup QR as an SVG document for the kiosk setup block.
+// Like RenderQR, the payload is supplied on standard input and never appears
+// as an argument or temporary file.
+func RenderSVG(w io.Writer, payload string) error {
+	path, err := exec.LookPath("qrencode")
+	if err != nil {
+		return errors.New("qrencode is not installed; install the qrencode package")
+	}
+	command := exec.Command(path, "-t", "SVG", "-m", "2", "-l", "L", "-o", "-")
+	command.Stdin = strings.NewReader(payload)
+	command.Stdout = w
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		message := strings.TrimSpace(stderr.String())
+		if message == "" {
+			return fmt.Errorf("qrencode failed: %w", err)
+		}
+		return fmt.Errorf("qrencode failed: %w: %s", err, message)
+	}
+	return nil
+}
+
 // Block is the non-secret layout of the console setup block. PageURL and Token
 // are printed separately so the raw token never appears as one contiguous
 // string on the terminal.

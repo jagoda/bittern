@@ -203,6 +203,7 @@ type livePane struct {
 	// pane's own overlay.
 	CameraLinks []liveCameraLink
 	FullURL     string
+	KioskViewer bool
 }
 
 // liveGrid is the resolved wall: the concrete pane list plus the controls that
@@ -247,6 +248,9 @@ type liveGrid struct {
 	// Single marks the single-camera route, which keeps its link-based profile
 	// choice and offers the other cameras as links.
 	Single bool
+	// KioskViewer suppresses controls that require an authenticated server
+	// mutation on the unauthenticated kiosk live viewer.
+	KioskViewer bool
 }
 
 // liveLayoutFromRequest parses the first-party per-device cookie. A missing or

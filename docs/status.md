@@ -86,7 +86,7 @@ The top level is stable for schema 1:
 
 `generated_at` is the UTC time of the build. `sections` always contains
 `config`, `render`, `time`, `frigate`, `cameras`, `storage`, `network`,
-`updates`, and `reset`. `hardware` is present when hardware detection succeeds.
+`updates`, `reset`, and `remote_access`. `hardware` is present when hardware detection succeeds.
 It is omitted only when the probe fails.
 
 | Section | Fields | Unknown or absent data |
@@ -100,7 +100,31 @@ It is omitted only when the probe fails.
 | `network` | `lan0` and `cam0`, each with `address`, `carrier`, `last_error` | `address` and `carrier` are null when the interface or sysfs evidence is unavailable |
 | `updates` | `state`, `current_slot`, `current_version`, `current_generation`, `running_generation`, `committed_generation`, `committed_version`, `channel`, `last_check`, `available_version`, `available_generation`, `rollback`, `last_operation`, `current_operation`, `base` | `current_slot` is always null until the OS A/B work claims it; `current_version` and `current_generation` are the running bundle and are null on a kit baseline; `committed_generation` is 0 on a kit baseline; `base` is null until the first update commits; `last_check.result` is `never` before the first check; `current_operation` is absent unless an update or rollback journal is running |
 | `reset` | `level`, `completed_at` | Both are null until BIT-010 implements a reset record |
+| `remote_access` | `state`, `wireguard_configured`, `wireguard_enabled`, `interface`, `interface_up`, `last_handshake`, `peer_public_key`, `endpoint`, `last_error`, `ssh_configured`, `ssh_enabled`, `ssh_tunnel_listener`, `ssh_host_key_fingerprint`, `authorized_key_count`, `authorized_key_fingerprints[]` | Disabled is `ok` and not a fault. Enabled WireGuard reports the interface and last handshake; SSH reports the tunnel-only listener and host-key fingerprint. Key values and unredacted command errors are never included. A failure degrades only this section and never blocks boot, recording, the UI, or updates |
 | `hardware` | `cpu.model`, `cpu.cores`, `memory_bytes`, `accelerators[]` | The whole section is omitted only when the hardware probe fails; missing files inside the detection roots produce empty fields and an empty accelerator list instead |
+
+### Remote access
+
+The `remote_access` section reports the opt-in WireGuard tunnel and tunnel-only OpenSSH server
+decided in [ADR 0050](adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md) and landed on
+2026-12-19; see the
+[implementation note](notes/2026-12-19-wireguard-remote-access-implementation.md).
+`wireguard_configured` reports whether the public peer fields are present and `wireguard_enabled`
+reports the owner's enable flag. `interface` is `wg0`; `interface_up` and `last_handshake` come from
+the WireGuard helper's read-only status. `peer_public_key` and `endpoint` are public configuration,
+not secrets. `ssh_configured` is true when SSH is enabled with the tunnel, `ssh_enabled` is the
+owner flag, and `ssh_tunnel_listener` is true only when a TCP 22 listener is bound to the tunnel
+address and nowhere else; the probe reads `/proc/net/tcp` and `/proc/net/tcp6` and treats a wildcard
+or any second port 22 listener as not tunnel-only. `ssh_host_key_fingerprint` is the appliance host
+public-key SHA-256 fingerprint. `authorized_key_count` and `authorized_key_fingerprints` summarize
+the owner-approved keys; the key lines themselves are not included. Authorized-key additions and
+removals append fingerprint-only records to `<state-root>/ssh/audit.log` at mode 0600. `last_error`
+is a redacted explanation and never contains the WireGuard private key, preshared key, or raw
+command output with key material.
+
+A disabled or failed tunnel is reported here and does not make the overall appliance state
+`degraded` or `failed`. The service is not a boot dependency: recording, the UI, updates, and local
+recovery stay available when the tunnel or sshd is down.
 
 ### Appliance clock
 
@@ -485,6 +509,17 @@ daemon logs the certificate SHA-256 fingerprint at startup and every UI page
 shows it so the owner can compare the browser warning. The setup page explains
 why the self-signed certificate is not publicly trusted.
 
+Generated certificates include `localhost`, `127.0.0.1` and `::1` loopback SANs
+as well as the hostname and `lan0` address, so the kiosk listener on
+`127.0.0.1:8443` can reuse the appliance certificate. An existing certificate
+without the loopback SANs is regenerated the next time certificate provisioning
+runs; a device that has already completed first boot needs factory reset (or a
+later dedicated refresh command) because the first-boot unit skips itself. The
+certificate fingerprint changes once when the certificate is replaced. The
+web listener remains `0.0.0.0:443`; `--kiosk-listen` is disabled by default and
+rejects any non-loopback bind address. The product `bitternd.service` passes
+`--kiosk-listen 127.0.0.1:8443`.
+
 Frigate is probed at `http://127.0.0.1:5000` with a two-second client timeout,
 per [ADR 0016](adr/0016-bittern-owns-frigate-config.md).
 
@@ -546,6 +581,55 @@ window trigger a five minute lockout. Unknown user and wrong password return the
 same message. The limiter state is in memory and resets when the daemon
 restarts.
 
+## Kiosk surface
+
+The kiosk listener reuses the same templates, static assets, auth store,
+password hash, rate limiter and TLS certificate as the web UI. Its policy is
+selected only by the server-side listener request context; the web listener
+never selects kiosk policy from a query, path, header, host or cookie.
+
+The kiosk state model is:
+
+| Device and session state | Kiosk display |
+| --- | --- |
+| Setup incomplete, administrator not configured | Setup page with the local setup block (QR, grouped token, short code) and on-screen keyboard |
+| Setup incomplete, administrator password exists, marker absent | Sign-in, then the first-run wizard |
+| Setup complete, zero configured cameras | Sign-in |
+| Setup complete, at least one configured camera, no kiosk session | Live-only viewer with a Sign in control |
+| Authenticated kiosk session | Full administrator UI |
+
+A configured camera is one in the applied `appliance.yaml`; stream or Frigate health does not change
+the state. Expiry or logout revokes the kiosk session and returns to the live-only viewer when a
+camera is configured, otherwise sign-in, with setup precedence while setup is incomplete.
+
+The unauthenticated kiosk allowlist is server-enforced: setup and sign-in routes while allowed, the
+live page and single-camera page, the live status fragment, live media including its WebSocket
+upgrade, static assets and the non-extending session check. Recordings and their media, event
+thumbnails, camera settings and native UI, configuration, status, logs, updates, support, reset,
+PTZ and every other mutating request except the allowed sign-in and setup submissions are denied.
+Navigation redirects to live or sign-in; HTMX fragments get 401 with `HX-Redirect`; media and
+WebSocket requests get 401 or are closed. The web listener keeps its login-first policy for every
+route.
+
+Kiosk sessions use the `bittern_kiosk_session` cookie (`Secure`, `HttpOnly`,
+`SameSite=Strict`, path `/ui`) so the kiosk and web listeners do not share a
+session identifier. The setup block renders only on the kiosk setup page while
+setup is incomplete and is cleared when setup completes or the token is
+consumed; it is never written to the status document, service logs or support
+output. The kiosk on-screen keyboard is a mouse/touch keyboard with letters,
+shift, caps, numbers, symbols, backspace, tab and enter, password masking and
+visible focus; the web login has no keyboard panel or kiosk script.
+
+The kiosk admin idle timeout is `kiosk.idle_timeout` in `appliance.yaml`
+(schema version 5, default `15m`, range `1m` to `12h`, whole hours and minutes)
+and is editable on `/ui/configuration`. Only authenticated user navigation and
+mutating interaction extends the server-side idle deadline; media segments,
+WebSocket traffic, snapshots, status polling, timers and the session check do
+not. The existing 12-hour absolute session cap still applies. Kiosk dynamic
+responses carry `Cache-Control: no-store`, and admin pages carry the
+server-authoritative expiry deadline for the client timer and visibility
+check. The web session behavior is unchanged.
+
 Security headers on every UI response are a self-only CSP, `nosniff`,
 `X-Frame-Options: DENY` with `frame-ancestors 'none'`, and `Referrer-Policy:
 no-referrer`. HSTS is deliberately absent because the certificate is
@@ -585,14 +669,17 @@ written.
 ## Packaging
 
 [`agent/packaging/bitternd.service`](../agent/packaging/bitternd.service) runs
-the UI on 443 with `CAP_NET_BIND_SERVICE`, keeps the status API on loopback,
+the UI on 443 and the kiosk listener on `127.0.0.1:8443` with
+`CAP_NET_BIND_SERVICE`, keeps the status API on loopback,
 makes the system read-only except `/etc` and `/var/lib/bittern`, and applies a
 system-call filter. The wizard calls apply in this process, so the unit also
 keeps `CAP_NET_ADMIN` and `AF_NETLINK` for `nft -c`, and `CAP_NET_RAW` only to
 bind camera discovery to `cam0`; `/etc` is writable because
 the transaction atomically replaces `/etc/nftables.conf` and writes the
-generated network, DHCP, chrony and Frigate unit files. The nftables ruleset is
-the network boundary for the UI listener.
+generated network, DHCP, chrony, Frigate, WireGuard, sshd and authorized-keys files. The nftables
+ruleset is the network boundary for the UI listener and the wg0-only SSH rule. The WireGuard helper
+reads its keys from `/etc/bittern/secrets.yaml` at service start and passes them to `wg` over stdin;
+no key material is rendered, placed on a command line, or written to a temporary file.
 
 [`agent/packaging/bittern-first-boot.service`](../agent/packaging/bittern-first-boot.service)
 is the oneshot that runs `bittern first-boot` after local filesystems and before

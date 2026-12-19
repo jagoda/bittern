@@ -8,7 +8,7 @@
       "state": "ok",
       "path": "/etc/bittern/appliance.yaml",
       "present": true,
-      "schema_version": 4,
+      "schema_version": 6,
       "valid": true,
       "errors": []
     },
@@ -16,7 +16,7 @@
       "state": "ok",
       "generation": "2",
       "apply_state": "applied",
-      "file_count": 8,
+      "file_count": 9,
       "last_render": "2026-11-14T12:00:00Z",
       "validation": [
         {
@@ -158,6 +158,23 @@
       "state": "ok",
       "level": "configuration",
       "completed_at": "2026-11-14T11:00:00Z"
+    },
+    "remote_access": {
+      "state": "ok",
+      "wireguard_configured": false,
+      "wireguard_enabled": false,
+      "interface": "wg0",
+      "interface_up": false,
+      "last_handshake": null,
+      "peer_public_key": "",
+      "endpoint": "",
+      "last_error": "",
+      "ssh_configured": false,
+      "ssh_enabled": false,
+      "ssh_tunnel_listener": false,
+      "ssh_host_key_fingerprint": "",
+      "authorized_key_count": 0,
+      "authorized_key_fingerprints": []
     },
     "hardware": {
       "state": "ok",

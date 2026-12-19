@@ -30,9 +30,13 @@ import (
 )
 
 const (
-	// SessionCookieName is the browser session cookie. It is Secure,
+	// SessionCookieName is the web browser session cookie. It is Secure,
 	// HttpOnly, SameSite=Strict, and scoped to the UI path.
 	SessionCookieName = "bittern_session"
+	// KioskSessionCookieName is the kiosk listener's browser session cookie.
+	// It is a separate cookie so the loopback kiosk launch never shares a
+	// session with the LAN/tailnet web listener, even on the same host.
+	KioskSessionCookieName = "bittern_kiosk_session"
 	// CSRFFormField is the hidden form field required on mutating requests.
 	CSRFFormField = "csrf_token"
 	// AdministratorUsername is the only interactive account in v1.
@@ -44,6 +48,10 @@ const (
 	// ShortCodeTTL is the lifetime of the short setup fallback code. The code
 	// is separate from the setup token, single use and rate limited.
 	ShortCodeTTL = 10 * time.Minute
+	// DefaultKioskIdleTimeout is the provisional kiosk admin idle timeout from
+	// ADR 0049. The UI supplies the appliance.yaml value; auth keeps a safe
+	// fallback for directly constructed stores.
+	DefaultKioskIdleTimeout = 15 * time.Minute
 )
 
 var (
@@ -75,6 +83,16 @@ type Session struct {
 	CSRF          string
 	Authenticated bool
 	Expires       time.Time
+	// Kiosk distinguishes a session created on the kiosk listener from the
+	// web listener. The two surfaces use separate cookies and never accept
+	// each other's session identifiers.
+	Kiosk bool
+	// Created is the absolute session origin time used for diagnostics.
+	Created time.Time
+	// IdleTimeout and IdleExpires apply only to authenticated kiosk sessions.
+	// A zero IdleExpires means the session has no idle deadline (web or guest).
+	IdleTimeout time.Duration
+	IdleExpires time.Time
 }
 
 type stateDocument struct {
@@ -193,6 +211,17 @@ func (s *Store) SetupRequired() bool {
 // hash, removes both credentials from secrets.yaml, and returns an
 // authenticated session.
 func (s *Store) CompleteSetup(credential, password, remote string) (*Session, error) {
+	return s.completeSetup(credential, password, remote, false, 0)
+}
+
+// CompleteSetupKiosk is CompleteSetup for the kiosk listener. It creates a
+// kiosk-scoped authenticated session with the configured idle deadline; the
+// 12-hour absolute cap still applies.
+func (s *Store) CompleteSetupKiosk(credential, password, remote string, idle time.Duration) (*Session, error) {
+	return s.completeSetup(credential, password, remote, true, idle)
+}
+
+func (s *Store) completeSetup(credential, password, remote string, kiosk bool, idle time.Duration) (*Session, error) {
 	address := remoteAddress(remote)
 	if !s.limiter.allow(address) {
 		return nil, ErrRateLimited
@@ -252,7 +281,12 @@ func (s *Store) CompleteSetup(credential, password, remote string) (*Session, er
 	if err := secretstore.RemoveSetupTokenFile(s.setupTokenPath); err != nil {
 		return nil, fmt.Errorf("auth: remove setup token file: %w", err)
 	}
-	session, err := s.createSessionLocked(true)
+	var session *Session
+	if kiosk {
+		session, err = s.createKioskSessionLocked(true, idle)
+	} else {
+		session, err = s.createSessionLocked(true)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -291,6 +325,16 @@ func IssueShortCode(secretsPath string, now time.Time, random io.Reader) (string
 // Login validates the administrator username and password. Unknown users and
 // wrong passwords return the same error.
 func (s *Store) Login(username, password, remote string) (*Session, error) {
+	return s.login(username, password, remote, false, 0)
+}
+
+// LoginKiosk validates the same administrator credential on the kiosk
+// listener and creates a kiosk-scoped session with the given idle timeout.
+func (s *Store) LoginKiosk(username, password, remote string, idle time.Duration) (*Session, error) {
+	return s.login(username, password, remote, true, idle)
+}
+
+func (s *Store) login(username, password, remote string, kiosk bool, idle time.Duration) (*Session, error) {
 	address := remoteAddress(remote)
 	if !s.limiter.allow(address) {
 		return nil, ErrRateLimited
@@ -309,6 +353,9 @@ func (s *Store) Login(username, password, remote string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.limiter.success(address)
+	if kiosk {
+		return s.createKioskSessionLocked(true, idle)
+	}
 	return s.createSessionLocked(true)
 }
 
@@ -318,6 +365,14 @@ func (s *Store) NewGuestSession() (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.createSessionLocked(false)
+}
+
+// NewKioskGuestSession creates a guest session scoped to the kiosk listener
+// for its login and setup CSRF tokens.
+func (s *Store) NewKioskGuestSession() (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.createKioskSessionLocked(false, 0)
 }
 
 func (s *Store) createSessionLocked(authenticated bool) (*Session, error) {
@@ -330,17 +385,54 @@ func (s *Store) createSessionLocked(authenticated bool) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	now := s.now()
 	session := &Session{
 		ID:            id,
 		CSRF:          csrf,
 		Authenticated: authenticated,
-		Expires:       s.now().Add(s.sessionTTL),
+		Expires:       now.Add(s.sessionTTL),
+		Created:       now,
+		Kiosk:         false,
 	}
 	s.sessions[id] = session
 	return session, nil
 }
 
-// Session returns the unexpired session named by the request cookie.
+func (s *Store) createKioskSessionLocked(authenticated bool, idle time.Duration) (*Session, error) {
+	s.pruneLocked()
+	id, err := randomValue(s.random)
+	if err != nil {
+		return nil, err
+	}
+	csrf, err := randomValue(s.random)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	session := &Session{
+		ID:            id,
+		CSRF:          csrf,
+		Authenticated: authenticated,
+		Expires:       now.Add(s.sessionTTL),
+		Created:       now,
+		Kiosk:         true,
+	}
+	if authenticated {
+		if idle <= 0 {
+			idle = DefaultKioskIdleTimeout
+		}
+		session.IdleTimeout = idle
+		session.IdleExpires = now.Add(idle)
+		if session.Expires.Before(session.IdleExpires) {
+			session.IdleExpires = session.Expires
+		}
+	}
+	s.sessions[id] = session
+	return session, nil
+}
+
+// Session returns the unexpired web session named by the request cookie. A
+// kiosk session identifier is never accepted on the web surface.
 func (s *Store) Session(r *http.Request) *Session {
 	if r == nil {
 		return nil
@@ -349,18 +441,89 @@ func (s *Store) Session(r *http.Request) *Session {
 	if err != nil || cookie.Value == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	session := s.sessions[cookie.Value]
-	if session == nil {
+	return s.sessionByID(cookie.Value, false)
+}
+
+// KioskSession returns the unexpired kiosk session named by the kiosk cookie.
+// It enforces both the 12-hour absolute cap and the kiosk idle deadline and
+// treats an idle-expired session as ended (revoking it).
+func (s *Store) KioskSession(r *http.Request) *Session {
+	if r == nil {
 		return nil
 	}
-	if !session.Expires.After(s.now()) {
-		delete(s.sessions, session.ID)
+	cookie, err := r.Cookie(KioskSessionCookieName)
+	if err != nil || cookie.Value == "" {
+		return nil
+	}
+	return s.sessionByID(cookie.Value, true)
+}
+
+// SessionByID validates a session for media revalidation without extending
+// its idle deadline. kiosk selects the surface whose session is expected.
+func (s *Store) SessionByID(id string, kiosk bool) *Session {
+	if id == "" {
+		return nil
+	}
+	return s.sessionByID(id, kiosk)
+}
+
+func (s *Store) sessionByID(id string, kiosk bool) *Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.sessions[id]
+	if session == nil || session.Kiosk != kiosk {
+		return nil
+	}
+	now := s.now()
+	if !session.Expires.After(now) {
+		delete(s.sessions, id)
+		return nil
+	}
+	if session.IdleExpires != (time.Time{}) && !session.IdleExpires.After(now) {
+		delete(s.sessions, id)
 		return nil
 	}
 	copy := *session
 	return &copy
+}
+
+// TouchKiosk records an authenticated kiosk user interaction and extends the
+// idle deadline, never beyond the absolute session expiry. It returns the
+// updated session, or false when the session has ended. Automatic polling,
+// media and background requests must not call this method.
+func (s *Store) TouchKiosk(session *Session, idle time.Duration) (*Session, bool) {
+	if session == nil || session.ID == "" || !session.Kiosk || !session.Authenticated {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.sessions[session.ID]
+	if current == nil || !current.Kiosk || !current.Authenticated {
+		return nil, false
+	}
+	now := s.now()
+	if !current.Expires.After(now) {
+		delete(s.sessions, current.ID)
+		return nil, false
+	}
+	if !current.IdleExpires.IsZero() && !current.IdleExpires.After(now) {
+		delete(s.sessions, current.ID)
+		return nil, false
+	}
+	if idle <= 0 {
+		idle = current.IdleTimeout
+	}
+	if idle <= 0 {
+		idle = DefaultKioskIdleTimeout
+	}
+	current.IdleTimeout = idle
+	expiry := now.Add(idle)
+	if current.Expires.Before(expiry) {
+		expiry = current.Expires
+	}
+	current.IdleExpires = expiry
+	copy := *current
+	return &copy, true
 }
 
 // ValidateCSRF compares a submitted token with the session token.
@@ -402,7 +565,7 @@ func (s *Store) SetCookie(w http.ResponseWriter, session *Session) {
 	})
 }
 
-// ClearCookie expires the browser session cookie.
+// ClearCookie expires the web browser session cookie.
 func (s *Store) ClearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
@@ -414,6 +577,60 @@ func (s *Store) ClearCookie(w http.ResponseWriter) {
 		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 	})
+}
+
+// SetKioskCookie writes the kiosk session cookie. It has the same Secure,
+// HttpOnly, SameSite=Strict flags as the web cookie but a distinct name.
+func (s *Store) SetKioskCookie(w http.ResponseWriter, session *Session) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     KioskSessionCookieName,
+		Value:    session.ID,
+		Path:     "/ui",
+		Expires:  session.Expires,
+		MaxAge:   int(s.sessionTTL / time.Second),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// ClearKioskCookie expires the kiosk session cookie.
+func (s *Store) ClearKioskCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     KioskSessionCookieName,
+		Value:    "",
+		Path:     "/ui",
+		MaxAge:   -1,
+		Expires:  time.Unix(1, 0),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// SetupToken returns the one-time setup token while setup is still pending.
+func (s *Store) SetupToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.password != nil {
+		return ""
+	}
+	return strings.TrimSpace(s.setupToken)
+}
+
+// IssueShortCode rotates the short setup fallback code for the kiosk setup
+// block using this store's clock and secrets path. The plaintext is returned
+// once; only its hash and expiry are stored.
+func (s *Store) IssueShortCode() (string, time.Time, error) {
+	if strings.TrimSpace(s.secrets) == "" {
+		return "", time.Time{}, errors.New("auth: secrets path is required for a short code")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.password != nil {
+		return "", time.Time{}, ErrSetupComplete
+	}
+	return IssueShortCode(s.secrets, s.now(), s.random)
 }
 
 // SessionFromContext returns the session attached by the UI middleware.
@@ -462,7 +679,8 @@ func (s *Store) saveState(document stateDocument) error {
 func (s *Store) pruneLocked() {
 	now := s.now()
 	for id, session := range s.sessions {
-		if !session.Expires.After(now) {
+		if !session.Expires.After(now) ||
+			(!session.IdleExpires.IsZero() && !session.IdleExpires.After(now)) {
 			delete(s.sessions, id)
 		}
 	}

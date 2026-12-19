@@ -1,6 +1,6 @@
 # Validator contract
 
-This document defines what "valid `appliance.yaml`" means for schema version 4. The JSON Schema is
+This document defines what "valid `appliance.yaml`" means for schema version 6. The JSON Schema is
 the structural contract. The reference validator in `tests/checks/validate_config.py` implements the
 structural rules and the semantic rules that JSON Schema cannot express, and is the executable
 example for the agent and renderer that come later.
@@ -80,9 +80,9 @@ Structural validation runs first. If any structural error exists, semantic check
 invalid type does not produce a pile of follow-on errors. Semantic checks run only on a structurally
 valid document.
 
-A version 1, version 2 or version 3 document is migrated before either validator runs structural
-checks. A version 4 document is validated as written. A missing or unsupported version is not
-migrated.
+A version 1, version 2, version 3, version 4 or version 5 document is migrated before either
+validator runs structural checks. A version 6 document is validated as written. A missing or
+unsupported version is not migrated.
 
 ## Structural rules
 
@@ -94,7 +94,7 @@ These rules come from `schema/appliance.schema.json`, draft 2020-12. The schema 
 | `schema.required` | `required` | missing property | A required property is absent |
 | `schema.unknown-key` | `additionalProperties` | unknown property | An unknown key is present; this also rejects camera password and username fields |
 | `schema.type` | `type` | value | A value has the wrong JSON type |
-| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 4` |
+| `schema.const` | `const` | value | A value does not match a fixed value, including `schema_version: 6` |
 | `schema.enum` | `enum` | value | A value is outside an allowed set, such as an update channel or detector type |
 | `schema.pattern` | `pattern` | value | A string does not match the required form, including a malformed MAC or PCI address |
 | `schema.format` | `format` | value | An IPv4 address is malformed |
@@ -105,8 +105,8 @@ These rules come from `schema/appliance.schema.json`, draft 2020-12. The schema 
 | `schema.not` | `not` | value | A profile path contains a scheme separator such as `://` |
 
 The schema also fixes the top-level sections: `schema_version`, `identity`, `network`, `cameras`,
-`storage`, `recording`, `camera_management`, `detection`, `updates`, and `privacy`. `hardware` is
-optional. Missing required sections are `schema.required` errors.
+`storage`, `recording`, `camera_management`, `detection`, `kiosk`, `remote_access`, `updates`, and
+`privacy`. `hardware` is optional. Missing required sections are `schema.required` errors.
 
 ## Semantic rules
 
@@ -133,6 +133,17 @@ implemented in `tests/checks/validate_config.py` and must be implemented by the 
 | `cameras.address-in-dhcp-pool` | `$.cameras[i].address` | An address inside the dynamic pool needs a camera `mac` for a Bittern-owned reservation |
 | `storage.os-drive-path` | `$.storage.recording.mount_point` | The recording mount point must be `/var/lib/bittern/media` or under `/mnt`, `/media`, or `/run/media`; every other path is on the OS drive |
 | `recording.pre-capture-out-of-range` | `$.recording.pre_capture_seconds` | The pre-capture window must not exceed the Frigate 0.18.3 maximum of 60 seconds |
+| `kiosk.idle-timeout-out-of-range` | `$.kiosk.idle_timeout` | The kiosk admin idle timeout must be between 1 minute and 12 hours |
+| `remote_access.wireguard-required` | `$.remote_access.wireguard.<field>` | `address`, `peer_public_key`, `endpoint` and `allowed_ips` are required while WireGuard is enabled |
+| `remote_access.wireguard-address-invalid` | `$.remote_access.wireguard.address` | The tunnel address must be an IP address with a CIDR prefix and not an unspecified address |
+| `remote_access.wireguard-address-overlap` | `$.remote_access.wireguard.address` | The tunnel address must not be on `lan0` or `cam0` |
+| `remote_access.wireguard-key-invalid` | `$.remote_access.wireguard.peer_public_key` | The peer public key must be a 32-byte base64 WireGuard key |
+| `remote_access.wireguard-endpoint-invalid` | `$.remote_access.wireguard.endpoint` | The endpoint must be `host:port` with a port from 1 to 65535 |
+| `remote_access.wireguard-allowed-ips-invalid` | `$.remote_access.wireguard.allowed_ips[i]` | Each allowed IP must be a canonical CIDR network without host bits and not a default route |
+| `remote_access.wireguard-allowed-ips-overlap` | `$.remote_access.wireguard.allowed_ips[i]` | Allowed IPs must not overlap the `lan0` or `cam0` subnets |
+| `remote_access.ssh-requires-wireguard` | `$.remote_access.ssh.enabled` | Tunnel-only SSH requires the WireGuard tunnel to be enabled |
+| `remote_access.ssh-key-invalid` | `$.remote_access.ssh.authorized_keys[i]` | Each authorized key must be one valid OpenSSH public key line with no options |
+| `remote_access.ssh-key-duplicate` | `$.remote_access.ssh.authorized_keys[i]` | Authorized keys must be unique by SHA-256 fingerprint |
 
 For a camera, the address is classified once. If it is on `lan0`, the validator reports
 `cameras.address-on-lan` and stops checking that camera. If it is outside `cam0`, it reports
@@ -159,6 +170,35 @@ contain at least one label while detection is enabled; an empty list is valid on
 disabled. The renderer never emits an empty Frigate track list and falls back to `person`; detection
 is stopped by `detect.enabled`. `identity.timezone` and `storage.recording.retention_days` are
 owner-editable but keep their version 1 shape, so they need no schema change.
+
+### Kiosk idle timeout
+
+Schema version 5 adds the required `kiosk` block with one field, `idle_timeout`. The value is a
+whole-minute or whole-hour duration matching `^(?:[0-9]+h)?(?:[0-9]+m)?$` and at least two
+characters, for example `15m`, `90m`, `2h`, or `1h30m`. The semantic rule above rejects a value
+outside the 1 minute to 12 hour range with `kiosk.idle-timeout-out-of-range`. The shipped default is
+`15m`, recorded with the field, format and range in [OQ-71](../docs/open-questions.md#register). A
+malformed duration is rejected structurally with `schema.pattern`. The kiosk retains the 12-hour
+absolute session cap.
+
+### Remote access and tunnel-only SSH
+
+Schema version 6 adds the required `remote_access` block, implemented on 2026-12-19; see the
+[implementation note](../docs/notes/2026-12-19-wireguard-remote-access-implementation.md).
+`remote_access.wireguard` carries the enable flag, tunnel address, peer public key, endpoint,
+allowed IPs, optional persistent keepalive seconds, and a preshared-key presence flag.
+`remote_access.ssh` carries its enable flag and the authorized OpenSSH public key lines. Private and preshared keys are never schema fields; they live
+in `/etc/bittern/secrets.yaml` under `remote_access.wireguard`.
+
+WireGuard keys must decode to 32 bytes from canonical base64. The endpoint must be `host:port` with a
+port from 1 to 65535. Allowed IPs must be canonical CIDR networks; `0.0.0.0/0`, `::/0`, host-bit
+prefixes, and prefixes overlapping the appliance `lan0` or `cam0` subnets are rejected, so the
+tunnel cannot replace the main route or capture management, camera, or recording traffic. SSH
+requires the WireGuard tunnel. Each authorized key is one OpenSSH public key line with no
+authorized-key options; duplicate fingerprints are rejected. The migration sets both features
+disabled, with no peer and an empty authorized-key list. The UI also validates a restricted
+single-interface, single-peer `wg-quick` paste subset before mapping it to these fields; hooks, DNS,
+`SaveConfig`, route overrides, multiple peers and malformed values are rejected.
 
 ### Camera profiles
 
@@ -231,10 +271,11 @@ id, secret key, and env var name. `render.FrigateCameraEnvPath` names the genera
 
 ## Migration contract
 
-Schema version 4 is current. The supported path is version 1 to version 2, then version 2 to
-version 3, then version 3 to version 4. A version 1, version 2 or version 3 document is migrated
-before validation. A version 4 document is left unchanged. A missing or unsupported version is
-rejected with the version path and is never guessed.
+Schema version 6 is current. The supported path is version 1 to version 2, then version 2 to
+version 3, then version 3 to version 4, then version 4 to version 5, then version 5 to version 6. A
+version 1, version 2, version 3, version 4 or version 5 document is migrated before validation. A
+version 6 document is left unchanged. A missing or unsupported version is rejected with the version
+path and is never guessed.
 
 A migration is a pure function from one schema version to the next:
 
@@ -251,8 +292,8 @@ The function has these properties:
   documented in the release notes.
 - It changes only the shape needed for the new version. It does not re-render, re-apply, or validate
   live services.
-- It runs one adjacent version at a time, in order. A v1 document on a v4 appliance runs v1 to v2,
-  v2 to v3, then v3 to v4.
+- It runs one adjacent version at a time, in order. A v1 document on a v6 appliance runs v1 to v2,
+  v2 to v3, v3 to v4, v4 to v5, then v5 to v6.
 - An older or newer version that has no migration path is rejected with the version path, not
   guessed or passed through.
 
@@ -295,6 +336,19 @@ step. Profiles are collected at adoption, not by the migration.
 The added values are the schema defaults. The migration is deterministic, performs no I/O, does not
 mutate its input, and changes no owner value that the version 3 document already set.
 
+### Version 4 to version 5
+
+| Change | Rule |
+| --- | --- |
+| Version | Set `schema_version` to `5` |
+| Kiosk policy | Add `kiosk` with `idle_timeout: 15m` |
+| Everything else | Preserve unchanged, including cameras, recording, storage, updates, privacy, and any unknown keys so validation can reject them |
+| Already version 5 | Return the document unchanged at this step |
+
+The added value is the schema default recorded in
+[OQ-71](../docs/open-questions.md#register). The migration is deterministic, performs no I/O, does
+not mutate its input, and changes no owner value that the version 4 document already set.
+
 Every migration ships with a test that proves all of the following:
 
 | Test | Assertion |
@@ -306,14 +360,28 @@ Every migration ships with a test that proves all of the following:
 | Chain | Running every migration from the oldest supported version reaches the current version |
 | Rejection | An unsupported version fails with a JSON path and a clear message |
 
+### Version 5 to version 6
+
+| Change | Rule |
+| --- | --- |
+| Version | Set `schema_version` to `6` |
+| Remote access | Add `remote_access` with `wireguard.enabled: false` and `ssh.enabled: false`, `ssh.authorized_keys: []` |
+| Everything else | Preserve unchanged, including cameras, recording, storage, kiosk, updates, privacy, and any unknown keys so validation can reject them |
+| Already version 6 | Return the document unchanged at this step |
+
+The added values are the schema defaults. The migration is deterministic, performs no I/O, does not
+mutate its input, and changes no owner value that the version 5 document already set.
+
 ### Current layout
 
 | Path | Purpose |
 | --- | --- |
-| `schema/appliance.schema.json` | Current schema, version 4 |
+| `schema/appliance.schema.json` | Current schema, version 6 |
 | `schema/versions/v1/appliance.schema.json` | Frozen version 1 schema kept for old documents and migration inputs |
 | `schema/versions/v2/appliance.schema.json` | Frozen version 2 schema kept for old documents and migration inputs |
 | `schema/versions/v3/appliance.schema.json` | Frozen version 3 schema kept for old documents and migration inputs |
+| `schema/versions/v4/appliance.schema.json` | Frozen version 4 schema kept for old documents and migration inputs |
+| `schema/versions/v5/appliance.schema.json` | Frozen version 5 schema kept for old documents and migration inputs |
 | `schema/migrations/README.md` | What changed and why |
 | `schema/migrations/v1_to_v2/input/*.yaml` | Valid version 1 fixtures |
 | `schema/migrations/v1_to_v2/expected/*.yaml` | Exact expected version 2 documents |
@@ -321,6 +389,10 @@ Every migration ships with a test that proves all of the following:
 | `schema/migrations/v2_to_v3/expected/*.yaml` | Exact expected version 3 documents |
 | `schema/migrations/v3_to_v4/input/*.yaml` | Valid version 3 fixtures with a camera and with no cameras |
 | `schema/migrations/v3_to_v4/expected/*.yaml` | Exact expected version 4 documents with the owner blocks |
+| `schema/migrations/v4_to_v5/input/*.yaml` | Valid version 4 fixtures with a camera and with no cameras |
+| `schema/migrations/v4_to_v5/expected/*.yaml` | Exact expected version 5 documents with the kiosk policy |
+| `schema/migrations/v5_to_v6/input/*.yaml` | Valid version 5 fixtures with a camera and with no cameras |
+| `schema/migrations/v5_to_v6/expected/*.yaml` | Exact expected version 6 documents with disabled remote access and empty authorized keys |
 | `agent/internal/config/migration_test.go` | Pure-function, golden, no-mutation, and old-schema tests in Go |
 | `tests/checks/validate_config.py` | Python reference implementation of the same migration |
 

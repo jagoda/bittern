@@ -5,7 +5,7 @@
 // status states and discovery samples; the auth store still uses its real
 // setup and login flow.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -17,7 +17,11 @@ import { fileURLToPath } from "node:url";
 export const SETUP_TOKEN = "browser-check-setup-token";
 export const ADMIN_PASSWORD = "browser-check-password";
 
-const APPLIANCE_YAML = `schema_version: 1
+const BROWSER_WG_PEER_KEY = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
+const BROWSER_SSH_KEY =
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g owner@browser-check";
+
+const APPLIANCE_YAML = `schema_version: 6
 
 identity:
   hostname: bittern
@@ -61,11 +65,43 @@ cameras:
     rtsp_port: 554
     rtsp_path: /stream4
 
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+
+camera_management:
+  automatic: true
+
+detection:
+  enabled: true
+  objects:
+    - person
+
+kiosk:
+  idle_timeout: 15m
+
 storage:
   recording:
-    device_role: recording
+    mount_point: /var/lib/bittern/media
+    drives: []
     retention_days: 14
     free_space_reserve_gb: 50
+
+remote_access:
+  wireguard:
+    enabled: true
+    address: 10.8.0.2/32
+    peer_public_key: ${BROWSER_WG_PEER_KEY}
+    endpoint: vpn.example.com:51820
+    allowed_ips:
+      - 10.8.0.0/24
+    persistent_keepalive: 25
+    preshared_key: false
+  ssh:
+    enabled: true
+    authorized_keys:
+      - "${BROWSER_SSH_KEY}"
 
 updates:
   channel: stable
@@ -82,6 +118,22 @@ identity:
 setup_token: ${SETUP_TOKEN}
 tls: {}
 `;
+
+function secretsWithPrivateKey(privateKeyPEM) {
+  const indented = privateKeyPEM
+    .trimEnd()
+    .split("\n")
+    .map((line) => `    ${line}`)
+    .join("\n");
+  return `schema_version: 1
+identity:
+  id: browser-check
+setup_token: ${SETUP_TOKEN}
+tls:
+  private_key_pem: |
+${indented}
+`;
+}
 
 // The recordings fixture is anchored to the harness clock, captured once so a
 // run that crosses midnight still asks the same day. The recorded day is two
@@ -648,6 +700,7 @@ export async function startBitternd({
   applianceYAML = APPLIANCE_YAML,
   setupComplete = false,
   frigate = true,
+  kiosk = false,
 }) {
   if (!existsSync(binary)) {
     throw new Error(
@@ -660,9 +713,52 @@ export async function startBitternd({
   const configPath = path.join(root, "appliance.yaml");
   const secretsPath = path.join(root, "secrets.yaml");
   const authPath = path.join(stateRoot, "auth.json");
+  const sshHostKeyDir = path.join(root, "ssh-host-keys");
   await mkdir(stateRoot, { recursive: true });
+  await mkdir(sshHostKeyDir, { recursive: true });
+  await writeFile(
+    path.join(sshHostKeyDir, "ssh_host_ed25519_key.pub"),
+    `${BROWSER_SSH_KEY}\n`,
+    { mode: 0o644 },
+  );
   await writeFile(configPath, applianceYAML, { mode: 0o644 });
-  await writeFile(secretsPath, SECRETS_YAML, { mode: 0o600 });
+  let secretsText = SECRETS_YAML;
+  let certificatePath = null;
+  let kioskPort = null;
+  if (kiosk) {
+    const tlsDir = path.join(root, "tls");
+    await mkdir(tlsDir, { recursive: true });
+    certificatePath = path.join(tlsDir, "server.crt");
+    const keyPath = path.join(tlsDir, "server.key");
+    try {
+      execFileSync(
+        "openssl",
+        [
+          "req",
+          "-x509",
+          "-newkey",
+          "rsa:2048",
+          "-nodes",
+          "-keyout",
+          keyPath,
+          "-out",
+          certificatePath,
+          "-days",
+          "1",
+          "-subj",
+          "/CN=bittern",
+        ],
+        { stdio: "ignore" },
+      );
+    } catch (error) {
+      throw new Error(
+        `kiosk browser check needs openssl to create a throwaway TLS certificate: ${error.message}`,
+      );
+    }
+    secretsText = secretsWithPrivateKey(await readFile(keyPath, "utf8"));
+    kioskPort = await freePort();
+  }
+  await writeFile(secretsPath, secretsText, { mode: 0o600 });
   if (setupComplete) {
     await writeFile(
       path.join(stateRoot, "setup-complete.json"),
@@ -694,9 +790,19 @@ export async function startBitternd({
     secretsPath,
     "--ui-auth-state",
     authPath,
+    "--ssh-host-key-dir",
+    sshHostKeyDir,
   ];
   if (frigateStub) {
     args.push("--ui-frigate-url", frigateStub.url);
+  }
+  if (kiosk) {
+    args.push(
+      "--ui-certificate",
+      certificatePath,
+      "--kiosk-listen",
+      `127.0.0.1:${kioskPort}`,
+    );
   }
 
   const child = spawn(binary, args, {
@@ -721,6 +827,7 @@ export async function startBitternd({
 
   return {
     baseURL,
+    kioskURL: kiosk ? `https://127.0.0.1:${kioskPort}` : null,
     setupToken: SETUP_TOKEN,
     adminPassword: ADMIN_PASSWORD,
     stateRoot,

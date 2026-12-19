@@ -38,6 +38,15 @@ storage:
     retention_days: 14
     free_space_reserve_gb: 50
 
+kiosk:
+  idle_timeout: 15m
+remote_access:
+  wireguard:
+    enabled: false
+  ssh:
+    enabled: false
+    authorized_keys: []
+
 updates:
   channel: stable
 

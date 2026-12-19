@@ -115,9 +115,133 @@
       {{end}}
     </div>
   </fieldset>
+  <fieldset>
+    <legend>Kiosk</legend>
+    <div class="field">
+      <label for="kiosk_idle_timeout">Admin idle timeout</label>
+      <p class="hint" id="kiosk-idle-timeout-hint">How long a signed-in kiosk administrator can stay idle before the display returns to live view or sign-in. Enter minutes or hours, for example 15m or 1h30m. Allowed range is 1m to 12h. The 12-hour absolute session limit still applies.</p>
+      {{if hasError .Errors "kiosk_idle_timeout"}}<p class="field-error" id="kiosk_idle_timeout-error">{{index .Errors "kiosk_idle_timeout"}}</p>{{end}}
+      <input id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="{{.Configuration.KioskIdleTimeout}}" autocomplete="off" spellcheck="false" aria-describedby="kiosk-idle-timeout-hint{{if hasError .Errors "kiosk_idle_timeout"}} kiosk_idle_timeout-error{{end}}"{{if hasError .Errors "kiosk_idle_timeout"}} aria-invalid="true"{{end}} />
+    </div>
+  </fieldset>
+  <fieldset>
+    <legend>Remote access</legend>
+    <p class="notice">Remote access is off until you enable it. An SSH key added here can sign in as bittern-admin, which has full administrator sudo on this appliance. Only add keys you trust.</p>
+    <h3>WireGuard tunnel</h3>
+    <div class="field">
+      <label for="wireguard_enabled"><input id="wireguard_enabled" name="wireguard_enabled" type="checkbox" value="on"{{if .Configuration.WireGuard.Enabled}} checked="checked"{{end}} aria-describedby="wireguard-enabled-hint" /> Enable WireGuard remote access</label>
+      <p class="hint" id="wireguard-enabled-hint">The appliance connects outbound to your WireGuard peer. It never changes the main route, local DNS, recording, or the camera network. The tunnel is not a boot dependency.</p>
+    </div>
+    <div class="field">
+      <label for="wireguard_address">Tunnel address</label>
+      <p class="hint" id="wireguard-address-hint">The appliance address inside the tunnel, with a CIDR prefix, for example 10.8.0.2/32. SSH listens only on this address.</p>
+      {{if hasError .Errors "wireguard_address"}}<p class="field-error" id="wireguard_address-error">{{index .Errors "wireguard_address"}}</p>{{end}}
+      <input id="wireguard_address" name="wireguard_address" type="text" value="{{.Configuration.WireGuard.Address}}" autocomplete="off" spellcheck="false" aria-describedby="wireguard-address-hint{{if hasError .Errors "wireguard_address"}} wireguard_address-error{{end}}"{{if hasError .Errors "wireguard_address"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="wireguard_peer_public_key">Peer public key</label>
+      <p class="hint" id="wireguard-peer-hint">Your WireGuard peer's public key, encoded as 32 bytes of base64. This is public, not a secret.</p>
+      {{if hasError .Errors "wireguard_peer_public_key"}}<p class="field-error" id="wireguard_peer_public_key-error">{{index .Errors "wireguard_peer_public_key"}}</p>{{end}}
+      <input id="wireguard_peer_public_key" name="wireguard_peer_public_key" type="text" value="{{.Configuration.WireGuard.PeerPublicKey}}" autocomplete="off" spellcheck="false" aria-describedby="wireguard-peer-hint{{if hasError .Errors "wireguard_peer_public_key"}} wireguard_peer_public_key-error{{end}}"{{if hasError .Errors "wireguard_peer_public_key"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="wireguard_endpoint">Peer endpoint</label>
+      <p class="hint" id="wireguard-endpoint-hint">The peer's host or address and port, for example vpn.example.com:51820. The appliance initiates the connection and uses keepalive behind NAT.</p>
+      {{if hasError .Errors "wireguard_endpoint"}}<p class="field-error" id="wireguard_endpoint-error">{{index .Errors "wireguard_endpoint"}}</p>{{end}}
+      <input id="wireguard_endpoint" name="wireguard_endpoint" type="text" value="{{.Configuration.WireGuard.Endpoint}}" autocomplete="off" spellcheck="false" aria-describedby="wireguard-endpoint-hint{{if hasError .Errors "wireguard_endpoint"}} wireguard_endpoint-error{{end}}"{{if hasError .Errors "wireguard_endpoint"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="wireguard_allowed_ips">Allowed IPs</label>
+      <p class="hint" id="wireguard-allowed-ips-hint">CIDR networks routed through the tunnel for traffic sourced from the tunnel address, separated by commas or new lines. Default routes and the house or camera networks are refused.</p>
+      {{if hasError .Errors "wireguard_allowed_ips"}}<p class="field-error" id="wireguard_allowed_ips-error">{{index .Errors "wireguard_allowed_ips"}}</p>{{end}}
+      <textarea id="wireguard_allowed_ips" name="wireguard_allowed_ips" rows="3" spellcheck="false" aria-describedby="wireguard-allowed-ips-hint{{if hasError .Errors "wireguard_allowed_ips"}} wireguard_allowed_ips-error{{end}}"{{if hasError .Errors "wireguard_allowed_ips"}} aria-invalid="true"{{end}}>{{.Configuration.WireGuard.AllowedIPs}}</textarea>
+    </div>
+    <div class="field">
+      <label for="wireguard_persistent_keepalive">Persistent keepalive (seconds)</label>
+      <p class="hint" id="wireguard-keepalive-hint">Optional. Enter seconds from 0 to 65535, for example 25, so the tunnel stays reachable behind NAT. Leave blank to turn keepalive off.</p>
+      {{if hasError .Errors "wireguard_persistent_keepalive"}}<p class="field-error" id="wireguard_persistent_keepalive-error">{{index .Errors "wireguard_persistent_keepalive"}}</p>{{end}}
+      <input id="wireguard_persistent_keepalive" name="wireguard_persistent_keepalive" type="number" value="{{.Configuration.WireGuard.PersistentKeepalive}}" min="0" max="65535" step="1" inputmode="numeric" aria-describedby="wireguard-keepalive-hint{{if hasError .Errors "wireguard_persistent_keepalive"}} wireguard_persistent_keepalive-error{{end}}"{{if hasError .Errors "wireguard_persistent_keepalive"}} aria-invalid="true"{{end}} />
+    </div>
+    <div class="field">
+      <label for="wireguard_private_key">Private key</label>
+      <p class="hint" id="wireguard-private-key-hint">{{if .Configuration.WireGuard.PrivateKeySaved}}A private key is saved. Leave this blank to keep it, enter a new key to rotate it, or choose Remove saved private key.{{else}}No private key is saved. Enter the interface private key to enable WireGuard. It is stored only in secrets.yaml and is never shown again.{{end}}</p>
+      {{if hasError .Errors "wireguard_private_key"}}<p class="field-error" id="wireguard_private_key-error">{{index .Errors "wireguard_private_key"}}</p>{{end}}
+      <input id="wireguard_private_key" name="wireguard_private_key" type="password" value="" autocomplete="new-password" spellcheck="false" aria-describedby="wireguard-private-key-hint{{if hasError .Errors "wireguard_private_key"}} wireguard_private_key-error{{end}}"{{if hasError .Errors "wireguard_private_key"}} aria-invalid="true"{{end}} />
+      {{if .Configuration.WireGuard.PrivateKeySaved}}
+      <div class="field">
+        <label for="wireguard_private_key_remove"><input id="wireguard_private_key_remove" name="wireguard_private_key_remove" type="checkbox" value="on" aria-describedby="wireguard-private-key-remove-hint" /> Remove saved private key</label>
+        <p class="hint" id="wireguard-private-key-remove-hint">Removing the private key disables the tunnel unless you enter a new key in the same apply.</p>
+      </div>
+      {{end}}
+    </div>
+    <div class="field">
+      <label for="wireguard_preshared_key">Preshared key</label>
+      <p class="hint" id="wireguard-preshared-key-hint">{{if .Configuration.WireGuard.PresharedKeySaved}}A preshared key is saved. Leave this blank to keep it, enter a new key to rotate it, or choose Remove saved preshared key.{{else}}Optional. Enter a preshared key to use one; it is stored only in secrets.yaml and is never shown again.{{end}}</p>
+      {{if hasError .Errors "wireguard_preshared_key"}}<p class="field-error" id="wireguard_preshared_key-error">{{index .Errors "wireguard_preshared_key"}}</p>{{end}}
+      <input id="wireguard_preshared_key" name="wireguard_preshared_key" type="password" value="" autocomplete="new-password" spellcheck="false" aria-describedby="wireguard-preshared-key-hint{{if hasError .Errors "wireguard_preshared_key"}} wireguard_preshared_key-error{{end}}"{{if hasError .Errors "wireguard_preshared_key"}} aria-invalid="true"{{end}} />
+      {{if .Configuration.WireGuard.PresharedKeySaved}}
+      <div class="field">
+        <label for="wireguard_preshared_key_remove"><input id="wireguard_preshared_key_remove" name="wireguard_preshared_key_remove" type="checkbox" value="on" aria-describedby="wireguard-preshared-key-remove-hint" /> Remove saved preshared key</label>
+        <p class="hint" id="wireguard-preshared-key-remove-hint">The tunnel keeps working without a preshared key when your peer does not require one.</p>
+      </div>
+      {{end}}
+    </div>
+    <details class="disclosure">
+      <summary>Paste a WireGuard configuration</summary>
+      <div class="field">
+        <label for="wireguard_paste">wg-quick configuration (optional)</label>
+        <p class="hint" id="wireguard-paste-hint">Paste the standard [Interface] and single [Peer] subset to fill these fields and the write-only keys in one apply. Bittern rejects hooks, DNS, SaveConfig, route overrides, multiple peers, and malformed keys before saving. It never runs a pasted command and never shows the pasted text again.</p>
+        {{if hasError .Errors "wireguard_paste"}}<p class="field-error" id="wireguard_paste-error">{{index .Errors "wireguard_paste"}}</p>{{end}}
+        <textarea id="wireguard_paste" name="wireguard_paste" rows="5" autocomplete="off" spellcheck="false" aria-describedby="wireguard-paste-hint{{if hasError .Errors "wireguard_paste"}} wireguard_paste-error{{end}}"{{if hasError .Errors "wireguard_paste"}} aria-invalid="true"{{end}}></textarea>
+      </div>
+    </details>
+    <h3>SSH through the tunnel</h3>
+    <div class="field">
+      <label for="ssh_enabled"><input id="ssh_enabled" name="ssh_enabled" type="checkbox" value="on"{{if .Configuration.SSH.Enabled}} checked="checked"{{end}} aria-describedby="ssh-enabled-hint" /> Enable tunnel-only SSH</label>
+      <p class="hint" id="ssh-enabled-hint">OpenSSH listens only on the WireGuard tunnel address, accepts public keys only, and restricts sign-in to bittern-admin. Password login, root login, and forwarding are disabled; SFTP is enabled for kit transfer. Turn on WireGuard first.</p>
+      {{if hasError .Errors "ssh_enabled"}}<p class="field-error" id="ssh_enabled-error">{{index .Errors "ssh_enabled"}}</p>{{end}}
+    </div>
+    <dl class="facts">
+      <dt>SSH host key fingerprint</dt>
+      <dd>{{if .Configuration.SSH.HostKeyAvailable}}<code class="break-token" data-ssh-host-key-fingerprint="{{.Configuration.SSH.HostKeyFingerprint}}">{{.Configuration.SSH.HostKeyFingerprint}}</code>{{else}}Not available yet{{end}}</dd>
+    </dl>
+  </fieldset>
   <div class="form-actions">
     <button type="submit">Apply configuration</button>
     <a href="/ui/configuration">Cancel</a>
   </div>
 </form>
+<div class="card" id="ssh-authorized-keys" aria-labelledby="ssh-authorized-keys-heading">
+  <h2 id="ssh-authorized-keys-heading">SSH authorized keys</h2>
+  <p class="hint">Each key is one OpenSSH public key with no options. The SHA-256 fingerprint identifies it. Adding or removing a key updates the root-owned authorized_keys file immediately; removing a key blocks new sessions with it.</p>
+  {{if .Configuration.SSH.Keys}}
+  <ul class="ssh-key-list">
+    {{range .Configuration.SSH.Keys}}
+    <li class="field" data-ssh-key-fingerprint="{{.Fingerprint}}">
+      <p><strong>{{.Type}}</strong>{{if .Comment}} {{.Comment}}{{end}}</p>
+      <p class="hint break-token"><code>{{.Fingerprint}}</code></p>
+      <form method="post" action="/ui/configuration/ssh-keys/remove">
+        {{template "csrf" $}}
+        <input type="hidden" name="fingerprint" value="{{.Fingerprint}}" />
+        <button type="submit" class="button destructive">Remove key</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p>No SSH public keys are saved yet.</p>
+  {{end}}
+  <form method="post" action="/ui/configuration/ssh-keys">
+    {{template "csrf" .}}
+    <div class="field">
+      <label for="ssh_public_key">Add an SSH public key</label>
+      <p class="hint" id="ssh-public-key-hint">Paste one OpenSSH public key line, for example ssh-ed25519 AAAA... owner@laptop. Options such as command or from are rejected.</p>
+      {{if hasError .Errors "ssh_public_key"}}<p class="field-error" id="ssh_public_key-error">{{index .Errors "ssh_public_key"}}</p>{{end}}
+      <textarea id="ssh_public_key" name="ssh_public_key" rows="3" autocomplete="off" spellcheck="false" aria-describedby="ssh-public-key-hint{{if hasError .Errors "ssh_public_key"}} ssh_public_key-error{{end}}"{{if hasError .Errors "ssh_public_key"}} aria-invalid="true"{{end}}></textarea>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="button secondary">Add SSH key</button>
+    </div>
+  </form>
+</div>
 {{template "foot" .}}{{end}}

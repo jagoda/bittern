@@ -1,7 +1,7 @@
 # Design system
 
-- Date: 2026-11-18; updated 2026-12-17
-- Status: Accepted on 2026-11-18 as design system v0.1; v0.37 current. The token layer, fact-row
+- Date: 2026-11-18; updated 2026-12-19
+- Status: Accepted on 2026-11-18 as design system v0.1; v0.38 current. The token layer, fact-row
   rule and component variants are implemented in `ui/static/bittern.css` and the templates, and
   `make design-check` runs in `make check`; the v0.3 flow layer is binding from v0.6, the audience
   and copy rules are binding from v0.7, the status update card's recovery and cannot-install states
@@ -9,9 +9,9 @@
   component from v0.28 are implemented, the recordings player correction and flow amendment S1 are
   binding from v0.32, amendment EV1 (the events flow) from v0.33, the field control and events
   filter corrections from v0.34, the recordings boundary clamp from v0.35, the recordings wall parity
-  correction (PB13, PB17 and PB20) from v0.36, and the player-clock correction (PB15, PB16) from
-  v0.37.
-- Applies to: every browser surface in `ui/`, the later kiosk view, and any agent or contributor
+  correction (PB13, PB17 and PB20) from v0.36, the player-clock correction (PB15, PB16) from v0.37,
+  and the Recordings playback-speed rule PB21 from v0.38.
+- Applies to: every browser surface in `ui/`, the kiosk view, and any agent or contributor
   changing a template or `ui/static/bittern.css`.
 - Scope: the philosophy, the four-layer model, and the rules that the other design documents
   instantiate. Tokens are in [tokens.md](tokens.md), components in [components.md](components.md),
@@ -48,7 +48,7 @@ facts decide most of the design rules before any aesthetic argument starts.
 | No webfont, no build step | Type uses the system UI stack, values live in one `:root`, and `var()` does the work. There is no Sass, Tailwind, Storybook, or generated CSS. |
 | No design team | Every rule names its check. A new pattern needs two real uses or a blocking flow, not a preference. |
 | Two networks, cameras, storage | The important states are physical: link down, camera unreachable, disk missing, apply running, update failed. The interface must say which one. |
-| Kiosk later | The kiosk reuses these templates and tokens through a different display context. It is not a second UI ([OQ-25](../open-questions.md)). |
+| Kiosk | The kiosk reuses these templates and tokens through a different display context. It is not a second UI ([ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md)). |
 
 The reference screen is the status page. A change is not visually reviewed until every changed
 screen has been read in colour at 360, 390, 1280, and 1920, and again in greyscale at 360 and 1280
@@ -232,7 +232,9 @@ names inside a component. The change classes and the evidence floor are in
   [BIT-033](../plan/implementation-plan.md#bit-033-visual-quality-pass-across-phone-and-desktop) or
   the ticket that owns the flow, not through a drive-by restyle.
 - Not a second UI for the kiosk. The kiosk reuses these templates and tokens through a different
-  display context, if [OQ-25](../open-questions.md) is answered yes.
+  display context, as decided in [ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md)
+  (Accepted) and implemented on the loopback kiosk listener; see
+  [UI README](../../ui/README.md#kiosk-surface).
 - Not a replacement for user research, an ADR, or the findings loop. A new pattern, a breaking
   component change, or a change that affects more than one component goes through the existing
   change class and, when it is architectural, the [ADR process](../adr/README.md).

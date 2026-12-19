@@ -23,6 +23,16 @@ table inet bittern {
         iifname "tailscale0" tcp dport 443 accept
 {{- end }}
 
+{{- if .WireGuardSSHEnabled }}
+
+        # Remote access: key-only SSH is admitted only on the WireGuard tunnel
+        # interface while the tunnel and SSH are enabled. There is no SSH
+        # accept on lan0, cam0, tailscale0, or a wildcard address. WireGuard
+        # return traffic uses the outbound flow and conntrack; no inbound UDP
+        # port is opened.
+        iifname "wg0" tcp dport 22 accept
+{{- end }}
+
         # Frigate's UI is loopback-only (ADR 0016), not a LAN or tailnet service.
         # Live video reaches the browser through bitternd on 443 (ADR 0034),
         # so go2rtc and WebRTC ports stay closed.

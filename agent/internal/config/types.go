@@ -1,6 +1,6 @@
 // Package config loads, validates and type-checks appliance.yaml schema
-// version 4. A version 1, version 2 or version 3 document is migrated to version
-// 4 before validation.
+// version 6. A version 1, version 2, version 3, version 4 or version 5
+// document is migrated to version 6 before validation.
 //
 // Validation runs in three stages: YAML parsing with duplicate-key rejection,
 // JSON Schema structural validation, and the cross-field semantic rules from
@@ -8,8 +8,14 @@
 // three stages pass.
 package config
 
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
 // SchemaVersion is the appliance.yaml schema version this package understands.
-const SchemaVersion = 4
+const SchemaVersion = 6
 
 // Config is a validated appliance.yaml document.
 type Config struct {
@@ -21,6 +27,8 @@ type Config struct {
 	Recording        RecordingPolicy  `yaml:"recording"`
 	CameraManagement CameraManagement `yaml:"camera_management"`
 	Detection        Detection        `yaml:"detection"`
+	Kiosk            Kiosk            `yaml:"kiosk"`
+	RemoteAccess     RemoteAccess     `yaml:"remote_access"`
 	Updates          Updates          `yaml:"updates"`
 	Privacy          Privacy          `yaml:"privacy"`
 	Hardware         *Hardware        `yaml:"hardware,omitempty"`
@@ -249,6 +257,142 @@ func (d Detection) ObjectsValue() []string {
 		return []string{"person"}
 	}
 	return append([]string(nil), d.Objects...)
+}
+
+// Kiosk is the local kiosk mode session policy.
+type Kiosk struct {
+	IdleTimeout string `yaml:"idle_timeout"`
+}
+
+// DefaultKioskIdleTimeout is the provisional kiosk admin idle timeout from
+// ADR 0049 and OQ-71.
+const DefaultKioskIdleTimeout = 15 * time.Minute
+
+// DefaultKioskIdleTimeoutText is the schema spelling of the idle timeout
+// default.
+const DefaultKioskIdleTimeoutText = "15m"
+
+// MinKioskIdleTimeout and MaxKioskIdleTimeout bound the configured timeout.
+const (
+	MinKioskIdleTimeout = time.Minute
+	MaxKioskIdleTimeout = 12 * time.Hour
+)
+
+// ParseKioskIdleTimeout parses a whole-minute or whole-hour duration from the
+// schema's duration format.
+func ParseKioskIdleTimeout(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, fmt.Errorf("kiosk idle timeout is empty")
+	}
+	if _, err := time.ParseDuration(value); err != nil {
+		return 0, fmt.Errorf("kiosk idle timeout %q is not a duration", value)
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("kiosk idle timeout %q is not a duration", value)
+	}
+	if duration < MinKioskIdleTimeout || duration > MaxKioskIdleTimeout {
+		return 0, fmt.Errorf("kiosk idle timeout %q is outside 1m to 12h", value)
+	}
+	return duration, nil
+}
+
+// IdleTimeoutDuration returns the configured duration. A directly built Config
+// that omits the field uses the schema default.
+func (k Kiosk) IdleTimeoutDuration() (time.Duration, error) {
+	if strings.TrimSpace(k.IdleTimeout) == "" {
+		return DefaultKioskIdleTimeout, nil
+	}
+	return ParseKioskIdleTimeout(k.IdleTimeout)
+}
+
+// IdleTimeoutValue returns the duration, falling back to the default when the
+// stored value cannot be read.
+func (k Kiosk) IdleTimeoutValue() time.Duration {
+	duration, err := k.IdleTimeoutDuration()
+	if err != nil {
+		return DefaultKioskIdleTimeout
+	}
+	return duration
+}
+
+// RemoteAccess holds the opt-in remote-access configuration. WireGuard is the
+// transport and tunnel-only SSH is the only listening service. Secrets are
+// referenced from /etc/bittern/secrets.yaml and never stored here.
+type RemoteAccess struct {
+	WireGuard WireGuard `yaml:"wireguard"`
+	SSH       SSHAccess `yaml:"ssh"`
+}
+
+// SSHAccess is the tunnel-only OpenSSH policy. AuthorizedKeys holds public
+// keys only; the generated authorized_keys file contains exactly this list.
+type SSHAccess struct {
+	Enabled        bool     `yaml:"enabled"`
+	AuthorizedKeys []string `yaml:"authorized_keys"`
+}
+
+// WireGuard is one outbound-initiated WireGuard interface and one peer.
+// Address is the tunnel address/CIDR, PeerPublicKey and Endpoint describe the
+// remote peer, AllowedIPs is the CIDR list routed through a dedicated policy
+// routing table, PersistentKeepalive is optional seconds, and PresharedKey is
+// only a presence flag. The private key and optional preshared key value live
+// in secrets.yaml.
+type WireGuard struct {
+	Enabled             bool     `yaml:"enabled"`
+	Address             *string  `yaml:"address,omitempty"`
+	PeerPublicKey       *string  `yaml:"peer_public_key,omitempty"`
+	Endpoint            *string  `yaml:"endpoint,omitempty"`
+	AllowedIPs          []string `yaml:"allowed_ips,omitempty"`
+	PersistentKeepalive *int     `yaml:"persistent_keepalive,omitempty"`
+	PresharedKey        bool     `yaml:"preshared_key,omitempty"`
+}
+
+// AddressValue returns the configured tunnel address/CIDR or empty.
+func (w WireGuard) AddressValue() string {
+	if w.Address == nil {
+		return ""
+	}
+	return *w.Address
+}
+
+// PeerPublicKeyValue returns the peer public key or empty.
+func (w WireGuard) PeerPublicKeyValue() string {
+	if w.PeerPublicKey == nil {
+		return ""
+	}
+	return *w.PeerPublicKey
+}
+
+// EndpointValue returns the peer endpoint or empty.
+func (w WireGuard) EndpointValue() string {
+	if w.Endpoint == nil {
+		return ""
+	}
+	return *w.Endpoint
+}
+
+// AllowedIPsValue returns a copy of the configured allowed IP CIDRs.
+func (w WireGuard) AllowedIPsValue() []string {
+	return append([]string(nil), w.AllowedIPs...)
+}
+
+// PersistentKeepaliveValue applies the schema default of zero seconds.
+func (w WireGuard) PersistentKeepaliveValue() int {
+	if w.PersistentKeepalive == nil {
+		return 0
+	}
+	return *w.PersistentKeepalive
+}
+
+// Configured reports whether the public tunnel fields needed for a peer are
+// present, even when the feature is disabled. It lets the status and UI show a
+// staged configuration without treating disabled as a fault.
+func (w WireGuard) Configured() bool {
+	return strings.TrimSpace(w.AddressValue()) != "" &&
+		strings.TrimSpace(w.PeerPublicKeyValue()) != "" &&
+		strings.TrimSpace(w.EndpointValue()) != "" &&
+		len(w.AllowedIPs) > 0
 }
 
 // Updates records the release channel.

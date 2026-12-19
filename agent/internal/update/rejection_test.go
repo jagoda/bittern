@@ -197,8 +197,8 @@ func TestUpdateRejectsSchemaTooNew(t *testing.T) {
 
 func TestUpdateRejectsSchemaTooOld(t *testing.T) {
 	runRejection(t, bundleSpec{generation: 1, mutate: func(m *release.Manifest) {
-		m.Compatibility.SchemaMin = 5
-		m.Compatibility.SchemaMax = 5
+		m.Compatibility.SchemaMin = 7
+		m.Compatibility.SchemaMax = 7
 	}}, "compatibility.schema")
 }
 

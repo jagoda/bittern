@@ -494,3 +494,46 @@ func TestUIFrigateURLFlagReachesRecordingsHandler(t *testing.T) {
 		t.Fatal("the recordings page did not ask the stub set by --ui-frigate-url")
 	}
 }
+
+func TestKioskListenFlagDefaultsDisabledAndValidatesLoopback(t *testing.T) {
+	options, err := parseFlags(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.kioskListen != "" {
+		t.Fatalf("default --kiosk-listen = %q, want disabled", options.kioskListen)
+	}
+	options, err = parseFlags([]string{"--kiosk-listen", "127.0.0.1:8443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.kioskListen != "127.0.0.1:8443" {
+		t.Fatalf("--kiosk-listen = %q", options.kioskListen)
+	}
+	valid := []string{"127.0.0.1:8443", "127.0.0.2:0", "localhost:8443", "[::1]:8443"}
+	for _, address := range valid {
+		if err := validateKioskListen(address); err != nil {
+			t.Errorf("%s should be accepted: %v", address, err)
+		}
+	}
+	invalid := []string{"", "0.0.0.0:8443", ":8443", "[::]:8443", "192.168.1.2:8443", "192.0.2.1:8443", "appliance:8443", "127.0.0.1", "127.0.0.1:https", "127.0.0.1:70000"}
+	for _, address := range invalid {
+		if err := validateKioskListen(address); err == nil {
+			t.Errorf("%s should be rejected", address)
+		}
+	}
+}
+
+func TestBitterndServicePassesTheKioskContractAddress(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "packaging", "bitternd.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := string(data)
+	if !strings.Contains(service, "--kiosk-listen 127.0.0.1:8443") {
+		t.Fatal("bitternd.service does not pass --kiosk-listen 127.0.0.1:8443")
+	}
+	if !strings.Contains(service, "--ui-listen 0.0.0.0:443") {
+		t.Fatal("bitternd.service lost the LAN web listener")
+	}
+}

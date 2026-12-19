@@ -106,7 +106,7 @@ files and resolver configuration.
 
 The checks below verify the bootstrap result through cleanup, install, first boot, and reboot.
 
-## Scope limits on 2026-11-21
+## Scope limits (updated 2026-12-19)
 
 ### Storage (narrowed temporary exception, BIT-012)
 
@@ -185,6 +185,22 @@ running, and fails at that step with the cause and next action. The offline arch
 dry-run planned pull remain open in BIT-013; an air-gapped Level 2 run needs a recorded exception
 until they land.
 
+### Opt-in WireGuard remote access
+
+The WireGuard remote-access and tunnel-only SSH implementation landed on 2026-12-19; see
+[the implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md). The
+installer installs `wireguard-tools`, `openssh-server`, `openssh-sftp-server` and `sudo`, creates
+the locked-password `bittern-admin` account with the root-owned 0440 NOPASSWD sudoers drop-in and
+root-owned `/etc/bittern/ssh`, ensures persistent host keys, and leaves `ssh.service` and
+`ssh.socket` disabled and stopped. No SSH listener runs on `lan0`, `cam0`, a tailnet or a wildcard
+address before the owner enables WireGuard and tunnel-only SSH in `/ui/configuration`, adds a
+public key, and configures the remote peer to route the appliance tunnel address. Key possession
+is root-equivalent. Existing devices need a new beta kit or `bittern-os` image for these OS
+pieces; an app-only update cannot deliver them. QEMU and HIL verification of the tunnel, route
+isolation, firewall boundary and kit transfer over SFTP remain open under
+[OQ-72](../open-questions.md#register), and the factory-reset host-key regeneration helper is not
+wired to the BIT-010 reset transaction yet.
+
 ### Apply progress and the Frigate support login
 
 BIT-014 has not landed. The review page can hold the browser request for several minutes during a
@@ -204,10 +220,13 @@ run.
 
 | Path | Kind | Level 1 action |
 | --- | --- | --- |
-| `/etc/systemd/system/bittern-first-boot.service`, `/etc/systemd/system/bittern-image-prewarm.service`, `/etc/systemd/system/bitternd.service` | installed by `install.sh` | remove the unit files and their drop-in directories |
+| `/etc/systemd/system/bittern-first-boot.service`, `/etc/systemd/system/bittern-image-prewarm.service`, `/etc/systemd/system/bittern-update.service`, `/etc/systemd/system/bitternd.service`, `/etc/systemd/system/bittern-kiosk.service`, `/etc/systemd/system/bittern-console-login.service`, `/etc/systemd/system/bittern-console-login.path` | installed by `install.sh` | remove the unit files and their drop-in directories |
+| `/usr/libexec/bittern/bittern-kiosk-session`, `/usr/lib/sysusers.d/bittern-kiosk.conf`, `/etc/pam.d/bittern-kiosk`, `/etc/chromium/policies/managed/bittern-kiosk.json` | installed by `install.sh` | remove the kiosk launcher, sysusers entry, PAM stack and Chromium policy |
+| `/usr/lib/sysusers.d/bittern-admin.conf`, `/usr/lib/tmpfiles.d/bittern-admin.conf`, `/etc/sudoers.d/bittern-admin`, `/home/bittern-admin` | installed by `install.sh` for opt-in WireGuard remote access (ADR 0050) | remove the sysusers and tmpfiles entries, sudoers drop-in and home; remove the `bittern-admin` account and private group |
+| `/etc/ssh/sshd_config.d/*.conf` carrying the Bittern generated header or a known Bittern name | renderer sshd drop-in for tunnel-only SSH | remove only Bittern-owned drop-ins; leave unrelated sshd config, host keys, and stop/disable `ssh.service` and `ssh.socket` without masking |
 | `/etc/systemd/system/bittern-frigate.service` | renderer output `systemd/bittern-frigate.service` | remove |
 | `/usr/bin/bittern`, `/usr/bin/bitternd`, `/usr/libexec/bittern/bittern-baseline`, `/usr/libexec/bittern/bitternd`, `/usr/libexec/bittern/bittern-update` | installed by `install.sh` | remove |
-| `/etc/bittern/` | installer directory, first-boot config, secrets, TLS | remove the whole tree |
+| `/etc/bittern/` | installer directory, first-boot config, secrets, TLS, root-owned `/etc/bittern/ssh` authorized keys | remove the whole tree |
 | `/var/lib/bittern/` | state root, Frigate config, compose, camera env, generations, marker | remove every entry except the media path; keep the media mount and recordings by default. `--purge-media` requires an unmount, a second confirmation, and removes only the media directory |
 | `/etc/docker/daemon.json` | written by `install.sh` | back up under `/var/backups/bittern/` and remove only the exact Bittern policy; leave a different file for manual review |
 | `/etc/systemd/network/10-lan0.link`, `/etc/systemd/network/10-cam0.link` | renderer `.link` output, named by role | keep by default so the next install has the role names and DHCP; the install uses them and first boot overwrites them. `--purge-network` removes both for a final teardown |
@@ -281,11 +300,18 @@ sudo ./cleanup.sh | tee /tmp/bittern-cleanup-plan.txt
 
 Expected in the plan:
 
-- The three Bittern units are stopped, disabled, and removed with their drop-ins.
+- The Bittern units, including the apply-rendered `bittern-wireguard.service`, are stopped,
+  disabled, and removed with their drop-ins.
 - The operator CLI launcher at `/usr/bin/bittern`, the agent baseline at `/usr/bin/bitternd`, the
   CLI baseline at `/usr/libexec/bittern/bittern-baseline`, and the two fixed launchers under
   `/usr/libexec/bittern` are removed.
-- `/etc/bittern` and every `/var/lib/bittern` entry except `media` are removed.
+- `/etc/bittern` (including `/etc/bittern/ssh`) and every `/var/lib/bittern` entry except `media` are removed.
+- The `bittern-admin` account and private group, its home `/home/bittern-admin`, its sysusers and
+  tmpfiles entries, `/etc/sudoers.d/bittern-admin`, Bittern-generated sshd drop-ins
+  (`00-bittern-remote-access.conf`), and the Bittern `ssh.service.d/bittern-remote-access.conf`
+  drop-in are removed. `/etc/bittern`, including `/etc/bittern/ssh/authorized_keys`, is removed.
+  `ssh.service` and `ssh.socket` are stopped and disabled without masking; Debian SSH host keys and
+  unrelated sshd or `ssh.service.d` configuration stay for manual review.
 - The rendered `/etc/chrony/chrony.conf` and `/etc/nftables.conf` are removed and the stock package
   conffiles are restored. The `nftables` unit is disabled after the restore. These restores are
   planned before any dnsmasq removal and before the optional network purge, so apt still has the
@@ -441,7 +467,7 @@ network: <name> obtained <address> from DHCP
 network: seeded /etc/resolv.conf from the DHCP lease on <name> (<dns>)
 network: getent hosts deb.debian.org resolved before apt
 network: install network bootstrap ready
-installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony tzdata curl ca-certificates openssl systemd-resolved qrencode sqlite3 cage chromium chromium-sandbox libpam-systemd fonts-dejavu-core libgl1-mesa-dri libva2 libva-drm2 intel-media-va-driver wireguard-tools openssh-server openssh-sftp-server sudo
 docker: Docker version ...
 docker-compose: Docker Compose version ...
 resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
@@ -450,11 +476,14 @@ nftables.service: enabled for the next boot
 systemd-networkd.service: enabled for the next boot
 ...
 bitternd.service: enabled for the next boot
+bittern-kiosk.service: enabled for the next boot
+bittern-console-login.service: enabled for the next boot
+bittern-console-login.path: enabled for the next boot
 install complete: reboot, then scan the setup QR on the local console
 ```
 
-A dry run prints the planned package, network, Docker, resolver, dnsmasq, binary, and unit actions
-and changes nothing. Before apt, the installer chooses the management NIC by carrier, obtains DHCP,
+A dry run prints the planned package, network, Docker, resolver, dnsmasq, admin account, sudoers,
+SSH disablement, host key, binary, and unit actions and changes nothing. Before apt, the installer chooses the management NIC by carrier, obtains DHCP,
 and seeds DNS from the lease or default gateway. It stops before apt if any of that fails. A rerun
 that already has an address, default route, and working DNS logs that and skips the DHCP step. Keep
 the camera NIC unplugged until first boot so two live links cannot make the choice ambiguous. The
@@ -470,8 +499,16 @@ Check the installed policy and unit enablement:
 sudo cat /etc/docker/daemon.json
 systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.service \
   bittern-first-boot.service bittern-image-prewarm.service bitternd.service \
+  bittern-kiosk.service bittern-console-login.service bittern-console-login.path \
   systemd-networkd.service systemd-resolved.service
-stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern /usr/lib/bittern /usr/libexec/bittern
+stat -c '%a %U:%G %n' /etc/bittern /etc/bittern/ssh /var/lib/bittern /home/bittern-admin \
+  /etc/sudoers.d/bittern-admin /usr/lib/bittern /usr/libexec/bittern
+id bittern-admin
+sudo -l -U bittern-admin
+sudo visudo -cf /etc/sudoers.d/bittern-admin
+systemctl is-enabled ssh.service ssh.socket 2>/dev/null || true
+systemctl is-active ssh.service ssh.socket 2>/dev/null || true
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 sudo cat /usr/lib/bittern/platform.json
 test -x /usr/bin/bittern && echo cli-launcher-present
 test -x /usr/libexec/bittern/bittern-baseline && echo cli-baseline-present
@@ -485,10 +522,16 @@ test ! -e /sys/class/net/docker0 && echo no-docker0
 
 Expected: `/etc/docker/daemon.json` is exactly
 `{"iptables": false, "ip-forward": false, "bridge": "none"}`, every unit in the list prints
-`enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, `/usr/lib/bittern` and
-`/usr/libexec/bittern` are root-owned, Docker and systemd-resolved are `active`, `readlink` prints
+`enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, `/etc/bittern/ssh` is
+`750 root:root`, `/home/bittern-admin` is `700 bittern-admin:bittern-admin`,
+`/etc/sudoers.d/bittern-admin` is `440 root:root` and passes `visudo -cf` with
+`bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, `bittern-admin` is non-root with `/bin/bash` and a
+locked password, `ssh.service` and `ssh.socket` are not enabled or active, and host keys exist
+under `/etc/ssh` with private keys `600 root:root`. `/usr/lib/bittern` and `/usr/libexec/bittern`
+are root-owned, Docker and systemd-resolved are `active`, `readlink` prints
 `../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present`, `cli-launcher-present`,
-`cli-baseline-present`, `launcher-present`, `helper-launcher-present`, and `no-docker0` print. `/usr/lib/bittern/platform.json` is mode 0644, root-owned, and contains
+`cli-baseline-present`, `launcher-present`, `helper-launcher-present`, and `no-docker0` print.
+`/usr/lib/bittern/platform.json` is mode 0644, root-owned, and contains
 `{"schema_version":1,"generation":1}`. Generation 1 is provisional until the image ADR fixes the
 image layout; a missing or non-root-owned file still fails the update preflight closed. The installer enables all installed units in one verified step before first
 boot and fails clearly with the reboot consequence if one cannot be enabled. The rendered
@@ -712,8 +755,10 @@ sudo nft list table inet bittern
 systemctl is-enabled docker.service bittern-frigate.service
 systemctl is-active docker.service bittern-frigate.service
 sudo docker inspect --format '{{.State.Status}}' frigate
-systemctl is-enabled bittern-first-boot.service bittern-image-prewarm.service bitternd.service
+systemctl is-enabled bittern-first-boot.service bittern-image-prewarm.service bitternd.service \
+  bittern-kiosk.service bittern-console-login.service bittern-console-login.path
 systemctl is-active bitternd.service
+systemctl show -p ActiveState -p Result bittern-kiosk.service
 systemctl show -p ActiveState -p Result bittern-image-prewarm.service
 sudo bittern image status
 systemctl is-enabled dnsmasq.service chrony.service systemd-networkd.service systemd-resolved.service
@@ -752,10 +797,12 @@ Expected:
   Frigate unit before it starts the stack; a payload built before this fix leaves the unit
   `disabled`, no container exists after reboot, and the status page reports Degraded. Do not enable
   it by hand; rebuild from the fixed branch.
-- `bittern-first-boot.service`, `bittern-image-prewarm.service`, and `bitternd.service` are
-  `enabled`, and `bitternd` is `active`. The prewarm unit shows `active` and `success`, and
-  `bittern image status` prints `recording software: ready`. A failed download is a recorded
-  exception, not a manual `docker pull`.
+- `bittern-first-boot.service`, `bittern-image-prewarm.service`, `bitternd.service`,
+  `bittern-kiosk.service`, `bittern-console-login.service`, and `bittern-console-login.path` are
+  `enabled`, and `bitternd` is `active`. `bittern-kiosk.service` is `active` only on a host with a connected DRM display; on a
+  headless host it is `inactive` and skipped without blocking recording, the network UI or updates.
+  The prewarm unit shows `active` and `success`, and `bittern image status` prints
+  `recording software: ready`. A failed download is a recorded exception, not a manual `docker pull`.
 - dnsmasq, chrony, systemd-networkd, and systemd-resolved are `enabled` and `active`.
 - `resolv-conf-present` prints, `readlink -f /etc/resolv.conf` prints
   `/run/systemd/resolve/stub-resolv.conf`, `resolvectl status` shows the `lan0` DHCP-provided DNS
@@ -779,7 +826,11 @@ is the setup, not part of the Bittern acceptance path.
 2. Boot the installer in UEFI mode with Secure Boot off. Install minimal Debian, no desktop, no
    container stack, and no unattended upgrades. Use UTC, a local administrator with `sudo`, the
    OpenSSH server, and a key. Keep the console usable because the rendered firewall has no SSH
-   accept rule ([ADR 0009](../adr/0009-remote-access-via-tailscale.md)).
+   accept rule ([ADR 0009](../adr/0009-remote-access-via-tailscale.md)) and `install.sh` installs
+   `bittern-admin` while disabling and stopping `ssh.service` and `ssh.socket` by default. Opt-in
+   WireGuard remote access ([ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md))
+   is enabled from the web configuration after first boot; existing devices need a new kit or
+   image for the OS pieces.
 3. Put the root filesystem on the OS drive, not on the recording drive. Leave the two appliance NICs
    unconfigured in NetworkManager, ifupdown, or a desktop applet; `install-network-bootstrap`
    detects and configures them.

@@ -72,8 +72,9 @@ Bittern release on upstream advisories and on config-migration tests for the pin
 ## Recordings and playback (verified 2026-12-05)
 
 Rechecked 2026-12-05 against the source of the pinned Frigate 0.18.3, its API schema, its nginx
-config and its recordings documentation, and rechecked the media names and the no-media answer on
-2026-12-09 against the same pin. No image was run for this section, so every row cites the file or
+config and its recordings documentation, rechecked the media names and the no-media answer on
+2026-12-09 against the same pin, and rechecked the segment and VOD duration behavior on
+2026-12-19 for the playback rate diagnosis. No image was run for this section, so every row cites the file or
 the page it came from. The VOD paths below are read from that release and are part of every digest
 review. The decision they support is
 [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md), and the screen decision
@@ -94,6 +95,8 @@ the slice scope, is in [the recordings-first slice note](../notes/2026-12-05-rec
 | `/vod` is behind the same auth check as the API. | nginx applies the API's auth rule to `/vod`, so 8971 refuses an unauthenticated request. On the loopback 5000 surface the route is reachable unauthenticated, which is how `bitternd` uses it, as it already does for the rest of the API under [ADR 0016](../adr/0016-bittern-owns-frigate-config.md). | Frigate 0.18.3 nginx config |
 | Frigate's own multi-camera history does not open one full HLS session per camera. | It plays a preview MP4 built from recording preview frames instead. That is the upstream acknowledgement that N simultaneous sessions is the expensive shape, and it is why the recordings wall inherits the live layout ceiling. | Frigate 0.18.3 recordings docs |
 | The recorded stream is one per camera. | Bittern's renderer emits one FFmpeg input per camera with the roles `detect` and `record` on the main profile path, and the schema has no per-stream recording choice, so there is no recorded sub stream to offer. | `agent/internal/render/frigate.go`, `agent/internal/render/live_test.go`, `schema/README.md` |
+| Recordings copy video and use 10 second segments. | The default record output preset copies the video stream (`-c:v copy`), resets timestamps on each segment (`-reset_timestamps 1`) and sets `-segment_time 10`; the VOD helper snaps `clipFrom` back to the preceding keyframe and sends one clip per recording segment with its duration. | `frigate/ffmpeg_presets.py`, `frigate/api/media.py` at v0.18.3, checked 2026-12-19 |
+| nginx-vod emits 10 second keyframe-aligned fMP4 HLS. | The pinned nginx configuration sets `vod_segment_duration 10000`, `vod_align_segments_to_key_frames on`, `vod_manifest_segment_durations_mode accurate` and `vod_hls_container_format fmp4`; the playlist's `EXTINF` values follow those durations. | `docker/main/rootfs/usr/local/nginx/conf/nginx.conf` at v0.18.3, checked 2026-12-19 |
 
 Two consequences for the plan are recorded rather than assumed. A page may name a minute only where
 the bounded queries returned one, because a range outside the data answers 404 rather than an empty

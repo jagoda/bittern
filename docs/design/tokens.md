@@ -3,7 +3,7 @@
 - Date: 2026-11-18; updated 2026-11-21
 - Status: Accepted. The token layer is implemented in `ui/static/bittern.css` and enforced by
   `make design-check`; the v0.3 flow layer in [flows.md](flows.md) is binding from v0.6.
-- Applies to: `ui/static/bittern.css`, every template in `ui/templates/`, and the later kiosk
+- Applies to: `ui/static/bittern.css`, every template in `ui/templates/`, and the kiosk
   surface.
 - Companion documents: [README.md](README.md), [components.md](components.md),
   [patterns.md](patterns.md), [professional-test.md](professional-test.md).
@@ -29,7 +29,7 @@ still an open design-debt row in [evolution.md](evolution.md). The research behi
 - A token name answers a question: `--color-action` says what it is for, not what colour it is.
 - A component may not hard-code a colour, size, spacing, radius, weight, or duration that a token
   owns.
-- A theme or kiosk density is a token override, never a component rewrite. The later kiosk work
+- A theme or kiosk density is a token override, never a component rewrite. A kiosk change
   changes values under a scope, not the anatomy.
 - A value that is not on the scale gets a deliberate token in the same change, with a comment and a
   check, or the value is wrong. There is no third path.

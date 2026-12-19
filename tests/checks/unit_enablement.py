@@ -50,6 +50,17 @@ APPLY_DESTINATION_RE = re.compile(
 )
 APPLY_UNIT_RE = re.compile(r'Unit:\s*"(' + UNIT + r')"')
 
+# Package units that apply starts and stops conditionally. The installer keeps
+# ssh.service disabled until the owner enables WireGuard remote access, and
+# apply renders the sshd configuration and ordering drop-in only while both the
+# tunnel and SSH are enabled. The QEMU harness separately asserts ssh.service
+# stays disabled until that opt-in.
+CONDITIONAL_PACKAGE_UNITS = frozenset({"ssh.service"})
+
+# The WireGuard unit is rendered only while remote access is enabled, so a
+# default disabled appliance does not have it enabled for a reboot assertion.
+CONDITIONAL_RENDERED_UNITS = frozenset({"bittern-wireguard.service"})
+
 HARNESS_LISTS = (
     "BASELINE_UNITS",
     "INSTALL_ENABLED_UNITS",
@@ -205,7 +216,7 @@ def compare(
         problems.append(
             f"POST_APPLY_ENABLED_UNITS does not assert {unit}, which install.sh enables"
         )
-    for unit in sorted(rendered - post_apply_asserted):
+    for unit in sorted(rendered - post_apply_asserted - CONDITIONAL_RENDERED_UNITS):
         problems.append(
             f"POST_APPLY_ENABLED_UNITS does not assert {unit}, which apply renders"
         )
@@ -217,7 +228,7 @@ def compare(
         problems.append(
             f"install.sh starts or restarts {unit} but enable_units does not enable it"
         )
-    for unit in sorted(apply_managed - installer - rendered):
+    for unit in sorted(apply_managed - installer - rendered - CONDITIONAL_PACKAGE_UNITS - CONDITIONAL_RENDERED_UNITS):
         problems.append(
             f"apply manages {unit} but no stage enables it: install.sh does not enable "
             "it and apply does not render a unit file for it"

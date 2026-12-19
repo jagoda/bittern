@@ -1,0 +1,16 @@
+# Activate the authenticated tty2 console login as soon as setup writes the
+# administrator password record, including in the same boot. The service keeps
+# its own conditions and fails closed without auth.json.
+[Unit]
+Description=Activate Bittern authenticated console login after setup
+Documentation=file:/usr/share/doc/bittern/README.md
+ConditionPathExists=/dev/tty2
+ConditionPathExists=/usr/bin/bittern
+After=local-fs.target
+
+[Path]
+PathExists=/var/lib/bittern/auth.json
+Unit=bittern-console-login.service
+
+[Install]
+WantedBy=multi-user.target

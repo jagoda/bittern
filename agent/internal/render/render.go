@@ -20,6 +20,8 @@ import (
 
 	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/sshkeys"
+	"bittern.invalid/agent/internal/wireguard"
 )
 
 // File is one rendered file, with a slash-separated path relative to the
@@ -40,6 +42,33 @@ func Render(cfg *config.Config) ([]File, error) {
 		return nil, fmt.Errorf("render: unsupported appliance.yaml schema version %d", cfg.SchemaVersion)
 	}
 
+	if _, _, err := sshkeys.ParseAuthorizedKeys(cfg.RemoteAccess.SSH.AuthorizedKeys); err != nil {
+		return nil, fmt.Errorf("render: authorized keys: %w", err)
+	}
+	if cfg.RemoteAccess.WireGuard.Enabled {
+		if _, err := wireguard.ValidateAddress(cfg.RemoteAccess.WireGuard.AddressValue()); err != nil {
+			return nil, fmt.Errorf("render: remote access address: %w", err)
+		}
+		if err := wireguard.ValidateKey(cfg.RemoteAccess.WireGuard.PeerPublicKeyValue()); err != nil {
+			return nil, fmt.Errorf("render: remote access peer key: %w", err)
+		}
+		if err := wireguard.ValidateEndpoint(cfg.RemoteAccess.WireGuard.EndpointValue()); err != nil {
+			return nil, fmt.Errorf("render: remote access endpoint: %w", err)
+		}
+		if len(cfg.RemoteAccess.WireGuard.AllowedIPs) == 0 {
+			return nil, fmt.Errorf("render: remote access allowed IPs are required")
+		}
+		for _, raw := range cfg.RemoteAccess.WireGuard.AllowedIPs {
+			if _, err := wireguard.ValidateAllowedIP(raw); err != nil {
+				return nil, fmt.Errorf("render: remote access allowed IP: %w", err)
+			}
+		}
+		if cfg.RemoteAccess.SSH.Enabled && !cfg.RemoteAccess.WireGuard.Enabled {
+			return nil, fmt.Errorf("render: tunnel-only SSH requires WireGuard")
+		}
+	} else if cfg.RemoteAccess.SSH.Enabled {
+		return nil, fmt.Errorf("render: tunnel-only SSH requires WireGuard")
+	}
 	camRole, err := parseCameraRole(cfg.Network.CAM0.Address)
 	if err != nil {
 		return nil, fmt.Errorf("render: cam0 address: %w", err)
@@ -51,7 +80,7 @@ func Render(cfg *config.Config) ([]File, error) {
 	// every address.
 	camPrefix := camRole.prefix
 
-	files := make([]File, 0, 7)
+	files := make([]File, 0, 12)
 	networkdLAN, err := execute("networkd/lan0.network.tmpl", cfg.SchemaVersion, struct {
 		Subnet  string
 		Gateway string
@@ -84,14 +113,20 @@ func Render(cfg *config.Config) ([]File, error) {
 	}
 	files = append(files, links...)
 
+	remote, err := remoteAccessFiles(cfg)
+	if err != nil {
+		return nil, err
+	}
 	nftables, err := execute("nftables/bittern.nft.tmpl", cfg.SchemaVersion, struct {
-		TailscaleEnabled   bool
-		TailscaleInterface string
-		CameraConfigured   bool
+		TailscaleEnabled    bool
+		TailscaleInterface  string
+		CameraConfigured    bool
+		WireGuardSSHEnabled bool
 	}{
-		TailscaleEnabled:   cfg.Privacy.Tailscale.Enabled,
-		TailscaleInterface: "tailscale0",
-		CameraConfigured:   camRole.configured,
+		TailscaleEnabled:    cfg.Privacy.Tailscale.Enabled,
+		TailscaleInterface:  "tailscale0",
+		CameraConfigured:    camRole.configured,
+		WireGuardSSHEnabled: cfg.RemoteAccess.WireGuard.Enabled && cfg.RemoteAccess.SSH.Enabled,
 	})
 	if err != nil {
 		return nil, err
@@ -155,6 +190,7 @@ func Render(cfg *config.Config) ([]File, error) {
 		return nil, err
 	}
 	files = append(files, frigate...)
+	files = append(files, remote...)
 
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
@@ -272,6 +308,75 @@ func Generate(configPath, outputDir string) ([]File, []config.Error, error) {
 		return nil, nil, err
 	}
 	return files, nil, nil
+}
+
+// remoteAccessFiles renders the WireGuard helper unit, the tunnel-only sshd
+// configuration fragment and ordering drop-in, and the root-owned
+// authorized_keys mirror. Keys are public data; the wireguard private and preshared keys are
+// never read or rendered here.
+func remoteAccessFiles(cfg *config.Config) ([]File, error) {
+	files := make([]File, 0)
+	lines, _, err := sshkeys.ParseAuthorizedKeys(cfg.RemoteAccess.SSH.AuthorizedKeys)
+	if err != nil {
+		return nil, fmt.Errorf("render: authorized keys: %w", err)
+	}
+	authorized, err := execute("ssh/authorized_keys.tmpl", cfg.SchemaVersion, struct {
+		Lines []string
+	}{Lines: lines})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "ssh/authorized_keys", Data: authorized})
+	wg := cfg.RemoteAccess.WireGuard
+	if !wg.Enabled {
+		return files, nil
+	}
+	keepalive := ""
+	if wg.PersistentKeepalive != nil {
+		keepalive = fmt.Sprintf("%d", *wg.PersistentKeepalive)
+	}
+	unitData := struct {
+		Enabled             bool
+		Address             string
+		PeerPublicKey       string
+		Endpoint            string
+		AllowedIPs          string
+		PersistentKeepalive string
+		PresharedKey        string
+	}{
+		Enabled:             wg.Enabled,
+		Address:             wg.AddressValue(),
+		PeerPublicKey:       wg.PeerPublicKeyValue(),
+		Endpoint:            wg.EndpointValue(),
+		AllowedIPs:          strings.Join(wg.AllowedIPs, ", "),
+		PersistentKeepalive: keepalive,
+		PresharedKey:        fmt.Sprintf("%t", wg.PresharedKey),
+	}
+	unit, err := execute("systemd/bittern-wireguard.service.tmpl", cfg.SchemaVersion, unitData)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "systemd/bittern-wireguard.service", Data: unit})
+	if !cfg.RemoteAccess.SSH.Enabled {
+		return files, nil
+	}
+	prefix, err := wireguard.ValidateAddress(wg.AddressValue())
+	if err != nil {
+		return nil, fmt.Errorf("render: remote access address: %w", err)
+	}
+	sshd, err := execute("ssh/sshd_config.d/00-bittern-remote-access.conf.tmpl", cfg.SchemaVersion, struct {
+		ListenAddress string
+	}{ListenAddress: prefix.Addr().String()})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "ssh/sshd_config.d/00-bittern-remote-access.conf", Data: sshd})
+	dropIn, err := execute("systemd/ssh.service.d/bittern-remote-access.conf.tmpl", cfg.SchemaVersion, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, File{Path: "systemd/ssh.service.d/bittern-remote-access.conf", Data: dropIn})
+	return files, nil
 }
 
 // linkFiles renders a systemd .link file for each logical interface role that

@@ -1,7 +1,7 @@
 # Design system changelog
 
-- Date: 2026-12-17
-- Status: Accepted; v0.37 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
+- Date: 2026-12-19
+- Status: Accepted; v0.38 current. The tokens, fact rows and component variants from v0.1 to v0.5 are
   implemented in `ui/static/bittern.css` and the templates; the v0.3 flow layer is binding from v0.6,
   when [ADR 0027](../adr/0027-flow-layer-above-patterns.md) was accepted with amendments P1 and P3.
 - Applies to: every change to a token, a component, a pattern, a flow, or a rule in
@@ -18,6 +18,23 @@ like at vN, and why is it different now".
 Versions are internal to the design documents. Bittern does not publish a package and has no
 second consumer, so there is no SemVer promise, no changeset tooling, and no codemod. A version is
 a date-stamped batch of class changes; the date is how it maps to an app release.
+
+## v0.38: 2026-12-19
+
+- Class: pattern implementation
+- What changed: the [Recordings](patterns.md#recordings) pattern adds PB21. The single transport
+  row gains a labelled native `Speed` select with `1x`, `1.5x` and `2x`; every new view starts at
+  1x, and changing speed uses the native media element rate on every pane without seeking, pausing
+  or replacing the presented-frame media clock. Pitch stays preserved where the browser
+  supports it, and the hls.js VOD buffer is bounded with played media evicted.
+- Why: the owner reported playback still slower than real time. The browser measurement in
+  [the playback rate note](../notes/2026-12-19-recordings-playback-rate.md) showed the page and
+  agent proxy run at 1.000x on healthy fixtures; the lag is client decode and presentation
+  starvation, when the media clock keeps running while the main-profile picture cannot keep up.
+  The Speed control was requested separately and the default has to stay smooth 1x.
+- Evidence: [the playback rate note](../notes/2026-12-19-recordings-playback-rate.md), the Go
+  template and script contract cases, the browser `speed` case and the 1x wall-to-media and frame
+  assertion in the playing and back-minute cases, and the four-width browser run.
 
 ## v0.37: 2026-12-17
 

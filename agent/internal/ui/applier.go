@@ -102,6 +102,15 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 	if request.Detection != nil {
 		cfg.Detection = *request.Detection
 	}
+	if request.Kiosk != nil {
+		cfg.Kiosk = *request.Kiosk
+	}
+	if request.RemoteAccess != nil {
+		cfg.RemoteAccess = *request.RemoteAccess
+	}
+	if request.AuthorizedKeys != nil {
+		cfg.RemoteAccess.SSH.AuthorizedKeys = append([]string(nil), (*request.AuthorizedKeys)...)
+	}
 	if mode := strings.ToLower(strings.TrimSpace(request.LANMode)); mode != "" {
 		cfg.Network.LAN0.Mode = mode
 	}
@@ -156,6 +165,12 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 		}
 		return apply.Result{}, err
 	}
+	if err := ensureRemoteAccessSecrets(validated, secretsPath, request.WireGuardKeys); err != nil {
+		if restoreErr := secrets.restore(); restoreErr != nil {
+			return apply.Result{}, fmt.Errorf("%w; the remote-access secrets were not restored: %v", err, restoreErr)
+		}
+		return apply.Result{}, err
+	}
 	// Collect the camera's media profiles before the document is written, so
 	// the renderer reads a stored selection and never probes a camera. A failed
 	// probe stores its reason and changes nothing else.
@@ -183,12 +198,15 @@ func (a AgentApplier) applySetup(ctx context.Context, request ApplyRequest, prog
 		Logger: logging.PrintfLogger{Logger: logging.New(os.Stderr, redact.New(credentials...))},
 		// A camera URL belongs in the generated env file and nowhere else, so
 		// the transaction refuses any other rendered file that carries one.
-		Secrets:     credentialURLValues(request.CameraCredentials),
+		Secrets:     append(credentialURLValues(request.CameraCredentials), request.WireGuardKeys.SecretValues()...),
 		SecretsPath: secretsPath,
 		// The username and password inside a URL must not reach a log line or
 		// an error, even before the transaction reads the secret document.
 		LogValues: credentials,
 		Progress:  progress,
+	}
+	if request.WireGuardKeys.Changed() {
+		options.ForceRestartUnits = append(options.ForceRestartUnits, "bittern-wireguard.service")
 	}
 	result, runErr := applyFn(validated, options)
 	if !keepCameraSecrets(result, runErr) {

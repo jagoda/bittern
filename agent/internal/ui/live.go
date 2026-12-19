@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 
+	"bittern.invalid/agent/internal/auth"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/livestream"
 	"bittern.invalid/agent/internal/render"
@@ -38,6 +39,7 @@ type liveSelection struct {
 	LoginURL    string
 	ProfileHint string
 	Disabled    bool
+	KioskViewer bool
 	ElementID   string
 	TileIndex   int
 	PaneNumber  int
@@ -62,6 +64,32 @@ type liveView struct {
 	NoCameras   bool
 }
 
+// kioskViewer reports whether the current kiosk request is the unauthenticated
+// live-only viewer.
+func (h *handler) kioskViewer(r *http.Request) bool {
+	if !isKioskRequest(r) {
+		return false
+	}
+	session := auth.SessionFromContext(r.Context())
+	return session == nil || !session.Authenticated
+}
+
+func applyKioskViewer(grid *liveGrid, viewer bool) {
+	if grid == nil {
+		return
+	}
+	grid.KioskViewer = viewer
+	for index := range grid.Panes {
+		grid.Panes[index].KioskViewer = viewer
+		if grid.Panes[index].Player != nil {
+			grid.Panes[index].Player.KioskViewer = viewer
+		}
+	}
+	for index := range grid.CameraTemplates {
+		grid.CameraTemplates[index].KioskViewer = viewer
+	}
+}
+
 // showLive renders the wall from the per-device layout cookie. The server
 // resolves the panes; the browser measures the viewport and owns the capacity
 // (ADR 0037 sections 1, 3 and 4).
@@ -70,22 +98,26 @@ func (h *handler) showLive(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	viewer := h.kioskViewer(r)
 	if len(cameras) == 0 {
 		h.render(w, r, http.StatusOK, "live", pageData{
-			Title:   "Live",
-			Preview: h.preview,
-			Live:    liveView{NoCameras: true},
+			Title:       "Live",
+			Preview:     h.preview,
+			KioskViewer: viewer,
+			Live:        liveView{NoCameras: true},
 		})
 		return
 	}
 	grid := resolveLiveGrid(liveLayoutFromRequest(r), cameras, liveCSRF(r))
 	h.annotateOneStreamReasons(&grid)
 	grid.Preview = h.preview
+	applyKioskViewer(&grid, viewer)
 	h.render(w, r, http.StatusOK, "live", pageData{
-		Title:     "Live",
-		Preview:   h.preview,
-		BodyClass: "live-wall-page",
-		Live:      liveView{Grid: &grid},
+		Title:       "Live",
+		Preview:     h.preview,
+		KioskViewer: viewer,
+		BodyClass:   "live-wall-page",
+		Live:        liveView{Grid: &grid},
 	})
 }
 
@@ -276,6 +308,7 @@ func (h *handler) renderLive(w http.ResponseWriter, r *http.Request, cameras []c
 		ProfileHint:     selection.ProfileHint,
 		CameraLinks:     links,
 	}
+	viewer := h.kioskViewer(r)
 	grid := liveGrid{
 		Layout:         1,
 		LayoutLabel:    liveLayoutLabels[1],
@@ -294,10 +327,21 @@ func (h *handler) renderLive(w http.ResponseWriter, r *http.Request, cameras []c
 		NextURL:        BasePath + "/live/" + url.PathEscape(selected.ID),
 		Preview:        h.preview,
 	}
+	grid.Selected.KioskViewer = viewer
+	pane.KioskViewer = viewer
+	selection.KioskViewer = viewer
+	for index := range grid.Panes {
+		grid.Panes[index].KioskViewer = viewer
+		if grid.Panes[index].Player != nil {
+			grid.Panes[index].Player.KioskViewer = viewer
+		}
+	}
+	applyKioskViewer(&grid, viewer)
 	h.render(w, r, http.StatusOK, "live", pageData{
-		Title:     "Live",
-		Preview:   h.preview,
-		BodyClass: "live-wall-page",
+		Title:       "Live",
+		Preview:     h.preview,
+		KioskViewer: viewer,
+		BodyClass:   "live-wall-page",
 		Live: liveView{
 			Cameras:     links,
 			Selected:    selection,

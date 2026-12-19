@@ -1,6 +1,6 @@
 # Flows
 
-- Date: 2026-11-21; updated 2026-12-14
+- Date: 2026-11-21; updated 2026-12-19
 - Status: Accepted as design system v0.3 on 2026-11-21
   ([ADR 0027](../adr/0027-flow-layer-above-patterns.md)), with amendments P1 and P3; the acceptance
   is recorded as v0.6 in [CHANGELOG.md](CHANGELOG.md). Amendment S1, the configuration flow, is
@@ -8,6 +8,9 @@
   [ADR 0048](../adr/0048-owner-configuration-plane.md), and is recorded as v0.32 in the changelog.
   Amendment EV1, the events flow, is binding from 2026-12-14 on the acceptance of
   [ADR 0047](../adr/0047-event-review-and-review-bands-on-playback.md), and is recorded as v0.33.
+  The kiosk entry model from [ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md) is
+  implemented on the loopback kiosk listener and reuses these destinations; see [the UI
+  README](../../ui/README.md#kiosk-surface) and [the status contract](../status.md#kiosk-surface).
   The token, component and fact-row layer is
   implemented in `ui/static/bittern.css` and the templates; this flow layer is binding for routes,
   entries, exits, redirects and destinations, and descriptive for the wording of copy. The camera
@@ -697,8 +700,13 @@ The table above is the current assignment; that question records the recommendat
   links to reset once that destination exists and does not define its screens.
 - Which states are stable URLs and which are transient. [OQ-33](../open-questions.md#oq-33-linkable-and-transient-states)
   owns the state-by-state assignment; F8 and the class table above are binding.
-- The kiosk entry model. [OQ-25](../open-questions.md) is open, and the kiosk would inherit these
-  destinations rather than fork them.
+- The kiosk entry model. [ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md)
+  (Accepted, implemented 2026-12-19) decides the kiosk authentication and boot states, and the kiosk
+  inherits these destinations rather than fork them. The kiosk surface runs on the loopback listener
+  at `127.0.0.1:8443`; its allowlist, setup block, session cookie and idle timeout are recorded in
+  [the UI README](../../ui/README.md#kiosk-surface) and
+  [the status contract](../status.md#kiosk-surface). Remaining HIL/QEMU verification and the
+  partially open recovery model are OQ-68 to OQ-70.
 
 The implemented contradictions are inventoried with file and line in
 [the flow-layer defect note](../notes/2026-11-21-flow-layer-defects.md) and owned by

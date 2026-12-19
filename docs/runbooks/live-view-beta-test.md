@@ -549,7 +549,7 @@ bundle. Read the daemon log before sharing it.
 | Camera configuration | The live page is read-only. Add, edit and disable cameras on the Cameras pages; there are no camera settings in live. | Out of scope, ADR 0034 |
 | Sub-streams | `main` and `sub` resolve to the one configured RTSP path, which is the main stream's path, so every tile pulls the camera's full stream. The profile switch is a label, not a second stream and not a bandwidth saving. | BIT-027 |
 | Real-vendor interoperability | The QEMU fixture serves two streams from one virtual camera guest. There is no second vendor, no real ONVIF profile, and no hardware decode or phone HLS evidence beyond the browser check. | BIT-027 |
-| Kiosk mode | No full-screen kiosk. | OQ-25 |
+| Kiosk mode | No kiosk session in this generation 3 build; kiosk mode landed on 2026-12-19 for later builds. | ADR 0049 (Accepted), OQ-68 to OQ-70 |
 | Frigate UI proxy | No embedded or proxied Frigate UI; the support path remains loopback. | OQ-38 |
 | Account-level layout | The layout is a per-device cookie. It is lost in private browsing, after a cookie clear, or on a new device. | ADR 0034 |
 | A real 4K camera | The browser check stubs 3840x2160 and the QEMU fixture serves 1920x1080. If the bench has no 4K camera, the 4K fit and full-screen case is not covered in the field. | BIT-023 |

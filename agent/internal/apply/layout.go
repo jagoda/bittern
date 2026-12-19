@@ -345,6 +345,14 @@ func defaultTarget(source string) (Target, error) {
 		return Target{Source: clean, Destination: "var/lib/bittern/compose/compose.yaml", Unit: "bittern-frigate.service"}, nil
 	case clean == "systemd/bittern-frigate.service":
 		return Target{Source: clean, Destination: "etc/systemd/system/bittern-frigate.service", Unit: "bittern-frigate.service"}, nil
+	case clean == "systemd/bittern-wireguard.service":
+		return Target{Source: clean, Destination: "etc/systemd/system/bittern-wireguard.service", Unit: "bittern-wireguard.service"}, nil
+	case clean == "systemd/ssh.service.d/bittern-remote-access.conf":
+		return Target{Source: clean, Destination: "etc/systemd/system/ssh.service.d/bittern-remote-access.conf", Unit: "ssh.service"}, nil
+	case clean == "ssh/sshd_config.d/00-bittern-remote-access.conf":
+		return Target{Source: clean, Destination: "etc/ssh/sshd_config.d/00-bittern-remote-access.conf", Unit: "ssh.service", Check: CheckSSH}, nil
+	case clean == "ssh/authorized_keys":
+		return Target{Source: clean, Destination: "etc/bittern/ssh/authorized_keys"}, nil
 	default:
 		return Target{}, fmt.Errorf("apply: no live destination for rendered file %q", source)
 	}

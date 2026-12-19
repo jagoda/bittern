@@ -267,7 +267,7 @@ func Run(options Options) (result Result, err error) {
 	// The certificate is generated before apply so it exists even if apply
 	// fails. If lan0 only received its DHCP address during apply, add that
 	// address now; afterwards the fingerprint is stable for reruns.
-	if certificate.IPAddresses == 0 {
+	if !certificate.HasLANAddress {
 		refreshed := safeLANAddress(options.LANAddress)
 		if refreshed != "" {
 			certificate, err = ensureCertificate(

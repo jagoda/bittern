@@ -143,6 +143,38 @@
   <p class="hint">{{timeCameraCopy}}</p>
 </section>
 
+<section class="card" aria-labelledby="status-remote-access">
+  <div class="section-heading">
+    <h2 id="status-remote-access">Remote access</h2>
+    <span class="state-badge state-{{.Status.Sections.RemoteAccess.State}}">{{sectionLabel .Status.Sections.RemoteAccess.State}}</span>
+  </div>
+  {{if .Status.Sections.RemoteAccess.SSHEnabled}}
+  <p class="notice">SSH through the tunnel signs in as bittern-admin, which has full administrator sudo on this appliance.</p>
+  {{end}}
+  <dl class="facts">
+    <dt>WireGuard</dt>
+    <dd>{{if .Status.Sections.RemoteAccess.WireGuardEnabled}}Enabled{{else if .Status.Sections.RemoteAccess.WireGuardConfigured}}Configured, off{{else}}Off{{end}}</dd>
+    <dt>Tunnel interface</dt>
+    <dd>{{if .Status.Sections.RemoteAccess.InterfaceUp}}Up{{else}}Down{{end}}</dd>
+    <dt>Last handshake</dt>
+    <dd>{{if .Status.Sections.RemoteAccess.LastHandshake}}{{localTimePtr .Status.Sections.RemoteAccess.LastHandshake}}{{else}}Never{{end}}</dd>
+    {{if .Status.Sections.RemoteAccess.Endpoint}}<dt>Peer endpoint</dt>
+    <dd class="break-token">{{.Status.Sections.RemoteAccess.Endpoint}}</dd>{{end}}
+    <dt>SSH through the tunnel</dt>
+    <dd>{{if .Status.Sections.RemoteAccess.SSHEnabled}}{{if .Status.Sections.RemoteAccess.SSHTunnelListener}}Listening on the tunnel address only{{else}}Not listening on the tunnel address{{end}}{{else}}Off{{end}}</dd>
+    <dt>SSH host key fingerprint</dt>
+    <dd class="break-token">{{if .Status.Sections.RemoteAccess.SSHHostKeyFingerprint}}<code>{{.Status.Sections.RemoteAccess.SSHHostKeyFingerprint}}</code>{{else}}Not available yet{{end}}</dd>
+    <dt>Authorized keys</dt>
+    <dd>{{.Status.Sections.RemoteAccess.AuthorizedKeyCount}}</dd>
+  </dl>
+  {{if .Status.Sections.RemoteAccess.AuthorizedKeyFingerprints}}
+  <ul class="ssh-key-fingerprints">
+    {{range .Status.Sections.RemoteAccess.AuthorizedKeyFingerprints}}<li class="break-token"><code>{{.}}</code></li>{{end}}
+  </ul>
+  {{end}}
+  {{if .Status.Sections.RemoteAccess.LastError}}<p class="hint">Last error: {{.Status.Sections.RemoteAccess.LastError}}</p>{{end}}
+</section>
+
 <section class="card" aria-labelledby="status-frigate">
   <div class="section-heading">
     <h2 id="status-frigate">Recording service</h2>

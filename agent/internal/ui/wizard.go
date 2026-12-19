@@ -19,6 +19,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/discovery"
 	"bittern.invalid/agent/internal/redact"
+	"bittern.invalid/agent/internal/secrets"
 	"bittern.invalid/agent/internal/timezone"
 )
 
@@ -115,6 +116,13 @@ type ApplyRequest struct {
 	RetentionDays    *int
 	CameraManagement *config.CameraManagement
 	Detection        *config.Detection
+	Kiosk            *config.Kiosk
+	// RemoteAccess replaces the remote-access configuration when non-nil.
+	// AuthorizedKeys updates only the SSH key list when non-nil.
+	RemoteAccess   *config.RemoteAccess
+	AuthorizedKeys *[]string
+	// WireGuardKeys is write-only secret input. Blank values keep the saved key.
+	WireGuardKeys secrets.WireGuardKeyUpdate
 }
 
 // ONVIFCredential is one optional separate camera time account.

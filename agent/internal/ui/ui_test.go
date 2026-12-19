@@ -1564,6 +1564,27 @@ func TestVendoredHLSIsPinned(t *testing.T) {
 	}
 }
 
+func TestPlaybackScriptKeepsDefaultRateAndNativeSpeedControls(t *testing.T) {
+	data, err := assets.UI.ReadFile("ui/static/playback.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	for _, marker := range []string{
+		"var PLAYBACK_RATES = [1, 1.5, 2];",
+		"speed: 1,",
+		"player.video.defaultPlaybackRate = rate;",
+		"player.video.playbackRate = rate;",
+		"preservesPitch",
+		"backBufferLength: 10,",
+		"speedSelect.value = \"1\";",
+	} {
+		if !strings.Contains(script, marker) {
+			t.Errorf("playback.js is missing the speed contract %q", marker)
+		}
+	}
+}
+
 func TestNoTemplateReferencesAnExternalURL(t *testing.T) {
 	err := fs.WalkDir(assets.UI, "ui/templates", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

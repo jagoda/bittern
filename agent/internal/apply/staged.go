@@ -88,6 +88,14 @@ func applyStaged(cfg *config.Config, options Options, redactor, secretRedactor *
 			secretsPath = candidate
 		}
 	}
+	wgValues, err := validateRemoteAccessSecrets(cfg, secretsPath)
+	if err != nil {
+		return StagedApply{}, err
+	}
+	if len(wgValues) > 0 {
+		redactor.Add(wgValues...)
+		secretRedactor.Add(wgValues...)
+	}
 	envData, envValues, err := frigateCameraEnv(cfg, secretsPath)
 	if err != nil {
 		return StagedApply{}, err

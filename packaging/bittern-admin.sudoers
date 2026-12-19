@@ -1,0 +1,4 @@
+# Bittern remote administration account.
+# SSH access to this account is root-equivalent because it grants NOPASSWD
+# sudo. Treat a configured SSH key as the appliance administrator credential.
+bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL

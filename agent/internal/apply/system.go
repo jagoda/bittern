@@ -619,6 +619,24 @@ func (s *ExecSystem) RunCheck(check Check) CheckResult {
 		}
 		result.Status = CheckPassed
 		return result
+	case CheckSSH:
+		sshd := findExecutable("sshd", "/usr/sbin/sshd", "/sbin/sshd", "/usr/local/sbin/sshd")
+		if sshd == "" {
+			result.Status = CheckSkipped
+			result.Reason = "sshd is not installed"
+			return result
+		}
+		output, err := s.command(sshd, "-t", "-f", check.Path)
+		if err != nil {
+			result.Status = CheckFailed
+			result.Reason = strings.TrimSpace(output)
+			if result.Reason == "" {
+				result.Reason = err.Error()
+			}
+			return result
+		}
+		result.Status = CheckPassed
+		return result
 	case CheckFrigate:
 		if check.Image == "" {
 			result.Status = CheckSkipped

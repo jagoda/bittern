@@ -224,6 +224,10 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 		configPath, secretsPath := writeCameraFixture(t)
 		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
 		return postPage(t, client, server.URL+path, url.Values{})
+	case "configuration-ssh-key-add", "configuration-ssh-key-remove":
+		configPath, secretsPath := writeCameraFixture(t)
+		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath})
+		return postPage(t, client, server.URL+path, url.Values{})
 	case "live-media", "recordings-media":
 		configPath, secretsPath := writeCameraFixture(t)
 		server, client := newTestServer(t, Options{ConfigPath: configPath, SecretsPath: secretsPath, MockPreview: true})

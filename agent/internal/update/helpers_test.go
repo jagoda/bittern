@@ -363,7 +363,7 @@ func writeTestConfig(path, channel string, camera bool) error {
 	if camera {
 		cameras = "cameras:\n  - id: front_door\n    name: Front door\n    address: 10.77.0.20\n    credentials_ref: cameras.front_door\n"
 	}
-	document := fmt.Sprintf(`schema_version: 4
+	document := fmt.Sprintf(`schema_version: 6
 
 identity:
   hostname: bittern
@@ -398,12 +398,22 @@ detection:
   objects:
     - person
 
+kiosk:
+  idle_timeout: 15m
+
 storage:
   recording:
     mount_point: /var/lib/bittern/media
     drives: []
     retention_days: 14
     free_space_reserve_gb: 50
+
+remote_access:
+  wireguard:
+    enabled: false
+  ssh:
+    enabled: false
+    authorized_keys: []
 
 updates:
   channel: %s
@@ -456,7 +466,7 @@ func (e *testEnv) writeBundle(t *testing.T, dir string, spec bundleSpec) (*relea
 			OSGenerationMin: 1,
 			OSGenerationMax: 2,
 			SchemaMin:       1,
-			SchemaMax:       4,
+			SchemaMax:       6,
 			UpdaterMin:      1,
 		},
 		Payload: release.Payload{Filename: "bittern-app.tar.gz"},

@@ -16,6 +16,7 @@ Type=simple
 ExecStart=/usr/libexec/bittern/bitternd --ui \
     --listen 127.0.0.1:8080 \
     --ui-listen 0.0.0.0:443 \
+    --kiosk-listen 127.0.0.1:8443 \
     --config /etc/bittern/appliance.yaml \
     --ui-certificate /etc/bittern/tls/server.crt \
     --ui-secrets /etc/bittern/secrets.yaml \
@@ -29,7 +30,8 @@ Group=root
 UMask=0077
 
 # Bind 443 without granting the rest of the capability set. The status API
-# stays on loopback through --listen; the UI listener is the only LAN port.
+# stays on loopback through --listen and the kiosk TLS listener stays on
+# loopback at 127.0.0.1:8443; the UI listener is the only LAN port.
 # The nftables ruleset is the network boundary, so IPAddressDeny cannot be
 # limited to loopback here without also blocking the UI.
 #

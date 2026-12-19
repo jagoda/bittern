@@ -436,6 +436,7 @@ func credentialURLValues(cameraURLs map[string]string) []string {
 // the optional separate ONVIF account as well as the RTSP URL.
 func requestCredentialValues(request ApplyRequest) []string {
 	values := credentialValues(request.CameraCredentials)
+	values = append(values, request.WireGuardKeys.SecretValues()...)
 	for _, account := range request.CameraONVIF {
 		if username := strings.TrimSpace(account.Username); username != "" {
 			values = append(values, username)

@@ -19,7 +19,7 @@ import (
 	"bittern.invalid/agent/internal/timezone"
 )
 
-const configurationFixture = `schema_version: 4
+const configurationFixture = `schema_version: 5
 
 identity:
   hostname: bittern
@@ -66,6 +66,9 @@ detection:
   objects:
     - car
     - dog
+
+kiosk:
+  idle_timeout: 30m
 
 storage:
   recording:
@@ -126,6 +129,7 @@ func baseConfigurationValues() url.Values {
 		"retention_days":       {"21"},
 		"detection_enabled":    {"on"},
 		"detection_objects":    {"car", "dog"},
+		"kiosk_idle_timeout":   {"30m"},
 	}
 }
 
@@ -150,6 +154,7 @@ func TestConfigurationPageRendersEveryStoredValue(t *testing.T) {
 		`value="7"`,
 		`value="9"`,
 		`value="21"`,
+		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="30m"`,
 		`id="automatic" name="automatic" type="checkbox" value="on"`,
 		`id="detection_enabled" name="detection_enabled" type="checkbox" value="on" checked="checked"`,
 		`aria-describedby="detection-hint"`,
@@ -163,6 +168,7 @@ func TestConfigurationPageRendersEveryStoredValue(t *testing.T) {
 		"Pruning runs periodically, and removed recordings cannot be recovered.",
 		"When automatic camera management is off, a camera that relied on its reserved address",
 		"Keep camera addresses outside the range Bittern hands out.",
+		"Admin idle timeout",
 		"Apply configuration",
 		"Cancel",
 	)
@@ -272,6 +278,7 @@ func TestConfigurationWarningsRenderWithDefaultValues(t *testing.T) {
 	}
 	assertContains(t, body,
 		`value="14"`,
+		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="15m"`,
 		"Shortening retention, or switching to events, removes existing recorded footage",
 		"Pruning runs periodically, and removed recordings cannot be recovered.",
 		"When automatic camera management is off, a camera that relied on its reserved address",
@@ -304,6 +311,7 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 		"automatic":            {"on"},
 		"detection_enabled":    {"on"},
 		"detection_objects":    {"person", "car"},
+		"kiosk_idle_timeout":   {"1h30m"},
 	}
 	statusCode, body := postPage(t, client, server.URL+"/ui/configuration", values)
 	if statusCode != http.StatusOK {
@@ -318,6 +326,7 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 		`value="3"`,
 		`value="4"`,
 		`value="30"`,
+		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="1h30m"`,
 		`id="automatic" name="automatic" type="checkbox" value="on" checked="checked"`,
 		`id="object-car" name="detection_objects" type="checkbox" value="car" checked="checked"`,
 		`id="object-person" name="detection_objects" type="checkbox" value="person" checked="checked"`,
@@ -336,6 +345,9 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 	}
 	if applied.Storage.Recording.RetentionDays != 30 {
 		t.Fatalf("applied retention = %d", applied.Storage.Recording.RetentionDays)
+	}
+	if applied.Kiosk.IdleTimeout != "1h30m" {
+		t.Fatalf("applied kiosk idle timeout = %q", applied.Kiosk.IdleTimeout)
 	}
 	if !applied.CameraManagement.Automatic {
 		t.Fatal("applied automatic camera management is off")
@@ -420,6 +432,20 @@ func TestConfigurationValidationKeepsEveryValueAndWritesNothing(t *testing.T) {
 			wantError: "Choose at least one object while detection is on",
 			field:     "detection_objects",
 		},
+		{
+			name:      "kiosk idle timeout above the range",
+			change:    func(values url.Values) { values.Set("kiosk_idle_timeout", "13h") },
+			wantError: "Enter a duration from 1m to 12h",
+			wantValue: `value="13h"`,
+			field:     "kiosk_idle_timeout",
+		},
+		{
+			name:      "kiosk idle timeout malformed",
+			change:    func(values url.Values) { values.Set("kiosk_idle_timeout", "15") },
+			wantError: "Enter a duration from 1m to 12h",
+			wantValue: `value="15"`,
+			field:     "kiosk_idle_timeout",
+		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -502,6 +528,7 @@ func TestConfigurationApplyFailureNamesTheStepAndPreviousGeneration(t *testing.T
 	values.Set("timezone", "America/New_York")
 	values.Set("recording_mode", "continuous")
 	values.Set("retention_days", "30")
+	values.Set("kiosk_idle_timeout", "45m")
 	statusCode, body := postPage(t, client, server.URL+"/ui/configuration", values)
 	if statusCode != http.StatusOK {
 		t.Fatalf("configuration failure status = %d\n%s", statusCode, body)

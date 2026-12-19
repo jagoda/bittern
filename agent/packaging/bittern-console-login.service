@@ -1,0 +1,50 @@
+# Authenticated console escape hatch on tty2. The helper authenticates the
+# existing appliance administrator password before starting an interactive root
+# shell on this TTY. There is no autologin, default credential, or
+# passwordless shell. This unit is never a boot dependency.
+[Unit]
+Description=Bittern authenticated console login on tty2
+Documentation=file:/usr/share/doc/bittern/README.md
+After=local-fs.target systemd-user-sessions.service
+ConditionPathExists=/dev/tty2
+ConditionPathExists=/usr/bin/bittern
+# The helper authenticates the appliance administrator password stored in
+# auth.json; without that state there is no credential to authenticate yet, so
+# the escape hatch stays inactive instead of spinning or offering a shell.
+# bittern-console-login.path starts the service in the same boot when setup
+# writes auth.json.
+ConditionPathExists=/var/lib/bittern/auth.json
+Conflicts=getty@tty2.service
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Contract: /usr/bin/bittern console-login reads the existing appliance admin
+# password state and starts an interactive root shell only after successful
+# authentication on StandardInput/StandardOutput (tty2). It must not use a
+# default password or accept an unauthenticated shell. It should re-prompt
+# in-process after a wrong password; Restart=always covers logout or crash.
+ExecStart=/usr/bin/bittern console-login
+Restart=always
+RestartSec=2s
+TimeoutStopSec=10s
+KillMode=control-group
+TTYPath=/dev/tty2
+Environment=TERM=linux
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYReset=yes
+TTYVHangup=yes
+SendSIGHUP=yes
+User=root
+Group=root
+UMask=0022
+
+# The authenticated recovery shell must be able to inspect and repair the
+# appliance, so this unit intentionally does not apply ProtectSystem,
+# PrivateDevices, capability bounding, or a system call filter.
+
+[Install]
+WantedBy=multi-user.target

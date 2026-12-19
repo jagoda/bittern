@@ -8,6 +8,7 @@
 
   var OPENING_TIMEOUT = 12000;
   var STALL_TIMEOUT = 10000;
+  var PLAYBACK_RATES = [1, 1.5, 2];
   // The picture can starve while the media clock, driven by the audio track,
   // keeps running at 1x. Below three presented frames per second over a four
   // second window, the pane says so instead of claiming to play.
@@ -65,6 +66,8 @@
   var timeInput = document.getElementById("playback-time");
   var stateWord = document.getElementById("playback-transport-state");
   var playButton = document.getElementById("recordings-play");
+  var speedSelect = document.getElementById("recordings-speed");
+  var speedField = speedSelect ? speedSelect.closest(".playback-speed-field") : null;
   var transportRow = document.querySelector(".recordings-transport");
   var degraded = document.getElementById("recordings-degraded");
   var problem = document.getElementById("playback-problem");
@@ -89,11 +92,56 @@
     scrubbing: false,
     scrubShown: cursor,
     ended: false,
+    speed: 1,
   };
 
   function number(value, fallback) {
     var parsed = Number(value);
     return isFinite(parsed) ? parsed : fallback;
+  }
+
+  function validPlaybackRate(value) {
+    var parsed = Number(value);
+    if (!isFinite(parsed) || parsed <= 0) return 1;
+    for (var index = 0; index < PLAYBACK_RATES.length; index += 1) {
+      if (Math.abs(PLAYBACK_RATES[index] - parsed) < 0.001) return PLAYBACK_RATES[index];
+    }
+    return 1;
+  }
+
+  // applyPlaybackRate sets the native media rate without touching currentTime.
+  // Changing speed is the media element's own operation, so the timeline keeps
+  // running and the readout stays tied to the same media position. Pitch stays
+  // preserved where the browser supports it, including when a camera has audio.
+  function applyPlaybackRate(player) {
+    if (!player || !player.video) return;
+    var rate = validPlaybackRate(transport.speed);
+    try {
+      player.video.defaultPlaybackRate = rate;
+      if (player.video.playbackRate !== rate) player.video.playbackRate = rate;
+    } catch (error) {
+      // A browser that refuses a rate keeps its default 1x playback.
+    }
+    try {
+      if ("preservesPitch" in player.video) player.video.preservesPitch = true;
+      else if ("webkitPreservesPitch" in player.video) player.video.webkitPreservesPitch = true;
+      else if ("mozPreservesPitch" in player.video) player.video.mozPreservesPitch = true;
+    } catch (error) {
+      // Pitch preservation is best effort; the playback rate still applies.
+    }
+  }
+
+  function applyPlaybackRates() {
+    for (var index = 0; index < players.length; index += 1) {
+      applyPlaybackRate(players[index]);
+    }
+  }
+
+  function setPlaybackSpeed(value) {
+    var rate = validPlaybackRate(value);
+    transport.speed = rate;
+    if (speedSelect) speedSelect.value = String(rate);
+    applyPlaybackRates();
   }
 
   // reloadForViewerDay returns true when it has started a navigation. The
@@ -674,6 +722,7 @@
     player.video.muted = true;
     player.video.defaultMuted = true;
     player.video.playsInline = true;
+    applyPlaybackRate(player);
     if (transport.pausedByUser) {
       seekPlayer(player, transport.frozen);
       player.video.pause();
@@ -727,6 +776,7 @@
 
   function mediaReady(player) {
     if (player.failed || !player.video) return;
+    applyPlaybackRate(player);
     if (player.pendingRetry) retryMutedPlay(player);
   }
 
@@ -748,6 +798,7 @@
       stateWord.hidden = true;
     }
     if (degraded) degraded.hidden = true;
+    if (speedField) speedField.hidden = true;
     if (playButton) {
       playButton.textContent = "Play";
       playButton.hidden = false;
@@ -756,6 +807,7 @@
 
   function onPlaying(player) {
     if (!player.video) return;
+    applyPlaybackRate(player);
     clearOpeningTimer(player);
     player.opened = true;
     if (transport.scrubbing) {
@@ -833,7 +885,10 @@
 
   function pauseTransport() {
     if (transport.state === "paused" && transport.pausedByUser) return;
-    transport.frozen = minuteEpoch(currentEpoch());
+    // Keep the exact media instant for resume. The URL and readout are still
+    // minute-granular, but pausing must not rewind the picture to the minute
+    // start when the owner continues.
+    transport.frozen = currentEpoch();
     transport.pausedByUser = true;
     transport.state = "paused";
     for (var index = 0; index < players.length; index += 1) {
@@ -964,6 +1019,7 @@
     video.defaultMuted = true;
     video.playsInline = true;
     video.draggable = false;
+    applyPlaybackRate(player);
     watchFrames(player);
     video.addEventListener("loadeddata", function () {
       mediaReady(player);
@@ -1039,7 +1095,17 @@
       // it over, so the element never fetches the media itself.
       video.removeAttribute("src");
       video.load();
-      var hls = new HlsClass({ enableWorker: false });
+      // The recordings playlist is VOD. Keep the forward buffer bounded, drop
+      // played media so a long session cannot grow memory without limit, and
+      // cap a future multi-level master to the pane's displayed size. Changing
+      // playback rate never seeks; the native media timeline keeps running.
+      var hls = new HlsClass({
+        enableWorker: false,
+        maxBufferLength: 30,
+        maxBufferSize: 60 * 1000 * 1000,
+        backBufferLength: 10,
+        capLevelToPlayerSize: true,
+      });
       player.hls = hls;
       pane.setAttribute("data-playback-engine", "hls");
       hls.attachMedia(video);
@@ -1130,6 +1196,15 @@
 
   if (playButton) {
     playButton.addEventListener("click", togglePlayback);
+  }
+
+  if (speedSelect) {
+    // Every new recording view starts at 1x; the chosen speed is transient page
+    // state, like the open minute, and never changes the media timeline.
+    speedSelect.value = "1";
+    speedSelect.addEventListener("change", function () {
+      setPlaybackSpeed(speedSelect.value);
+    });
   }
 
   if (range) {
@@ -1233,6 +1308,7 @@
   if (!players.length) {
     transport.state = "paused";
     if (stateWord) stateWord.hidden = true;
+    if (speedField) speedField.hidden = true;
     if (playButton) playButton.hidden = true;
   } else if (playButton) {
     playButton.hidden = false;

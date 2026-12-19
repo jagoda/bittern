@@ -359,10 +359,13 @@ func TestFirstBootCompleteAndRerunNoop(t *testing.T) {
 	}
 
 	certificate := readCert(t, filepath.Join(roots.config, "tls", "server.crt"))
-	if len(certificate.DNSNames) == 0 || certificate.DNSNames[0] != "bittern" {
+	if len(certificate.DNSNames) != 2 || certificate.DNSNames[0] != "bittern" || certificate.DNSNames[1] != "localhost" {
 		t.Fatalf("certificate DNS names = %v", certificate.DNSNames)
 	}
-	if len(certificate.IPAddresses) != 1 || certificate.IPAddresses[0].String() != "192.168.1.44" {
+	if len(certificate.IPAddresses) != 3 ||
+		certificate.IPAddresses[0].String() != "192.168.1.44" ||
+		certificate.IPAddresses[1].String() != "127.0.0.1" ||
+		certificate.IPAddresses[2].String() != "::1" {
 		t.Fatalf("certificate IP SANs = %v", certificate.IPAddresses)
 	}
 

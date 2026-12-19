@@ -1,5 +1,5 @@
 {
-  "description": "Expected outcomes for the reference appliance.yaml validator. Paths are relative to this file. Version 1, version 2 and version 3 documents are migrated to version 4 before validation.",
+  "description": "Expected outcomes for the reference appliance.yaml validator. Paths are relative to this file. Version 1, version 2, version 3, version 4 and version 5 documents are migrated to version 6 before validation.",
   "cases": [
     {
       "name": "four-camera example",
@@ -45,6 +45,31 @@
       "name": "valid version 4 detection disabled with empty objects",
       "file": "fixtures/valid-v4-detection-disabled.yaml",
       "expected": []
+    },
+    {
+      "name": "valid version 5 kiosk timeout",
+      "file": "fixtures/valid-v5.yaml",
+      "expected": []
+    },
+    {
+      "name": "kiosk idle timeout out of range",
+      "file": "fixtures/invalid-v5-idle-range.yaml",
+      "expected": [
+        {
+          "path": "$.kiosk.idle_timeout",
+          "rule": "kiosk.idle-timeout-out-of-range"
+        }
+      ]
+    },
+    {
+      "name": "kiosk idle timeout format",
+      "file": "fixtures/invalid-v5-idle-format.yaml",
+      "expected": [
+        {
+          "path": "$.kiosk.idle_timeout",
+          "rule": "schema.pattern"
+        }
+      ]
     },
     {
       "name": "valid version 3 document migrating to version 4",
@@ -273,6 +298,118 @@
         {
           "path": "$.identity.timezone",
           "rule": "identity.timezone-invalid"
+        }
+      ]
+    },
+    {
+      "name": "valid version 6 remote access enabled",
+      "file": "fixtures/valid-v6-remote-access.yaml",
+      "expected": []
+    },
+    {
+      "name": "valid version 6 remote access defaults",
+      "file": "fixtures/valid-v6.yaml",
+      "expected": []
+    },
+    {
+      "name": "wireguard enabled with missing fields",
+      "file": "fixtures/invalid-v6-wireguard-required.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.wireguard.address",
+          "rule": "remote_access.wireguard-required"
+        },
+        {
+          "path": "$.remote_access.wireguard.peer_public_key",
+          "rule": "remote_access.wireguard-required"
+        },
+        {
+          "path": "$.remote_access.wireguard.endpoint",
+          "rule": "remote_access.wireguard-required"
+        },
+        {
+          "path": "$.remote_access.wireguard.allowed_ips",
+          "rule": "remote_access.wireguard-required"
+        }
+      ]
+    },
+    {
+      "name": "wireguard malformed peer key",
+      "file": "fixtures/invalid-v6-wireguard-key.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.wireguard.peer_public_key",
+          "rule": "schema.pattern"
+        }
+      ]
+    },
+    {
+      "name": "wireguard endpoint port out of range",
+      "file": "fixtures/invalid-v6-wireguard-endpoint.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.wireguard.endpoint",
+          "rule": "remote_access.wireguard-endpoint-invalid"
+        }
+      ]
+    },
+    {
+      "name": "wireguard allowed IP has host bits",
+      "file": "fixtures/invalid-v6-allowed-ip-host-bits.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.wireguard.allowed_ips[0]",
+          "rule": "remote_access.wireguard-allowed-ips-invalid"
+        }
+      ]
+    },
+    {
+      "name": "wireguard default route allowed IP is rejected",
+      "file": "fixtures/invalid-v6-default-route.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.wireguard.allowed_ips[0]",
+          "rule": "remote_access.wireguard-allowed-ips-invalid"
+        }
+      ]
+    },
+    {
+      "name": "wireguard allowed IP overlapping camera subnet",
+      "file": "fixtures/invalid-v6-allowed-ip-overlap.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.wireguard.allowed_ips[0]",
+          "rule": "remote_access.wireguard-allowed-ips-overlap"
+        }
+      ]
+    },
+    {
+      "name": "SSH enabled without WireGuard",
+      "file": "fixtures/invalid-v6-ssh-requires-wireguard.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.ssh.enabled",
+          "rule": "remote_access.ssh-requires-wireguard"
+        }
+      ]
+    },
+    {
+      "name": "SSH authorized key with options",
+      "file": "fixtures/invalid-v6-ssh-key-options.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.ssh.authorized_keys[0]",
+          "rule": "remote_access.ssh-key-invalid"
+        }
+      ]
+    },
+    {
+      "name": "SSH duplicate authorized key",
+      "file": "fixtures/invalid-v6-ssh-key-duplicate.yaml",
+      "expected": [
+        {
+          "path": "$.remote_access.ssh.authorized_keys[1]",
+          "rule": "remote_access.ssh-key-duplicate"
         }
       ]
     }

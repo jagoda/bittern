@@ -50,6 +50,7 @@ type fakeSystem struct {
 	active        map[string]bool
 	failNextProbe int
 	enableErr     error
+	enableErrUnit string
 	waitErr       error
 	waitErrNames  string
 	waitTimeout   time.Duration
@@ -128,7 +129,7 @@ func (f *fakeSystem) ReadRecordingConfig() (FrigateRecordView, bool) {
 
 func (f *fakeSystem) EnableUnit(unit string) error {
 	f.calls = append(f.calls, "enable:"+unit)
-	if f.enableErr != nil {
+	if f.enableErr != nil && (f.enableErrUnit == "" || f.enableErrUnit == unit) {
 		return f.enableErr
 	}
 	return nil
@@ -1782,6 +1783,7 @@ func TestFrigateUnitStartRestartAndStop(t *testing.T) {
 func TestFrigateEnableFailureRollsBackFilesAndUnit(t *testing.T) {
 	system := newFakeSystem()
 	system.enableErr = errors.New("unit is not enabled after apply")
+	system.enableErrUnit = "bittern-frigate.service"
 	options := testOptions(t, system)
 	const cameraURL = "rtsp://viewer:secret@10.77.0.20:554/stream1"
 	options.SecretsPath = writeSecrets(t, cameraSecret("front_door", cameraURL))

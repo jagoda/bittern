@@ -34,7 +34,8 @@ func publishBaselineRelease(t *testing.T, env *testEnv, channel *fakeChannel, ge
 func olderEraOptions(t *testing.T, env *testEnv, channel *fakeChannel) CheckOptions {
 	t.Helper()
 	// The field shape is a live configuration at schema 3, before the schema 4
-	// owner blocks existed. The fixture is a real version 3 document.
+	// owner blocks and schema 5 kiosk policy existed. The fixture is a real
+	// version 3 document.
 	fixture, err := os.ReadFile(filepath.Join("..", "..", "..", "schema", "migrations", "v2_to_v3", "expected", "no-cameras.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -132,9 +133,9 @@ func TestACurrentBaselineSeesNoRefusal(t *testing.T) {
 	env := newTestEnv(t)
 	channel := newFakeChannel(t)
 	publishBaselineRelease(t, env, channel, 2, func(m *release.Manifest) {
-		// The floor a schema 4 bundle derives. This build implements it.
+		// The floor a schema 6 bundle derives. This build implements it.
 		m.Compatibility.UpdaterMin = release.UpdaterVersion2
-		m.Compatibility.SchemaMax = 4
+		m.Compatibility.SchemaMax = 6
 	})
 
 	if err := writeTestConfig(env.configPath, release.ChannelBeta, false); err != nil {
@@ -167,13 +168,13 @@ func TestAnOlderEraKitIsNeverLeftWithAnUpdateItCannotInstallAndCannotExplain(t *
 	env := newTestEnv(t)
 	channel := newFakeChannel(t)
 	// The release is the shape that stranded the field device: a files-only
-	// manifest that can read and leave schema 4, installed by a kit whose
+	// manifest that can read and leave schema 6, installed by a kit whose
 	// helper only knows schema 2.
 	publishBaselineRelease(t, env, channel, 2, func(m *release.Manifest) {
 		m.ManifestVersion = release.ManifestVersionV1
 		m.Subsystems = nil
 		m.Compatibility.UpdaterMin = release.UpdaterVersion1
-		m.Compatibility.SchemaMax = 4
+		m.Compatibility.SchemaMax = 6
 	})
 
 	options := olderEraOptions(t, env, channel)

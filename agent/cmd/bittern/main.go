@@ -33,6 +33,7 @@ const usage = `usage:
   bittern render --config PATH --out DIR
   bittern first-boot [--state-root DIR] [--config-root DIR] [--live-root DIR] [--offline]
   bittern setup-token [--qr] [--state-root DIR] [--config-root DIR] [--auth-state PATH]
+  bittern console-login [--auth-state PATH] [--attempts N]
   bittern image status [--state-path PATH]
   bittern image prewarm [--state-path PATH]
   bittern update check [--force]
@@ -43,6 +44,7 @@ const usage = `usage:
   bittern update helper
   bittern update apply-config --state-root DIR
   bittern camera probe CAMERA [flags]
+  bittern wireguard up|down|status [--config PATH] [--secrets PATH] [--json]
 `
 
 var (
@@ -86,6 +88,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "bittern setup-token:", err)
 			os.Exit(1)
 		}
+	case "console-login":
+		if err := runConsoleLogin(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bittern console-login:", err)
+			os.Exit(1)
+		}
 	case "image":
 		if err := runImage(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bittern image:", err)
@@ -99,6 +106,11 @@ func main() {
 	case "camera":
 		if err := runCamera(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bittern camera:", err)
+			os.Exit(1)
+		}
+	case "wireguard":
+		if err := runWireguard(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bittern wireguard:", err)
 			os.Exit(1)
 		}
 	default:

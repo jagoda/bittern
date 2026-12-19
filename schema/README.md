@@ -5,35 +5,43 @@ defines the version field, the shape of every section, allowed values, and the c
 UI, CLI, renderer, and fleet bundles. Schema versions and migrations live here, with examples used by
 tests and documentation.
 
-Status: schema version 4 is current, with a four-camera example, a POC example, a reference validator,
-the Go product validator in `agent/internal/config`, and pure v1 to v2, v2 to v3 and v3 to v4
-migrations. Version 1, version 2 and version 3 documents are migrated to version 4 before validation.
-Version 4 adds the owner configuration plane: recording mode and capture window, automatic camera
-management, and global object detection. The daemon, apply pipeline, and UI are implemented at the
-skeleton level described in the component READMEs.
+Status: schema version 6 is current, with a four-camera example, a POC example, a reference validator,
+the Go product validator in `agent/internal/config`, and pure v1 to v2, v2 to v3, v3 to v4, v4 to v5
+and v5 to v6 migrations. Version 1, version 2, version 3, version 4 and version 5 documents are
+migrated to version 6 before validation. Version 4 adds the owner configuration plane: recording
+mode and capture window, automatic camera management, and global object detection. Version 5 adds the
+kiosk admin idle timeout, `kiosk.idle_timeout`, with the 15 minute default and 1 minute to 12 hour
+range recorded in [OQ-71](../docs/open-questions.md#register). Version 6 adds opt-in remote access:
+one WireGuard interface and peer, the tunnel-only SSH enable flag, and the authorized public keys;
+it landed on 2026-12-19; see the
+[implementation note](../docs/notes/2026-12-19-wireguard-remote-access-implementation.md). The
+daemon, apply pipeline, and UI are implemented at the skeleton level described in the component
+READMEs.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
-| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 4 |
+| `appliance.schema.json` | JSON Schema draft 2020-12 for `appliance.yaml` version 6 |
 | `versions/v1/appliance.schema.json` | Frozen version 1 schema kept for migration fixtures and old documents |
 | `versions/v2/appliance.schema.json` | Frozen version 2 schema kept for migration fixtures and old documents |
 | `versions/v3/appliance.schema.json` | Frozen version 3 schema kept for migration fixtures and old documents |
-| `examples/four-cameras.yaml` | Valid version 4 example with four cameras, the owner plane, and a local recording mount point |
-| `examples/poc-gk41.yaml` | Valid version 4 POC profile with NIC matches, a recording member, and detector fields |
+| `versions/v4/appliance.schema.json` | Frozen version 4 schema kept for migration fixtures and old documents |
+| `versions/v5/appliance.schema.json` | Frozen version 5 schema kept for migration fixtures and old documents |
+| `examples/four-cameras.yaml` | Valid version 6 example with four cameras, the owner plane, the kiosk policy, remote-access defaults, and a local recording mount point |
+| `examples/poc-gk41.yaml` | Valid version 6 POC profile with NIC matches, a recording member, detector fields, the kiosk policy, and remote-access defaults |
 | `validation.md` | Validator contract, structural and semantic rules, migration contract |
-| [migrations/README.md](migrations/README.md) | Version 1 to version 2, version 2 to version 3, and version 3 to version 4 migration rules, fixtures, and tests |
+| [migrations/README.md](migrations/README.md) | Version 1 to version 2, version 2 to version 3, version 3 to version 4, version 4 to version 5, and version 5 to version 6 migration rules, fixtures, and tests |
 
 ## Contract
 
 - `appliance.yaml` is the single source of truth for device configuration, as decided in
   [ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md).
-- `schema_version` is a required integer and version 4 is current. A version 1, version 2 or
-  version 3 document is migrated to version 4 before validation and is never accepted as a version 4
-  document without that migration. A missing, older, or newer version is rejected; it is never
-  guessed or migrated implicitly. Frozen schemas under `versions/` are not part of the live check;
-  they exist only to validate migration inputs.
+- `schema_version` is a required integer and version 6 is current. A version 1, version 2, version 3,
+  version 4 or version 5 document is migrated to version 6 before validation and is never accepted as
+  a version 6 document without that migration. A missing, older, or newer version is rejected; it is
+  never guessed or migrated implicitly. Frozen schemas under `versions/` are not part of the live
+  check; they exist only to validate migration inputs.
 - Unknown keys are rejected at every level. Adding a setting requires a schema change, documentation,
   a migration if the version changes, and a test.
 - Defaults are annotations in the schema and defaults for the UI and agent when they create a new
@@ -42,13 +50,15 @@ skeleton level described in the component READMEs.
   with mode 0600, and camera entries reference a key there through `credentials_ref`. The referenced
   value is a complete RTSP URL, not a username or password, and the renderer passes it to Frigate
   through environment substitution. This is the hard rule in [AGENTS.md](../AGENTS.md): never commit
-  a secret, never print one, and never render a file that contains one. The example uses placeholder
-  key names, never a password or username.
+  a secret, never print one, and never render a file that contains one. WireGuard private keys and
+  optional preshared keys live under `remote_access.wireguard` in `/etc/bittern/secrets.yaml` and
+  never in `appliance.yaml`; only public keys and a preshared-key presence flag appear here. The
+  example uses placeholder key names, never a password or username.
 - The camera schema has no credential fields. `additionalProperties: false` rejects `password`,
   `username`, `secret`, and every other unknown key with a JSON path.
-- Version 4 has no network-storage target, no mirror or RAID setting, and no backup target. The
+- Version 6 has no network-storage target, no mirror or RAID setting, and no backup target. The
   recording pool is local and follows [ADR 0018](../docs/adr/0018-recording-capacity-pool.md).
-- The schema does not encode open questions. See "Not in version 4" below.
+- The schema does not encode open questions. See "Not in version 6" below.
 
 ## Development prerequisites
 
@@ -76,7 +86,7 @@ message instead of silently passing.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `schema_version` | integer, constant `4` | yes | none | Document schema version |
+| `schema_version` | integer, constant `6` | yes | none | Document schema version |
 | `identity` | object | yes | none | Device name and time zone |
 | `network` | object | yes | none | The two fixed interface roles and optional NIC matches |
 | `cameras` | array | yes | `[]` | Camera inventory; may be empty on first boot |
@@ -84,6 +94,8 @@ message instead of silently passing.
 | `recording` | object | yes | none | Owner recording mode and event capture window |
 | `camera_management` | object | yes | none | Owner policy for automatic camera services |
 | `detection` | object | yes | none | Owner object detection policy |
+| `kiosk` | object | yes | none | Kiosk mode session policy |
+| `remote_access` | object | yes | disabled defaults | Opt-in WireGuard tunnel and tunnel-only SSH policy |
 | `updates` | object | yes | none | Release channel |
 | `privacy` | object | yes | none | Privacy-relevant settings that are decided |
 | `hardware` | object | no | none | Detector and video decode choices |
@@ -280,6 +292,58 @@ the global value into each camera's `detect.enabled`, because the per-camera key
 global one in Frigate. It never emits an empty `objects.track`: an empty stored list falls back to
 `person`, and `detect.enabled: false` is what stops detection.
 
+## kiosk
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `idle_timeout` | duration string, `1m` to `12h` | yes | `15m` | Idle timeout for a signed-in kiosk administrator session |
+
+The duration is whole hours and minutes, for example `15m`, `90m`, `2h`, or `1h30m`. `15m` is the
+shipped schema default recorded in [OQ-71](../docs/open-questions.md#register), answered on
+2026-12-19; changing the default, format or range needs a later schema version with a migration.
+The kiosk reuses the existing administrator password and the existing 12-hour absolute session cap;
+the idle timeout never extends a session past that cap. Only authenticated user interaction in the
+kiosk admin session extends the idle deadline. The owner changes this value through
+`/ui/configuration`.
+
+## remote_access
+
+`remote_access` is the opt-in WireGuard tunnel and tunnel-only OpenSSH policy, decided in
+[ADR 0050](../docs/adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md) and implemented on
+2026-12-19; see the
+[implementation note](../docs/notes/2026-12-19-wireguard-remote-access-implementation.md). The
+migration defaults
+both features to disabled with no peer, no keys, and an empty authorized-key list. The private key
+and optional preshared key are never schema fields; they live only in `/etc/bittern/secrets.yaml`
+under `remote_access.wireguard.private_key` and `remote_access.wireguard.preshared_key`. The web
+form also accepts a restricted single-interface, single-peer `wg-quick` paste subset that maps to
+these fields; hooks, DNS, `SaveConfig`, route-table overrides, multiple peers and malformed values
+are rejected before the document is written.
+
+### remote_access.wireguard
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enabled` | boolean | yes | `false` | Whether the WireGuard tunnel is enabled |
+| `address` | string, IP CIDR | when enabled | none | Tunnel address with prefix, for example `10.8.0.2/32`; used as the only sshd listener and policy-route source |
+| `peer_public_key` | string, 32-byte base64 | when enabled | none | Remote peer WireGuard public key, not a secret |
+| `endpoint` | string, `host:port` | when enabled | none | Remote peer endpoint the appliance connects outbound to |
+| `allowed_ips` | array of CIDR networks | when enabled | none | CIDRs routed through a dedicated policy table for traffic sourced from the tunnel address; default routes and `lan0` or `cam0` overlaps are rejected |
+| `persistent_keepalive` | integer seconds, 0 to 65535 | no | `0` | Keepalive interval so the device works behind NAT |
+| `preshared_key` | boolean | no | `false` | Whether a preshared key is stored in `secrets.yaml`; the value never appears here |
+
+### remote_access.ssh
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `enabled` | boolean | yes | `false` | Whether tunnel-only OpenSSH is enabled; requires the WireGuard tunnel |
+| `authorized_keys` | array of OpenSSH public key strings | yes | `[]` | Public keys allowed to sign in as `bittern-admin`; no authorized-key options, duplicates rejected by fingerprint |
+
+The renderer emits root-owned `ssh/authorized_keys` only from this list. Adding or removing a key
+updates the file atomically on apply, records a fingerprint-only audit entry under the state root,
+and sshd reads it per connection so removal blocks new sessions immediately. The SSH host-key
+fingerprint is shown in the owner configuration and status surfaces.
+
 ## hardware
 
 `hardware` is optional. First boot fills it from read-only detection when evidence exists.
@@ -327,7 +391,7 @@ The privacy section currently carries only the remote-access settings decided in
 [ADR 0009](../docs/adr/0009-remote-access-via-tailscale.md). It is deliberately not a general
 telemetry or egress panel.
 
-## Not in version 4
+## Not in version 6
 
 These settings are open questions and must not be added as fields until an ADR resolves them:
 
@@ -362,15 +426,18 @@ are in [validation.md](validation.md). The fixture inputs and expected outcomes 
 style, bundle and Go test checks, offline and without reading secrets. The Go parity test
 `TestValidatorParityWithReference` reads the same manifest and asserts the same paths and rules.
 
-The v1 to v2, v2 to v3 and v3 to v4 migrations are in `agent/internal/config/migrate.go` and are
-mirrored by `tests/checks/validate_config.py`. Their golden fixtures are under
-[migrations/v1_to_v2](migrations/v1_to_v2/), [migrations/v2_to_v3](migrations/v2_to_v3/), and
-[migrations/v3_to_v4](migrations/v3_to_v4/). The frozen v1, v2 and v3 schemas are under
-[versions/v1](versions/v1/), [versions/v2](versions/v2/), and [versions/v3](versions/v3/). Run the
+The v1 to v2, v2 to v3, v3 to v4, v4 to v5 and v5 to v6 migrations are in
+`agent/internal/config/migrate.go` and are mirrored by `tests/checks/validate_config.py`. Their
+golden fixtures are under [migrations/v1_to_v2](migrations/v1_to_v2/),
+[migrations/v2_to_v3](migrations/v2_to_v3/), [migrations/v3_to_v4](migrations/v3_to_v4/),
+[migrations/v4_to_v5](migrations/v4_to_v5/), and [migrations/v5_to_v6](migrations/v5_to_v6/). The
+frozen v1, v2, v3, v4 and v5 schemas are under [versions/v1](versions/v1/), [versions/v2](versions/v2/),
+[versions/v3](versions/v3/), [versions/v4](versions/v4/), and [versions/v5](versions/v5/). Run the
 migration tests with `make test`.
 
 Related: [architecture](../docs/architecture.md),
 [ADR 0005](../docs/adr/0005-dual-nic-isolated-camera-network.md),
 [ADR 0006](../docs/adr/0006-declarative-config-and-renderer.md),
 [ADR 0014](../docs/adr/0014-dedicated-recording-drive.md),
-[ADR 0018](../docs/adr/0018-recording-capacity-pool.md).
+[ADR 0018](../docs/adr/0018-recording-capacity-pool.md),
+[ADR 0050](../docs/adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md).

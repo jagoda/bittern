@@ -59,16 +59,17 @@ type Document struct {
 // Sections holds one entry per status area. Hardware is omitted when detection
 // is not available, as permitted by the BIT-006 contract.
 type Sections struct {
-	Config   ConfigSection    `json:"config"`
-	Render   RenderSection    `json:"render"`
-	Time     TimeSection      `json:"time"`
-	Frigate  FrigateSection   `json:"frigate"`
-	Cameras  CamerasSection   `json:"cameras"`
-	Storage  StorageSection   `json:"storage"`
-	Network  NetworkSection   `json:"network"`
-	Updates  UpdatesSection   `json:"updates"`
-	Reset    ResetSection     `json:"reset"`
-	Hardware *HardwareSection `json:"hardware,omitempty"`
+	Config       ConfigSection       `json:"config"`
+	Render       RenderSection       `json:"render"`
+	Time         TimeSection         `json:"time"`
+	Frigate      FrigateSection      `json:"frigate"`
+	Cameras      CamerasSection      `json:"cameras"`
+	Storage      StorageSection      `json:"storage"`
+	Network      NetworkSection      `json:"network"`
+	Updates      UpdatesSection      `json:"updates"`
+	Reset        ResetSection        `json:"reset"`
+	RemoteAccess RemoteAccessSection `json:"remote_access"`
+	Hardware     *HardwareSection    `json:"hardware,omitempty"`
 }
 
 // ConfigSection reports the loaded appliance.yaml. SchemaVersion is null when
@@ -326,6 +327,28 @@ type UpdatesBase struct {
 	DockerVersion string   `json:"docker_version"`
 	Devices       []string `json:"devices"`
 	Firmware      []string `json:"firmware"`
+}
+
+// RemoteAccessSection reports the opt-in WireGuard tunnel and tunnel-only
+// SSH server. It never carries the private key, preshared key, raw key
+// material, or unredacted command errors. A failure is reported here and does
+// not change the overall appliance state.
+type RemoteAccessSection struct {
+	State                     SectionState `json:"state"`
+	WireGuardConfigured       bool         `json:"wireguard_configured"`
+	WireGuardEnabled          bool         `json:"wireguard_enabled"`
+	Interface                 string       `json:"interface"`
+	InterfaceUp               bool         `json:"interface_up"`
+	LastHandshake             *time.Time   `json:"last_handshake"`
+	PeerPublicKey             string       `json:"peer_public_key"`
+	Endpoint                  string       `json:"endpoint"`
+	LastError                 string       `json:"last_error"`
+	SSHConfigured             bool         `json:"ssh_configured"`
+	SSHEnabled                bool         `json:"ssh_enabled"`
+	SSHTunnelListener         bool         `json:"ssh_tunnel_listener"`
+	SSHHostKeyFingerprint     string       `json:"ssh_host_key_fingerprint"`
+	AuthorizedKeyCount        int          `json:"authorized_key_count"`
+	AuthorizedKeyFingerprints []string     `json:"authorized_key_fingerprints"`
 }
 
 // ResetSection reports the last completed reset. Both fields are null until

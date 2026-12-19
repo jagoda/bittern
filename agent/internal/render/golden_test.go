@@ -95,6 +95,11 @@ var goldenCases = []goldenCase{
 		configPath:  "tests/render/camera-management-off/appliance.yaml",
 		expectedDir: "tests/render/camera-management-off/expected",
 	},
+	{
+		name:        "remote-access",
+		configPath:  "tests/render/remote-access/appliance.yaml",
+		expectedDir: "tests/render/remote-access/expected",
+	},
 }
 
 // repoRoot walks up from the package directory until it finds the agent module,

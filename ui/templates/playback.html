@@ -35,6 +35,14 @@
     <a id="recordings-back" href="{{.BackURL}}">Back 1 minute</a>
     <button type="button" id="recordings-play" class="button secondary" hidden="hidden">Pause</button>
     <a id="recordings-forward" href="{{.ForwardURL}}">Forward 1 minute</a>
+    <div class="playback-speed-field">
+      <label for="recordings-speed">Speed</label>
+      <select id="recordings-speed">
+        <option value="1" selected="selected">1x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2x</option>
+      </select>
+    </div>
     <a id="recordings-live" href="/ui/live">Live</a>
   </div>
   <form id="playback-controls" method="get" action="/ui/recordings" class="playback-range-form" data-playback-day="{{.Day}}" data-day-start="{{.DayStart}}" data-day-end="{{.DayEnd}}" data-playback-start="{{.DayStart}}" data-playback-end="{{.DayEnd}}" data-playback-cursor="{{.Cursor}}" hidden="hidden">

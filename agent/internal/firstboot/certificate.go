@@ -18,9 +18,10 @@ import (
 )
 
 type certificateInfo struct {
-	Path        string
-	Fingerprint string
-	IPAddresses int
+	Path          string
+	Fingerprint   string
+	IPAddresses   int
+	HasLANAddress bool
 }
 
 func ensureCertificate(
@@ -41,8 +42,14 @@ func ensureCertificate(
 	if data, readErr := os.ReadFile(path); readErr == nil {
 		certificate, parseErr := parseCertificate(data)
 		if parseErr == nil && certificateMatches(certificate, identity, key) {
-			addressMissing := len(certificate.IPAddresses) == 0 && lanAddress != ""
-			if !(refreshAddress && addressMissing) {
+			// Certificates issued before kiosk mode lack the loopback SANs.
+			// Regenerate them when first boot or a verified local maintenance
+			// run encounters them; a certificate that already carries the
+			// loopback names stays put unless the configured LAN address is
+			// not covered and the caller asked to refresh the address.
+			loopbackComplete := certificateHasLoopbackSANs(certificate, hostname)
+			lanComplete := lanAddress == "" || certificateHasIP(certificate, lanAddress)
+			if loopbackComplete && !(refreshAddress && !lanComplete) {
 				_ = os.Chmod(path, 0o644)
 				return certificateDetails(path, certificate), nil
 			}
@@ -71,11 +78,9 @@ func ensureCertificate(
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{hostname},
+		DNSNames:              certificateDNSNames(hostname),
 	}
-	if address := net.ParseIP(lanAddress); address != nil && address.To4() != nil {
-		template.IPAddresses = []net.IP{address.To4()}
-	}
+	template.IPAddresses = certificateIPAddresses(lanAddress)
 	der, err := x509.CreateCertificate(random, template, template, &key.PublicKey, key)
 	if err != nil {
 		return certificateInfo{}, err
@@ -121,10 +126,74 @@ func certificateDetails(path string, certificate *x509.Certificate) certificateI
 		parts[index] = strings.ToUpper(hex.EncodeToString([]byte{value}))
 	}
 	return certificateInfo{
-		Path:        path,
-		Fingerprint: strings.Join(parts, ":"),
-		IPAddresses: len(certificate.IPAddresses),
+		Path:          path,
+		Fingerprint:   strings.Join(parts, ":"),
+		IPAddresses:   len(certificate.IPAddresses),
+		HasLANAddress: certificateHasLANAddress(certificate),
 	}
+}
+
+func certificateDNSNames(hostname string) []string {
+	names := []string{hostname}
+	if !strings.EqualFold(hostname, "localhost") {
+		names = append(names, "localhost")
+	}
+	return names
+}
+
+func certificateIPAddresses(lanAddress string) []net.IP {
+	addresses := make([]net.IP, 0, 3)
+	if address := net.ParseIP(strings.TrimSpace(lanAddress)); address != nil && address.To4() != nil {
+		addresses = append(addresses, address.To4())
+	}
+	addresses = append(addresses, net.ParseIP("127.0.0.1").To4(), net.ParseIP("::1"))
+	return addresses
+}
+
+func certificateHasLoopbackSANs(certificate *x509.Certificate, hostname string) bool {
+	hasHostname := false
+	hasLocalhost := false
+	for _, name := range certificate.DNSNames {
+		if strings.EqualFold(name, hostname) {
+			hasHostname = true
+		}
+		if strings.EqualFold(name, "localhost") {
+			hasLocalhost = true
+		}
+	}
+	hasV4 := false
+	hasV6 := false
+	for _, address := range certificate.IPAddresses {
+		if address.Equal(net.ParseIP("127.0.0.1")) {
+			hasV4 = true
+		}
+		if address.Equal(net.ParseIP("::1")) {
+			hasV6 = true
+		}
+	}
+	return hasHostname && hasLocalhost && hasV4 && hasV6
+}
+
+func certificateHasIP(certificate *x509.Certificate, value string) bool {
+	address := net.ParseIP(strings.TrimSpace(value))
+	if address == nil {
+		return true
+	}
+	for _, candidate := range certificate.IPAddresses {
+		if candidate.Equal(address) {
+			return true
+		}
+	}
+	return false
+}
+
+func certificateHasLANAddress(certificate *x509.Certificate) bool {
+	for _, address := range certificate.IPAddresses {
+		if !address.IsLoopback() {
+			return true
+		}
+	}
+	return false
 }
 
 func randomSerial(reader io.Reader) (*big.Int, error) {

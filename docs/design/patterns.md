@@ -1,6 +1,6 @@
 # Patterns
 
-- Date: 2026-11-18; updated 2026-12-17
+- Date: 2026-11-18; updated 2026-12-19
 - Status: Accepted. The token and component layer underneath these patterns is implemented in
   `ui/static/bittern.css` and the templates. The pattern rules remain the review target where the
   current screens do not yet meet them, and the v0.3 flow layer in [flows.md](flows.md) is binding
@@ -333,8 +333,9 @@ action either.
 2. Read the wall. Each pane carries its camera name and its own state; no pane carries a transport.
 3. Move the one cursor: drag the rail, use the arrow keys, or press one minute back or forward. Every
    visible pane follows the same minute.
-4. Play, pause, or step. A gap in one camera does not stop the others, and a gap in all of them is the
-   page's no-recording state.
+4. Play, pause, or step. The Speed control starts at 1x and offers 1.5x and 2x for the whole wall.
+   A gap in one camera does not stop the others, and a gap in all of them is the page's no-recording
+   state.
 5. Choose another day from the days that have recordings inside the retained window, or type a wall
    time in the native time entry and press the same "Open" action.
 6. When the wall cannot play, read the reason and take the one repair action: status for the media, the
@@ -353,7 +354,7 @@ one next action.
 | State | Where | What the owner sees and reads | Next action |
 | --- | --- | --- | --- |
 | Opening | page | Reserved boxes and camera names, then an indicator after 250 ms. "Opening the recording from 21:53." | wait; after about 12 seconds the pane names that the browser could not start the recording |
-| Playing | page | Pictures and readout run from the media element's own position, overlays hide after three seconds. "Playing from 21:53." | pause, step, Live |
+| Playing | page | Pictures and readout run from the media element's own position at the chosen speed (1x on load), overlays hide after three seconds. "Playing from 21:53." | pause, step, Speed, Live |
 | Waiting | page and panes | The last frame stays visible, the readout stops at the media position. "Waiting for the recording." | wait; after about 10 seconds the pane names the stall and the page offers play again |
 | Paused | page | One held frame per pane, readout static at the media position. "Paused at 21:53." | play, step, Live |
 | Scrubbing | page and panes | The readout follows the cursor, the transport word is "Scrubbing", the picture still shows the last settled minute. "To 21:47." and the pane line "Showing 21:53". | release the rail, or step one minute |
@@ -377,8 +378,9 @@ correction added the newest-recorded-day landing, the retained empty-day copy, t
 time entry and the named player failures; the 2026-12-13 correction replaced the second coverage bar
 with the rail's own track, made the media element the clock, and moved the details below the
 picture; the 2026-12-15 correction removed that coverage disclosure in favour of one bounded line
-and the Events link, and gave the recorded wall live's per-pane camera chooser and layout picker.
-Its browser cases are in `tests/browser/recordings.mjs`.
+and the Events link, and gave the recorded wall live's per-pane camera chooser and layout picker;
+the 2026-12-19 correction added PB21, the transient Speed control with a 1x default and bounded HLS
+VOD buffering. Its browser cases are in `tests/browser/recordings.mjs`.
 
 **Rules.**
 
@@ -400,10 +402,11 @@ Its browser cases are in `tests/browser/recordings.mjs`.
 | PB14 | The recording day and its segment bounds are the viewer's local day, sent as explicit start and end instants. The page does not assume the appliance zone or a UTC calendar day. | Q5 and Q11; the daylight-saving unit cases and the browser fixture at local midnight. |
 | PB15 | One clock, from the presented picture. The server sends the loaded segment's start instant; the readout, the rail value, the time entry and the one-minute links derive from `mediaStart` plus the media time of the last frame the browser presented, and fall back to `currentTime` only where the browser reports no frames. A seek is applied and confirmed, and a clamped or earlier start is named as the minute actually shown. The readout cannot outrun the picture when the media clock runs on without it. | Q5, Q11 and Q15; the browser clock agreement after load and after the back-minute seek against a presented frame's media time, and the readout holding while the frame report is frozen and `currentTime` advances. |
 | PB16 | The page names a failed media load and a starved picture. If play does not start or a stall does not recover, the pane line and the page alert say "The browser could not start the recording." or the stopped-playing sentence, the status word says "Cannot play", and the next action stays visible; the page never leaves a black still behind a Pause label. When segments are buffered and the clock runs but the browser presents almost no frames, the pane says the picture is not keeping up and gives the observed rate, the status word says "Picture not keeping up", the last frame stays visible, and the load is not treated as failed. | Q5 and Q7; the stalled, player-failure, opening-pause and starved-picture browser cases and their accessible status. |
-| PB17 | The player is the primary content. The controls sit in one compact toolbar, the exact ranges disclosure and the degraded band sit below the picture, and at 1280x800 the picture starts within 40 percent of the viewport. At 360x800 the picture is at least as tall as it is wide. | Q2 and Q4; the browser height-budget assertion at 1280x800 and the square-picture assertion at 360x800. |
+| PB17 | The player is the primary content. The controls sit in one compact toolbar, the bounded coverage line and the degraded band sit below the picture, and at 1280x800 the picture starts within 40 percent of the viewport. At 360x800 the picture is at least as tall as it is wide. | Q2 and Q4; the browser height-budget assertion at 1280x800 and the square-picture assertion at 360x800. |
 | PB18 | The picture is not text- or image-selectable and has no draggable still. A click on the picture toggles the same play/pause action, the video is keyboard reachable once it has a frame, and its accessible name starts "Recorded video from". | Q6 and Q8; the browser click, tabindex and accessible-name assertions. |
 | PB19 | The review marks share the one rail. The rail's own track draws the visible day's review bands for the wall's cameras: an alert is a solid band, a detection is a striped band, and no second timeline, marker lane, legend or playhead is added. The marks take no pointer events, focus or key handler; the native range keeps every pointer and arrow-key action, and one bounded review read covers the visible day and camera set. | Q1, Q3, Q6 and Q10; the template, the greyscale read, and the browser pointer and keyboard checks. |
 | PB20 | A band narrower than one CSS pixel is not drawn; its hour keeps one tick per severity present, spanning that hour, so a day-scale rail never claims a span it cannot show. A drawable band spans the item's own start and end. The wall renders no per-item review list: the bounded coverage line is the recorded record, and the Events link for the visible day is the keyboard path for the pointer marks, where every item is a row. | Q5 and Q8; the day-scale and hour-scale screenshots, the alert and detection greyscale read, and the events-link assertion. |
+| PB21 | Every new recording view starts at 1x. The Speed select is labelled, offers 1x, 1.5x and 2x, and changes the native media element rate for every pane without seeking, pausing or replacing the one media clock. Pitch stays preserved where the browser supports it. Pause and resume keep the exact media position and the chosen rate; the URL stays minute-granular. Playback must advance at the chosen rate against wall time and present frames at 1x; a decoder that cannot keep up is a client limit, not a player timing loop. The VOD buffer is bounded and played media is evicted. | Q5, Q9 and Q15; the Go template and script contract cases, the browser `speed` case (2x, 1.5x without a jump, pause/resume), and the 1x wall-to-media and frame-presentation assertions in the playing and back-minute cases. |
 
 **Review checks.** Walk the state matrix with a fixture that has one continuous camera, one camera
 with a gap, one disabled camera, one stalled segment and no recording drive; read the four widths,

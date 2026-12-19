@@ -2126,6 +2126,7 @@ body.recordings-page .timezone-note {
 
 .playback-day-field label,
 .playback-time-field label,
+.playback-speed-field label,
 .playback-range-label {
   display: block;
   font: var(--type-label);
@@ -2145,6 +2146,23 @@ body.recordings-page .timezone-note {
 
 .playback-day-row .button {
   flex: none;
+}
+
+.playback-speed-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.playback-speed-field select {
+  min-block-size: var(--touch-target);
+  padding: var(--space-8) var(--space-12);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--type-body);
 }
 
 .playback-time-hint {
@@ -2171,6 +2189,7 @@ body.recordings-page .timezone-note {
 
 .recordings-transport[hidden],
 .recordings-transport .button[hidden],
+.playback-speed-field[hidden],
 .playback-grid[hidden],
 .playback-range-form[hidden],
 .playback-transport-word[hidden],
@@ -2521,6 +2540,19 @@ body.recordings-page .timezone-note {
     grid-area: day;
   }
 
+  /* The desktop toolbar has three fixed neighbours, so the day and time
+     fields use a smaller flex basis than the phone stack. They grow into
+     whatever column width the readout and transport leave; the row never
+     wraps the Open button onto a second line when the transport word is
+     long. */
+  .playback-day-field {
+    flex-basis: calc(var(--measure-control) * 3 / 8);
+  }
+
+  .playback-time-field {
+    flex-basis: calc(var(--measure-control) / 4);
+  }
+
   .playback-readout {
     grid-area: readout;
     align-self: center;
@@ -2692,4 +2724,115 @@ body.recordings-page .timezone-note {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
     align-items: start;
   }
+}
+
+/* Kiosk mode: local setup block, mouse/touch keyboard and live-only viewer.
+   The kiosk reuses the shared templates, tokens and components; only the
+   kiosk input affordances and setup exposure need local layout. */
+.kiosk-setup-block {
+  margin-block: var(--space-24);
+}
+
+.kiosk-setup-qr {
+  max-inline-size: var(--measure-control);
+  margin-block: var(--space-16);
+  padding: var(--space-12);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.kiosk-setup-qr svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.kiosk-keyboard {
+  margin-block: var(--space-24);
+  padding: var(--space-16);
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--color-surface);
+}
+
+.kiosk-keyboard-heading {
+  margin-block: 0 var(--space-4);
+  font: var(--type-section);
+}
+
+.kiosk-keyboard-layer[hidden] {
+  display: none;
+}
+
+.kiosk-keyboard-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-block: var(--space-8) 0;
+}
+
+.kiosk-keyboard .kiosk-key {
+  flex: 1 1 var(--touch-target);
+  min-inline-size: var(--touch-target);
+  min-block-size: var(--touch-target);
+  padding: var(--space-8) var(--space-4);
+  border: var(--border-width) solid var(--color-border-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--type-body);
+  white-space: nowrap;
+}
+
+.kiosk-keyboard .kiosk-key:hover {
+  background: var(--color-notice-surface);
+  border-color: var(--color-border-control);
+  color: var(--color-text);
+}
+
+.kiosk-keyboard .kiosk-key[aria-pressed="true"] {
+  border-color: var(--color-action);
+  border-width: calc(var(--border-width) * 2);
+  background: var(--color-notice-surface);
+  color: var(--color-action);
+}
+
+.kiosk-keyboard .kiosk-key-wide {
+  flex-grow: 2;
+  min-inline-size: calc(var(--touch-target) * 2);
+  font: var(--type-label);
+}
+
+.kiosk-keyboard .kiosk-key-space {
+  flex-grow: 3;
+}
+
+.kiosk-viewer .site-header {
+  min-block-size: var(--touch-target);
+}
+
+/* SSH authorized-key rows on the configuration screen. Each row is an
+   independent list item inside the key list, not a card nested in a card. */
+.ssh-key-list,
+.ssh-key-fingerprints {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ssh-key-list > li {
+  padding-block: var(--space-12);
+  border-block-end: var(--border-width) solid var(--color-border-subtle);
+}
+
+.ssh-key-list > li:last-child {
+  border-block-end: 0;
+}
+
+.ssh-key-list p {
+  margin-block: var(--space-4);
+}
+
+.ssh-key-fingerprints li {
+  margin-block: var(--space-4);
 }

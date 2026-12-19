@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -81,6 +82,15 @@ type Options struct {
 	// StreamProbe verifies a manually entered sub stream path before it is
 	// saved. Nil uses the bounded RTSP probe.
 	StreamProbe cameraprofile.StreamProbe
+	// RenderQR renders the setup URL as a browser-friendly QR (SVG). Nil uses
+	// the installed qrencode package; tests inject a deterministic renderer.
+	RenderQR func(io.Writer, string) error
+	// LANAddress returns the current lan0 IPv4 address for the kiosk setup
+	// block. Nil falls back to the checks provider's network address.
+	LANAddress func() (string, error)
+	// SSHHostKeyDir holds the appliance SSH host public keys for the
+	// fingerprint shown in the configuration UI. Empty uses /etc/ssh.
+	SSHHostKeyDir string
 }
 
 // CameraTimeNotifier marks cameras for one bounded time sync after adoption.
@@ -98,11 +108,34 @@ type CameraDiscovery interface {
 // NewHandler builds the UI routes on their own handler so the status API stays
 // independent. Callers mount BasePath to serve it.
 func NewHandler(options Options) (http.Handler, error) {
+	web, _, err := NewHandlers(options)
+	return web, err
+}
+
+// NewKioskHandler builds a standalone kiosk listener handler for tests and
+// callers that need only the kiosk surface.
+func NewKioskHandler(options Options) (http.Handler, error) {
+	_, kiosk, err := NewHandlers(options)
+	return kiosk, err
+}
+
+// NewHandlers builds the web and kiosk request handlers over one shared
+// handler state (operation manager, wizard sessions, media limiter and review
+// cache). Both reuse the same templates, routes, auth store and TLS material.
+// The kiosk handler marks every request with a server-side kiosk request
+// context before the mux sees it; nothing sent by a client can set that
+// context on the web handler.
+func NewHandlers(options Options) (http.Handler, http.Handler, error) {
 	handler, mux, err := newHandler(options)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return securityHeaders(livePathGuard(handler.authenticate(mux))), nil
+	base := securityHeaders(livePathGuard(handler.authenticate(mux)))
+	web := http.Handler(base)
+	kiosk := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base.ServeHTTP(w, r.WithContext(withKioskRequestContext(r.Context())))
+	}))
+	return web, kiosk, nil
 }
 
 func newHandler(options Options) (*handler, *routeMux, error) {
@@ -126,6 +159,9 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 	if options.Picture == nil && options.MockPreview {
 		options.Picture = MockSnapshotChecker{}
 	}
+	if options.RenderQR == nil {
+		options.RenderQR = defaultRenderQR
+	}
 	if options.Updates == nil {
 		if options.MockPreview {
 			options.Updates = &MockUpdateService{}
@@ -145,30 +181,33 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 	}
 
 	handler := &handler{
-		templates:   templates,
-		static:      http.FileServer(http.FS(staticFS)),
-		sessions:    newSessionStore(options.Now),
-		operations:  newOperationManager(options.StateRoot, options.Now),
-		now:         options.Now,
-		status:      options.Status,
-		checks:      options.Checks,
-		applier:     options.Applier,
-		preview:     options.MockPreview,
-		auth:        options.Auth,
-		fingerprint: options.CertificateFingerprint,
-		discovery:   options.Discovery,
-		snapshot:    options.Snapshot,
-		cameraTime:  options.CameraTime,
-		picture:     options.Picture,
-		configFile:  options.ConfigPath,
-		secretsFile: options.SecretsPath,
-		stateRoot:   options.StateRoot,
-		updates:     options.Updates,
-		go2rtcURL:   options.Go2RTCURL,
-		frigateURL:  options.FrigateURL,
-		streamProbe: options.StreamProbe,
-		liveLimiter: newLiveLimiter(liveMaxConnections),
-		reviewCache: newEventsReviewCache(),
+		templates:     templates,
+		static:        http.FileServer(http.FS(staticFS)),
+		sessions:      newSessionStore(options.Now),
+		operations:    newOperationManager(options.StateRoot, options.Now),
+		now:           options.Now,
+		status:        options.Status,
+		checks:        options.Checks,
+		applier:       options.Applier,
+		preview:       options.MockPreview,
+		auth:          options.Auth,
+		fingerprint:   options.CertificateFingerprint,
+		discovery:     options.Discovery,
+		snapshot:      options.Snapshot,
+		cameraTime:    options.CameraTime,
+		picture:       options.Picture,
+		configFile:    options.ConfigPath,
+		secretsFile:   options.SecretsPath,
+		stateRoot:     options.StateRoot,
+		updates:       options.Updates,
+		go2rtcURL:     options.Go2RTCURL,
+		frigateURL:    options.FrigateURL,
+		streamProbe:   options.StreamProbe,
+		renderQR:      options.RenderQR,
+		lanAddress:    options.LANAddress,
+		sshHostKeyDir: options.SSHHostKeyDir,
+		liveLimiter:   newLiveLimiter(liveMaxConnections),
+		reviewCache:   newEventsReviewCache(),
 	}
 
 	mux := newRouteMux()
@@ -177,30 +216,33 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 }
 
 type handler struct {
-	templates   *template.Template
-	static      http.Handler
-	sessions    *sessionStore
-	operations  *operationManager
-	now         func() time.Time
-	status      StatusProvider
-	checks      ChecksProvider
-	applier     Applier
-	preview     bool
-	auth        *auth.Store
-	fingerprint string
-	discovery   CameraDiscovery
-	snapshot    SnapshotChecker
-	cameraTime  CameraTimeNotifier
-	picture     PictureFetcher
-	configFile  string
-	secretsFile string
-	stateRoot   string
-	updates     UpdateService
-	go2rtcURL   string
-	frigateURL  string
-	streamProbe cameraprofile.StreamProbe
-	liveLimiter *liveLimiter
-	reviewCache *eventsReviewCache
+	templates     *template.Template
+	static        http.Handler
+	sessions      *sessionStore
+	operations    *operationManager
+	now           func() time.Time
+	status        StatusProvider
+	checks        ChecksProvider
+	applier       Applier
+	preview       bool
+	auth          *auth.Store
+	fingerprint   string
+	discovery     CameraDiscovery
+	snapshot      SnapshotChecker
+	cameraTime    CameraTimeNotifier
+	picture       PictureFetcher
+	configFile    string
+	secretsFile   string
+	stateRoot     string
+	updates       UpdateService
+	go2rtcURL     string
+	frigateURL    string
+	streamProbe   cameraprofile.StreamProbe
+	renderQR      func(io.Writer, string) error
+	lanAddress    func() (string, error)
+	sshHostKeyDir string
+	liveLimiter   *liveLimiter
+	reviewCache   *eventsReviewCache
 }
 
 type pageData struct {
@@ -261,6 +303,10 @@ type pageData struct {
 	StateOptions           []stateOption
 	CSRFToken              string
 	CertificateFingerprint string
+	Kiosk                  bool
+	KioskViewer            bool
+	KioskSessionExpires    string
+	SetupBlock             *kioskSetupBlock
 	Authenticated          bool
 	AuthError              string
 	Username               string
@@ -346,6 +392,14 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 		}
 	}
 	data.CurrentPath = r.URL.Path
+	data.Kiosk = isKioskRequest(r)
+	if data.Kiosk {
+		if session := auth.SessionFromContext(r.Context()); session != nil && session.Authenticated {
+			if expiry := kioskSessionExpiry(session); !expiry.IsZero() {
+				data.KioskSessionExpires = expiry.UTC().Format(time.RFC3339Nano)
+			}
+		}
+	}
 	data.NavSection = navSection(r.URL.Path)
 	data.Zone = h.timezoneName()
 	data.ShowSetupNav = !h.setupInitialized()

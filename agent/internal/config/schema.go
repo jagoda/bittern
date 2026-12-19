@@ -12,7 +12,7 @@ import (
 	"bittern.invalid/agent/internal/assets"
 )
 
-const schemaURL = "urn:bittern:schema:appliance:3"
+const schemaURL = "urn:bittern:schema:appliance:6"
 
 var loadSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 	var document any

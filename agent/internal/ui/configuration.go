@@ -14,7 +14,9 @@ import (
 	"bittern.invalid/agent/internal/apply"
 	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/secrets"
 	"bittern.invalid/agent/internal/timezone"
+	"bittern.invalid/agent/internal/wireguard"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 	configurationAutomaticField = "automatic"
 	configurationDetectionField = "detection_enabled"
 	configurationObjectsField   = "detection_objects"
+	configurationKioskField     = "kiosk_idle_timeout"
 
 	configurationMinCaptureSeconds = 0
 	configurationMaxCaptureSeconds = 60
@@ -76,17 +79,20 @@ func loadConfigurationTimezones() []string {
 // configurationView is the template-facing form. The strings keep what the
 // owner typed on a rejected submit instead of re-rendering a parsed value.
 type configurationView struct {
-	Timezone      string
-	Mode          string
-	PreCapture    string
-	PostCapture   string
-	Retention     string
-	Automatic     bool
-	Detection     bool
-	Objects       []configurationObjectChoice
-	Zones         []configurationZoneChoice
-	Applied       configurationApplyRecord
-	SchemaVersion int
+	Timezone         string
+	Mode             string
+	PreCapture       string
+	PostCapture      string
+	Retention        string
+	Automatic        bool
+	Detection        bool
+	Objects          []configurationObjectChoice
+	KioskIdleTimeout string
+	Zones            []configurationZoneChoice
+	WireGuard        configurationWireGuardView
+	SSH              configurationSSHView
+	Applied          configurationApplyRecord
+	SchemaVersion    int
 }
 
 type configurationZoneChoice struct {
@@ -118,7 +124,7 @@ func (h *handler) showConfiguration(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, r, "Bittern could not read the saved configuration, so it cannot show these settings. Nothing was changed.", false)
 		return
 	}
-	view := configurationViewFromConfig(cfg)
+	view := h.configurationViewFromConfig(cfg)
 	view.Applied = h.configurationApplyRecord()
 	view.SchemaVersion = cfg.SchemaVersion
 	h.renderConfiguration(w, r, http.StatusOK, view, nil, configurationApplyError(r.URL.Query()), configurationFlash(r.URL.Query().Get("flash")))
@@ -138,8 +144,8 @@ func (h *handler) submitConfiguration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := configurationFormFromRequest(r)
-	values, fieldErrors := parseConfigurationForm(r)
-	view := configurationViewFromForm(cfg, form)
+	values, fieldErrors := h.parseConfigurationForm(r, cfg)
+	view := h.configurationViewFromForm(cfg, form)
 	view.Applied = h.configurationApplyRecord()
 	view.SchemaVersion = cfg.SchemaVersion
 	if len(fieldErrors) != 0 {
@@ -159,6 +165,12 @@ func (h *handler) submitConfiguration(w http.ResponseWriter, r *http.Request) {
 	retention := values.Retention
 	management := config.CameraManagement{Automatic: values.Automatic}
 	detection := config.Detection{Enabled: values.Detection, Objects: values.Objects}
+	kiosk := config.Kiosk{IdleTimeout: values.KioskIdle}
+	authorizedKeys := append([]string(nil), cfg.RemoteAccess.SSH.AuthorizedKeys...)
+	remoteAccess := config.RemoteAccess{
+		WireGuard: values.WireGuard,
+		SSH:       config.SSHAccess{Enabled: values.SSHEnabled, AuthorizedKeys: authorizedKeys},
+	}
 	request := ApplyRequest{
 		ConfigPath:       h.configPath(),
 		SecretsPath:      h.secretsPath(),
@@ -167,6 +179,9 @@ func (h *handler) submitConfiguration(w http.ResponseWriter, r *http.Request) {
 		RetentionDays:    &retention,
 		CameraManagement: &management,
 		Detection:        &detection,
+		Kiosk:            &kiosk,
+		RemoteAccess:     &remoteAccess,
+		WireGuardKeys:    values.WireGuardKeys,
 	}
 	result, applyErr := h.applyConfiguration(r.Context(), request)
 	if applyErr != nil {
@@ -199,46 +214,101 @@ func (h *handler) renderConfiguration(w http.ResponseWriter, r *http.Request, co
 	})
 }
 
-func configurationViewFromConfig(cfg *config.Config) configurationView {
-	form := configurationFormState{
-		Timezone:    cfg.Identity.Timezone,
-		Mode:        cfg.Recording.ModeValue(),
-		PreCapture:  strconv.Itoa(cfg.Recording.PreCaptureSeconds),
-		PostCapture: strconv.Itoa(cfg.Recording.PostCaptureSeconds),
-		Retention:   strconv.Itoa(cfg.Storage.Recording.RetentionDays),
-		Automatic:   cfg.CameraManagement.Automatic,
-		Detection:   cfg.Detection.Enabled,
-		Objects:     cfg.Detection.ObjectsValue(),
+func (h *handler) configurationView(cfg *config.Config) configurationView {
+	view := h.configurationViewFromConfig(cfg)
+	view.Applied = h.configurationApplyRecord()
+	view.SchemaVersion = cfg.SchemaVersion
+	return view
+}
+
+func (h *handler) configurationViewFromConfig(cfg *config.Config) configurationView {
+	keepalive := ""
+	if cfg.RemoteAccess.WireGuard.PersistentKeepalive != nil {
+		keepalive = strconv.Itoa(*cfg.RemoteAccess.WireGuard.PersistentKeepalive)
 	}
-	return configurationViewFromForm(cfg, form)
+	form := configurationFormState{
+		Timezone:                     cfg.Identity.Timezone,
+		Mode:                         cfg.Recording.ModeValue(),
+		PreCapture:                   strconv.Itoa(cfg.Recording.PreCaptureSeconds),
+		PostCapture:                  strconv.Itoa(cfg.Recording.PostCaptureSeconds),
+		Retention:                    strconv.Itoa(cfg.Storage.Recording.RetentionDays),
+		Automatic:                    cfg.CameraManagement.Automatic,
+		Detection:                    cfg.Detection.Enabled,
+		Objects:                      cfg.Detection.ObjectsValue(),
+		KioskIdle:                    cfg.Kiosk.IdleTimeout,
+		WireGuardEnabled:             cfg.RemoteAccess.WireGuard.Enabled,
+		WireGuardAddress:             cfg.RemoteAccess.WireGuard.AddressValue(),
+		WireGuardPeerPublicKey:       cfg.RemoteAccess.WireGuard.PeerPublicKeyValue(),
+		WireGuardEndpoint:            cfg.RemoteAccess.WireGuard.EndpointValue(),
+		WireGuardAllowedIPs:          strings.Join(cfg.RemoteAccess.WireGuard.AllowedIPs, ", "),
+		WireGuardPersistentKeepalive: keepalive,
+		SSHEnabled:                   cfg.RemoteAccess.SSH.Enabled,
+	}
+	if strings.TrimSpace(form.KioskIdle) == "" {
+		form.KioskIdle = config.DefaultKioskIdleTimeoutText
+	}
+	return h.configurationViewFromForm(cfg, form)
 }
 
 // configurationFormState is the parsed or stored form with integer values
 // already accepted. The page keeps the strings for re-rendering.
 type configurationFormState struct {
-	Timezone    string
-	Mode        string
-	PreCapture  string
-	PostCapture string
-	Retention   string
-	Automatic   bool
-	Detection   bool
-	Objects     []string
+	Timezone                     string
+	Mode                         string
+	PreCapture                   string
+	PostCapture                  string
+	Retention                    string
+	Automatic                    bool
+	Detection                    bool
+	Objects                      []string
+	KioskIdle                    string
+	WireGuardEnabled             bool
+	WireGuardAddress             string
+	WireGuardPeerPublicKey       string
+	WireGuardEndpoint            string
+	WireGuardAllowedIPs          string
+	WireGuardPersistentKeepalive string
+	WireGuardPrivateKey          string
+	WireGuardRemovePrivateKey    bool
+	WireGuardPresharedKey        string
+	WireGuardRemovePresharedKey  bool
+	WireGuardPaste               string
+	SSHEnabled                   bool
 }
 
-func configurationViewFromForm(cfg *config.Config, form configurationFormState) configurationView {
-	return configurationView{
-		Timezone:      form.Timezone,
-		Mode:          form.Mode,
-		PreCapture:    form.PreCapture,
-		PostCapture:   form.PostCapture,
-		Retention:     form.Retention,
-		Automatic:     form.Automatic,
-		Detection:     form.Detection,
-		Objects:       configurationObjectChoices(form.Objects),
-		Zones:         configurationZoneChoices(form.Timezone),
-		SchemaVersion: cfg.SchemaVersion,
+func (h *handler) configurationViewFromForm(cfg *config.Config, form configurationFormState) configurationView {
+	privateSaved, presharedSaved := h.wireguardSecretsPresent()
+	view := configurationView{
+		Timezone:         form.Timezone,
+		Mode:             form.Mode,
+		PreCapture:       form.PreCapture,
+		PostCapture:      form.PostCapture,
+		Retention:        form.Retention,
+		Automatic:        form.Automatic,
+		Detection:        form.Detection,
+		Objects:          configurationObjectChoices(form.Objects),
+		KioskIdleTimeout: form.KioskIdle,
+		Zones:            configurationZoneChoices(form.Timezone),
+		SchemaVersion:    cfg.SchemaVersion,
+		WireGuard: configurationWireGuardView{
+			Enabled:             form.WireGuardEnabled,
+			Address:             form.WireGuardAddress,
+			PeerPublicKey:       form.WireGuardPeerPublicKey,
+			Endpoint:            form.WireGuardEndpoint,
+			AllowedIPs:          form.WireGuardAllowedIPs,
+			PersistentKeepalive: form.WireGuardPersistentKeepalive,
+			PresharedKey:        cfg.RemoteAccess.WireGuard.PresharedKey,
+			PrivateKeySaved:     privateSaved,
+			PresharedKeySaved:   presharedSaved,
+		},
+		SSH: configurationSSHView{
+			Enabled:            form.SSHEnabled,
+			HostKeyFingerprint: h.sshHostKeyFingerprint(),
+			HostKeyAvailable:   h.sshHostKeyFingerprint() != "",
+			Keys:               sshKeyViews(cfg.RemoteAccess.SSH.AuthorizedKeys),
+		},
 	}
+	return view
 }
 
 // configurationZoneChoices marks the stored zone selected and sorts the full
@@ -278,14 +348,27 @@ func configurationZoneChoices(current string) []configurationZoneChoice {
 
 func configurationFormFromRequest(r *http.Request) configurationFormState {
 	return configurationFormState{
-		Timezone:    strings.TrimSpace(r.PostFormValue(configurationTimezoneField)),
-		Mode:        strings.TrimSpace(r.PostFormValue(configurationModeField)),
-		PreCapture:  strings.TrimSpace(r.PostFormValue(configurationPreField)),
-		PostCapture: strings.TrimSpace(r.PostFormValue(configurationPostField)),
-		Retention:   strings.TrimSpace(r.PostFormValue(configurationRetentionField)),
-		Automatic:   configurationCheckbox(r, configurationAutomaticField),
-		Detection:   configurationCheckbox(r, configurationDetectionField),
-		Objects:     configurationSubmittedObjects(r),
+		Timezone:                     strings.TrimSpace(r.PostFormValue(configurationTimezoneField)),
+		Mode:                         strings.TrimSpace(r.PostFormValue(configurationModeField)),
+		PreCapture:                   strings.TrimSpace(r.PostFormValue(configurationPreField)),
+		PostCapture:                  strings.TrimSpace(r.PostFormValue(configurationPostField)),
+		Retention:                    strings.TrimSpace(r.PostFormValue(configurationRetentionField)),
+		Automatic:                    configurationCheckbox(r, configurationAutomaticField),
+		Detection:                    configurationCheckbox(r, configurationDetectionField),
+		Objects:                      configurationSubmittedObjects(r),
+		KioskIdle:                    strings.TrimSpace(r.PostFormValue(configurationKioskField)),
+		WireGuardEnabled:             configurationCheckbox(r, configurationWireGuardEnabledField),
+		WireGuardAddress:             strings.TrimSpace(r.PostFormValue(configurationWireGuardAddressField)),
+		WireGuardPeerPublicKey:       strings.TrimSpace(r.PostFormValue(configurationWireGuardPeerKeyField)),
+		WireGuardEndpoint:            strings.TrimSpace(r.PostFormValue(configurationWireGuardEndpointField)),
+		WireGuardAllowedIPs:          strings.TrimSpace(r.PostFormValue(configurationWireGuardAllowedIPsField)),
+		WireGuardPersistentKeepalive: strings.TrimSpace(r.PostFormValue(configurationWireGuardKeepaliveField)),
+		WireGuardPrivateKey:          strings.TrimSpace(r.PostFormValue(configurationWireGuardPrivateKeyField)),
+		WireGuardRemovePrivateKey:    configurationCheckbox(r, configurationWireGuardRemovePrivateField),
+		WireGuardPresharedKey:        strings.TrimSpace(r.PostFormValue(configurationWireGuardPresharedKeyField)),
+		WireGuardRemovePresharedKey:  configurationCheckbox(r, configurationWireGuardRemovePresharedField),
+		WireGuardPaste:               r.PostFormValue(configurationWireGuardPasteField),
+		SSHEnabled:                   configurationCheckbox(r, configurationSSHEnabledField),
 	}
 }
 
@@ -350,26 +433,33 @@ func configurationObjectLabel(value string) string {
 }
 
 type configurationValues struct {
-	Timezone    string
-	Mode        string
-	PreCapture  int
-	PostCapture int
-	Retention   int
-	Automatic   bool
-	Detection   bool
-	Objects     []string
+	Timezone      string
+	Mode          string
+	PreCapture    int
+	PostCapture   int
+	Retention     int
+	Automatic     bool
+	Detection     bool
+	Objects       []string
+	KioskIdle     string
+	WireGuard     config.WireGuard
+	SSHEnabled    bool
+	WireGuardKeys secrets.WireGuardKeyUpdate
 }
 
-// parseConfigurationForm mirrors schema version 4. It never clamps a value:
+// parseConfigurationForm mirrors schema version 6. It never clamps a value:
 // every rejected field keeps what the owner typed and gets its own message.
-func parseConfigurationForm(r *http.Request) (configurationValues, map[string]string) {
+// Key values are write-only and never included in the returned view or errors.
+func (h *handler) parseConfigurationForm(r *http.Request, cfg *config.Config) (configurationValues, map[string]string) {
 	form := configurationFormFromRequest(r)
 	values := configurationValues{
-		Timezone:  form.Timezone,
-		Mode:      form.Mode,
-		Automatic: form.Automatic,
-		Detection: form.Detection,
-		Objects:   form.Objects,
+		Timezone:   form.Timezone,
+		Mode:       form.Mode,
+		Automatic:  form.Automatic,
+		Detection:  form.Detection,
+		Objects:    form.Objects,
+		KioskIdle:  form.KioskIdle,
+		SSHEnabled: form.SSHEnabled,
 	}
 	fieldErrors := map[string]string{}
 	if !timezone.Valid(form.Timezone) {
@@ -399,7 +489,129 @@ func parseConfigurationForm(r *http.Request) (configurationValues, map[string]st
 	if form.Detection && len(form.Objects) == 0 {
 		fieldErrors[configurationObjectsField] = "Choose at least one object while detection is on."
 	}
+	if _, err := config.ParseKioskIdleTimeout(form.KioskIdle); err != nil {
+		fieldErrors[configurationKioskField] = "Enter a duration from 1m to 12h, for example 15m or 1h30m."
+	}
+
+	values.WireGuard, values.WireGuardKeys, values.SSHEnabled = h.parseRemoteAccessForm(r, cfg, form, fieldErrors)
 	return values, fieldErrors
+}
+
+func (h *handler) parseRemoteAccessForm(r *http.Request, cfg *config.Config, form configurationFormState, fieldErrors map[string]string) (config.WireGuard, secrets.WireGuardKeyUpdate, bool) {
+	privateSaved, presharedSaved := h.wireguardSecretsPresent()
+	address := form.WireGuardAddress
+	peerKey := form.WireGuardPeerPublicKey
+	endpoint := form.WireGuardEndpoint
+	allowedRaw := form.WireGuardAllowedIPs
+	keepaliveRaw := form.WireGuardPersistentKeepalive
+	privateInput := form.WireGuardPrivateKey
+	presharedInput := form.WireGuardPresharedKey
+	if paste := strings.TrimSpace(form.WireGuardPaste); paste != "" {
+		parsed, err := wireguard.ParsePaste(paste)
+		if err != nil {
+			fieldErrors[configurationWireGuardPasteField] = "The pasted WireGuard configuration was not accepted. " + err.Error()
+		} else {
+			address = parsed.Address
+			peerKey = parsed.PeerPublicKey
+			endpoint = parsed.Endpoint
+			allowedRaw = strings.Join(parsed.AllowedIPs, ", ")
+			keepaliveRaw = strconv.Itoa(parsed.PersistentKeepalive)
+			privateInput = parsed.PrivateKey
+			presharedInput = parsed.PresharedKey
+		}
+	}
+
+	wg := config.WireGuard{Enabled: form.WireGuardEnabled}
+	if address != "" {
+		if err := validateWireGuardAddress(address); err != nil {
+			fieldErrors[configurationWireGuardAddressField] = err.Error()
+		} else {
+			prefix, _ := wireguard.ValidateAddress(address)
+			normalized := prefix.String()
+			wg.Address = &normalized
+		}
+	} else if wg.Enabled {
+		fieldErrors[configurationWireGuardAddressField] = "Enter the tunnel address with a CIDR prefix, for example 10.8.0.2/32."
+	}
+	if peerKey != "" {
+		if err := validateWireGuardPublicKey(peerKey); err != nil {
+			fieldErrors[configurationWireGuardPeerKeyField] = err.Error()
+		} else {
+			value := peerKey
+			wg.PeerPublicKey = &value
+		}
+	} else if wg.Enabled {
+		fieldErrors[configurationWireGuardPeerKeyField] = "Enter the peer WireGuard public key."
+	}
+	if endpoint != "" {
+		if err := validateWireGuardEndpoint(endpoint); err != nil {
+			fieldErrors[configurationWireGuardEndpointField] = err.Error()
+		} else {
+			value := endpoint
+			wg.Endpoint = &value
+		}
+	} else if wg.Enabled {
+		fieldErrors[configurationWireGuardEndpointField] = "Enter the peer endpoint as host:port."
+	}
+	if allowedRaw != "" {
+		allowed, message := parseWireGuardAllowedIPs(allowedRaw, cfg)
+		if message != "" {
+			fieldErrors[configurationWireGuardAllowedIPsField] = message
+		} else {
+			wg.AllowedIPs = allowed
+		}
+	} else if wg.Enabled {
+		fieldErrors[configurationWireGuardAllowedIPsField] = "Enter at least one allowed CIDR network."
+	}
+	if keepalive, err := parsePersistentKeepalive(keepaliveRaw); err != nil {
+		fieldErrors[configurationWireGuardKeepaliveField] = err.Error()
+	} else if keepalive != nil {
+		wg.PersistentKeepalive = keepalive
+	}
+
+	update := secrets.WireGuardKeyUpdate{}
+	if privateInput != "" {
+		if err := wireguard.ValidateKey(privateInput); err != nil {
+			fieldErrors[configurationWireGuardPrivateKeyField] = "Enter a WireGuard private key encoded as 32 bytes of base64."
+		} else if form.WireGuardRemovePrivateKey {
+			fieldErrors[configurationWireGuardPrivateKeyField] = "Enter a new private key or remove the saved key, not both."
+		} else {
+			update.PrivateKey = privateInput
+		}
+	} else if form.WireGuardRemovePrivateKey {
+		if wg.Enabled {
+			fieldErrors[configurationWireGuardPrivateKeyField] = "A private key is required while remote access is enabled."
+		} else {
+			update.RemovePrivateKey = true
+		}
+	} else if wg.Enabled && !privateSaved {
+		fieldErrors[configurationWireGuardPrivateKeyField] = "Enter the WireGuard private key; no private key is saved."
+	}
+
+	presharedPresent := cfg.RemoteAccess.WireGuard.PresharedKey && presharedSaved
+	if presharedInput != "" {
+		if err := wireguard.ValidateKey(presharedInput); err != nil {
+			fieldErrors[configurationWireGuardPresharedKeyField] = "Enter a preshared key encoded as 32 bytes of base64, or leave it blank."
+		} else if form.WireGuardRemovePresharedKey {
+			fieldErrors[configurationWireGuardPresharedKeyField] = "Enter a new preshared key or remove the saved key, not both."
+		} else {
+			update.PresharedKey = presharedInput
+			presharedPresent = true
+		}
+	} else if form.WireGuardRemovePresharedKey {
+		update.RemovePresharedKey = true
+		presharedPresent = false
+	} else if cfg.RemoteAccess.WireGuard.PresharedKey && !presharedSaved {
+		fieldErrors[configurationWireGuardPresharedKeyField] = "The saved preshared key is missing; enter it or choose Remove saved preshared key."
+		presharedPresent = true
+	}
+	wg.PresharedKey = presharedPresent
+
+	sshEnabled := form.SSHEnabled
+	if sshEnabled && !wg.Enabled {
+		fieldErrors[configurationSSHEnabledField] = "Turn on the WireGuard tunnel before enabling SSH."
+	}
+	return wg, update, sshEnabled
 }
 
 func parseConfigurationInt(raw string, minimum, maximum int) (int, error) {
@@ -428,6 +640,17 @@ func orderedConfigurationErrors(validationErrors map[string]string) []fieldError
 		{field: configurationPostField, label: "Post-capture seconds"},
 		{field: configurationRetentionField, label: "Retention (days)"},
 		{field: configurationObjectsField, label: "Tracked objects"},
+		{field: configurationKioskField, label: "Kiosk admin idle timeout"},
+		{field: configurationWireGuardAddressField, label: "Tunnel address"},
+		{field: configurationWireGuardPeerKeyField, label: "Peer public key"},
+		{field: configurationWireGuardEndpointField, label: "Endpoint"},
+		{field: configurationWireGuardAllowedIPsField, label: "Allowed IPs"},
+		{field: configurationWireGuardKeepaliveField, label: "Persistent keepalive"},
+		{field: configurationWireGuardPrivateKeyField, label: "Private key"},
+		{field: configurationWireGuardPresharedKeyField, label: "Preshared key"},
+		{field: configurationWireGuardPasteField, label: "Pasted WireGuard configuration"},
+		{field: configurationSSHEnabledField, label: "SSH through the tunnel"},
+		{field: configurationSSHPublicKeyField, label: "SSH public key"},
 	}
 	result := make([]fieldError, 0, len(validationErrors))
 	for _, entry := range order {
@@ -487,10 +710,16 @@ func (h *handler) configurationApplyRecord() configurationApplyRecord {
 }
 
 func configurationFlash(code string) string {
-	if code == "applied" {
+	switch code {
+	case "applied":
 		return "Configuration applied."
+	case "ssh-key-added":
+		return "SSH public key added."
+	case "ssh-key-removed":
+		return "SSH public key removed. New sessions with that key are blocked."
+	default:
+		return ""
 	}
-	return ""
 }
 
 // configurationApplyError turns the failure into owner copy. The raw error,

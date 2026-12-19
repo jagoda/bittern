@@ -441,7 +441,7 @@ func (h *handler) proxyLiveWebSocket(w http.ResponseWriter, r *http.Request, tar
 	defer close(done)
 	session := auth.SessionFromContext(r.Context())
 	if h.auth != nil && session != nil {
-		go h.revalidateLiveConnection(done, client, upstream, session.ID)
+		go h.revalidateLiveConnection(done, client, upstream, *session)
 	}
 	clientReader := client
 	if clientBuffer != nil && clientBuffer.Reader != nil && clientBuffer.Reader.Buffered() > 0 {
@@ -466,7 +466,7 @@ func (h *handler) proxyLiveWebSocket(w http.ResponseWriter, r *http.Request, tar
 	<-copyDone
 }
 
-func (h *handler) revalidateLiveConnection(done <-chan struct{}, client, upstream net.Conn, sessionID string) {
+func (h *handler) revalidateLiveConnection(done <-chan struct{}, client, upstream net.Conn, session auth.Session) {
 	ticker := time.NewTicker(liveRecheckEvery)
 	defer ticker.Stop()
 	for {
@@ -474,7 +474,7 @@ func (h *handler) revalidateLiveConnection(done <-chan struct{}, client, upstrea
 		case <-done:
 			return
 		case <-ticker.C:
-			if !h.liveSessionValid(sessionID) {
+			if !h.liveSessionValid(session) {
 				_ = client.Close()
 				_ = upstream.Close()
 				return
@@ -483,17 +483,12 @@ func (h *handler) revalidateLiveConnection(done <-chan struct{}, client, upstrea
 	}
 }
 
-func (h *handler) liveSessionValid(sessionID string) bool {
+func (h *handler) liveSessionValid(session auth.Session) bool {
 	if h.auth == nil {
 		return true
 	}
-	request, err := http.NewRequest(http.MethodGet, "/ui/", nil)
-	if err != nil {
-		return false
-	}
-	request.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sessionID})
-	session := h.auth.Session(request)
-	return session != nil && session.Authenticated
+	current := h.auth.SessionByID(session.ID, session.Kiosk)
+	return current != nil && current.Authenticated
 }
 
 type bufferedConn struct {

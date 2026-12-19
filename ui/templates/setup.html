@@ -1,6 +1,7 @@
 {{define "setup"}}{{template "head" .}}
 <h1>Set up Bittern</h1>
-<p class="lede">First run is locked until you enter the setup code. Scan the QR on the appliance console with this device, or type the backup code shown there.</p>
+<p class="lede">{{if and .Kiosk .SetupBlock}}First run is locked until the one-time setup code below is exchanged for your administrator password. Scan the QR with a phone, or type the setup code or short code on this display.{{else}}First run is locked until you enter the setup code. Scan the QR on the appliance console with this device, or type the backup code shown there.{{end}}</p>
+{{if and .Kiosk .SetupBlock}}{{template "kiosk-setup-block" .}}{{end}}
 {{if .AuthError}}
 <div class="alert" role="alert" tabindex="-1">
   <h2>Setup did not complete</h2>
@@ -8,13 +9,13 @@
 </div>
 {{end}}
 <div class="card">
-  <form method="post" action="/ui/setup">
+  <form method="post" action="/ui/setup"{{if .Kiosk}} data-kiosk-form="true"{{end}}>
     {{template "csrf" .}}
     <fieldset>
       <legend>Setup code or backup code</legend>
       <div class="field">
         <label class="visually-hidden" for="setup-token">Setup code or backup code</label>
-        <p class="hint" id="setup-token-hint">Scan the QR on the appliance console with this device, or type the code exactly as the console shows it. A backup code works once and expires after 10 minutes.</p>
+        <p class="hint" id="setup-token-hint">{{if and .Kiosk .SetupBlock}}Scan the QR above with a phone, or type the setup token or short code shown above. A short code works once and expires after 10 minutes.{{else}}Scan the QR on the appliance console with this device, or type the code exactly as the console shows it. A backup code works once and expires after 10 minutes.{{end}}</p>
         <input id="setup-token" name="setup_token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required="required" aria-describedby="setup-token-hint" />
       </div>
     </fieldset>
@@ -35,6 +36,7 @@
     </div>
   </form>
 </div>
+{{if .Kiosk}}{{template "kiosk-keyboard" .}}{{end}}
 <div class="card">
   <h2>About the certificate warning</h2>
   <p>The appliance uses its own security certificate, so the browser shows a warning before this page loads. That warning is expected. Compare the fingerprint the browser shows with the one below before you continue.</p>

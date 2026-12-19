@@ -1,0 +1,28 @@
+# Tunnel-only OpenSSH configuration. The only listener is the WireGuard tunnel
+# address; there is no LAN, camera-segment, tailnet, or wildcard listener.
+# Public-key authentication is the only method and only bittern-admin may sign
+# in. SFTP is enabled for kit transfer; every forwarding facility is disabled.
+Port 22
+ListenAddress {{ .ListenAddress }}
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+AuthenticationMethods publickey
+AllowUsers bittern-admin
+DenyUsers root
+AuthorizedKeysFile /etc/bittern/ssh/authorized_keys
+StrictModes yes
+UsePAM yes
+AllowAgentForwarding no
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+DisableForwarding yes
+X11Forwarding no
+PermitTunnel no
+GatewayPorts no
+PermitUserEnvironment no
+MaxAuthTries 3
+LoginGraceTime 30
+Subsystem sftp /usr/lib/openssh/sftp-server

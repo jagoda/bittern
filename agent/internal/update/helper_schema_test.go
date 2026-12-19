@@ -35,12 +35,12 @@ func TestUpdateAfterSchemaMigrationStartsAndCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, ok := config.DocumentSchemaVersion(live); !ok || version != 4 {
-		t.Fatalf("live schema version = %d, ok = %t, want 4", version, ok)
+	if version, ok := config.DocumentSchemaVersion(live); !ok || version != 6 {
+		t.Fatalf("live schema version = %d, ok = %t, want 6", version, ok)
 	}
 
 	// The next helper is the older baseline: it knows schema 2 and the live
-	// document is schema 4. Before the forward-tolerant read this is the
+	// document is schema 6. Before the forward-tolerant read this is the
 	// config.invalid "schema_version value must be 2" that stranded the device.
 	env.options.HelperSchemaVersion = 2
 	result := env.mustInstall(t, env.writeValidBundle(t, 2))
@@ -52,8 +52,8 @@ func TestUpdateAfterSchemaMigrationStartsAndCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, ok := config.DocumentSchemaVersion(live); !ok || version != 4 {
-		t.Fatalf("live schema version = %d, ok = %t, want the helper to leave it at 4", version, ok)
+	if version, ok := config.DocumentSchemaVersion(live); !ok || version != 6 {
+		t.Fatalf("live schema version = %d, ok = %t, want the helper to leave it at 5", version, ok)
 	}
 	records, err := PendingMigrations(env.stateRoot, 2)
 	if err != nil {
@@ -66,8 +66,8 @@ func TestUpdateAfterSchemaMigrationStartsAndCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Migration.Result != MigrationNone || record.Migration.From != 4 || record.Migration.To != 4 {
-		t.Fatalf("migration record = %+v, want none at 4", record.Migration)
+	if record.Migration.Result != MigrationNone || record.Migration.From != 6 || record.Migration.To != 6 {
+		t.Fatalf("migration record = %+v, want none at 6", record.Migration)
 	}
 }
 
@@ -122,7 +122,7 @@ func TestHelperRefusesANewerConfigurationWithASpecificReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document = []byte(strings.Replace(string(document), "schema_version: 4", "schema_version: 5", 1))
+	document = []byte(strings.Replace(string(document), "schema_version: 6", "schema_version: 7", 1))
 	document = []byte(strings.Replace(string(document), "updates:\n  channel: stable", "updates:\n  release_channel: stable", 1))
 	if err := os.WriteFile(env.configPath, document, 0o644); err != nil {
 		t.Fatal(err)

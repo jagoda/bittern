@@ -1,0 +1,133 @@
+{{define "kiosk-setup-block"}}
+<section class="card kiosk-setup-block" data-kiosk-setup="true" aria-labelledby="kiosk-setup-heading">
+  <h2 id="kiosk-setup-heading">Setup code</h2>
+  <p class="lede">This display shows the one-time setup code while setup is incomplete. It clears when setup completes or the code is used.</p>
+  {{if .SetupBlock.QR}}
+  <div class="kiosk-setup-qr" role="img" aria-label="QR code for the setup page">{{.SetupBlock.QR}}</div>
+  {{else}}
+  <p class="notice notice-degraded">The QR code could not be drawn on this appliance. Use the setup code or short code below.</p>
+  {{end}}
+  <dl class="facts">
+    {{if .SetupBlock.PageURL}}
+    <dt>Setup page</dt>
+    <dd><code>{{.SetupBlock.PageURL}}</code></dd>
+    {{end}}
+    <dt>Setup token</dt>
+    <dd><code>{{.SetupBlock.GroupedToken}}</code></dd>
+    {{if .SetupBlock.ShortCode}}
+    <dt>Short code</dt>
+    <dd><code>{{.SetupBlock.ShortCode}}</code>{{if .SetupBlock.ExpiresAt}} <span class="hint">single use, expires {{localTime .SetupBlock.ExpiresAt}}</span>{{end}}</dd>
+    {{end}}
+  </dl>
+  <p class="hint">Scan the QR with a phone, or type the setup token or short code on this display.</p>
+</section>
+{{end}}
+
+{{define "kiosk-keyboard"}}
+<section class="kiosk-keyboard" data-kiosk-keyboard-panel="true" role="group" aria-label="On-screen keyboard">
+  <h2 class="kiosk-keyboard-heading">On-screen keyboard</h2>
+  <p class="hint" data-kiosk-keyboard-hint="true">Tap a field, then use the keys. A hardware keyboard still works.</p>
+  <div class="kiosk-keyboard-layer" data-kiosk-layer="letters">
+    <div class="kiosk-keyboard-row" role="group" aria-label="Top letter row">
+      <button type="button" class="kiosk-key" data-kiosk-key="q">q</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="w">w</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="e">e</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="r">r</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="t">t</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="y">y</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="u">u</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="i">i</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="o">o</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="p">p</button>
+    </div>
+    <div class="kiosk-keyboard-row" role="group" aria-label="Home letter row">
+      <button type="button" class="kiosk-key" data-kiosk-key="a">a</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="s">s</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="d">d</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="f">f</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="g">g</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="h">h</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="j">j</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="k">k</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="l">l</button>
+    </div>
+    <div class="kiosk-keyboard-row" role="group" aria-label="Bottom letter row">
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="shift" aria-pressed="false">Shift</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="z">z</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="x">x</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="c">c</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="v">v</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="b">b</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="n">n</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="m">m</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="backspace" aria-label="Backspace">Backspace</button>
+    </div>
+    <div class="kiosk-keyboard-row kiosk-keyboard-controls" role="group" aria-label="Keyboard controls">
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="symbols" aria-pressed="false">Symbols</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="caps" aria-pressed="false">Caps lock</button>
+      <button type="button" class="kiosk-key kiosk-key-space" data-kiosk-action="space" aria-label="Space">Space</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="tab" aria-label="Tab">Tab</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="enter" aria-label="Enter">Enter</button>
+    </div>
+  </div>
+  <div class="kiosk-keyboard-layer" data-kiosk-layer="symbols" hidden="hidden">
+    <div class="kiosk-keyboard-row" role="group" aria-label="Number row">
+      <button type="button" class="kiosk-key" data-kiosk-key="1">1</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="2">2</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="3">3</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="4">4</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="5">5</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="6">6</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="7">7</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="8">8</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="9">9</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="0">0</button>
+    </div>
+    <div class="kiosk-keyboard-row" role="group" aria-label="Symbol row">
+      <button type="button" class="kiosk-key" data-kiosk-key="-">-</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="_">_</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="=">=</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="+">+</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="[">[</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="]">]</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="{">{</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="}">}</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="\">\</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="|">|</button>
+    </div>
+    <div class="kiosk-keyboard-row" role="group" aria-label="Punctuation row">
+      <button type="button" class="kiosk-key" data-kiosk-key=";">;</button>
+      <button type="button" class="kiosk-key" data-kiosk-key=":">:</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="'">'</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="&quot;">&quot;</button>
+      <button type="button" class="kiosk-key" data-kiosk-key=",">,</button>
+      <button type="button" class="kiosk-key" data-kiosk-key=".">.</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="/">/</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="?">?</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="!">!</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="@">@</button>
+    </div>
+    <div class="kiosk-keyboard-row" role="group" aria-label="More symbols row">
+      <button type="button" class="kiosk-key" data-kiosk-key="#">#</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="$">$</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="%">%</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="^">^</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="&amp;">&amp;</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="*">*</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="(">(</button>
+      <button type="button" class="kiosk-key" data-kiosk-key=")">)</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="~">~</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="`">`</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="&lt;">&lt;</button>
+      <button type="button" class="kiosk-key" data-kiosk-key="&gt;">&gt;</button>
+    </div>
+    <div class="kiosk-keyboard-row" role="group" aria-label="Symbol controls row">
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="letters" aria-pressed="true">Letters</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="backspace" aria-label="Backspace">Backspace</button>
+      <button type="button" class="kiosk-key kiosk-key-space" data-kiosk-action="space" aria-label="Space">Space</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="tab" aria-label="Tab">Tab</button>
+      <button type="button" class="kiosk-key kiosk-key-wide" data-kiosk-action="enter" aria-label="Enter">Enter</button>
+    </div>
+  </div>
+</section>
+{{end}}

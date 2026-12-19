@@ -96,6 +96,8 @@ need an ADR. When in doubt, write a short one.
 | 0046 | [The appliance zone drives camera overlays and the recording engine](./0046-appliance-zone-drives-camera-overlays.md) | Accepted | 2026-12-12 | One `identity.timezone`; system, Frigate `TZ`, and camera zone tiers. |
 | 0047 | [Event review and review bands on playback](./0047-event-review-and-review-bands-on-playback.md) | Accepted | 2026-12-14 | Events lists review items; HLS range plays them; recordings rail draws bands. |
 | 0048 | [Owner configuration plane](./0048-owner-configuration-plane.md) | Accepted | 2026-12-14 | One curated, reversible configuration destination, separate from first-run and reset. |
+| 0049 | [Kiosk mode authentication and boot state](./0049-kiosk-mode-authentication-and-boot-state.md) | Accepted | 2026-12-19 | Kiosk boots to live viewer; admin sign-in; web auth unchanged. |
+| 0050 | [WireGuard remote access and tunnel-only SSH](./0050-wireguard-remote-access-and-tunnel-only-ssh.md) | Accepted | 2026-12-19 | Opt-in WireGuard tunnel; key-only tunnel SSH; root-equivalent account. |
 
 ## Related documents
 

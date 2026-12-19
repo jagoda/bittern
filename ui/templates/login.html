@@ -8,7 +8,7 @@
 </div>
 {{end}}
 <div class="card">
-  <form method="post" action="/ui/login">
+  <form method="post" action="/ui/login"{{if .Kiosk}} data-kiosk-form="true"{{end}}>
     {{template "csrf" .}}
     <input type="hidden" name="next" value="{{.Next}}" />
     <fieldset>
@@ -27,4 +27,5 @@
     </div>
   </form>
 </div>
+{{if .Kiosk}}{{template "kiosk-keyboard" .}}{{end}}
 {{template "foot" .}}{{end}}

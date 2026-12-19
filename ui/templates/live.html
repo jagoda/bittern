@@ -10,7 +10,7 @@
     <img class="live-snapshot" data-player-snapshot="true" alt="Latest picture from {{.Name}}" hidden="hidden" />
     <noscript>
       <img class="live-snapshot" src="{{.SnapshotURL}}" alt="Latest picture from {{.Name}}" />
-      <p class="live-noscript">Live video needs JavaScript. This is the latest picture from the camera. <a href="/ui/cameras">Open cameras</a>.</p>
+      <p class="live-noscript">Live video needs JavaScript. This is the latest picture from the camera.{{if not .KioskViewer}} <a href="/ui/cameras">Open cameras</a>.{{end}}</p>
     </noscript>
   </div>
 </div>
@@ -35,6 +35,7 @@
   <div class="live-pane-overlay" data-live-pane-overlay="true" data-live-pane-overlay-state="shown" role="group" aria-label="Controls for {{if .Occupied}}{{.CameraName}}{{else}}pane {{.Number}}{{end}}">
     <div class="live-pane-overlay-head">
       <p class="live-pane-current" data-live-current-stream="true"><span class="visually-hidden" data-live-current-prefix="true"{{if not .Occupied}} hidden="hidden"{{end}}>Current stream: </span><span data-live-current-stream-value="true">{{if .Occupied}}{{if .OneStream}}One stream{{else}}{{liveQualityShort .Quality}}{{end}}{{else}}No camera assigned{{end}}</span><span class="visually-hidden" data-live-current-suffix="true"{{if or (not .Occupied) .OneStream}} hidden="hidden"{{end}}>{{liveQualitySuffix .Quality}}</span></p>
+      {{if not .KioskViewer}}
       {{if .CameraLinks}}
       <details class="live-camera-menu">
         <summary class="live-camera-choice" aria-label="Choose a camera"><span class="live-camera-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2h6l2 2h3v10H4z" /><circle cx="12" cy="13" r="3" /></svg></span><span class="visually-hidden">Choose a camera</span></summary>
@@ -59,6 +60,7 @@
         <button type="submit" class="button secondary" data-live-inline-hide="true">Use this camera</button>
       </form>
       {{end}}
+      {{end}}
     </div>
     {{if .ProfileChoices}}
       {{if .OneStream}}
@@ -70,6 +72,7 @@
       {{end}}
       <p class="live-hint live-one-stream-reason" data-live-one-stream="true"{{if not .OneStream}} hidden="hidden"{{end}}>{{.OneStreamReason}}</p>
     {{else}}
+    {{if not .KioskViewer}}
     <div class="live-pane-quality-block" data-live-quality-block="true"{{if not .Occupied}} hidden="hidden"{{end}}>
       <form method="post" action="{{.ChooseURL}}" class="live-pane-quality-form" data-live-quality-form="true">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}" />
@@ -85,6 +88,7 @@
       </form>
     </div>
     {{end}}
+    {{end}}
   </div>
 </div>
 {{end}}
@@ -94,6 +98,7 @@
   {{if .Preview}}<p class="live-hint" role="status"><strong>Preview build:</strong> sample data only, no system files are written.</p>{{end}}
   <div class="live-overlay-controls">
     {{if .Layouts}}
+    {{if not .KioskViewer}}
     <form method="post" action="{{.LayoutURL}}" class="live-layout-form" data-live-layout-form="true">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}" />
       <fieldset class="live-layout-radios" data-live-layout-radios="true" hidden="hidden">
@@ -107,6 +112,7 @@
         </div>
       </div>
     </form>
+    {{end}}
     {{end}}
     <div class="live-overlay-actions">
       <button type="button" class="button secondary" data-live-fullscreen="true">Full screen</button>
@@ -129,7 +135,7 @@
 <section class="card">
   <h2>No cameras to watch</h2>
   <p>Bittern has no camera in its configuration. Add a camera and it appears here.</p>
-  <div class="form-actions"><a class="button" href="/ui/wizard/camera">Add camera</a></div>
+  {{if .KioskViewer}}<div class="form-actions"><a class="button" href="/ui/login?next=/ui/wizard/camera">Sign in</a></div>{{else}}<div class="form-actions"><a class="button" href="/ui/wizard/camera">Add camera</a></div>{{end}}
 </section>
 {{else}}
 {{with .Live.Grid}}

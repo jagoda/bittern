@@ -8,6 +8,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/render"
 	"bittern.invalid/agent/internal/secrets"
+	"bittern.invalid/agent/internal/wireguard"
 )
 
 const defaultSecretsPath = "/etc/bittern/secrets.yaml"
@@ -134,4 +135,31 @@ func migrateSecrets(secretsPath string) {
 		// the path's contents or an account value.
 		_ = err
 	}
+}
+
+// validateRemoteAccessSecrets verifies that the enabled WireGuard tunnel has
+// its private key, and its preshared key when configured, before any live file
+// is written. It returns the secret values only for redactor registration.
+func validateRemoteAccessSecrets(cfg *config.Config, secretsPath string) ([]string, error) {
+	if cfg == nil || !cfg.RemoteAccess.WireGuard.Enabled {
+		return nil, nil
+	}
+	if strings.TrimSpace(secretsPath) == "" {
+		secretsPath = defaultSecretsPath
+	}
+	privateKey, presharedKey, err := secrets.LoadWireGuardKeys(secretsPath)
+	if err != nil {
+		return nil, fmt.Errorf("apply: read the WireGuard secrets: %w", err)
+	}
+	if err := wireguard.ValidateKey(privateKey); err != nil {
+		return nil, fmt.Errorf("apply: the WireGuard private key is missing or invalid in %s", secretsPath)
+	}
+	values := []string{privateKey}
+	if cfg.RemoteAccess.WireGuard.PresharedKey {
+		if err := wireguard.ValidateKey(presharedKey); err != nil {
+			return nil, fmt.Errorf("apply: the WireGuard preshared key is missing or invalid in %s", secretsPath)
+		}
+		values = append(values, presharedKey)
+	}
+	return values, nil
 }

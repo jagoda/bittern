@@ -19,9 +19,12 @@ number of live panes is decided by the device class and its own dropped-frame co
 is not a product surface.
 
 The product serves the UI over TLS on `0.0.0.0:443` with a self-signed certificate generated at
-first boot. The wizard and every page show its SHA-256 fingerprint; the browser warning is explained
-rather than suppressed. `--ui-insecure-http` is a loopback-only development mode and is not part of
-the product service. The status API stays on its separate loopback listener.
+first boot. The certificate carries `localhost`, `127.0.0.1` and `::1` loopback SANs in addition to
+the hostname and `lan0` address. The wizard and every page show its SHA-256 fingerprint; the browser
+warning is explained rather than suppressed. `--ui-insecure-http` is a loopback-only development
+mode and is not part of the product service. `--kiosk-listen` serves the kiosk surface on a separate
+loopback TLS listener (`127.0.0.1:8443` in the product service) and shares the certificate, secrets
+and handler state with the web surface. The status API stays on its separate loopback listener.
 
 ## Viewer time
 
@@ -56,20 +59,34 @@ events` link. Each visible pane carries live's camera glyph, the tested layout p
 wall, and the retention promise is the last line. There is no second coverage bar, legend, twistie or
 per-item review list.
 
-The media element is the clock. `bitternd` sends each tile the start instant of the recording row
-that covers the cursor and a VOD playlist from that instant; `playback.js` seeks to
-`cursor - mediaStart`, then derives the readout, the slider, the time entry and the one-minute links
-from `mediaStart + currentTime`. The browser uses native HLS on Safari and the pinned hls.js on the
-other MSE browsers. The transport word follows the media's `playing`, `waiting`, `stalled`, `error`
-and `ended` events; a play that never starts or a stall that does not recover names the failure in
-the pane and in the live status, and the picture is not selectable or draggable.
+The media element and its presented picture are the clock. `bitternd` sends each tile the start
+instant of the recording row that covers the cursor and a VOD playlist from that instant;
+`playback.js` seeks to `cursor - mediaStart`, then derives the readout, the slider, the time entry
+and the one-minute links from `mediaStart` plus the media time of the last frame the browser
+presented, falling back to `currentTime` only where the browser reports no frames. A starved
+picture is named as "Picture not keeping up" instead of advancing the readout. The browser uses
+native HLS on Safari and the pinned hls.js on the other MSE browsers. The transport word follows
+the media's `playing`, `waiting`, `stalled`, `error` and `ended` events; a play that never starts
+or a stall that does not recover names the failure in the pane and in the live status, and the
+picture is not selectable or draggable.
+
+The transport row carries a labelled `Speed` select with `1x`, `1.5x` and `2x`; every new view
+starts at 1x. Changing speed sets the native media rate on every pane without seeking or pausing,
+keeps pitch preserved where supported, and leaves the media timeline as the one clock. The hls.js
+VOD buffer is bounded with played media evicted. The player does not apply 1x by a timer; the
+recording path is 1x when the client can decode the recorded main profile. A slower picture is
+client decode or presentation starvation, not an HLS or agent rate limit; the diagnosis and the
+single-pane or lower-profile mitigations are in
+[the playback rate note](../docs/notes/2026-12-19-recordings-playback-rate.md).
 
 The exact control contract, the 40 percent height budget at 1280x800, the square picture at 360x800
 and the camera and layout round trip are in the
 [Recordings pattern](../docs/design/patterns.md#recordings) and
 [time range component](../docs/design/components.md#time-range-and-marked-spans). The diagnostics
 and the 2026-12-13 fixes are in
-[the recordings player note](../docs/notes/2026-12-13-recordings-player-defects.md).
+[the recordings player note](../docs/notes/2026-12-13-recordings-player-defects.md), and the
+2026-12-19 rate diagnosis and Speed control are in
+[the playback rate note](../docs/notes/2026-12-19-recordings-playback-rate.md).
 
 ## Implemented flow
 
@@ -132,10 +149,26 @@ under `/media/frigate/clips/review/`.
 
 The Configuration destination renders the curated `appliance.yaml` values with one apply action: the
 time zone, the recording mode, the pre- and post-capture seconds, the retention window, automatic
-camera management, and detection and events. A validation failure re-renders the page at 422 with
-every value kept. A successful apply returns to the page with the applied generation and apply time
-from the generation manifest; a failed apply returns there with the failing step, the previous
-generation still running, and no repeated transaction on reload. The page never edits the camera
+camera management, detection and events, the kiosk admin idle timeout, and the opt-in remote access
+section. The remote-access section edits the WireGuard address, peer public key, endpoint, allowed
+IPs, keepalive, the SSH enable flag, and write-only private and preshared keys with saved markers
+and explicit removal. A strict single-interface, single-peer `wg-quick` paste subset fills the same
+fields without running hooks or directives, and keys never echo after entry. Copy warns that an
+SSH key signs in as `bittern-admin` with full administrator sudo and that key possession is
+root-equivalent; it also describes the outbound tunnel, policy routing, default-route/DNS
+isolation and tunnel-only SSH. A separate SSH authorized-keys card adds and removes public keys by
+fingerprint through the same applier; the generated root-owned `authorized_keys` file is replaced
+atomically, removal blocks new sessions, and each change writes a fingerprint-only audit record to
+`<state-root>/ssh/audit.log`. The host-key fingerprint is shown for verification in both the
+configuration page and the status panel. A validation failure re-renders the page at 422 with
+every value kept. The remote-access implementation landed on 2026-12-19; see
+[the implementation note](../docs/notes/2026-12-19-wireguard-remote-access-implementation.md) and
+[OQ-72](../docs/open-questions.md#register) for the open QEMU/HIL verification. The opt-in browser
+check's fixture enables remote access and captures `/ui/configuration` at all four widths; the
+add/remove, paste and key-rotation interaction tests are Go UI tests. A successful apply returns
+to the page with the applied generation and apply time from the generation manifest; a failed
+apply returns there with the failing step, the previous generation still running, and no repeated
+transaction on reload. The page never edits the camera
 inventory, and the one applier and apply transaction remain the only writer.
 
 The setup page keeps working with JavaScript disabled: the grouped token or short code is entered by
@@ -206,6 +239,8 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | GET | `/ui/events/thumb/{id}` | - | Yes | No |
 | GET | `/ui/configuration` | `configuration` | Yes | Yes |
 | POST | `/ui/configuration` | `configuration` | Yes | No |
+| POST | `/ui/configuration/ssh-keys` | `configuration` | Yes | No |
+| POST | `/ui/configuration/ssh-keys/remove` | `configuration` | Yes | No |
 | GET | `/ui/status` | `status` | Yes | Yes |
 | POST | `/ui/status/updates/check` | - | Yes | No |
 | POST | `/ui/status/updates/install` | - | Yes | No |
@@ -215,6 +250,7 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | POST | `/ui/status/updates/rollback` | - | Yes | No |
 | GET | `/ui/status/fragment` | `status-panel` | Yes | No |
 | GET | `/ui/status/updates/fragment` | `update-card-fragment` | Yes | No |
+| GET | `/ui/kiosk/session` | - | No | No |
 | GET | `/ui/static/` | - | No | No |
 | * | `/ui/` | `error` | Yes | Yes |
 
@@ -351,7 +387,7 @@ A repeated finding without a principle or regression test is a process failure.
 ## Responsive and mobile requirement
 
 Every web interface is responsive and mobile friendly. The same templates serve phones, desktops,
-and the future kiosk view; there is no separate mobile UI. The base layout keeps the viewport
+and the kiosk view; there is no separate mobile UI. The base layout keeps the viewport
 declaration, uses fluid widths, keeps tables readable at narrow widths, keeps forms usable without
 zoom, and gives controls touch-friendly targets.
 
@@ -421,6 +457,38 @@ Related: [UI skeleton note](../docs/notes/2026-11-14-ui-skeleton.md),
 [status contract](../docs/status.md), [implementation plan](../docs/plan/implementation-plan.md),
 [architecture](../docs/architecture.md), [ADR 0019](../docs/adr/0019-ui-stack.md),
 [ADR 0034](../docs/adr/0034-live-view-owned-by-bittern.md).
+
+## Kiosk surface
+
+`--kiosk-listen` adds the second TLS listener for the local kiosk display. Its policy is selected
+only by the listener request context, never by a query parameter, path prefix, host, header or cookie
+on the web listener. The web surface stays login-first for every route, including live view and
+media.
+
+The kiosk state resolves from the existing boot and configuration sources. While setup is incomplete
+the kiosk lands on `/ui/setup`: before the administrator exists the page renders the local setup
+block with the QR, grouped token and short code, and the on-screen keyboard; after the password
+exists it requires sign-in and continues the wizard. With setup complete and no configured camera
+the kiosk lands on sign-in. With at least one configured camera and no kiosk session it shows the
+live-only viewer using the existing live templates, with a visible Sign in control and no
+administrator navigation. A signed-in kiosk session gets the full administrator UI; logout or
+expiry returns to the live viewer when a camera is configured and to sign-in otherwise.
+
+The unauthenticated kiosk allowlist admits only the setup and sign-in flows, the live page, the
+single camera page, the live status fragment, the live media proxy including its WebSocket upgrade,
+the static assets and the non-extending session check. Recordings, events, camera settings,
+configuration, status, updates, PTZ and every other mutating request are denied on the kiosk
+without an authenticated session. The allowlist never applies to the web listener.
+
+Kiosk sessions use a separate `bittern_kiosk_session` cookie over the same `/ui` path, CSRF token
+scheme and rate limiter as the web session, without sharing a session identifier between the two
+listeners. `kiosk.idle_timeout` in `appliance.yaml` is the server-enforced idle deadline, default
+`15m` and range `1m` to `12h`, under the existing 12-hour absolute cap. Only authenticated user
+navigation and mutation extends it; media, polling, static files, WebSocket traffic and the session
+check do not. Admin responses carry `Cache-Control: no-store` and the expiry deadline; the kiosk
+client rechecks at that deadline and on visibility change. The on-screen keyboard is loaded only on
+the kiosk surface and is a complete mouse/touch path for sign-in and local setup while hardware
+keyboards still work.
 
 ## Live view
 

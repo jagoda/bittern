@@ -24,6 +24,7 @@ import {
   waitForRecordingsState,
 } from "./recordings.mjs";
 import { ROUTING_CHECK_COUNT, runRoutingChecks } from "./routing.mjs";
+import { KIOSK_CHECK_COUNT, runKioskChecks } from "./kiosk.mjs";
 import {
   LIVE_APPLIANCE_YAML,
   PLAYBACK_ZONE,
@@ -75,6 +76,12 @@ const ACTIONS = {
       throw new Error("fill action needs a string value");
     }
     await page.locator(action.selector).first().fill(action.value);
+  },
+  select: async (page, action) => {
+    if (typeof action.value !== "string") {
+      throw new Error("select action needs a string value");
+    }
+    await page.locator(action.selector).first().selectOption(action.value);
   },
   // A pane's camera chooser is live's glyph select: once the script runs, the
   // change itself is the server round trip, so this action waits for its load.
@@ -1309,6 +1316,23 @@ async function main() {
     } else {
       console.log(
         `passed routing: ${ROUTING_CHECK_COUNT} gate and landing checks`,
+      );
+    }
+    const kioskResult = await runKioskChecks({ browser, binary });
+    for (const warning of kioskResult.warnings) {
+      warningCount += 1;
+      console.log(`WARN kiosk`);
+      console.log(`  - ${warning}`);
+    }
+    if (kioskResult.failures.length > 0) {
+      failureCount += kioskResult.failures.length;
+      console.log(`FAIL kiosk (${KIOSK_CHECK_COUNT} setup, viewer and keyboard checks)`);
+      for (const failure of kioskResult.failures) {
+        console.log(`  - ${failure}`);
+      }
+    } else {
+      console.log(
+        `passed kiosk: ${KIOSK_CHECK_COUNT} setup, viewer and keyboard checks`,
       );
     }
     for (const result of results) {

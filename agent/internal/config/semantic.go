@@ -7,7 +7,9 @@ import (
 	"path"
 	"strings"
 
+	"bittern.invalid/agent/internal/sshkeys"
 	"bittern.invalid/agent/internal/timezone"
+	"bittern.invalid/agent/internal/wireguard"
 )
 
 // semanticErrors implements the cross-field rules in schema/validation.md. It
@@ -233,6 +235,16 @@ func semanticErrors(document *Config) []Error {
 		}
 	}
 
+	validateRemoteAccess(document, lanNetwork, camNetwork, add)
+
+	if _, err := ParseKioskIdleTimeout(document.Kiosk.IdleTimeout); err != nil {
+		add(
+			[]string{"kiosk", "idle_timeout"},
+			"kiosk.idle-timeout-out-of-range",
+			err.Error(),
+		)
+	}
+
 	if document.Recording.PreCaptureSeconds > frigateMaxPreCapture {
 		add(
 			[]string{"recording", "pre_capture_seconds"},
@@ -257,6 +269,83 @@ func semanticErrors(document *Config) []Error {
 	}
 
 	return errors
+}
+
+func validateRemoteAccess(document *Config, lanNetwork, camNetwork netip.Prefix, add func([]string, string, string)) {
+	wg := document.RemoteAccess.WireGuard
+	base := []string{"remote_access", "wireguard"}
+	address := strings.TrimSpace(wg.AddressValue())
+	if address == "" {
+		if wg.Enabled {
+			add(appendPath(base, "address"), "remote_access.wireguard-required", "address is required when remote access is enabled")
+		}
+	} else {
+		prefix, err := wireguard.ValidateAddress(address)
+		if err != nil {
+			add(appendPath(base, "address"), "remote_access.wireguard-address-invalid", err.Error())
+		} else if lanNetwork.Contains(prefix.Addr()) || camNetwork.Contains(prefix.Addr()) {
+			add(appendPath(base, "address"), "remote_access.wireguard-address-overlap", "tunnel address must not be on lan0 or cam0")
+		}
+	}
+
+	peerKey := strings.TrimSpace(wg.PeerPublicKeyValue())
+	if peerKey == "" {
+		if wg.Enabled {
+			add(appendPath(base, "peer_public_key"), "remote_access.wireguard-required", "peer_public_key is required when remote access is enabled")
+		}
+	} else if err := wireguard.ValidateKey(peerKey); err != nil {
+		add(appendPath(base, "peer_public_key"), "remote_access.wireguard-key-invalid", err.Error())
+	}
+
+	endpoint := strings.TrimSpace(wg.EndpointValue())
+	if endpoint == "" {
+		if wg.Enabled {
+			add(appendPath(base, "endpoint"), "remote_access.wireguard-required", "endpoint is required when remote access is enabled")
+		}
+	} else if err := wireguard.ValidateEndpoint(endpoint); err != nil {
+		add(appendPath(base, "endpoint"), "remote_access.wireguard-endpoint-invalid", err.Error())
+	}
+
+	if len(wg.AllowedIPs) == 0 {
+		if wg.Enabled {
+			add(appendPath(base, "allowed_ips"), "remote_access.wireguard-required", "allowed_ips is required when remote access is enabled")
+		}
+	} else {
+		for index, raw := range wg.AllowedIPs {
+			prefix, err := wireguard.ValidateAllowedIP(raw)
+			path := appendPath(appendPath(base, "allowed_ips"), fmt.Sprintf("%d", index))
+			if err != nil {
+				add(path, "remote_access.wireguard-allowed-ips-invalid", err.Error())
+				continue
+			}
+			if prefix.Overlaps(lanNetwork) || prefix.Overlaps(camNetwork) {
+				add(path, "remote_access.wireguard-allowed-ips-overlap", "allowed IPs must not overlap lan0 or cam0")
+			}
+		}
+	}
+	if wg.PersistentKeepalive != nil && (*wg.PersistentKeepalive < 0 || *wg.PersistentKeepalive > 65535) {
+		add(appendPath(base, "persistent_keepalive"), "remote_access.wireguard-keepalive-invalid", "persistent_keepalive must be between 0 and 65535 seconds")
+	}
+
+	ssh := document.RemoteAccess.SSH
+	sshBase := []string{"remote_access", "ssh"}
+	if ssh.Enabled && !wg.Enabled {
+		add(appendPath(sshBase, "enabled"), "remote_access.ssh-requires-wireguard", "SSH requires the WireGuard tunnel to be enabled")
+	}
+	seenKeys := make(map[string]int, len(ssh.AuthorizedKeys))
+	for index, line := range ssh.AuthorizedKeys {
+		path := appendPath(appendPath(sshBase, "authorized_keys"), fmt.Sprintf("%d", index))
+		parsed, err := sshkeys.ParsePublicKey(line)
+		if err != nil {
+			add(path, "remote_access.ssh-key-invalid", err.Error())
+			continue
+		}
+		if first, duplicate := seenKeys[parsed.Fingerprint]; duplicate {
+			add(path, "remote_access.ssh-key-duplicate", fmt.Sprintf("SSH key is already listed at authorized_keys[%d]", first))
+		} else {
+			seenKeys[parsed.Fingerprint] = index
+		}
+	}
 }
 
 func parseIPv4Prefix(value string) (netip.Prefix, bool) {

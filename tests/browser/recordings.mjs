@@ -74,6 +74,8 @@ async function readRecordingsState(page) {
     const coverage = document.getElementById("playback-coverage");
     const coverageLine = document.querySelector(".playback-coverage-line");
     const retention = document.querySelector(".recordings-retention");
+    const speed = document.getElementById("recordings-speed");
+    const speedLabel = document.querySelector('label[for="recordings-speed"]');
     const problem = document.getElementById("playback-problem");
     const selected = document.getElementById("playback-day");
     const note = document.querySelector("[data-local-time-zone]");
@@ -107,6 +109,21 @@ async function readRecordingsState(page) {
         document.querySelector(".playback-details, #playback-grid details.disclosure"),
       ),
       retention: retention ? retention.textContent.replace(/\s+/g, " ").trim() : "",
+      speed: speed
+        ? {
+            label: speedLabel ? speedLabel.textContent.trim() : "",
+            value: speed.value,
+            options: Array.from(speed.options).map((option) => ({
+              value: option.value,
+              text: option.textContent.trim(),
+              selected: option.selected,
+            })),
+            visible: Boolean(
+              speed.getClientRects().length > 0 &&
+                window.getComputedStyle(speed).visibility !== "hidden",
+            ),
+          }
+        : null,
       edges: Array.from(document.querySelectorAll(".playback-coverage-edge")).map(
         (edge) => edge.textContent.trim(),
       ),
@@ -166,6 +183,11 @@ async function readRecordingsState(page) {
               ended: video ? video.ended : false,
               readyState: video ? video.readyState : 0,
               duration: video ? video.duration : 0,
+              playbackRate: video ? video.playbackRate : 0,
+              defaultPlaybackRate: video ? video.defaultPlaybackRate : 0,
+              preservesPitch: video
+                ? (video.preservesPitch ?? video.webkitPreservesPitch ?? null)
+                : null,
               hidden: video ? video.hidden : true,
               tabindex: video ? video.getAttribute("tabindex") : "",
               label: video ? video.getAttribute("aria-label") : "",
@@ -253,6 +275,12 @@ async function readPlayingMedia(page) {
         currentTime: video.currentTime,
         paused: video.paused,
         ended: video.ended,
+        playbackRate: video.playbackRate,
+        preservesPitch: video.preservesPitch ?? video.webkitPreservesPitch ?? null,
+        frames:
+          typeof video.getVideoPlaybackQuality === "function"
+            ? (video.getVideoPlaybackQuality()?.totalVideoFrames ?? null)
+            : null,
       };
     });
   });
@@ -419,7 +447,7 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
     page,
     variant === "stalled" || variant === "player-failure" ? 20_000 : 15_000,
   );
-  if (variant === "playing" || variant === "seek-back") {
+  if (variant === "playing" || variant === "seek-back" || variant === "speed") {
     await page.waitForFunction(
       () => {
         const word = document.getElementById("playback-transport-state");
@@ -433,28 +461,51 @@ export async function waitForRecordingsState(page, entry, result, frigate) {
       null,
       { timeout: 20_000 },
     );
-    const before = await readPlayingMedia(page);
-    await sleep(800);
-    const after = await readPlayingMedia(page);
-    if (before.length === 0 || after.length === 0) {
-      result.failures.push(`${variant}: no media element was playing for the advance check`);
-    } else {
-      const started = before[0];
-      const now = after.find((item) => item.camera === started.camera) || after[0];
-      if (!(now.currentTime > started.currentTime + 0.2)) {
-        result.failures.push(
-          `${variant}: currentTime did not advance while the transport said Playing ` +
-            `(${started.currentTime.toFixed(2)} to ${now.currentTime.toFixed(2)})`,
-        );
-      }
-      if (now.currentTime < 1) {
-        result.failures.push(
-          `${variant}: playback never applied the requested minute (currentTime ${now.currentTime.toFixed(2)})`,
-        );
+    if (variant !== "speed") {
+      const beforeAt = Date.now();
+      const before = await readPlayingMedia(page);
+      await sleep(800);
+      const afterAt = Date.now();
+      const after = await readPlayingMedia(page);
+      if (before.length === 0 || after.length === 0) {
+        result.failures.push(`${variant}: no media element was playing for the advance check`);
+      } else {
+        const started = before[0];
+        const now = after.find((item) => item.camera === started.camera) || after[0];
+        const wall = (afterAt - beforeAt) / 1000;
+        const elapsed = now.currentTime - started.currentTime;
+        const rate = wall > 0 ? elapsed / wall : 0;
+        if (!(elapsed > 0.2)) {
+          result.failures.push(
+            `${variant}: currentTime did not advance while the transport said Playing ` +
+              `(${started.currentTime.toFixed(2)} to ${now.currentTime.toFixed(2)})`,
+          );
+        }
+        if (rate < 0.8 || rate > 1.2) {
+          result.failures.push(
+            `${variant}: playback ran at ${rate.toFixed(2)}x instead of 1x ` +
+              `(${elapsed.toFixed(2)}s media in ${wall.toFixed(2)}s wall)`,
+          );
+        }
+        if (
+          typeof started.frames === "number" &&
+          typeof now.frames === "number" &&
+          !(now.frames > started.frames + 1)
+        ) {
+          result.failures.push(
+            `${variant}: the media clock advanced but no frames were presented ` +
+              `(${started.frames} to ${now.frames})`,
+          );
+        }
+        if (now.currentTime < 1) {
+          result.failures.push(
+            `${variant}: playback never applied the requested minute (currentTime ${now.currentTime.toFixed(2)})`,
+          );
+        }
       }
     }
   }
-  if (variant === "playing" || variant === "paused" || variant === "seek-back") {
+  if (variant === "playing" || variant === "paused" || variant === "seek-back" || variant === "speed") {
     const playlist = await waitForMediaRequest(
       frigate,
       (request) => request.path.endsWith("/master.m3u8"),
@@ -718,7 +769,65 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     return;
   }
 
-  if (["playing", "paused", "ended", "gap", "layout-gap", "minute-gap", "scrubbing", "time-entry", "seek-back"].includes(variant)) {
+  const playerVariants = [
+    "playing",
+    "paused",
+    "ended",
+    "gap",
+    "layout-gap",
+    "minute-gap",
+    "scrubbing",
+    "time-entry",
+    "seek-back",
+    "default-day",
+    "stalled",
+    "player-failure",
+    "speed",
+  ];
+  if (state.speed) {
+    if (state.speed.label !== "Speed") {
+      result.failures.push(
+        `the speed control label is ${JSON.stringify(state.speed.label)} instead of Speed`,
+      );
+    }
+    const optionSummary = state.speed.options
+      .map((option) => `${option.value}:${option.text}`)
+      .join(",");
+    if (optionSummary !== "1:1x,1.5:1.5x,2:2x") {
+      result.failures.push(
+        `the speed options are ${JSON.stringify(optionSummary)} instead of 1x, 1.5x and 2x`,
+      );
+    }
+    const wantSpeed = variant === "speed" ? "2" : "1";
+    if (state.speed.value !== wantSpeed) {
+      result.failures.push(
+        `the speed control starts at ${JSON.stringify(state.speed.value)} instead of ${wantSpeed}x`,
+      );
+    }
+    const selected = state.speed.options.find((option) => option.value === wantSpeed);
+    if (!selected || !selected.selected) {
+      result.failures.push(`the ${wantSpeed}x speed option is not selected`);
+    }
+    const withVideo = state.videos.filter((video) => video.hasVideo);
+    if (
+      withVideo.some(
+        (video) => Math.abs(video.playbackRate - Number(wantSpeed)) > 0.01,
+      )
+    ) {
+      result.failures.push(
+        `${variant}: a video was not at ${wantSpeed}x (${withVideo
+          .map((video) => `${video.camera}:${video.playbackRate}`)
+          .join(", ")})`,
+      );
+    }
+    if (withVideo.some((video) => video.preservesPitch === false)) {
+      result.failures.push(`${variant}: a video turned off pitch preservation`);
+    }
+  } else if (playerVariants.includes(variant)) {
+    result.failures.push(`${variant}: the Speed control is missing`);
+  }
+
+  if (["playing", "paused", "ended", "gap", "layout-gap", "minute-gap", "scrubbing", "time-entry", "seek-back", "speed"].includes(variant)) {
     checkCoverage(state, result, variant);
     checkHeightBudget(state, page, result, variant);
     if (state.hasCoverageDetails) {
@@ -799,6 +908,9 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
 
     // The picture is the player's click target; clicking it must toggle the
     // same transport the keyboard button toggles. It must not select or drag.
+    // A phone-height page can put the picture below the fold, so bring it into
+    // view first, as an owner must.
+    await page.locator(".playback-video").first().scrollIntoViewIfNeeded();
     const box = await page.locator(".playback-video").first().boundingBox();
     if (box) {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -826,6 +938,125 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
         .map((video) => `${video.camera}@${video.mediaStart}:${video.currentTime.toFixed(1)}`)
         .join(", ")}`,
     );
+  }
+
+  if (variant === "speed") {
+    const beforeAt = Date.now();
+    const before = await readPlayingMedia(page);
+    await sleep(600);
+    const afterAt = Date.now();
+    const after = await readPlayingMedia(page);
+    if (before.length === 0 || after.length === 0) {
+      result.failures.push("speed: no media element was playing for the 2x check");
+    } else {
+      const started = before[0];
+      const now = after.find((item) => item.camera === started.camera) || after[0];
+      const wall = (afterAt - beforeAt) / 1000;
+      const elapsed = now.currentTime - started.currentTime;
+      const rate = wall > 0 ? elapsed / wall : 0;
+      if (rate < 1.6 || rate > 2.4) {
+        result.failures.push(
+          `speed: 2x played at ${rate.toFixed(2)}x (${elapsed.toFixed(2)}s media in ${wall.toFixed(2)}s wall)`,
+        );
+      }
+      if (!(now.playbackRate === 2 || Math.abs(now.playbackRate - 2) < 0.01)) {
+        result.failures.push(
+          `speed: the media element reports playbackRate ${now.playbackRate} instead of 2`,
+        );
+      }
+      if (now.preservesPitch === false) {
+        result.failures.push("speed: the media element turned off pitch preservation");
+      }
+      if (
+        typeof started.frames === "number" &&
+        typeof now.frames === "number" &&
+        !(now.frames > started.frames + 4)
+      ) {
+        result.failures.push(
+          `speed: the 2x media clock advanced without presenting frames (${started.frames} to ${now.frames})`,
+        );
+      }
+    }
+
+    // Changing speed must not seek or pause the wall; the current media
+    // position is the input to the new rate.
+    const beforeChange = await readPlayingMedia(page);
+    await page.locator("#recordings-speed").selectOption("1.5");
+    await sleep(200);
+    const changed = await readPlayingMedia(page);
+    if (beforeChange.length === 0 || changed.length === 0) {
+      result.failures.push("speed: changing speed stopped playback");
+    } else {
+      const started = beforeChange[0];
+      const now = changed.find((item) => item.camera === started.camera) || changed[0];
+      if (now.currentTime < started.currentTime - 0.15) {
+        result.failures.push(
+          `speed: changing speed jumped the timeline back from ${started.currentTime.toFixed(2)} to ${now.currentTime.toFixed(2)}`,
+        );
+      }
+      if (!(now.currentTime > started.currentTime)) {
+        result.failures.push("speed: the media element did not continue after the speed change");
+      }
+      if (changed.some((item) => Math.abs(item.playbackRate - 1.5) > 0.01)) {
+        result.failures.push(
+          `speed: the 1.5x selection left rates ${JSON.stringify(
+            changed.map((item) => item.playbackRate),
+          )}`,
+        );
+      }
+    }
+
+    // Pause and resume keeps the chosen rate and the held position.
+    const pauseButton = page.locator("#recordings-play").first();
+    await pauseButton.click();
+    await page.waitForFunction(
+      () =>
+        document.getElementById("playback-transport-state")?.textContent.trim() ===
+        "Paused",
+      null,
+      { timeout: 10_000 },
+    );
+    const paused = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("video")).map((video) => ({
+        camera:
+          video.closest("[data-playback-camera]")?.getAttribute("data-playback-camera") ||
+          "",
+        currentTime: video.currentTime,
+        paused: video.paused,
+        playbackRate: video.playbackRate,
+      })),
+    );
+    if (paused.some((video) => !video.paused)) {
+      result.failures.push("speed: pause left a video playing");
+    }
+    if (paused.some((video) => Math.abs(video.playbackRate - 1.5) > 0.01)) {
+      result.failures.push("speed: pause lost the selected 1.5x rate");
+    }
+    const pausedAt = Math.max(...paused.map((video) => video.currentTime), 0);
+    await pauseButton.click();
+    await page.waitForFunction(
+      () =>
+        document.getElementById("playback-transport-state")?.textContent.trim() ===
+        "Playing",
+      null,
+      { timeout: 10_000 },
+    );
+    const resumed = await readPlayingMedia(page);
+    if (resumed.length === 0) {
+      result.failures.push("speed: resume left no playing media");
+    } else {
+      if (resumed.some((item) => Math.abs(item.playbackRate - 1.5) > 0.01)) {
+        result.failures.push("speed: resume changed the selected 1.5x rate");
+      }
+      const resumedAt = Math.max(...resumed.map((item) => item.currentTime));
+      if (resumedAt < pausedAt - 0.15) {
+        result.failures.push(
+          `speed: resume restarted from ${resumedAt.toFixed(2)} instead of the paused ${pausedAt.toFixed(2)}`,
+        );
+      }
+    }
+    await assertClockFollowsMedia(page, result, "speed");
+    (result.notes ||= []).push("speed control measured 2x and 1.5x without seeking");
   }
 
   if (variant === "starved") {
@@ -1001,7 +1232,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
     }
   }
 
-  if (["playing", "paused", "gap", "scrubbing", "seek-back"].includes(variant)) {
+  if (["playing", "paused", "gap", "scrubbing", "seek-back", "speed"].includes(variant)) {
     const band = page.locator("#recordings-degraded");
     if (!(await band.isVisible())) {
       result.failures.push("the degraded band is missing while one pane cannot play");
@@ -1467,7 +1698,7 @@ export async function checkRecordingsPage(page, entry, result, frigate) {
 
   if (
     hasPlayer &&
-    ["playing", "paused", "starved", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back"].includes(
+    ["playing", "paused", "starved", "ended", "gap", "scrubbing", "default-day", "time-entry", "stalled", "player-failure", "seek-back", "speed"].includes(
       variant,
     )
   ) {

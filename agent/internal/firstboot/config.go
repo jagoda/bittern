@@ -100,6 +100,24 @@ type minimalDetection struct {
 	Objects []string `yaml:"objects"`
 }
 
+type minimalKiosk struct {
+	IdleTimeout string `yaml:"idle_timeout"`
+}
+
+type minimalWireGuard struct {
+	Enabled bool `yaml:"enabled"`
+}
+
+type minimalSSHAccess struct {
+	Enabled        bool     `yaml:"enabled"`
+	AuthorizedKeys []string `yaml:"authorized_keys"`
+}
+
+type minimalRemoteAccess struct {
+	WireGuard minimalWireGuard `yaml:"wireguard"`
+	SSH       minimalSSHAccess `yaml:"ssh"`
+}
+
 type minimalUpdates struct {
 	Channel string `yaml:"channel"`
 }
@@ -136,6 +154,8 @@ type minimalDocument struct {
 	Recording        minimalRecordingPolicy  `yaml:"recording"`
 	CameraManagement minimalCameraManagement `yaml:"camera_management"`
 	Detection        minimalDetection        `yaml:"detection"`
+	Kiosk            minimalKiosk            `yaml:"kiosk"`
+	RemoteAccess     minimalRemoteAccess     `yaml:"remote_access"`
 	Updates          minimalUpdates          `yaml:"updates"`
 	Privacy          minimalPrivacy          `yaml:"privacy"`
 	Hardware         *minimalHardware        `yaml:"hardware,omitempty"`
@@ -199,7 +219,12 @@ func minimalConfig(hostname string, recordingConfigured bool, inventory hardware
 		},
 		CameraManagement: minimalCameraManagement{Automatic: true},
 		Detection:        minimalDetection{Enabled: true, Objects: []string{"person"}},
-		Updates:          minimalUpdates{Channel: channel},
+		Kiosk:            minimalKiosk{IdleTimeout: config.DefaultKioskIdleTimeoutText},
+		RemoteAccess: minimalRemoteAccess{
+			WireGuard: minimalWireGuard{Enabled: false},
+			SSH:       minimalSSHAccess{Enabled: false, AuthorizedKeys: []string{}},
+		},
+		Updates: minimalUpdates{Channel: channel},
 		Privacy: minimalPrivacy{Tailscale: minimalTailscale{
 			Enabled:           false,
 			CameraSubnetRoute: false,

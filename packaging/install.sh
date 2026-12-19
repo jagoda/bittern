@@ -16,7 +16,24 @@ set -eu
 # systemd-resolved is absent. The beta kit must install the resolver and let
 # it take its DNS servers from the lan0 DHCP lease; do not hard-code a public
 # resolver.
-PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony tzdata curl ca-certificates systemd-resolved qrencode sqlite3'
+#
+# Kiosk: cage is the maintained Wayland kiosk compositor (ADR 0022), Chromium
+# provides the browser, and chromium-sandbox keeps its setuid sandbox fallback
+# because --no-install-recommends skips recommends. libpam-systemd supplies the
+# logind PAM session and the logind seat backend for libseat, so no seatd daemon
+# is needed. fonts-dejavu-core covers the UI text, and the Mesa, libva and Intel
+# media VA-API packages provide DRM/GPU compositing and local video decode. No
+# desktop environment or display manager is added (ADR 0007). openssl is
+# explicit because the kiosk wrapper computes the certificate SPKI pin with it.
+#
+# Opt-in WireGuard remote access and tunnel-only SSH: wireguard-tools provides
+# wg, openssh-server provides sshd and ssh-keygen, openssh-sftp-server is
+# explicit because --no-install-recommends skips it even though Debian's
+# openssh-server only recommends it, and sudo provides visudo plus the sudo
+# group for the bittern-admin NOPASSWD drop-in. The installer disables
+# ssh.service and ssh.socket after install; the agent enables SSH only when
+# WireGuard remote access is configured.
+PACKAGES='docker.io docker-cli docker-compose nftables dnsmasq chrony tzdata curl ca-certificates openssl systemd-resolved qrencode sqlite3 cage chromium chromium-sandbox libpam-systemd fonts-dejavu-core libgl1-mesa-dri libva2 libva-drm2 intel-media-va-driver wireguard-tools openssh-server openssh-sftp-server sudo'
 RESOLV_CONF=/etc/resolv.conf
 RESOLV_CONF_BACKUP=/etc/resolv.conf.bittern-poc.bak
 RESOLVED_STUB_RESOLV_CONF='../run/systemd/resolve/stub-resolv.conf'
@@ -47,6 +64,21 @@ DOCKER_DAEMON_JSON=/etc/docker/daemon.json
 DOCKER_DAEMON_CONFIG='{"iptables": false, "ip-forward": false, "bridge": "none"}'
 DOCKER_CONFIG_CHANGED=0
 NFTABLES_ENABLE_DROPIN=/etc/systemd/system/nftables.service.d/10-bittern-enable.conf
+KIOSK_SESSION_BIN=/usr/libexec/bittern/bittern-kiosk-session
+KIOSK_SYSUSERS_FILE=/usr/lib/sysusers.d/bittern-kiosk.conf
+KIOSK_PAM_FILE=/etc/pam.d/bittern-kiosk
+KIOSK_POLICY_FILE=/etc/chromium/policies/managed/bittern-kiosk.json
+
+# Remote administration account and default-off SSH state. The account has no
+# password; access is public-key only through keys managed by the agent, and
+# the sudoers drop-in grants NOPASSWD sudo over the WireGuard SSH tunnel.
+ADMIN_USER=bittern-admin
+ADMIN_HOME=/home/bittern-admin
+ADMIN_SYSUSERS_FILE=/usr/lib/sysusers.d/bittern-admin.conf
+ADMIN_TMPFILES_FILE=/usr/lib/tmpfiles.d/bittern-admin.conf
+ADMIN_SUDOERS_FILE=/etc/sudoers.d/bittern-admin
+ADMIN_SSH_DIR=/etc/bittern/ssh
+SSH_UNITS='ssh.socket ssh.service'
 
 DRY_RUN=0
 OS_RELEASE=${BITTERN_OS_RELEASE:-/etc/os-release}
@@ -177,6 +209,16 @@ verify_payload() {
         bittern-image-prewarm.service \
         bittern-update.service \
         bitternd.service \
+        bittern-kiosk.service \
+        bittern-console-login.service \
+        bittern-console-login.path \
+        bittern-kiosk-session.sh \
+        bittern-kiosk.sysusers.conf \
+        bittern-kiosk.pam \
+        bittern-kiosk.policy.json \
+        bittern-admin.sysusers.conf \
+        bittern-admin.tmpfiles.conf \
+        bittern-admin.sudoers \
         install.sh \
         cleanup.sh \
         storage-setup.sh \
@@ -211,6 +253,28 @@ install_packages() {
             die "the qrencode command is missing after package installation; the setup QR would not work"
         command -v sqlite3 >/dev/null 2>&1 ||
             die "the sqlite3 command is missing after package installation; the update database backup would fail"
+        command -v cage >/dev/null 2>&1 ||
+            die "the cage command is missing after package installation; the kiosk session would not start"
+        [ -x /usr/bin/chromium ] ||
+            die "the chromium command is missing after package installation; the kiosk session would not start"
+        [ -u /usr/lib/chromium/chrome-sandbox ] ||
+            die "the Chromium sandbox helper is missing or not setuid at /usr/lib/chromium/chrome-sandbox; install chromium-sandbox"
+        [ -f /usr/lib/x86_64-linux-gnu/security/pam_systemd.so ] ||
+            die "pam_systemd.so is missing after package installation; the kiosk logind seat session would not work"
+        [ -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so ] ||
+            die "the Intel VA-API driver is missing after package installation; local video decode would not be accelerated"
+        [ -x /usr/bin/openssl ] ||
+            die "the openssl command is missing after package installation; the kiosk certificate pin could not be computed"
+        command -v wg >/dev/null 2>&1 ||
+            die "the wg command is missing after package installation; WireGuard remote access would not work"
+        [ -x /usr/sbin/sshd ] ||
+            die "the sshd binary is missing at /usr/sbin/sshd; WireGuard SSH remote access would not work"
+        [ -x /usr/lib/openssh/sftp-server ] ||
+            die "the sftp-server binary is missing at /usr/lib/openssh/sftp-server; install openssh-sftp-server because --no-install-recommends skips it"
+        command -v sudo >/dev/null 2>&1 ||
+            die "the sudo command is missing after package installation; bittern-admin could not run the beta kit"
+        [ -x /usr/bin/ssh-keygen ] ||
+            die "the ssh-keygen command is missing after package installation; SSH host keys could not be ensured"
     fi
 }
 
@@ -706,6 +770,15 @@ unit_reboot_consequence() {
         bitternd.service)
             printf '%s' "The status API and UI would not start after reboot."
             ;;
+        bittern-kiosk.service)
+            printf '%s' "The local kiosk display would not start after reboot; the network UI, recording, and setup would still work."
+            ;;
+        bittern-console-login.service)
+            printf '%s' "The authenticated tty2 console escape hatch would not be available after reboot."
+            ;;
+        bittern-console-login.path)
+            printf '%s' "The tty2 console escape hatch would not activate in the same boot after setup writes the administrator password."
+            ;;
         *)
             printf '%s' "The unit would not start after reboot."
             ;;
@@ -803,6 +876,9 @@ enable_units() {
     enable_unit bittern-image-prewarm.service
     enable_unit bittern-update.service
     enable_unit bitternd.service
+    enable_unit bittern-kiosk.service
+    enable_unit bittern-console-login.service
+    enable_unit bittern-console-login.path
 }
 
 configure_resolver() {
@@ -995,6 +1071,219 @@ install_channel() {
     log "channel: first boot will record $_ic_channel unless appliance.yaml already exists"
 }
 
+find_visudo() {
+    if command -v visudo >/dev/null 2>&1; then
+        command -v visudo
+    elif [ -x /usr/sbin/visudo ]; then
+        printf '%s\n' /usr/sbin/visudo
+    elif [ -x /sbin/visudo ]; then
+        printf '%s\n' /sbin/visudo
+    else
+        return 1
+    fi
+}
+
+install_admin_sudoers() {
+    _source="$SCRIPT_DIR/bittern-admin.sudoers"
+    [ -f "$_source" ] || die "kit is incomplete: missing bittern-admin.sudoers"
+    _visudo=$(find_visudo || true)
+    if [ -n "$_visudo" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would validate bittern-admin sudoers drop-in with visudo -cf"
+        else
+            "$_visudo" -cf "$_source" >/dev/null ||
+                die "visudo rejected the kit bittern-admin sudoers drop-in"
+        fi
+    elif [ "$DRY_RUN" -eq 0 ]; then
+        warn "visudo is not available; installing the fixed root-owned bittern-admin sudoers drop-in without local validation"
+    fi
+    install_root_file "$_source" "$ADMIN_SUDOERS_FILE" 0440
+    if [ "$DRY_RUN" -eq 0 ]; then
+        if [ -n "$_visudo" ]; then
+            "$_visudo" -cf "$ADMIN_SUDOERS_FILE" >/dev/null ||
+                die "visudo rejected the installed $ADMIN_SUDOERS_FILE"
+        fi
+        _sudoers_meta=$(stat -c '%a %u %g' -- "$ADMIN_SUDOERS_FILE" 2>/dev/null || true)
+        [ "$_sudoers_meta" = "440 0 0" ] ||
+            die "$ADMIN_SUDOERS_FILE has mode/owner '$_sudoers_meta'; expected '440 0 0'"
+        log "remote access: installed $ADMIN_SUDOERS_FILE (0440 root:root, NOPASSWD sudo for $ADMIN_USER)"
+    fi
+}
+
+ensure_admin_user() {
+    log "remote access: ensuring the $ADMIN_USER account (locked password; SSH keys only)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "+ systemd-sysusers $ADMIN_SYSUSERS_FILE"
+        log "+ systemd-tmpfiles --create $ADMIN_TMPFILES_FILE"
+        log "would verify: $ADMIN_USER is not uid 0, shell /bin/bash, home $ADMIN_HOME, member of sudo, password locked"
+        return 0
+    fi
+    command -v systemd-sysusers >/dev/null 2>&1 ||
+        die "systemd-sysusers is required to create the $ADMIN_USER account"
+    systemd-sysusers "$ADMIN_SYSUSERS_FILE" ||
+        die "could not apply $ADMIN_SYSUSERS_FILE"
+    _au_passwd=$(getent passwd "$ADMIN_USER" || true)
+    [ -n "$_au_passwd" ] ||
+        die "the $ADMIN_USER account is missing after systemd-sysusers"
+    _au_uid=$(printf '%s\n' "$_au_passwd" | cut -d: -f3)
+    _au_home=$(printf '%s\n' "$_au_passwd" | cut -d: -f6)
+    _au_shell=$(printf '%s\n' "$_au_passwd" | cut -d: -f7)
+    [ "$_au_uid" != 0 ] || die "$ADMIN_USER must not be uid 0"
+    [ "$_au_home" = "$ADMIN_HOME" ] ||
+        die "$ADMIN_USER home is $_au_home; expected $ADMIN_HOME"
+    [ "$_au_shell" = /bin/bash ] ||
+        die "$ADMIN_USER shell is $_au_shell; expected /bin/bash"
+    _au_groups=$(id -nG "$ADMIN_USER" 2>/dev/null || true)
+    case " $_au_groups " in
+        *" sudo "*)
+            ;;
+        *)
+            die "$ADMIN_USER is not in the sudo group (groups: $_au_groups)"
+            ;;
+    esac
+    _au_shadow=$(getent shadow "$ADMIN_USER" || true)
+    [ -n "$_au_shadow" ] ||
+        die "the $ADMIN_USER shadow entry is missing; refusing an account without a locked password"
+    _au_password=$(printf '%s\n' "$_au_shadow" | cut -d: -f2)
+    case "$_au_password" in
+        '')
+            die "$ADMIN_USER has an empty password field; refusing a passwordless login account"
+            ;;
+        '!'*|'*')
+            ;;
+        *)
+            die "$ADMIN_USER has a password hash or non-locked shadow field; expected a locked account"
+            ;;
+    esac
+    command -v systemd-tmpfiles >/dev/null 2>&1 ||
+        die "systemd-tmpfiles is required to create $ADMIN_HOME"
+    systemd-tmpfiles --create "$ADMIN_TMPFILES_FILE" ||
+        die "could not apply $ADMIN_TMPFILES_FILE"
+    _au_home_meta=$(stat -c '%U:%G %a' -- "$ADMIN_HOME" 2>/dev/null || true)
+    [ "$_au_home_meta" = "$ADMIN_USER:$ADMIN_USER 700" ] ||
+        die "$ADMIN_HOME has owner/mode '$_au_home_meta'; expected '$ADMIN_USER:$ADMIN_USER 700'"
+    _au_ssh_meta=$(stat -c '%U:%G %a' -- "$ADMIN_SSH_DIR" 2>/dev/null || true)
+    [ "$_au_ssh_meta" = "root:root 750" ] ||
+        die "$ADMIN_SSH_DIR has owner/mode '$_au_ssh_meta'; expected 'root:root 750'"
+    log "remote access: $ADMIN_USER account ready (uid $_au_uid, locked password, sudo group, $ADMIN_HOME mode 0700; authorized keys location $ADMIN_SSH_DIR root:root 0750)"
+}
+
+ensure_ssh_host_keys() {
+    log "ssh: ensuring persistent host keys under /etc/ssh"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "+ ssh-keygen -A (creates only missing host keys)"
+        log "would verify: host private keys are root-owned mode 0600 and public keys exist"
+        return 0
+    fi
+    [ -d /etc/ssh ] && [ ! -L /etc/ssh ] ||
+        die "/etc/ssh is missing or a symlink; cannot ensure SSH host keys"
+    command -v ssh-keygen >/dev/null 2>&1 ||
+        die "ssh-keygen is required to generate persistent SSH host keys"
+    ssh-keygen -A >/dev/null ||
+        die "ssh-keygen -A failed to generate SSH host keys"
+    _hk_found=0
+    for _hk_key in /etc/ssh/ssh_host_*_key; do
+        [ -e "$_hk_key" ] || continue
+        [ -f "$_hk_key" ] && [ ! -L "$_hk_key" ] ||
+            die "$_hk_key is not a regular host key file"
+        _hk_uid=$(stat -c '%u' -- "$_hk_key" 2>/dev/null) ||
+            die "cannot establish the owner of $_hk_key"
+        [ "$_hk_uid" = 0 ] ||
+            die "$_hk_key is owned by uid $_hk_uid, not root"
+        _hk_mode=$(stat -c '%a' -- "$_hk_key" 2>/dev/null || true)
+        if [ "$_hk_mode" != 600 ]; then
+            chmod 0600 "$_hk_key" ||
+                die "could not set mode 0600 on $_hk_key"
+        fi
+        [ -f "${_hk_key}.pub" ] ||
+            die "missing public host key ${_hk_key}.pub"
+        _hk_found=1
+    done
+    [ "$_hk_found" -eq 1 ] ||
+        die "no SSH host key pair exists under /etc/ssh after ssh-keygen -A"
+    log "ssh: persistent host keys are present under /etc/ssh and private keys are mode 0600 root-owned"
+}
+
+disable_ssh_by_default() {
+    # SSH must not be reachable on lan0, cam0 or a tailnet before WireGuard is
+    # configured. Disable without masking so the agent can enable the unit when
+    # the owner turns on WireGuard remote access.
+    log "ssh: leaving SSH disabled by default; the agent enables it only when WireGuard is enabled"
+    for _ds_unit in $SSH_UNITS; do
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "+ systemctl disable --now $_ds_unit"
+            log "would verify: $_ds_unit is not enabled and not active"
+            continue
+        fi
+        if systemctl list-unit-files --no-legend "$_ds_unit" 2>/dev/null | grep -q .; then
+            systemctl disable --now "$_ds_unit" ||
+                die "could not disable $_ds_unit; SSH must not be exposed before WireGuard is configured"
+            _ds_state=$(systemctl is-enabled "$_ds_unit" 2>/dev/null || true)
+            case "$_ds_state" in
+                enabled|enabled-runtime)
+                    die "$_ds_unit is still enabled after install; SSH must not be exposed before WireGuard is configured"
+                    ;;
+            esac
+            _ds_active=$(systemctl is-active "$_ds_unit" 2>/dev/null || true)
+            case "$_ds_active" in
+                active|activating|reloading)
+                    die "$_ds_unit is still $_ds_active after install; SSH must not be exposed before WireGuard is configured"
+                    ;;
+            esac
+            log "$_ds_unit: disabled and stopped (not masked; the agent enables it only when WireGuard is configured)"
+        else
+            log "ssh: $_ds_unit is not installed; nothing to disable"
+        fi
+    done
+}
+
+install_root_file() {
+    # Install a root-owned configuration file without following a symlink in
+    # the target or any existing path component, and refuse a target whose
+    # ownership cannot be established. Safe to run twice.
+    _source=$1
+    _target=$2
+    _mode=$3
+    [ -f "$_source" ] || die "kit is incomplete: missing $_source"
+    _ancestor=${_target%/*}
+    [ -n "$_ancestor" ] || _ancestor=/
+    while [ "$_ancestor" != / ] && [ -n "$_ancestor" ]; do
+        if [ -L "$_ancestor" ]; then
+            die "refusing to install $_target: symlink in path at $_ancestor"
+        fi
+        if [ -e "$_ancestor" ] && [ ! -d "$_ancestor" ]; then
+            die "refusing to install $_target: $_ancestor is not a directory"
+        fi
+        _ancestor=${_ancestor%/*}
+        [ -n "$_ancestor" ] || _ancestor=/
+    done
+    if [ -e "$_target" ] || [ -L "$_target" ]; then
+        if [ -L "$_target" ] || [ ! -f "$_target" ]; then
+            die "refusing to replace $_target: not a regular file"
+        fi
+        _target_uid=$(stat -c '%u' -- "$_target" 2>/dev/null) ||
+            die "cannot establish the owner of $_target"
+        [ "$_target_uid" = 0 ] ||
+            die "refusing to replace $_target owned by uid $_target_uid, not root"
+    fi
+    _dir=${_target%/*}
+    [ -n "$_dir" ] || _dir=/
+    if [ "$_dir" != / ]; then
+        [ ! -L "$_dir" ] || die "refusing symlinked directory $_dir"
+        if [ -e "$_dir" ]; then
+            [ -d "$_dir" ] || die "refusing $_dir: not a directory"
+            _dir_uid=$(stat -c '%u' -- "$_dir" 2>/dev/null) ||
+                die "cannot establish the owner of $_dir"
+            [ "$_dir_uid" = 0 ] ||
+                die "refusing $_dir owned by uid $_dir_uid, not root"
+        fi
+    fi
+    run install -d -o root -g root -m 0755 "$_dir" ||
+        die "could not create $_dir"
+    run install -o root -g root -m "$_mode" "$_source" "$_target" ||
+        die "could not install $_target"
+}
+
 install_files() {
     run install -d -o root -g root -m 0755 /usr/libexec/bittern ||
         die "could not create /usr/libexec/bittern"
@@ -1037,9 +1326,43 @@ install_files() {
         "$SCRIPT_DIR/bitternd.service" \
         /etc/systemd/system/bitternd.service ||
         die "could not install bitternd.service"
+    run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bittern-kiosk.service" \
+        /etc/systemd/system/bittern-kiosk.service ||
+        die "could not install bittern-kiosk.service"
+    run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bittern-console-login.service" \
+        /etc/systemd/system/bittern-console-login.service ||
+        die "could not install bittern-console-login.service"
+    run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bittern-console-login.path" \
+        /etc/systemd/system/bittern-console-login.path ||
+        die "could not install bittern-console-login.path"
 
-    run install -d -o root -g root -m 0750 /etc/bittern /var/lib/bittern ||
-        die "could not create /etc/bittern and /var/lib/bittern"
+    install_binary "$SCRIPT_DIR/bittern-kiosk-session.sh" "$KIOSK_SESSION_BIN"
+    install_root_file "$SCRIPT_DIR/bittern-kiosk.sysusers.conf" \
+        "$KIOSK_SYSUSERS_FILE" 0644
+    install_root_file "$SCRIPT_DIR/bittern-kiosk.pam" \
+        "$KIOSK_PAM_FILE" 0644
+    install_root_file "$SCRIPT_DIR/bittern-kiosk.policy.json" \
+        "$KIOSK_POLICY_FILE" 0644
+    install_root_file "$SCRIPT_DIR/bittern-admin.sysusers.conf" \
+        "$ADMIN_SYSUSERS_FILE" 0644
+    install_root_file "$SCRIPT_DIR/bittern-admin.tmpfiles.conf" \
+        "$ADMIN_TMPFILES_FILE" 0644
+
+    for _dir in /etc/bittern "$ADMIN_SSH_DIR" /var/lib/bittern; do
+        [ ! -L "$_dir" ] || die "refusing symlinked directory $_dir"
+        if [ -e "$_dir" ]; then
+            [ -d "$_dir" ] || die "refusing $_dir: not a directory"
+            _dir_uid=$(stat -c '%u' -- "$_dir" 2>/dev/null) ||
+                die "cannot establish the owner of $_dir"
+            [ "$_dir_uid" = 0 ] ||
+                die "refusing $_dir owned by uid $_dir_uid, not root"
+        fi
+    done
+    run install -d -o root -g root -m 0750 /etc/bittern "$ADMIN_SSH_DIR" /var/lib/bittern ||
+        die "could not create /etc/bittern, $ADMIN_SSH_DIR and /var/lib/bittern"
 
     install_channel
 
@@ -1060,6 +1383,67 @@ install_files() {
         die "kit is incomplete: no trust anchor in $SCRIPT_DIR/trust/release-keys"
 
     run systemctl daemon-reload || die "systemctl daemon-reload failed"
+}
+
+ensure_kiosk_user() {
+    log "kiosk: ensuring the unprivileged bittern-kiosk account"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        log "+ systemd-sysusers $KIOSK_SYSUSERS_FILE"
+        log "would verify: bittern-kiosk is not uid 0 and has no login shell"
+        return 0
+    fi
+    command -v systemd-sysusers >/dev/null 2>&1 ||
+        die "systemd-sysusers is required to create the bittern-kiosk account"
+    systemd-sysusers "$KIOSK_SYSUSERS_FILE" ||
+        die "could not apply $KIOSK_SYSUSERS_FILE"
+    _ku_passwd=$(getent passwd bittern-kiosk || true)
+    [ -n "$_ku_passwd" ] ||
+        die "the bittern-kiosk account is missing after systemd-sysusers"
+    _ku_uid=$(printf '%s\n' "$_ku_passwd" | cut -d: -f3)
+    _ku_shell=$(printf '%s\n' "$_ku_passwd" | cut -d: -f7)
+    [ "$_ku_uid" != 0 ] ||
+        die "bittern-kiosk must not be uid 0"
+    case "$_ku_shell" in
+        /usr/sbin/nologin|/sbin/nologin|/bin/false)
+            ;;
+        *)
+            die "bittern-kiosk has login shell $_ku_shell; expected /usr/sbin/nologin"
+            ;;
+    esac
+    _ku_group=$(getent group bittern-kiosk || true)
+    [ -n "$_ku_group" ] ||
+        die "the bittern-kiosk group is missing after systemd-sysusers"
+    log "kiosk: bittern-kiosk account ready (uid $_ku_uid, shell $_ku_shell)"
+}
+
+configure_kiosk_console() {
+    # getty@tty1 would race the kiosk compositor and getty@tty2 would race the
+    # authenticated escape hatch. Disable both, leaving other VTs untouched.
+    for _kc_unit in getty@tty1.service getty@tty2.service; do
+        _kc_state=$(systemctl is-enabled "$_kc_unit" 2>/dev/null || true)
+        case "$_kc_state" in
+            enabled|enabled-runtime)
+                log "+ systemctl disable --now $_kc_unit (tty owned by Bittern kiosk or console login)"
+                if [ "$DRY_RUN" -eq 0 ]; then
+                    systemctl disable --now "$_kc_unit" ||
+                        die "could not disable $_kc_unit; it would conflict with the kiosk or console login on its TTY"
+                fi
+                ;;
+            *)
+                log "console: $_kc_unit is already disabled ($_kc_state)"
+                ;;
+        esac
+        if [ "$DRY_RUN" -eq 1 ]; then
+            log "would verify: systemctl is-enabled $_kc_unit is not enabled"
+            continue
+        fi
+        _kc_state=$(systemctl is-enabled "$_kc_unit" 2>/dev/null || true)
+        case "$_kc_state" in
+            enabled|enabled-runtime)
+                die "$_kc_unit is still enabled after installation; it would conflict with the kiosk or console login on its TTY"
+                ;;
+        esac
+    done
 }
 
 print_notes() {
@@ -1086,10 +1470,32 @@ background while you work through setup. The status page reports whether it is
 downloading, ready, or failed. If the download has not finished, the apply waits
 for it; if no download is running, the apply starts one in a named step.
 
-TEMPORARY SSH
-The rendered firewall has no SSH accept rule. Use the console, or add a live
-rule after first boot and remove it when the management path is no longer
-needed:
+KIOSK AND CONSOLE ESCAPE
+On a machine with a DRM display, bittern-kiosk.service starts cage and
+Chromium as the unprivileged bittern-kiosk user on tty1 at
+https://127.0.0.1:8443/ui. The service is enabled but skipped when no DRM card
+or connected display is present, and no boot, recording, network UI, or update
+unit depends on it. Ctrl+Alt+F2 reaches bittern-console-login.service on tty2;
+bittern-console-login.path activates it when setup writes auth.json; it runs
+'bittern console-login' and requires the appliance administrator password
+before opening a root shell. getty@tty1 and getty@tty2 are disabled so
+neither VT is raced by an unauthenticated login prompt.
+
+REMOTE ACCESS AND SSH
+SSH is disabled by default: ssh.service and ssh.socket are disabled and
+stopped, not masked. The bittern-admin account has a locked password, is in
+the sudo group, and has a root-owned 0440 sudoers drop-in granting NOPASSWD
+sudo so the owner can run a beta kit over the opt-in WireGuard SSH tunnel.
+Only SSH keys managed by the appliance UI can log in; a configured key is
+root-equivalent. The agent enables and manages SSH only when WireGuard remote
+access is configured. The rendered firewall also has no SSH accept rule.
+
+TEMPORARY SSH (LEGACY POC)
+The legacy lan0 SSH bridge is not enabled by the installer: SSH is stopped and
+has no firewall accept rule. If a POC run truly needs it while no console is
+attached, enable and start ssh.socket for the session and use a live rule as a
+named temporary exception, then remove the rule and reboot to return to the
+default:
 
   sudo nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-poc-ssh"
   sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
@@ -1138,12 +1544,18 @@ else
 fi
 
 install_packages
+disable_ssh_by_default
+ensure_ssh_host_keys
 prepare_storage
 configure_docker
 start_docker
 configure_resolver
 ensure_dnsmasq_include
 install_files
+ensure_kiosk_user
+ensure_admin_user
+install_admin_sudoers
+configure_kiosk_console
 enable_units
 disable_sync_wait_units
 remove_bootstrap_network

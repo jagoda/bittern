@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bittern:schema:appliance:4",
+  "$id": "urn:bittern:schema:appliance:6",
   "title": "Bittern appliance configuration",
-  "description": "Schema version 4 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials are referenced from /etc/bittern/secrets.yaml.",
+  "description": "Schema version 6 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials, WireGuard private keys, and preshared keys are referenced from /etc/bittern/secrets.yaml.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -15,13 +15,15 @@
     "camera_management",
     "detection",
     "updates",
-    "privacy"
+    "privacy",
+    "kiosk",
+    "remote_access"
   ],
   "properties": {
     "schema_version": {
       "type": "integer",
-      "const": 4,
-      "description": "Document schema version. Version 4 is current; version 1, version 2 and version 3 documents migrate to version 4 before validation."
+      "const": 6,
+      "description": "Document schema version. Version 6 is current; version 1, version 2, version 3, version 4 and version 5 documents migrate to version 6 before validation."
     },
     "identity": {
       "$ref": "#/$defs/identity"
@@ -49,6 +51,9 @@
     "detection": {
       "$ref": "#/$defs/detection"
     },
+    "kiosk": {
+      "$ref": "#/$defs/kiosk"
+    },
     "updates": {
       "$ref": "#/$defs/updates"
     },
@@ -57,6 +62,9 @@
     },
     "hardware": {
       "$ref": "#/$defs/hardware"
+    },
+    "remote_access": {
+      "$ref": "#/$defs/remoteAccess"
     }
   },
   "$defs": {
@@ -381,6 +389,24 @@
         }
       ]
     },
+    "kiosk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idle_timeout"
+      ],
+      "description": "Kiosk mode session policy. The kiosk admin session uses the existing administrator password and the retained 12-hour absolute session cap.",
+      "properties": {
+        "idle_timeout": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^(?:[0-9]+h)?(?:[0-9]+m)?$",
+          "default": "15m",
+          "description": "Idle timeout for a signed-in kiosk administrator session, as whole hours and minutes, for example 15m or 1h30m. Allowed range is 1m to 12h. The 12-hour absolute session cap still applies."
+        }
+      }
+    },
     "storage": {
       "type": "object",
       "additionalProperties": false,
@@ -665,6 +691,109 @@
         "pattern": "://"
       },
       "description": "A path beginning with a slash, with any query string. It must not contain a scheme separator or userinfo."
+    },
+    "remoteAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wireguard",
+        "ssh"
+      ],
+      "description": "Opt-in remote access. WireGuard carries the tunnel; SSH listens only on the tunnel address when enabled. Private and preshared keys live only in /etc/bittern/secrets.yaml.",
+      "properties": {
+        "wireguard": {
+          "$ref": "#/$defs/wireGuard"
+        },
+        "ssh": {
+          "$ref": "#/$defs/sshAccess"
+        }
+      }
+    },
+    "wireGuard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "description": "One WireGuard interface and one peer. The tunnel is outbound-initiated to endpoint and uses a dedicated policy-routing table scoped to traffic sourced from address. The private key and optional preshared key are stored in /etc/bittern/secrets.yaml, never here.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the WireGuard tunnel and tunnel-only SSH server are enabled."
+        },
+        "address": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9A-Fa-f:]+)/[0-9]{1,3}$",
+          "description": "Tunnel address with CIDR prefix, for example 10.8.0.2/32. Used as the only sshd ListenAddress and as the source selector for policy routing."
+        },
+        "peer_public_key": {
+          "type": "string",
+          "minLength": 44,
+          "maxLength": 44,
+          "pattern": "^[A-Za-z0-9+/]{43}=$",
+          "description": "The remote peer WireGuard public key as 32 bytes of base64. This is a public key, not a secret."
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 255,
+          "pattern": "^\\S+:[0-9]{1,5}$",
+          "description": "Remote peer endpoint host:port. The appliance initiates outbound WireGuard traffic to this endpoint."
+        },
+        "allowed_ips": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "CIDR networks routed through the tunnel for traffic sourced from the tunnel address. Default routes and CIDRs overlapping lan0 or cam0 are rejected so the main route and camera traffic are never captured.",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 64
+          }
+        },
+        "persistent_keepalive": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0,
+          "description": "Optional persistent keepalive in seconds. Zero or absent disables keepalive."
+        },
+        "preshared_key": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether a preshared key is stored in /etc/bittern/secrets.yaml at remote_access.wireguard.preshared_key. The key value never appears here."
+        }
+      }
+    },
+    "sshAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "authorized_keys"
+      ],
+      "description": "Tunnel-only OpenSSH server. The server binds only to the WireGuard tunnel address and accepts public keys only for bittern-admin. Authorized public keys are public data; the private keys stay on the owner device.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the tunnel-only SSH server is enabled. Requires remote_access.wireguard.enabled."
+        },
+        "authorized_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "default": [],
+          "description": "OpenSSH public keys allowed to sign in as bittern-admin. Each entry is one public key line with no authorized_keys options.",
+          "items": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 16384
+          }
+        }
+      }
     }
   }
 }

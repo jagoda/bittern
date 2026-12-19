@@ -1,4 +1,4 @@
-# Bittern POC profile for a Minisforum GK41, schema version 4.
+# Bittern POC profile for a Minisforum GK41, schema version 6.
 #
 # This file is not the reference appliance configuration and is not a BOM
 # decision. It sizes a two-camera hardware-in-the-loop proof on a Celeron J4125
@@ -7,7 +7,7 @@
 #
 # Camera credentials are referenced by key and live in
 # /etc/bittern/secrets.yaml, which is mode 0600 and never committed.
-schema_version: 4
+schema_version: 6
 
 identity:
   hostname: bittern-poc
@@ -66,6 +66,11 @@ detection:
   objects:
     - person
 
+# Kiosk mode session policy. The kiosk admin uses the existing administrator
+# password and the retained 12-hour absolute session cap.
+kiosk:
+  idle_timeout: 15m
+
 # One 1 TB recording drive, named by its /dev/disk/by-id path. The reserve is
 # 10 percent of the nominal drive size.
 storage:
@@ -75,6 +80,16 @@ storage:
       - by_id: /dev/disk/by-id/usb-USB_SATA_Recording_Disk_USB-GK41-0:0
     retention_days: 3
     free_space_reserve_gb: 100
+
+# Opt-in remote access. WireGuard is disabled by default; enabling it also
+# requires the owner to store the private key in /etc/bittern/secrets.yaml.
+# The tunnel-only SSH server listens only on the tunnel address.
+remote_access:
+  wireguard:
+    enabled: false
+  ssh:
+    enabled: false
+    authorized_keys: []
 
 updates:
   channel: stable

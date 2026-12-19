@@ -10,13 +10,23 @@
 <script src="/ui/static/form-busy.js" defer="defer"></script>
 <script src="/ui/static/reconnect-panel.js" defer="defer"></script>
 <script src="/ui/static/picture.js" defer="defer"></script>
+{{if .Kiosk}}
+<meta name="bittern-kiosk" content="true" />
+{{if .KioskSessionExpires}}<meta name="bittern-kiosk-expires" content="{{.KioskSessionExpires}}" />{{end}}
+<script src="/ui/static/kiosk-session.js" defer="defer"></script>
+<script src="/ui/static/kiosk-keyboard.js" defer="defer"></script>
+{{end}}
 </head>
 <body{{if .BodyClass}} class="{{.BodyClass}}"{{end}}>
 <a class="skip-link" href="#main">Skip to main content</a>
 <header class="site-header">
   <div class="wrap">
     <a class="brand" href="/ui/">Bittern</a>
-    {{if .Authenticated}}<nav aria-label="Main">
+    {{if .KioskViewer}}<nav aria-label="Kiosk viewer">
+      <ul>
+        <li><a href="/ui/login?next=/ui/live" data-kiosk-sign-in="true">Sign in</a></li>
+      </ul>
+    </nav>{{else if .Authenticated}}<nav aria-label="Main">
       <ul>
         {{if .ShowSetupNav}}<li><a href="/ui/wizard"{{if eq .NavSection "setup"}} aria-current="page"{{end}}>Setup</a></li>{{end}}
         <li><a href="/ui/cameras"{{if eq .NavSection "cameras"}} aria-current="page"{{end}}>Cameras</a></li>

@@ -103,11 +103,13 @@ type cliOptions struct {
 	uiMock         bool
 	uiMockApply    bool
 	uiListen       string
+	kioskListen    string
 	uiInsecureHTTP bool
 	uiCertificate  string
 	uiSecrets      string
 	uiAuthState    string
 	uiFrigateURL   string
+	sshHostKeyDir  string
 }
 
 func parseFlags(args []string) (*cliOptions, error) {
@@ -121,11 +123,13 @@ func parseFlags(args []string) (*cliOptions, error) {
 	flags.BoolVar(&options.uiMock, "ui-mock", false, "serve mock status states and setup checks (requires --ui)")
 	flags.BoolVar(&options.uiMockApply, "ui-mock-apply", false, "let --ui-mock complete an apply without writing files")
 	flags.StringVar(&options.uiListen, "ui-listen", defaultUIListen, "address for the TLS UI listener")
+	flags.StringVar(&options.kioskListen, "kiosk-listen", "", "loopback address for the TLS kiosk UI listener (disabled when empty; product contract 127.0.0.1:8443)")
 	flags.BoolVar(&options.uiInsecureHTTP, "ui-insecure-http", false, "serve the UI over plain HTTP; local development only")
 	flags.StringVar(&options.uiCertificate, "ui-certificate", defaultCertificatePath, "TLS certificate for the UI")
 	flags.StringVar(&options.uiSecrets, "ui-secrets", defaultSecretsPath, "secrets.yaml holding tls.private_key_pem")
 	flags.StringVar(&options.uiAuthState, "ui-auth-state", defaultAuthPath, "authentication state file for the administrator password")
 	flags.StringVar(&options.uiFrigateURL, "ui-frigate-url", defaultUIFrigateURL, "loopback Frigate API and VOD base for the recordings page")
+	flags.StringVar(&options.sshHostKeyDir, "ssh-host-key-dir", "/etc/ssh", "directory holding SSH host public keys for the fingerprint display")
 	if err := flags.Parse(args); err != nil {
 		return nil, err
 	}
@@ -147,11 +151,13 @@ func run() error {
 	uiMock := &options.uiMock
 	uiMockApply := &options.uiMockApply
 	uiListen := &options.uiListen
+	kioskListen := &options.kioskListen
 	uiInsecureHTTP := &options.uiInsecureHTTP
 	uiCertificate := &options.uiCertificate
 	uiSecrets := &options.uiSecrets
 	uiAuthState := &options.uiAuthState
 	uiFrigateURL := &options.uiFrigateURL
+	sshHostKeyDir := &options.sshHostKeyDir
 	if *uiMock && !*uiEnabled {
 		return fmt.Errorf("--ui-mock requires --ui")
 	}
@@ -170,6 +176,14 @@ func run() error {
 		}
 		if *uiInsecureHTTP && !listenIsLoopback(*uiListen) {
 			return fmt.Errorf("--ui-insecure-http is only allowed on a loopback --ui-listen address")
+		}
+	}
+	if *kioskListen != "" {
+		if err := validateKioskListen(*kioskListen); err != nil {
+			return err
+		}
+		if !*uiEnabled {
+			return fmt.Errorf("--kiosk-listen requires --ui")
 		}
 	}
 
@@ -199,9 +213,10 @@ func run() error {
 		})
 	}
 	var uiHandler http.Handler
+	var kioskUIHandler http.Handler
 	var tlsMaterial tlsutil.Material
 	if *uiEnabled {
-		if !*uiInsecureHTTP {
+		if !*uiInsecureHTTP || *kioskListen != "" {
 			material, err := tlsutil.Load(*uiCertificate, *uiSecrets)
 			if err != nil {
 				return fmt.Errorf("UI TLS is not ready: %w", err)
@@ -248,7 +263,7 @@ func run() error {
 		if *uiMock {
 			updateService = &bitternui.MockUpdateService{}
 		}
-		handler, err := bitternui.NewHandler(bitternui.Options{
+		uiOptions := bitternui.Options{
 			Status:                 statusProvider,
 			Checks:                 checksProvider,
 			Applier:                applier,
@@ -257,17 +272,23 @@ func run() error {
 			CameraTime:             cameraTimeRunner,
 			Updates:                updateService,
 			ConfigPath:             *configPath,
+			SecretsPath:            *uiSecrets,
 			StateRoot:              *stateRoot,
 			FrigateURL:             *uiFrigateURL,
+			SSHHostKeyDir:          *sshHostKeyDir,
 			Now:                    time.Now,
 			MockPreview:            *uiMock,
 			Auth:                   authStore,
 			CertificateFingerprint: tlsMaterial.Fingerprint,
-		})
+		}
+		webHandler, kioskHandler, err := bitternui.NewHandlers(uiOptions)
 		if err != nil {
 			return err
 		}
-		uiHandler = handler
+		uiHandler = webHandler
+		if *kioskListen != "" {
+			kioskUIHandler = kioskHandler
+		}
 	}
 
 	type runningServer struct {
@@ -288,6 +309,12 @@ func run() error {
 		}
 		servers = append(servers, runningServer{server: uiServer, tls: !*uiInsecureHTTP})
 	}
+	if kioskUIHandler != nil {
+		kioskServer := newHTTPServer(*kioskListen, newUIHandler(kioskUIHandler, logger))
+		kioskServer.WriteTimeout = 20 * time.Minute
+		kioskServer.TLSConfig = tlsMaterial.TLSConfig()
+		servers = append(servers, runningServer{server: kioskServer, tls: true})
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -307,6 +334,12 @@ func run() error {
 			"ui_certificate", *uiCertificate,
 			"ui_certificate_fingerprint", tlsMaterial.Fingerprint,
 			"ui_frigate_url", *uiFrigateURL,
+		)
+	}
+	if kioskUIHandler != nil {
+		startAttributes = append(startAttributes,
+			"kiosk_listen", *kioskListen,
+			"kiosk_tls", true,
 		)
 	}
 	logger.Info("daemon.start", startAttributes...)
@@ -482,6 +515,22 @@ func withLogging(next http.Handler, logger *slog.Logger) http.Handler {
 			"remote", r.RemoteAddr,
 		)
 	})
+}
+
+func validateKioskListen(address string) error {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid --kiosk-listen address %q: %w", address, err)
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 0 || portNumber > 65535 {
+		return fmt.Errorf("--kiosk-listen %q has an invalid port", address)
+	}
+	if !listenIsLoopback(address) {
+		return fmt.Errorf("--kiosk-listen %q is not loopback; the kiosk listener must bind localhost, 127.0.0.1, or ::1 only", address)
+	}
+	_ = host
+	return nil
 }
 
 func validateUIListen(address string) error {

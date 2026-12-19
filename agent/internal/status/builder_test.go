@@ -86,6 +86,9 @@ func healthyProbes(t *testing.T) Probes {
 				MissingMembers: []string{},
 			}
 		}),
+		RemoteAccess: RemoteAccessProbeFunc(func(context.Context, *config.Config) RemoteAccessObservation {
+			return RemoteAccessObservation{}
+		}),
 		Network: NetworkProbeFunc(func(context.Context) NetworkObservation {
 			return NetworkObservation{
 				LAN0: InterfaceObservation{
@@ -879,7 +882,7 @@ func TestStatusSchemaIsStable(t *testing.T) {
 	if !ok {
 		t.Fatalf("sections is not an object: %T", payload["sections"])
 	}
-	for _, key := range []string{"config", "render", "frigate", "cameras", "storage", "network", "updates", "reset", "hardware"} {
+	for _, key := range []string{"config", "render", "frigate", "cameras", "storage", "network", "updates", "reset", "remote_access", "hardware"} {
 		if _, ok := sections[key]; !ok {
 			t.Errorf("section %q is missing", key)
 		}

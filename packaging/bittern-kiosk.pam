@@ -1,0 +1,9 @@
+# Bittern kiosk session.
+#
+# systemd starts bittern-kiosk.service as the bittern-kiosk account and does
+# not call PAM authentication; this stack allows the locked no-login account at
+# the account stage and only registers the logind session on tty1 so libseat
+# can acquire DRM and input devices for the active VT. Do not add an auth stack
+# or password here.
+account required pam_permit.so
+session required pam_systemd.so

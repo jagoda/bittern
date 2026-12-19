@@ -242,10 +242,23 @@ apt run, then runs the packaged `install.sh` exactly as written. The test payloa
 `cleanup.sh` and `storage-setup.sh` because the installer verifies both in `SHA256SUMS`. The installer restores
 `docker-cli` and `systemd-resolved` under `--no-install-recommends`, and the scenario checks that
 `/usr/bin/docker` and Debian's `/usr/bin/docker-compose` report versions and that `/etc/resolv.conf`
-points at the systemd-resolved stub. It asserts the installer wrote the Docker daemon policy that
-disables iptables and the default bridge, and that it enabled every unit it installs: docker,
-nftables, networkd, resolved, dnsmasq, chrony, `bittern-first-boot.service`,
-`bittern-image-prewarm.service`, and `bitternd.service`.
+points at the systemd-resolved stub. It also checks the WireGuard and SSH package prerequisites
+(`wg`, `/usr/sbin/sshd`, `/usr/lib/openssh/sftp-server`, `sudo`, `ssh-keygen`), the locked-password
+`bittern-admin` account with `/bin/bash`, `/home/bittern-admin`, the `sudo` group, the 0440
+`/etc/sudoers.d/bittern-admin` rule with `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, the
+root-owned `/etc/bittern/ssh` directory, persistent host keys, and that `ssh.service` and
+`ssh.socket` are neither enabled nor active after installation. It asserts the installer wrote the
+Docker daemon policy that disables iptables and the default bridge, and that it enabled every unit
+it installs: docker, nftables, networkd, resolved, dnsmasq, chrony,
+`bittern-first-boot.service`, `bittern-image-prewarm.service`, `bittern-update.service`,
+`bitternd.service`, `bittern-kiosk.service`, `bittern-console-login.service`, and
+`bittern-console-login.path`. The harness manages the guest over its own `bittern-harness-ssh`
+sshd on port 2222 so the product installer can disable `ssh.service` and `ssh.socket` without
+cutting off the test connection; that harness-only unit and firewall rule exist only in the QEMU
+guest. The kiosk unit is enabled but may stay inactive on
+the headless guest because its DRM condition and connected-display check skip
+it; the tty2 console service and path unit are enabled and the unconfigured
+guest's authenticated login helper stays inactive until `/var/lib/bittern/auth.json` exists.
 Before the install the scenario disables every baseline package unit while it keeps it running, so
 an inherited enabled unit cannot make the test pass. It also asserts that none of the Bittern units
 exists yet. The installer is the only thing that enables the installed units, and the harness never
@@ -453,10 +466,11 @@ the scenario stops both guests when it finishes, on success and on failure. With
 running for inspection; `reset` then returns them to the baseline. Run `stop` before removing the
 worktree, because that deletes its pidfiles but cannot stop the VMs.
 
-The harness adds one management-only nftables rule on `lan0`, for SSH, through a drop-in on
-`nftables.service`. The Bittern UI on 443 is allowed by the rendered rules. The rendered
-`/etc/nftables.conf` stays untouched and is asserted not to contain the harness SSH rule. The drop-in
-exists only inside the QEMU guest.
+The harness adds one management-only nftables rule on `lan0`, for its own SSH port 2222, through a
+drop-in on `nftables.service`. The Bittern UI on 443 is allowed by the rendered rules. The rendered
+`/etc/nftables.conf` stays untouched and is asserted not to contain the harness SSH rule. The
+drop-in and the harness-only `bittern-harness-ssh.service` exist only inside the QEMU guest; the
+product `ssh.service` and `ssh.socket` stay disabled so the run proves the installer default.
 
 ## Update scenario
 
@@ -538,8 +552,8 @@ The phases and the guest evidence are in
 | `snapshot-reset` | A file created after the snapshot disappears after `loadvm`, and the network state is ready again. |
 
 `run.py firewall` is the BIT-005 companion. It takes the renderer golden at
-`tests/render/four-cameras/expected/nftables/bittern.nft`, adds exactly one harness-only SSH rule on
-`lan0`, and loads the result in the appliance guest. It then checks that the live table matches the
+`tests/render/four-cameras/expected/nftables/bittern.nft`, adds exactly one harness-only SSH rule
+for port 2222 on `lan0`, and loads the result in the appliance guest. It then checks that the live table matches the
 golden apart from that SSH rule, that the loopback UI answers on `127.0.0.1:8971` inside the guest, and
 that the forwarded `5000`, `1984`, `8554`, and `8555` ports are dropped from `lan0`. The golden also
 accepts 443 on `lan0` for the Bittern UI; the firstboot scenario checks that path with no harness UI
@@ -556,7 +570,9 @@ would mean the packet reached the guest stack, so the firewall would not be the 
 The templates in `cloud-init/` are rendered into `build/qemu/seeds/` with a generated ephemeral SSH
 key. The key is never committed. Cloud-init sets interface names by MAC address, assigns the two
 addresses, installs Docker in the appliance, installs `ffmpeg` in the camera, and starts the RTSP
-fixture as a systemd service.
+fixture as a systemd service. The appliance also starts the harness-only `bittern-harness-ssh`
+sshd on port 2222; its host forward maps to port 2222 in the guest, while the product OpenSSH
+units stay available for the installer to disable.
 
 The camera fixture is deliberately synthetic. Direct `ffmpeg -f rtsp -rtsp_flags listen` was checked
 on 2026-11-14 and does not work: `rtsp_flags listen` belongs to the RTSP demuxer, not the muxer. The
@@ -577,6 +593,10 @@ and snapshot reset without a vendor appliance.
 
 - Hardware: no bare-metal boot, no real camera, no GPU or USB passthrough. The hardware compose file
   has not run.
+- Kiosk display and input: the harness has no virtual display capture or QMP input injection, so
+  the booted cage/Chromium session, screenshot, mouse/touch/keyboard input, VT switching between
+  tty1 and tty2, certificate-pin acceptance and headless skip on real hardware remain unverified
+  (OQ-69).
 - The harness tests still use the hand-written Frigate fixture. The `firstboot` scenario exercises
   the rendered Frigate config and compose files. `nft -c` and `nft -f` both work in the guest; the
   host container still cannot initialize netlink.

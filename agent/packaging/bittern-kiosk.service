@@ -1,0 +1,69 @@
+# Local kiosk session on tty1. The display is optional: no boot, recording,
+# network UI, or update unit depends on this service, and the DRM condition
+# skips it on a headless appliance. The unit runs cage and Chromium as the
+# dedicated unprivileged bittern-kiosk account with the Chromium sandbox on.
+[Unit]
+Description=Bittern local kiosk display
+Documentation=file:/usr/share/doc/bittern/README.md
+After=local-fs.target systemd-logind.service systemd-user-sessions.service bittern-first-boot.service bitternd.service
+Wants=systemd-logind.service
+Conflicts=getty@tty1.service
+ConditionPathExistsGlob=/dev/dri/card*
+ConditionPathExists=/dev/tty1
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# The PAM service only registers a logind session on tty1 for libseat; it has
+# no auth stack and grants no password login.
+User=bittern-kiosk
+Group=bittern-kiosk
+PAMName=bittern-kiosk
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+Environment=HOME=/run/bittern-kiosk
+Environment=XDG_RUNTIME_DIR=/run/bittern-kiosk
+Environment=XDG_SESSION_TYPE=wayland
+Environment=LIBSEAT_BACKEND=logind
+Environment=WLR_RENDERER_ALLOW_SOFTWARE=1
+# /etc/bittern stays 0750 root:root; systemd hands the session a readable,
+# read-only copy of the public certificate so the wrapper can compute the SPKI
+# pin without widening the configuration directory.
+LoadCredential=tls-cert:/etc/bittern/tls/server.crt
+RuntimeDirectory=bittern-kiosk
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+ReadWritePaths=/run/bittern-kiosk
+ExecStart=/usr/libexec/bittern/bittern-kiosk-session
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10s
+KillMode=control-group
+UMask=0077
+
+# Hardening compatible with DRM, libinput, PAM/logind, and Chromium's sandbox.
+# Do not add PrivateDevices, MemoryDenyWriteExecute, RestrictNamespaces,
+# NoNewPrivileges, RestrictSUIDSGID, or a capability bounding set: they break
+# DRM/input access, V8, GPU, or the setuid sandbox fallback.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+LockPersonality=true
+RemoveIPC=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

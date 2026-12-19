@@ -28,8 +28,35 @@ A Bittern appliance sits between a house LAN, a private camera segment, and opti
   inbound ports exist from the internet.
 - **Camera segment.** Cameras live on `10.77.0.0/24` behind `cam0` at `10.77.0.1/24` on a PoE switch,
   with no forwarding, no general DNS, and no route to the LAN or internet.
-- **Tailscale and cloud features.** Tailscale is an optional outbound-only support path. Frigate+ and
-  GenAI are off by default and add external uploads and licensing obligations when enabled.
+- **Remote access and cloud features.** Tailscale is an optional outbound-only support path
+  ([ADR 0009](adr/0009-remote-access-via-tailscale.md)). Separately, the owner may opt in to one
+  self-hosted WireGuard peer on `wg0` with tunnel-only SSH
+  ([ADR 0050](adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md)). The path landed on
+  2026-12-19; see the
+  [implementation note](notes/2026-12-19-wireguard-remote-access-implementation.md). It is disabled
+  by default; the device initiates outbound UDP with persistent keepalive to the owner-supplied
+  endpoint, uses policy table `51820` and a source-scoped rule so `lan0` keeps the only default
+  route, and stores
+  the private and optional preshared keys only in `/etc/bittern/secrets.yaml` at mode 0600. OpenSSH
+  listens only on the WireGuard tunnel address, with public-key auth, SFTP, no forwarding, and one
+  root-equivalent non-root account, `bittern-admin`, whose passwordless sudo and authorized keys
+  are managed from the web console through root-owned atomic writes with fingerprint-only audit
+  records under the state root. This path adds no Tailscale dependency and does not supersede ADR
+  0009; multi-peer and site-to-site routing are deferred, and QEMU/HIL verification is still open
+  under OQ-72. Frigate+ and GenAI are off by default and add external uploads and licensing
+  obligations when enabled.
+- **Local display.** An optional attached display runs the kiosk on tty1: `cage` with Chromium as
+  the unprivileged `bittern-kiosk` user under systemd/logind. The browser reaches `bitternd` on the
+  loopback TLS listener `127.0.0.1:8443` (`--kiosk-listen`), which reuses the appliance certificate
+  and pins its SPKI hash; the web listener on 443 stays login-first. The kiosk shows setup while
+  setup is incomplete, live view without login once a camera is configured, and the full
+  administrator UI only after the existing administrator password with the mouse/touch on-screen
+  keyboard. It uses the separate `bittern_kiosk_session` cookie and schema version 5
+  `kiosk.idle_timeout` under the retained 12-hour absolute cap. The session skips without a DRM
+  display and is not a boot dependency; the authenticated tty2 `bittern console-login` escape hatch
+  uses the same administrator password. See
+  [ADR 0049](adr/0049-kiosk-mode-authentication-and-boot-state.md) and
+  [the kiosk implementation note](notes/2026-12-19-kiosk-mode-implementation.md).
 
 ## Three layers and two loops
 
@@ -38,7 +65,7 @@ two layers change on a running device.
 
 | Layer | Contents | Changed by | Rollback unit |
 | --- | --- | --- | --- |
-| OS image (`bittern-os`) | Debian 13 minimal, kernel, Docker, Tailscale, systemd units | OS update loop, reboot | A/B slot |
+| OS image (`bittern-os`) | Debian 13 minimal, kernel, Docker, Tailscale, WireGuard, OpenSSH, sudo, systemd units | OS update loop, reboot | A/B slot |
 | App bundle | `bitternd`, CLI, `bittern-ui`, schema, templates, defaults, compose, pinned Frigate digest | Application update loop | Bundle generation |
 | Device config | `appliance.yaml`, schema version, site settings, camera inventory, managed fragments | UI, CLI, optional fleet bundle | Config generation |
 | State | Recordings, Frigate database, DHCP leases, secrets, logs, backups | Runtime | Restore or erase |
@@ -83,7 +110,14 @@ through the authenticated 443 surface, so WebRTC on `8555` also stays closed
 [ADR 0037](adr/0037-nvr-grid-per-pane-quality-and-full-screen.md)). Cameras cannot reach the LAN,
 internet, or each
 other except for their streams. Docker host networking keeps container traffic under the same
-firewall instead of bypassing it through NAT.
+firewall instead of bypassing it through NAT. The kiosk listener is loopback-only at
+`127.0.0.1:8443` and is never opened by the firewall or reachable from `lan0` or the tailnet.
+The web 443 listener keeps its login-first policy
+([ADR 0049](adr/0049-kiosk-mode-authentication-and-boot-state.md)). When the opt-in WireGuard tunnel
+is enabled, `wg0` uses a dedicated policy routing table and never replaces the `lan0` default route.
+`nftables` admits TCP 22 on `wg0` only while tunnel SSH is enabled, never on `lan0`, `cam0`, or
+`tailscale0`, and forwards nothing between `wg0` and the LAN or camera segment
+([ADR 0050](adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md)).
 
 `dnsmasq` listens only on `cam0`: DHCP pool `.50` to `.199`, reservations `.10` to `.49`, option 42
 for NTP, and a gateway option pointing at the appliance for camera compatibility, with no forwarding
@@ -126,7 +160,9 @@ Trust: low is unprivileged and network-facing, medium is reduced, high is root-e
 | Component | Runs as | Responsibility | Trust |
 | --- | --- | --- | --- |
 | `bittern-ui` | Unprivileged systemd service | First run, onboarding, configuration, live view, status, updates, logs, support bundle, reset; calls the agent API | Low |
-| `bitternd` | Root systemd service | Schema, rendering, apply and rollback, discovery, health, update client, reset, authenticated media proxy | High |
+| `bitternd` | Root systemd service | Schema, rendering, apply and rollback, discovery, health, update client, reset, authenticated media proxy, loopback kiosk listener | High |
+| `bittern-kiosk.service` | Unprivileged `bittern-kiosk` user | Optional tty1 cage and Chromium kiosk session on the loopback display listener; skips without a DRM display | Low |
+| `bittern-console-login` | Root on tty2 after password authentication | Authenticated local console escape hatch for a wedged kiosk or recovery | High when authenticated |
 | `bittern first-boot` | Root oneshot before `bitternd` | Identity, secrets, TLS certificate, minimal config, first apply, completion marker | High |
 | `bittern` CLI | Caller privileges | Operator and debug front end over the same agent API | High when root |
 | Frigate container | Root in container, host network | NVR engine, recordings, Frigate UI and API, go2rtc | High |
@@ -137,6 +173,9 @@ Trust: low is unprivileged and network-facing, medium is reduced, high is root-e
 | dnsmasq | Reduced user after bind | DHCP only on `cam0`; no DNS service | Medium |
 | chrony | Reduced user after bind | Time client on `lan0`, NTP server on `cam0` | Medium |
 | Tailscale | Root daemon | Optional outbound remote access and support | High |
+| WireGuard helper | Root systemd unit | Optional `wg0` interface, policy route, and secret read at service start; not a boot dependency | High |
+| OpenSSH (`sshd`) | Root daemon; `bittern-admin` session | Key-only tunnel SSH and SFTP bound only to `wg0`; no LAN, camera, or tailnet listener | High |
+| `bittern-admin` | Non-root OS account with full NOPASSWD sudo | Tunnel-only SFTP and installer administration; root-equivalent when key-authenticated | High |
 
 Frigate details are upstream behavior verified 2026-11-14 and re-verified for live view on
 2026-11-26: the container runs as root, ports 5000 and 1984 are unauthenticated, and the admin
@@ -173,8 +212,9 @@ The UI and CLI never write rendered system files; they write `appliance.yaml` an
    unknown or unsafe values.
 3. The renderer combines config, defaults, and templates into an immutable generation directory.
    Live files are never edited in place.
-4. Output is validated: `nft -c` and `dnsmasq --test` for network services, `docker compose config`
-   for the container definition, and the Frigate config check for managed Frigate fragments.
+4. Output is validated: `nft -c` and `dnsmasq --test` for network services, `sshd -t` for the
+   tunnel-only OpenSSH fragment when `sshd` is installed, `docker compose config` for the container
+   definition, and the Frigate config check for managed Frigate fragments.
 5. Apply atomically, reload services in dependency order, and health-check links, DHCP, firewall
    policy, the agent API, the UI, and the Frigate API. A transaction that changes or restarts the
    recording service also verifies the running engine's record block against the rendered
@@ -199,7 +239,10 @@ video decode fields into `appliance.yaml`; the renderer owns `10-lan0.link` and 
 match is configured.
 
 Rendered outputs are networkd interface and `.link` files, nftables rules, dnsmasq and chrony
-configuration, Frigate's `config.yml`, the compose file, and the `bittern-frigate.service` oneshot.
+configuration, Frigate's `config.yml`, the compose file, the `bittern-frigate.service` oneshot,
+and the remote-access files: `bittern-wireguard.service` while WireGuard is enabled, the sshd
+fragment and `ssh.service` drop-in while WireGuard and SSH are enabled, and the
+`/etc/bittern/ssh/authorized_keys` mirror.
 Apply also writes the generated camera env file from the per-camera accounts in
 `/etc/bittern/secrets.yaml`; one account becomes one URL per profile, and the renderer never reads or
 writes a secret value. Generated files are never hand-edited on a device.
@@ -214,7 +257,8 @@ is not a valid service.
 | Path | Contents | Backup posture | Erase posture |
 | --- | --- | --- | --- |
 | `/etc/bittern/appliance.yaml` | Device config, schema version, camera inventory | Included in config backups | Factory reset |
-| `/etc/bittern/secrets.yaml` | Generated secrets, including the TLS private key, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset or wipe and reset, then regenerate |
+| `/etc/bittern/secrets.yaml` | Generated secrets, including the TLS private key and WireGuard private and optional preshared keys, mode 0600 | Excluded; use SOPS or manual escrow | Factory reset or wipe and reset, then regenerate |
+| `/etc/bittern/ssh/authorized_keys` | Root-owned authorized OpenSSH public keys for `bittern-admin`, rendered from `remote_access.ssh.authorized_keys` and written atomically by apply | Regenerated from `appliance.yaml` | Cleared and rewritten by reset; helpers exist, BIT-010 reset wiring pending |
 | `/etc/bittern/generated/` | Rendered network, firewall, DHCP, NTP, compose files | Not backed up; regenerated | Regenerated |
 | `/var/lib/bittern/frigate/config.yml` | Frigate config, generated from `appliance.yaml` | Included in config backups | Factory reset |
 | `/var/lib/bittern/frigate/cameras.env` | Generated camera RTSP URL env file, mode 0600; one URL per profile built from the per-camera account in `/etc/bittern/secrets.yaml` | Excluded, like the secrets file | Factory reset or wipe and reset |
@@ -243,7 +287,9 @@ reset replaces `appliance.yaml` and rendered config with a minimal default, clea
 inventory, and keeps identity, secrets, and footage. Every reset renders that default with `lan0` as
 a DHCP client, `cam0` on the product defaults, and an empty camera list, so the first-run wizard is
 reachable on `lan0` over DHCP. A factory reset also removes the old config, identity, secrets, the
-admin password, Tailscale state, SSH host keys, logs, Docker volumes, and the Frigate cache, but
+admin password, Tailscale state, SSH host keys (the core reset helper regenerates them and clears
+authorized keys; wiring into the BIT-010 reset transaction is still pending), WireGuard keys and
+authorized keys, logs, Docker volumes, and the Frigate cache, but
 keeps the current OS slot and the recording pool, including the Frigate database, recordings, and
 snapshots. A wipe and reset also removes the recordings, snapshots, and Frigate database on the
 recording pool by logical delete across every member. A wipe requires the pool to be present;
@@ -331,7 +377,8 @@ its UX, security, and simplicity requirements, is in
 | Internet | Malicious updates, supply chain compromise | Signed manifests, digest pinning, outbound only, advisory tracking, no inbound ports |
 | Frigate container | Root-equivalent workload with an RCE history | Pinned digest, minimal devices, no Docker socket, seccomp, log redaction, blocks on 5000 and 1984 |
 | Tailscale path | Remote compromise or unexpected exposure | Tailnet ACLs, outbound only, explicit enablement, audit log, local disable |
-| Credentials and logs | Secret disclosure through logs or support bundles | Generated secrets with 0600, redaction, rotation on factory reset |
+| WireGuard tunnel | Key compromise, config error, or SSH exposure beyond the tunnel | Default-off opt-in, key-only auth, tunnel-only `sshd`, no forwarding, policy routing, TCP 22 only on `wg0`, secrets at 0600, local recovery preserved |
+| Credentials and logs | Secret disclosure through logs or support bundles | Generated secrets with 0600, including WireGuard keys, redaction, rotation on factory reset |
 
 The Frigate container is root-equivalent because it runs as root, uses host networking, and needs
 `/dev/dri` and `/dev/bus/usb`. It gets no Docker socket, extra privileges, or broader camera access.
@@ -347,7 +394,8 @@ The Frigate container is root-equivalent because it runs as root, uses host netw
 | Dead camera | Frigate API and RTSP probe | UI warning, retry, optional per-port PoE power cycle |
 | Full disk | Disk threshold and retention | Prune recordings, alert, refuse updates below the reserve |
 | Missing pool or failed member | Boot mount check and health gate | A missing pool stops Frigate; a failed member loses its share and is reported; never fall back to the OS drive |
-| Lost admin password | Failed login or operator report | Local console recovery that rotates credentials without erasing recordings |
+| WireGuard tunnel failed or remote key lost | No handshake, failed SSH, or missing route on the remote client | Fix the configuration from the config screen or recover locally through the kiosk, tty2 console escape, or kit reinstall; boot, recording, UI, and updates continue |
+| Lost admin password | Failed login or operator report | Local kiosk or tty2 console escape; credential rotation without erasing recordings remains open in OQ-68 |
 | Dead appliance | No heartbeat, no UI | Reflash the signed image, restore config backup, cameras keep reservations |
 
 ## Glossary

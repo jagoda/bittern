@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -219,3 +220,41 @@ privacy:
   tailscale:
     enabled: false
 `
+
+func TestKioskIdleTimeoutDefaultsAndRange(t *testing.T) {
+	for _, testCase := range []struct {
+		value string
+		want  time.Duration
+		ok    bool
+	}{
+		{value: "15m", want: 15 * time.Minute, ok: true},
+		{value: "1m", want: time.Minute, ok: true},
+		{value: "12h", want: 12 * time.Hour, ok: true},
+		{value: "1h30m", want: 90 * time.Minute, ok: true},
+		{value: "0m", ok: false},
+		{value: "59s", ok: false},
+		{value: "12h1m", ok: false},
+		{value: "13h", ok: false},
+		{value: "fifteen", ok: false},
+		{value: "", ok: false},
+	} {
+		got, err := ParseKioskIdleTimeout(testCase.value)
+		if testCase.ok {
+			if err != nil {
+				t.Errorf("ParseKioskIdleTimeout(%q) error: %v", testCase.value, err)
+				continue
+			}
+			if got != testCase.want {
+				t.Errorf("ParseKioskIdleTimeout(%q) = %v, want %v", testCase.value, got, testCase.want)
+			}
+		} else if err == nil {
+			t.Errorf("ParseKioskIdleTimeout(%q) accepted an invalid duration", testCase.value)
+		}
+	}
+	if got := (Kiosk{}).IdleTimeoutValue(); got != DefaultKioskIdleTimeout {
+		t.Fatalf("empty Kiosk idle timeout = %v, want %v", got, DefaultKioskIdleTimeout)
+	}
+	if DefaultKioskIdleTimeout != 15*time.Minute {
+		t.Fatalf("default kiosk idle timeout = %v, want 15m", DefaultKioskIdleTimeout)
+	}
+}

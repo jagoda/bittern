@@ -213,6 +213,34 @@ func setPlaybackZone(t *testing.T, client *http.Client, serverURL, zone string) 
 	}})
 }
 
+func TestRecordingsPageSpeedControlDefaultsToOneX(t *testing.T) {
+	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
+	stub := &playbackFrigateStub{
+		days: map[string]bool{"2026-11-14": true},
+		segments: map[string][]playbackSegment{
+			"front_door": {{StartTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 10, 0)), EndTime: float64(playbackStart(t, time.UTC, 2026, 11, 14, 11, 0))}},
+		},
+	}
+	frigate := httptest.NewServer(stub)
+	defer frigate.Close()
+	server, client := newTestServer(t, Options{
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		FrigateURL:  frigate.URL,
+	})
+
+	setPlaybackZone(t, client, server.URL, "UTC")
+	_, body := getPage(t, client, server.URL+"/ui/recordings?day=2026-11-14&at="+strconv.FormatInt(playbackStart(t, time.UTC, 2026, 11, 14, 10, 30), 10))
+	assertContains(t, body,
+		`<div class="playback-speed-field">`,
+		`<label for="recordings-speed">Speed</label>`,
+		`<select id="recordings-speed">`,
+		`<option value="1" selected="selected">1x</option>`,
+		`<option value="1.5">1.5x</option>`,
+		`<option value="2">2x</option>`,
+	)
+}
+
 func TestRecordingsPageBoundsAndDefaultCursor(t *testing.T) {
 	configPath, secretsPath := writePlaybackFixture(t, "UTC", 14, playbackCameraSeed{ID: "front_door", Name: "Front door"})
 	stub := &playbackFrigateStub{

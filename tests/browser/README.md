@@ -54,6 +54,14 @@ with `--ui --ui-mock --ui-insecure-http`; `--ui-mock-apply` lets the preview wiz
 page without writing any system file. The harness completes the real setup and login flow, walks
 `routes.json`, and removes the temporary root on exit.
 
+The kiosk checks start additional throwaway daemons with `--kiosk-listen` on a free loopback port and
+a real TLS certificate generated on the fly with `openssl` (a test-only prerequisite for that part
+of the check). They walk the kiosk setup page with its QR block and on-screen keyboard, the live-only
+viewer, mouse-only sign-in through the on-screen keyboard, the full admin UI after sign-in and the
+logout return to the viewer, at all four widths. The screenshots are
+`kiosk-setup-<width>x<height>.png`, `kiosk-live-...`, `kiosk-login-...`,
+`kiosk-admin-live-...` and `kiosk-admin-status-...`.
+
 Screenshots go to `build/ui-screenshots/` and nowhere else, named
 `<screen>-<width>x<height>.png`. A screen whose loaded page contains a closed `<details>`
 disclosure also gets `<screen>-<width>x<height>-expanded.png`, written after the default state has
@@ -78,6 +86,9 @@ element:
 | --- | --- | --- |
 | `click` | `selector` | Clicks the first element matching the selector. |
 | `fill` | `selector`; `value` | Fills the first matching input with the string value, used by the recordings time-entry case. |
+| `select` | `selector`; `value` | Selects one option in the first matching select, used by the recordings speed case. |
+| `choose` | `selector`; `value` | Selects one option in a pane's camera chooser and waits for the page load the change submits. |
+| `submit` | `selector` | Clicks a submit control and waits for the page load it causes, including a round trip back to the same URL. |
 | `wait` | `selector`; optional `state`; optional `decoded` | Waits for the first element to reach `state` (`attached`, `detached`, `visible`, or `hidden`; default `visible`). With `decoded: true` it then waits for the element to be an `img` that is `complete` with `naturalWidth > 0`. |
 | `pause` | `selector` | Runs the recordings pause check: it waits for a pane to settle, clicks Pause and records the held cursor for the entry's assertions. |
 | `pause-opening` | `selector` (the Pause button) | Clicks Pause while the recorded panes are still opening, then waits for the transport word "Paused"; used by the opening-pause case. |
@@ -98,15 +109,19 @@ decoded, then captures and measures that state as `cameras-picture-taken-<width>
 
 ## Recordings checks
 
-`tests/browser/recordings.mjs` walks twenty-three recordings variants at the four widths: the
-default recorded day, a retained empty day, a typed minute, playing, a starved picture, back one
-minute, the media end, paused, scrubbing, a four-camera gap, a one-camera gap from the saved
-layout, a minute gap, a stalled segment, a pause during opening, a rejected play, a clamped
-out-of-day minute, outside retention, media unavailable, no JavaScript, a layout change, a camera
-change, a two-camera wall with spare cells, and a sixteen-slot wall with one visible pane. A separate daemon with only
-the two fixture cameras runs the two-camera wall check itself, because the auto layout's spare cells
-are a property of the inventory; it writes `recordings-two-cameras-1280x800.png`.
-It checks the day, time, transport, rail and wall order; that the coverage is one track inside the
+`tests/browser/recordings.mjs` walks twenty-four recordings variants at the four widths: the
+default recorded day, a retained empty day, a typed minute, playing, a 2x speed selection, a starved
+picture, back one minute, the media end, paused, scrubbing, a four-camera gap, a one-camera gap
+from the saved layout, a minute gap, a stalled segment, a pause during opening, a rejected play, a
+clamped out-of-day minute, outside retention, media unavailable, no JavaScript, a layout change, a
+camera change, a two-camera wall with spare cells, and a sixteen-slot wall with one visible pane. A
+separate daemon with only the two fixture cameras runs the two-camera wall check itself, because
+the auto layout's spare cells are a property of the inventory; it writes
+`recordings-two-cameras-1280x800.png`.
+It checks the day, time, transport, rail and wall order; that the Speed select is labelled, offers
+1x, 1.5x and 2x and starts at 1x; that playback advances at 1x in real time and presents frames,
+and that selecting 2x plays at 2x, changing to 1.5x does not seek, and pause and resume keep the
+chosen rate; that the coverage is one track inside the
 rail, with hourly cells, a fill and no stroke, no second timeline or legend, and a real gap cell in
 the one-camera case; that the readout follows the last presented frame's media time after load and
 after the back-minute seek, that `currentTime` advances while Playing, and that a starved picture is
@@ -197,10 +212,11 @@ The viewport list is provisional under [OQ-26](../../docs/open-questions.md) and
 | desktop | 1280 by 800 |
 | desktop-wide | 1920 by 1080 |
 
-The manifest has 80 screens from 22 routes, so each run checks 320 route-width screens and writes
-320 default full-page screenshots, plus an `-expanded` copy for each screen with a closed
+The manifest has 90 screens from 24 routes, so each run checks 360 route-width screens and writes
+360 default full-page screenshots, plus an `-expanded` copy for each screen with a closed
 disclosure. Four fresh daemons add one status install-in-progress screenshot per width, so the
-review set is 324 images. The `landing` field on the wizard, live and status entries records which device state
+review set is 364 images; the kiosk, routing and two-camera checks add their own named screenshots
+described above. The `landing` field on the wizard, live and status entries records which device state
 treats that screen as its default; the routing checks above use the same three states. Thirty-seven
 status variants cover the five overall states, the update card, the typed update start failures, the
 recovery states, and the failed and rolled-back apply banners: factory baseline with an offered
@@ -266,7 +282,7 @@ the floor, so a control that matches both a 44 role and the floor gets 44. The s
 A failure names the role and the measured size, for example `a "Refresh now" is 99x32, below the
 44x44 navigation target`. A control in the floor role between 24 and 43 warns instead, so an inline
 prose link stays visible as advisory without failing the run. The current templates have no inline
-prose links, so a clean run reports 0 failures and 0 warnings across the 312 route-width screens; the
+prose links, so a clean run reports 0 failures and 0 warnings across the 360 route-width screens; the
 state links and every back link are in a 44 role.
 
 `routes.json` covers every `Responsive` row in `agent/internal/ui/routes.go`, plus all five status

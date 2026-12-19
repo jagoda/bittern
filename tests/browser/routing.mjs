@@ -26,7 +26,7 @@ export const ROUTING_CHECK_COUNT = 3 * WIDTHS.length + 2;
 
 function oneCameraYAML() {
   const start = CAMERA_APPLIANCE_YAML.indexOf("cameras:\n");
-  const end = CAMERA_APPLIANCE_YAML.indexOf("\nstorage:", start);
+  const end = CAMERA_APPLIANCE_YAML.indexOf("\nrecording:", start);
   const block = CAMERA_APPLIANCE_YAML.slice(start, end);
   const first = block.match(/cameras:\n  - [\s\S]*?(?=\n  - |$)/);
   if (!first) throw new Error("the camera fixture has no first camera");

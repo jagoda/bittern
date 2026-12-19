@@ -10,6 +10,31 @@ chrony
 tzdata
 curl
 ca-certificates
+# The kiosk session wrapper computes the certificate SPKI pin with openssl.
+# Keep it explicit rather than relying on the ca-certificates dependency.
+openssl
 systemd-resolved
 qrencode
 sqlite3
+# Local kiosk session (ADR 0049, OQ-66/OQ-67): maintained Wayland kiosk
+# compositor, Chromium with its Debian setuid sandbox fallback, logind/PAM
+# seat support for libseat, fonts, and the DRM/Mesa/VA-API userspace needed for
+# smooth local video playback on the Intel appliance GPUs. No desktop
+# environment or display manager is installed (ADR 0007).
+cage
+chromium
+chromium-sandbox
+libpam-systemd
+fonts-dejavu-core
+libgl1-mesa-dri
+libva2
+libva-drm2
+intel-media-va-driver
+# Opt-in WireGuard remote access and tunnel-only SSH administration: wg from
+# wireguard-tools, sshd and ssh-keygen from openssh-server, the SFTP server
+# from openssh-sftp-server (Debian skips it with --no-install-recommends even
+# though sshd can use it), and sudo for the bittern-admin NOPASSWD drop-in.
+wireguard-tools
+openssh-server
+openssh-sftp-server
+sudo

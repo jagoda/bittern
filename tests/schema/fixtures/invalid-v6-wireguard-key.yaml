@@ -1,0 +1,60 @@
+# Valid schema version 6 document with remote-access defaults.
+schema_version: 6
+
+identity:
+  hostname: bittern
+  timezone: Europe/Berlin
+
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.1.0/24
+  cam0:
+    mode: static
+    address: 10.77.0.1/24
+    dhcp:
+      pool_start: 10.77.0.50
+      pool_end: 10.77.0.199
+      reservation_start: 10.77.0.10
+      reservation_end: 10.77.0.49
+      gateway: 10.77.0.1
+      ntp_server: 10.77.0.1
+
+cameras: []
+
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+
+camera_management:
+  automatic: true
+
+detection:
+  enabled: true
+  objects:
+    - person
+
+storage:
+  recording:
+    retention_days: 14
+    free_space_reserve_gb: 50
+    drives: []
+
+kiosk:
+  idle_timeout: 1h30m
+
+remote_access:
+  wireguard:
+    enabled: false
+    peer_public_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA!"
+  ssh:
+    enabled: false
+    authorized_keys: []
+
+updates:
+  channel: stable
+
+privacy:
+  tailscale:
+    enabled: false

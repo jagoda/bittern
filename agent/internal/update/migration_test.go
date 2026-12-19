@@ -49,13 +49,13 @@ func TestUpdateWritesPendingMigrationRecord(t *testing.T) {
 	if len(seen) != 1 {
 		t.Fatalf("pending migration records before apply-config = %d, want 1", len(seen))
 	}
-	if seen[0].From != 1 || seen[0].To != 4 || seen[0].Target != PendingTargetAppliance {
-		t.Fatalf("pending migration = %+v, want schema 1 to 4 for appliance.yaml", seen[0])
+	if seen[0].From != 1 || seen[0].To != 6 || seen[0].Target != PendingTargetAppliance {
+		t.Fatalf("pending migration = %+v, want schema 1 to 6 for appliance.yaml", seen[0])
 	}
 	if seen[0].Generation != 1 {
 		t.Fatalf("pending migration generation = %d, want 1", seen[0].Generation)
 	}
-	if seen[0].MigrationID != pendingMigrationID(1, 4) {
+	if seen[0].MigrationID != pendingMigrationID(1, 6) {
 		t.Fatalf("pending migration id = %q", seen[0].MigrationID)
 	}
 	if mode != 0o600 {
@@ -75,8 +75,8 @@ func TestUpdateMigrationPersistedAfterCommit(t *testing.T) {
 	if len(validationErrors) > 0 {
 		t.Fatalf("persisted config is invalid: %v", validationErrors[0])
 	}
-	if cfg.SchemaVersion != 4 {
-		t.Fatalf("live schema version = %d, want 4", cfg.SchemaVersion)
+	if cfg.SchemaVersion != 6 {
+		t.Fatalf("live schema version = %d, want 6", cfg.SchemaVersion)
 	}
 	if !strings.Contains(string(live), "drives:") {
 		t.Fatalf("live config is not the migrated document:\n%s", live)
@@ -92,11 +92,11 @@ func TestUpdateMigrationPersistedAfterCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Schema.Before != 1 || record.Schema.After != 4 {
-		t.Fatalf("history schema = %+v, want 1 to 4", record.Schema)
+	if record.Schema.Before != 1 || record.Schema.After != 6 {
+		t.Fatalf("history schema = %+v, want 1 to 6", record.Schema)
 	}
-	if record.Migration.Result != MigrationApplied || record.Migration.From != 1 || record.Migration.To != 4 {
-		t.Fatalf("history migration = %+v, want applied 1 to 4", record.Migration)
+	if record.Migration.Result != MigrationApplied || record.Migration.From != 1 || record.Migration.To != 6 {
+		t.Fatalf("history migration = %+v, want applied 1 to 6", record.Migration)
 	}
 	if record.Apply.Result != "applied" {
 		t.Fatalf("history apply = %+v, want applied", record.Apply)
@@ -302,7 +302,7 @@ func TestUpdateMigrationRefusesChangedLiveConfig(t *testing.T) {
 	record := PendingMigration{
 		SchemaVersion:  pendingMigrationSchemaVersion,
 		OperationID:    "op-g000001-deadbeef",
-		MigrationID:    pendingMigrationID(1, 4),
+		MigrationID:    pendingMigrationID(1, 6),
 		Target:         PendingTargetAppliance,
 		Generation:     1,
 		From:           1,

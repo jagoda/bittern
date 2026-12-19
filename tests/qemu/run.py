@@ -56,7 +56,11 @@ VM_MARKERS = {"appliance": "bittern-appliance", "camera": "bittern-camera"}
 SNAPSHOT_TAG = "baseline"
 KVM_GET_API_VERSION = 0xAE00
 RENDERED_NFTABLES = ROOT / "tests" / "render" / "four-cameras" / "expected" / "nftables" / "bittern.nft"
-HARNESS_SSH_RULE = 'iifname "lan0" ct state new tcp dport 22 accept'
+# The harness manages the guest over its own sshd on this port, so the product
+# installer can disable the packaged ssh.service and ssh.socket without cutting
+# off the test's management connection.
+HARNESS_SSH_PORT = 2222
+HARNESS_SSH_RULE = f'iifname "lan0" ct state new tcp dport {HARNESS_SSH_PORT} accept'
 
 
 class HarnessError(RuntimeError):
@@ -342,6 +346,7 @@ def render_cloud_init(config: dict[str, Any], ssh_public_key: str) -> None:
     common = {
         "__SSH_USER__": config["vm"]["ssh_user"],
         "__SSH_PUBKEY__": ssh_public_key,
+        "__HARNESS_SSH_PORT__": str(HARNESS_SSH_PORT),
     }
     appliance = dict(common)
     appliance.update(
@@ -838,7 +843,7 @@ class Vm:
             forwards = ",".join(
                 f"hostfwd=tcp:127.0.0.1:{port}-:{guest}"
                 for port, guest in (
-                    (lan["hostfwd"]["ssh"], 22),
+                    (lan["hostfwd"]["ssh"], HARNESS_SSH_PORT),
                     (lan["hostfwd"]["frigate_internal"], 5000),
                     (lan["hostfwd"]["go2rtc"], 1984),
                     (lan["hostfwd"]["rtsp"], 8554),
@@ -1557,12 +1562,18 @@ INSTALL_ENABLED_UNITS = (
     "bittern-image-prewarm.service",
     "bittern-update.service",
     "bitternd.service",
+    "bittern-kiosk.service",
+    "bittern-console-login.service",
+    "bittern-console-login.path",
 )
 BITTERN_UNITS = (
     "bittern-first-boot.service",
     "bittern-image-prewarm.service",
     "bittern-update.service",
     "bitternd.service",
+    "bittern-kiosk.service",
+    "bittern-console-login.service",
+    "bittern-console-login.path",
     "bittern-frigate.service",
 )
 REBOOT_ENABLED_UNITS = INSTALL_ENABLED_UNITS
@@ -1595,17 +1606,18 @@ HARNESS_DNSMASQ_CONFIG = """# QEMU harness only: the genericcloud image runs sys
 # The rendered config sets port=0, but this lets dnsmasq start before apply.
 port=0
 """
-HARNESS_FIREWALL_SCRIPT = """#!/bin/sh
+HARNESS_FIREWALL_SCRIPT = f"""#!/bin/sh
 # QEMU harness management only. The rendered product table has no SSH accept
 # rule; this script adds one after nftables loads so the harness can keep
 # driving the guest across a reboot. The Bittern UI on 443 is a rendered rule.
-# This script never runs outside this harness.
+# The harness has its own sshd on {HARNESS_SSH_PORT}; the product ssh.service and
+# ssh.socket stay disabled. This script never runs outside this harness.
 set -eu
 if ! nft list table inet bittern >/dev/null 2>&1; then
     exit 0
 fi
 nft list chain inet bittern input 2>/dev/null | grep -q 'bittern-harness-ssh' ||
-    nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-harness-ssh"
+    nft insert rule inet bittern input iifname "lan0" tcp dport {HARNESS_SSH_PORT} accept comment "bittern-harness-ssh"
 """
 HARNESS_FIREWALL_DROPIN = """[Service]
 # QEMU harness management only; see /usr/local/sbin/bittern-harness-firewall.
@@ -1902,6 +1914,26 @@ def build_installer_payload(bittern: Path, bitternd: Path, launcher: Path) -> Pa
         / "bittern-image-prewarm.service",
         "bittern-update.service": ROOT / "agent" / "packaging" / "bittern-update.service",
         "bitternd.service": ROOT / "agent" / "packaging" / "bitternd.service",
+        "bittern-kiosk.service": ROOT / "agent" / "packaging" / "bittern-kiosk.service",
+        "bittern-console-login.service": ROOT
+        / "agent"
+        / "packaging"
+        / "bittern-console-login.service",
+        "bittern-console-login.path": ROOT
+        / "agent"
+        / "packaging"
+        / "bittern-console-login.path",
+        "bittern-kiosk-session.sh": ROOT / "packaging" / "bittern-kiosk-session.sh",
+        "bittern-kiosk.sysusers.conf": ROOT / "packaging" / "bittern-kiosk.sysusers.conf",
+        "bittern-kiosk.pam": ROOT / "packaging" / "bittern-kiosk.pam",
+        "bittern-kiosk.policy.json": ROOT / "packaging" / "bittern-kiosk.policy.json",
+        "bittern-admin.sysusers.conf": ROOT
+        / "packaging"
+        / "bittern-admin.sysusers.conf",
+        "bittern-admin.tmpfiles.conf": ROOT
+        / "packaging"
+        / "bittern-admin.tmpfiles.conf",
+        "bittern-admin.sudoers": ROOT / "packaging" / "bittern-admin.sudoers",
         "install.sh": ROOT / "packaging" / "install.sh",
         "cleanup.sh": ROOT / "packaging" / "cleanup.sh",
         "storage-setup.sh": ROOT / "packaging" / "storage-setup.sh",
@@ -1913,7 +1945,15 @@ def build_installer_payload(bittern: Path, bitternd: Path, launcher: Path) -> Pa
         shutil.copy2(source, destination)
         destination.chmod(
             0o755
-            if name in ("bittern", "bitternd", "bittern-launch", "install.sh", "cleanup.sh", "storage-setup.sh")
+            if name in (
+                "bittern",
+                "bitternd",
+                "bittern-launch",
+                "install.sh",
+                "cleanup.sh",
+                "storage-setup.sh",
+                "bittern-kiosk-session.sh",
+            )
             else 0o644
         )
         checksums.append(f"{hashlib.sha256(destination.read_bytes()).hexdigest()}  {name}\n")
@@ -2285,6 +2325,16 @@ class FirstbootScenario:
             raise HarnessError("installer package list does not name systemd-resolved")
         if "qrencode" not in output:
             raise HarnessError("installer package list does not name qrencode")
+        for package in (
+            "wireguard-tools",
+            "openssh-server",
+            "openssh-sftp-server",
+            "sudo",
+        ):
+            if package not in output:
+                raise HarnessError(
+                    f"installer package list does not name {package}"
+                )
         self.appliance.ssh("test -x /usr/bin/resolvectl", timeout=30)
         self.appliance.ssh(
             f'test "$(readlink {FIRSTBOOT_RESOLV_CONF})" = ../run/systemd/resolve/stub-resolv.conf',
@@ -2327,15 +2377,54 @@ class FirstbootScenario:
             "test -d /var/lib/bittern/media'",
             timeout=60,
         )
+        self.appliance.ssh(
+            "sudo -n sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+            "command -v cage >/dev/null; test -x /usr/bin/chromium; "
+            "test -u /usr/lib/chromium/chrome-sandbox; "
+            "test -f /usr/lib/x86_64-linux-gnu/security/pam_systemd.so; "
+            "test -f /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so; "
+            "getent passwd bittern-kiosk >/dev/null; "
+            "test \"$(getent passwd bittern-kiosk | cut -d: -f7)\" = /usr/sbin/nologin; "
+            "! systemctl is-enabled getty@tty1.service 2>/dev/null | grep -qx enabled; "
+            "! systemctl is-enabled getty@tty2.service 2>/dev/null | grep -qx enabled'",
+            timeout=60,
+        )
+        self.appliance.ssh(
+            "sudo -n sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+            "command -v wg >/dev/null; command -v sudo >/dev/null; "
+            "test -x /usr/sbin/sshd; test -x /usr/lib/openssh/sftp-server; "
+            "test -x /usr/bin/ssh-keygen; "
+            "getent passwd bittern-admin >/dev/null; "
+            "test \"$(getent passwd bittern-admin | cut -d: -f3)\" != 0; "
+            "test \"$(getent passwd bittern-admin | cut -d: -f6)\" = /home/bittern-admin; "
+            "test \"$(getent passwd bittern-admin | cut -d: -f7)\" = /bin/bash; "
+            "id -nG bittern-admin | tr \" \" \"\\n\" | grep -qx sudo; "
+            "shadow=$(getent shadow bittern-admin | cut -d: -f2); "
+            "case \"$shadow\" in !*|\\*) ;; *) exit 1;; esac; "
+            "test -d /home/bittern-admin; "
+            "test \"$(stat -c \"%a %U:%G\" /home/bittern-admin)\" = \"700 bittern-admin:bittern-admin\"; "
+            "test -d /etc/bittern/ssh; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:root\"; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/sudoers.d/bittern-admin)\" = \"440 root:root\"; "
+            "grep -qx \"bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL\" /etc/sudoers.d/bittern-admin; "
+            "visudo -cf /etc/sudoers.d/bittern-admin >/dev/null; "
+            "test -f /etc/ssh/ssh_host_ed25519_key; "
+            "test \"$(stat -c \"%a %u\" /etc/ssh/ssh_host_ed25519_key)\" = \"600 0\"; "
+            "! systemctl is-enabled ssh.service 2>/dev/null | grep -qx enabled; "
+            "! systemctl is-enabled ssh.socket 2>/dev/null | grep -qx enabled; "
+            "! systemctl is-active ssh.service 2>/dev/null | grep -Eqx \"active|activating\"; "
+            "! systemctl is-active ssh.socket 2>/dev/null | grep -Eqx \"active|activating\"'",
+            timeout=60,
+        )
         self.appliance.ssh("sudo -n docker info >/dev/null", timeout=60)
         return docker_version, compose_version
 
     def disable_baseline_enablement(self) -> dict[str, str]:
         # Reproduce a fresh Debian install where the payload cannot inherit an
         # enabled unit. `disable` removes the static wants symlink without
-        # stopping the running service, so SSH, networkd and the pre-apply
-        # services stay up. A runtime-enabled networkd is accepted because only
-        # the static enablement can survive a boot.
+        # stopping the running service, so the harness SSH (port 2222), networkd
+        # and the pre-apply services stay up. A runtime-enabled networkd is
+        # accepted because only the static enablement can survive a boot.
         for unit in BASELINE_UNITS:
             self.appliance.ssh(
                 f"sudo -n systemctl disable {unit} 2>/dev/null || true", timeout=60
@@ -2653,6 +2742,16 @@ class FirstbootScenario:
         self.appliance.ssh("sudo -n systemctl restart docker", timeout=90)
         self.appliance.ssh("sudo -n systemctl is-active --quiet docker", timeout=30)
         self.appliance.ssh("test ! -e /sys/class/net/docker0", timeout=30)
+        self.appliance.ssh(
+            "sudo -n sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+            "test \"$(getent passwd bittern-admin | cut -d: -f6)\" = /home/bittern-admin; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/sudoers.d/bittern-admin)\" = \"440 root:root\"; "
+            "visudo -cf /etc/sudoers.d/bittern-admin >/dev/null; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:root\"; "
+            "! systemctl is-enabled ssh.service 2>/dev/null | grep -qx enabled; "
+            "! systemctl is-enabled ssh.socket 2>/dev/null | grep -qx enabled'",
+            timeout=60,
+        )
         status = self.appliance.ssh(
             "sudo -n systemctl status docker --no-pager -l", timeout=60
         ).stdout
@@ -2707,6 +2806,11 @@ class FirstbootScenario:
                 f"$ systemctl is-active {' '.join(REBOOT_ACTIVE_UNITS)}\n"
                 f"{active.stdout}{active.stderr}"
             )
+        self.appliance.ssh(
+            "sudo -n sh -c '! systemctl is-enabled ssh.service 2>/dev/null | grep -qx enabled; "
+            "! systemctl is-enabled ssh.socket 2>/dev/null | grep -qx enabled'",
+            timeout=30,
+        )
         evidence = (
             f"$ systemctl is-enabled {' '.join(REBOOT_ENABLED_UNITS)}\n"
             f"{enabled.stdout}"

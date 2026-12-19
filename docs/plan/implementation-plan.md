@@ -10,11 +10,12 @@ implemented. The links at the end are the required reading.
 
 ## Current state
 
-- Repository skeleton, local checks, schema version 4 with the v1 to v2, v2 to v3 and v3 to v4
-  migrations, the BIT-004 QEMU harness, the BIT-005 Frigate fixture bundle, the BIT-003 Go renderer
-  library with golden tests, read-only hardware detection, a resumable apply transaction, first-boot
-  provisioning, a minimal `bittern` CLI with `detect`, `render`, `first-boot` and `setup-token`, the
-  BIT-006 read-only status daemon, and the BIT-007 first-run wizard and status page exist. The
+- Repository skeleton, local checks, schema version 6 with the v1 to v2, v2 to v3, v3 to v4,
+  v4 to v5 and v5 to v6 migrations, the BIT-004 QEMU harness, the BIT-005 Frigate fixture bundle,
+  the BIT-003 Go renderer library with golden tests, read-only hardware detection, a resumable apply
+  transaction, first-boot provisioning, a minimal `bittern` CLI with `detect`, `render`,
+  `first-boot` and `setup-token`, the BIT-006 read-only status daemon, and the BIT-007 first-run
+  wizard and status page exist. The
   renderer now emits Frigate `config.yml`, `compose.yaml` and `bittern-frigate.service` with golden
   coverage for CPU, POC, Hailo plus QSV, and no-camera cases. The QEMU fixture config and compose
   files are still hand-written; its firewall is the renderer golden plus the harness-only SSH rule,
@@ -57,6 +58,37 @@ implemented. The links at the end are the required reading.
   discovery, credentials, a reservation and a managed list in QEMU; the full ticket remains open,
   and the remaining ONVIF Media, stream, snapshot and re-probe evidence is a prerequisite for
   BIT-028.
+- Kiosk mode landed on 2026-12-19 under the accepted
+  [ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md); evidence is in
+  [the kiosk implementation note](../notes/2026-12-19-kiosk-mode-implementation.md). The loopback
+  TLS kiosk listener (`127.0.0.1:8443`), boot-state and server-side allowlist policy, separate
+  `bittern_kiosk_session` cookie, mouse-only on-screen keyboard, kiosk-only setup block, schema
+  version 5 `kiosk.idle_timeout` migration and `/ui/configuration` field, cage and Chromium tty1
+  session as the unprivileged `bittern-kiosk` user with certificate SPKI pin, and the authenticated
+  tty2 `bittern console-login` escape hatch are implemented. The Go, schema, packaging, cleanup and
+  opt-in browser suites cover them, and QEMU firstboot checks unit enablement, the kiosk account,
+  package prerequisites and the headless skip. Remaining work is HIL and QEMU display/input
+  verification (OQ-69, OQ-70), Tailscale SSH policy and lost-password recovery in OQ-68 (the OS
+  administrator and SSH model landed on 2026-12-19 under BIT-048), and a certificate refresh path
+  for devices with a pre-kiosk certificate (currently factory reset). No separate kiosk ticket is
+  scheduled.
+- WireGuard remote access and tunnel-only SSH landed on 2026-12-19 under
+  [ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md) and
+  [BIT-048](#bit-048-wireguard-remote-access-and-tunnel-only-ssh); evidence is in the
+  [implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md). Schema
+  version 6 adds the `remote_access` configuration and the v5 to v6 migration. The opt-in WireGuard
+  peer on `wg0` uses
+  policy table `51820`, keeps keys only in `/etc/bittern/secrets.yaml`, and has no boot dependency;
+  tunnel-only OpenSSH binds to the tunnel address for the root-equivalent `bittern-admin` account,
+  with web-managed root-owned authorized keys, fingerprints, fingerprint-only audit and an
+  nftables rule admitting TCP 22 only on `wg0`. The `wireguard-tools`, `openssh-server`,
+  `openssh-sftp-server` and `sudo` packages, account, sudoers and default-off SSH state are in the
+  installer and image package set. QEMU and HIL verification remain open
+  ([OQ-72](../open-questions.md#register)), and the factory-reset host-key regeneration and
+  authorized-key clearing helpers are not wired into the BIT-010 reset transaction yet. Because
+  packages, the OS account, sudoers, host keys and base system units are outside the app bundle
+  allowlist, existing devices need a new installer kit or `bittern-os` image, not an app-only
+  update; the future OS image update loop is the delivery path.
 - Backlog status on 2026-11-15: the near-term queue was reordered after the camera adoption POC
   slice, the camera wizard UX findings, the findings and principles process, and the status-page
   tickets. The apply operation view from BIT-014 landed on 2026-11-21. The status operation section,
@@ -319,8 +351,18 @@ a dependency order, not a promise that every item is parallel-safe; BIT-019 and 
 2026-11-17, and BIT-020 depended on BIT-019.
 The hidden dependencies that changed the order are BIT-014 to BIT-013 to BIT-009, BIT-031 to the
 BIT-010 support-bundle slice, BIT-028 to the remaining BIT-008 evidence and BIT-014, BIT-029 to
-BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode stays deferred under
-[OQ-25](../open-questions.md), and the interim path rationale is in
+BIT-021, BIT-025 and BIT-026 to BIT-012, and BIT-022 to BIT-015. Kiosk mode is accepted and
+implemented on 2026-12-19 ([ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md),
+[the kiosk implementation note](../notes/2026-12-19-kiosk-mode-implementation.md)); OQ-66, OQ-67 and
+OQ-71 are answered, OQ-68 remains partly open for Tailscale SSH policy and lost-administrator-password
+recovery, and OQ-69 and OQ-70 remain open for QEMU display/input and HIL. The `bittern-admin`
+tunnel-only SSH model for opt-in WireGuard remote access is implemented under
+[BIT-048](#bit-048-wireguard-remote-access-and-tunnel-only-ssh) and
+[ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md); the implementation landed on
+2026-12-19, see the
+[implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md); QEMU and HIL
+verification remain open in [OQ-72](../open-questions.md#register). The interim path rationale is
+in
 [the NVR and Tailscale note](../notes/2026-11-15-nvr-tailscale-interim-path.md).
 
 ### Open items (2026-11-22)
@@ -413,7 +455,7 @@ synchronisation is a new subsystem change and must use the same path, not a para
 | image | mkosi config that boots to a login prompt in QEMU with two NICs. |
 | agent/runtime | Status API contract plus a read-only stub that serves it. |
 | ui | Static first-run wizard covering status and the onboarding entry. |
-| remote access | Tailscale enrollment, tailnet-only Frigate UI, and audited enable and disable from the UI. |
+| remote access | Tailscale enrollment, tailnet-only Frigate UI, and audited enable and disable from the UI; opt-in WireGuard tunnel and tunnel-only SSH kit path (ADR 0050, BIT-048). |
 | nvr surfaces | Live view, event review, recording playback, and camera and detector settings in the Bittern UI. |
 | schema/templates | `appliance.yaml` schema v2, a four-camera example, a validator, and the v1 to v2 migration. |
 | network/firewall | nftables template, overlap detection and golden tests. |
@@ -1066,7 +1108,7 @@ mobile UI or an app.
   visible focus styles and keyboard order.
 - Cover the setup token QR and short code, login, wizard welcome, network, storage, camera, review
   and done, status and every status state, updates, logs, support, reset, and error pages. The
-  future kiosk reuses these pages rather than forking the templates.
+  kiosk reuses these pages rather than forking the templates.
 - Add a repeatable browser check, `make ui-browser-check` per
   [ADR 0025](../adr/0025-browser-check-for-the-responsive-ui.md), that loads every route at phone
   width, around 390 by 844, and at desktop width, at least 1280 by 800, fails on horizontal page
@@ -1708,6 +1750,104 @@ live verification path until the Bittern NVR surfaces land.
 **Depends on.** BIT-007, BIT-011, BIT-015, BIT-016, BIT-017, BIT-018, BIT-019, BIT-020. It follows
   the hardware Level 2 pass in the near-term queue. **Size.** M.
 
+### BIT-048 WireGuard remote access and tunnel-only SSH
+**Status.** Implemented on 2026-12-19 under
+[ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md) through the image and
+packaging slice (merged as `2f22e70`) and the core slice (merged as `faccee2`); evidence is in the
+[implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md). Automated
+schema, helper, render, apply, status, UI, packaging and cleanup tests cover the implementation
+contract. The ticket is not closed: QEMU and HIL verification remain open in
+[OQ-72](../open-questions.md#register), the
+factory-reset host-key regeneration and authorized-key clearing helpers are not wired into the
+BIT-010 reset transaction yet, and existing devices need a new kit or image for the OS pieces that
+an app-only update cannot deliver. The decision record is
+[the decision note](../notes/2026-12-19-wireguard-remote-access.md).
+**Evidence.** Schema v6 and v5 to v6 fixtures and golden migrations, `agent/internal/wireguard`
+paste-parser and validation tests, `agent/internal/wgctl` policy-table and stdin-only helper tests,
+`agent/internal/secrets` WireGuard tests, `agent/internal/sshkeys` key/fingerprint/audit/reset
+helper tests, `agent/internal/render/remote_access_test.go`,
+`agent/internal/apply/remote_access_test.go`, `agent/internal/status/remote_access_test.go`,
+`agent/internal/ui/remote_access_test.go`, `agent/cmd/bittern/wireguard_test.go`,
+`tests/schema/cases.json`, `tests/packaging/test_packaging.py`,
+`tests/cleanup/test_cleanup.py` and `tests/checks/unit_enablement.py`. The QEMU firstboot harness
+carries installer assertions for the packages, account, sudoers, authorized-keys directory, host
+keys and default-off SSH, but no QEMU or HIL run for this implementation is recorded yet.
+**Goal.** Add an opt-in self-hosted WireGuard tunnel with tunnel-only, key-only OpenSSH so an owner
+can transfer and install a beta kit without LAN SSH, while keeping Tailscale as the separate
+remote-access and support path and preserving local recovery.
+**Scope.**
+- Schema version 6 adds the `remote_access` configuration and a v5 to v6 migration. The public
+  WireGuard settings (enabled flag, tunnel address, peer public key, endpoint, allowed IPs,
+  persistent keepalive), SSH enabled flag and authorized public keys are schema fields; existing
+  and older documents migrate to disabled with no peer or keys. The WireGuard private key and
+  optional preshared key are not schema fields and live only in `/etc/bittern/secrets.yaml` at mode
+  0600. The UI and CLI keep reading older schema versions and the migration test ships with the
+  version.
+- Add the remote-access section to `/ui/configuration` under [ADR 0048](../adr/0048-owner-configuration-plane.md).
+  Support structured fields and/or a restricted `wg-quick` subset that accepts only safe interface
+  and peer settings. Reject `PostUp`, `PostDown`, `PreUp`, `PreDown`, `SaveConfig`, `DNS`, any
+  table or route override, default routes, and allowed IPs that overlap the LAN or camera subnets.
+  Validate keys, CIDRs and the endpoint (host or address and port). Keep the private and preshared
+  key fields write-only and never echo them after save. Manage authorized OpenSSH public keys from
+  the authenticated web console, validate each key, show its SHA-256 fingerprint, and show the SSH
+  host-key fingerprint. State in the UI copy that key possession is root-equivalent and that the
+  remote peer must route the appliance tunnel address. Cover the surface with the four-width
+  browser check and the no-JavaScript path.
+- Render and run WireGuard through `wireguard-tools` and a privileged runtime helper that reads the
+  secrets at service start. Never render, echo, log, show in status, put in a support bundle, pass
+  on a command line, or write to a temporary file the private key, preshared key, or key material.
+  Isolate routes with a dedicated policy routing table and rules (or fwmark equivalent) so `wg0`
+  never replaces the `lan0` default route and never joins `cam0`, recording traffic or local DNS.
+  Keep the tunnel unit optional: disabled or failed tunnel state must not block boot, recording,
+  network UI access or updates. Report WireGuard and SSH status and health without secrets.
+- Configure OpenSSH to listen only on the WireGuard interface or address when enabled. Never listen
+  on `lan0`, `cam0`, `tailscale0`, `0.0.0.0` or `::`. Disable password, keyboard-interactive and root
+  login; disable agent, X11 and TCP forwarding; enable SFTP; set `AllowUsers bittern-admin`. Create
+  the non-root account `bittern-admin` with `/bin/bash`, a home directory and the exact sudoers rule
+  `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`. Write the authoritative `authorized_keys` file root
+  owned and outside the account's write access with an atomic replace so key removal blocks new
+  sessions immediately. Generate host keys and show their fingerprint; factory reset removes and
+  regenerates them and clears authorized keys. Keep the kiosk and tty2 console escape hatch
+  independent of tunnel and SSH state.
+- Render nftables so TCP 22 is admitted on `wg0` only while the tunnel and SSH are enabled, with no
+  SSH accept rule on `lan0`, `cam0` or `tailscale0`, no forwarding between `wg0` and the LAN or
+  camera segment, and no other new inbound service on `wg0` in v1.
+- Add `wireguard-tools`, `openssh-server`, `openssh-sftp-server` and `sudo` to the installer kit and
+  `bittern-os` image. The installer/image creates the account, home, sudoers rule, root-owned
+  authorized-keys location and units, and disables the default OpenSSH listener until the owner
+  configures the tunnel. Update the cleanup script, reset path, package list and kit documentation.
+- Existing devices need a new installer kit or `bittern-os` image; an app-only bundle cannot carry
+  packages, the OS account, sudoers, host keys or base system units under
+  [ADR 0036](../adr/0036-update-bundles-deliver-subsystem-changes.md). Update the installer
+  compatibility floor and kit/release notes, and treat the future OS image update loop as the
+  delivery path.
+**Acceptance.**
+- Schema v6 and the v5 to v6 migration pass their fixtures, default existing documents to disabled,
+  and reject malformed or unsafe remote-access values.
+- The config screen validates keys, CIDRs and endpoints, rejects every forbidden directive and
+  unsafe route or DNS override, shows SSH key and host-key fingerprints, updates authorized keys
+  atomically, blocks a removed key on the next new session, and passes the four-width and
+  no-JavaScript checks.
+- The private key and optional preshared key appear only in `/etc/bittern/secrets.yaml` at mode
+  0600 and are absent from `appliance.yaml`, rendered files, logs, status, support bundle, process
+  listings and temporary files. Status and health report WireGuard and SSH state without secrets.
+- Route isolation keeps the `lan0` default route, `cam0`, DNS and recording working; a disabled,
+  misconfigured or failed tunnel does not block boot, recording, network UI or updates.
+- OpenSSH listens only on the WireGuard interface, has public-key-only auth, no root or password
+  login, no forwarding, working SFTP and `AllowUsers bittern-admin`; the account, home, `/bin/bash`
+  and NOPASSWD sudoers rule match the decision; factory reset regenerates host keys and clears keys.
+- The nftables golden admits TCP 22 on `wg0` only when enabled, has no LAN, camera or tailnet SSH
+  accept rule, no forwarding, and no other inbound service on `wg0`.
+- The installer and image are idempotent, create the packages, account, sudoers rule, host keys and
+  units, and leave no default OpenSSH listener before configuration.
+- QEMU and HIL verify the handshake behind NAT, listener and firewall boundaries, route isolation,
+  key removal, host-key reset, recovery paths, and the beta kit flow over SFTP with
+  `sudo ./install.sh --dry-run`, `sudo ./install.sh` and reboot. Do not mark this ticket done until
+  the evidence is recorded and OQ-72 is resolved.
+**Depends on.** BIT-007, BIT-011, BIT-016, BIT-020, BIT-026, BIT-032, [ADR 0048](../adr/0048-owner-configuration-plane.md),
+[ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md), and
+[ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md). **Size.** L.
+
 ### BIT-023 Live view
 **Status.** In progress. Slice 1a implements the single-camera page at `/ui/live/{camera}`, the
 authenticated MSE and HLS proxy, the snapshot fallback, the renderer `go2rtc.streams` block and
@@ -1842,8 +1982,9 @@ area validation, quality and capacity state, player isolation, QEMU or fixture p
 migration, the renderer, and firewall evidence.
 **Depends on.** BIT-008, BIT-020, BIT-022, ADR 0034, ADR 0037. **Size.** L.
 **Out of scope.** PTZ (BIT-027), audio (OQ-21), event review (BIT-024), recorded playback (BIT-025),
-  the gated advanced Frigate UI (OQ-38), the kiosk (OQ-25), moving Frigate detection to the sub
-  stream, and recorded quality changes.
+  the gated advanced Frigate UI (OQ-38), the kiosk surface (implemented separately under
+  [ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md)), moving Frigate detection
+  to the sub stream, and recorded quality changes.
 
 ### BIT-024 Event list and review
 **Status.** Revised 2026-12-14 by
@@ -1921,7 +2062,9 @@ remaining scope does not block this ticket. **Size.** M.
 the day picker, the rail, and the gap, degraded, out-of-range clamp, nothing-retained,
 media-unavailable and no-JavaScript states. Event clips, thumbnails from recordings, export, audio,
 full screen, a camera-scoped destination and the nearest-minute lookup remain. The browser cases are in
-`tests/browser/recordings.mjs`; the known limits are in the note. Design evidence:
+`tests/browser/recordings.mjs`; the known limits are in the note. The 2026-12-19 pass added the
+transient 1x/1.5x/2x Speed control and recorded the decode-starvation diagnosis in
+[the playback rate note](../notes/2026-12-19-recordings-playback-rate.md). Design evidence:
 [ADR 0043](../adr/0043-recorded-playback-uses-frigate-hls-through-the-agent.md),
 [ADR 0044](../adr/0044-recordings-is-one-wall-with-one-time-cursor.md), and
 [the slice note](../notes/2026-12-05-recordings-first-slice.md).
@@ -2073,9 +2216,12 @@ curated, reversible configuration destination, with no raw Frigate passthrough.
 - Notification secrets and camera credentials appear only in the secret store and never in rendered
   files, logs, status, or the support bundle. External notification channels are off by default.
 - The zone and mask editor is either backed by an accepted ADR that revisits ADR 0016 or is not
-  shipped; the ticket records which outcome applies. OQ-25 kiosk mode remains deferred.
+  shipped; the ticket records which outcome applies. Kiosk mode is implemented under the accepted
+  [ADR 0049](../adr/0049-kiosk-mode-authentication-and-boot-state.md) and remains outside this
+  ticket.
 - The plane and the camera pages pass the BIT-020 checks at phone and desktop widths and remain
-  keyboard usable. No new browser-facing listener or port is added beyond 443.
+  keyboard usable. No new network-facing browser listener or port is added beyond 443; the loopback
+  kiosk listener is the separate local listener from ADR 0049.
 - `make check` passes, with golden render, migration, apply, UI, and redaction tests.
 **Depends on.** BIT-008, BIT-012, BIT-014, BIT-020, and
 [ADR 0048](../adr/0048-owner-configuration-plane.md) for the plane (Accepted). **Size.** L.

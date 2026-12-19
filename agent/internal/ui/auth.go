@@ -13,6 +13,18 @@ func (h *handler) authenticate(next http.Handler) http.Handler {
 	if h.auth == nil {
 		return next
 	}
+	web := h.authenticateWeb(next)
+	kiosk := h.authenticateKiosk(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isKioskRequest(r) {
+			kiosk.ServeHTTP(w, r)
+			return
+		}
+		web.ServeHTTP(w, r)
+	})
+}
+
+func (h *handler) authenticateWeb(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, BasePath+"/static/") {
 			next.ServeHTTP(w, r)
@@ -170,7 +182,11 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	next := SafeNextOr(r.PostFormValue("next"), "")
 	if next == "" {
-		next = h.landingPath()
+		if isKioskRequest(r) {
+			next = resolveLanding(h.setupInitialized(), h.configuredCameraCount())
+		} else {
+			next = h.landingPath()
+		}
 	}
 	data := pageData{
 		Title:    "Sign in",
@@ -181,7 +197,13 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		data.Username = auth.AdministratorUsername
 	}
 
-	session, err := h.auth.Login(data.Username, r.PostFormValue("password"), r.RemoteAddr)
+	var session *auth.Session
+	var err error
+	if isKioskRequest(r) {
+		session, err = h.auth.LoginKiosk(data.Username, r.PostFormValue("password"), r.RemoteAddr, h.kioskIdleTimeout())
+	} else {
+		session, err = h.auth.Login(data.Username, r.PostFormValue("password"), r.RemoteAddr)
+	}
 	switch {
 	case errors.Is(err, auth.ErrRateLimited):
 		data.AuthError = "Too many attempts. Wait a few minutes and try again."
@@ -196,7 +218,11 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 	if previous := auth.SessionFromContext(r.Context()); previous != nil {
 		h.auth.Logout(previous)
 	}
-	h.auth.SetCookie(w, session)
+	if isKioskRequest(r) {
+		h.auth.SetKioskCookie(w, session)
+	} else {
+		h.auth.SetCookie(w, session)
+	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
@@ -209,7 +235,11 @@ func (h *handler) showSetup(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, BasePath+"/login", http.StatusSeeOther)
 		return
 	}
-	h.render(w, r, http.StatusOK, "setup", pageData{Title: "Set up Bittern"})
+	data := pageData{Title: "Set up Bittern"}
+	if isKioskRequest(r) {
+		data.SetupBlock = h.buildKioskSetupBlock(r)
+	}
+	h.render(w, r, http.StatusOK, "setup", data)
 }
 
 func (h *handler) setup(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +271,13 @@ func (h *handler) setup(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = r.PostFormValue("token")
 	}
-	session, err := h.auth.CompleteSetup(token, password, r.RemoteAddr)
+	var session *auth.Session
+	var err error
+	if isKioskRequest(r) {
+		session, err = h.auth.CompleteSetupKiosk(token, password, r.RemoteAddr, h.kioskIdleTimeout())
+	} else {
+		session, err = h.auth.CompleteSetup(token, password, r.RemoteAddr)
+	}
 	switch {
 	case errors.Is(err, auth.ErrRateLimited):
 		h.render(w, r, http.StatusTooManyRequests, "setup", pageData{
@@ -272,7 +308,11 @@ func (h *handler) setup(w http.ResponseWriter, r *http.Request) {
 	if previous := auth.SessionFromContext(r.Context()); previous != nil {
 		h.auth.Logout(previous)
 	}
-	h.auth.SetCookie(w, session)
+	if isKioskRequest(r) {
+		h.auth.SetKioskCookie(w, session)
+	} else {
+		h.auth.SetCookie(w, session)
+	}
 	http.Redirect(w, r, BasePath+"/wizard", http.StatusSeeOther)
 }
 
@@ -282,6 +322,11 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auth.Logout(auth.SessionFromContext(r.Context()))
+	if isKioskRequest(r) {
+		h.auth.ClearKioskCookie(w)
+		http.Redirect(w, r, h.kioskLandingPath(), http.StatusSeeOther)
+		return
+	}
 	h.auth.ClearCookie(w)
 	http.Redirect(w, r, BasePath+"/login", http.StatusSeeOther)
 }

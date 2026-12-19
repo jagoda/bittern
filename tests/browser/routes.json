@@ -167,6 +167,19 @@
     "route": "recordings",
     "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
     "flow": "auth",
+    "variant": "speed",
+    "actions": [
+      {
+        "action": "select",
+        "selector": "#recordings-speed",
+        "value": "2"
+      }
+    ]
+  },
+  {
+    "route": "recordings",
+    "path": "/ui/recordings?day=__PLAYBACK_RECORDED_DAY__&at=__PLAYBACK_PLAY_AT__",
+    "flow": "auth",
     "variant": "starved"
   },
   {

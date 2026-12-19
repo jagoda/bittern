@@ -303,6 +303,11 @@ func mockBooting(now time.Time) status.Document {
 				Present: false,
 				Errors:  []status.ValidationError{},
 			},
+			RemoteAccess: status.RemoteAccessSection{
+				State:                     status.SectionUnknown,
+				Interface:                 "wg0",
+				AuthorizedKeyFingerprints: []string{},
+			},
 			Time: mockTimeUnknown(now),
 			Render: status.RenderSection{
 				State:      status.SectionUnknown,
@@ -416,6 +421,8 @@ func mockBase(now time.Time) status.Document {
 	camAddress := "10.77.0.1/24"
 	carrier := true
 
+	handshake := now.Add(-time.Minute)
+	sshFingerprint := "SHA256:mock-host-key-fingerprint"
 	return status.Document{
 		Schema:      status.SchemaVersion,
 		GeneratedAt: now,
@@ -473,6 +480,22 @@ func mockBase(now time.Time) status.Document {
 			},
 			Updates: mockReadyUpdates(now),
 			Reset:   status.ResetSection{State: status.SectionUnknown},
+			RemoteAccess: status.RemoteAccessSection{
+				State:                     status.SectionOK,
+				WireGuardConfigured:       true,
+				WireGuardEnabled:          true,
+				Interface:                 "wg0",
+				InterfaceUp:               true,
+				LastHandshake:             &handshake,
+				PeerPublicKey:             "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+				Endpoint:                  "vpn.example.com:51820",
+				SSHConfigured:             true,
+				SSHEnabled:                true,
+				SSHTunnelListener:         true,
+				SSHHostKeyFingerprint:     sshFingerprint,
+				AuthorizedKeyCount:        1,
+				AuthorizedKeyFingerprints: []string{"SHA256:mKqU+0K8OhKmA8bBQi9Rz0Q5l7/g160hIP+rJYSTNj4"},
+			},
 			Cameras: status.CamerasSection{
 				State: status.SectionOK,
 				Items: []status.CameraSection{{

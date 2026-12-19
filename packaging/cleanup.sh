@@ -14,8 +14,15 @@
 set -eu
 # shellcheck shell=sh
 
-BITTERN_UNITS='bittern-first-boot.service bittern-image-prewarm.service bitternd.service bittern-frigate.service'
-BITTERN_BINARIES='/usr/bin/bittern /usr/bin/bitternd /usr/libexec/bittern/bittern-baseline /usr/libexec/bittern/bitternd /usr/libexec/bittern/bittern-update'
+BITTERN_UNITS='bittern-first-boot.service bittern-image-prewarm.service bitternd.service bittern-frigate.service bittern-wireguard.service bittern-kiosk.service bittern-console-login.service bittern-console-login.path'
+BITTERN_BINARIES='/usr/bin/bittern /usr/bin/bitternd /usr/libexec/bittern/bittern-baseline /usr/libexec/bittern/bitternd /usr/libexec/bittern/bittern-update /usr/libexec/bittern/bittern-kiosk-session'
+BITTERN_KIOSK_FILES='/usr/lib/sysusers.d/bittern-kiosk.conf /etc/pam.d/bittern-kiosk /etc/chromium/policies/managed/bittern-kiosk.json'
+BITTERN_ADMIN_USER='bittern-admin'
+BITTERN_ADMIN_HOME='/home/bittern-admin'
+BITTERN_ADMIN_FILES='/usr/lib/sysusers.d/bittern-admin.conf /usr/lib/tmpfiles.d/bittern-admin.conf /etc/sudoers.d/bittern-admin'
+BITTERN_SSHD_DIR='/etc/ssh/sshd_config.d'
+BITTERN_SSH_SERVICE_DROPIN_DIR='/etc/systemd/system/ssh.service.d'
+BITTERN_SSH_UNITS='ssh.service ssh.socket'
 BITTERN_DAEMON_JSON='{"iptables":false,"ip-forward":false,"bridge":"none"}'
 BITTERN_IMAGE_REPOSITORY='ghcr.io/blakeblackshear/frigate'
 NETWORK_RECOVERY_FILES='10-lan0.link 10-cam0.link 10-lan0.network 10-cam0.network'
@@ -209,6 +216,36 @@ known_dnsmasq_name() {
     return 1
 }
 
+account_present() {
+    _ap_file=$(root_path /etc/passwd)
+    [ -f "$_ap_file" ] || return 1
+    grep -q "^$1:" "$_ap_file" 2>/dev/null
+}
+
+group_present() {
+    _gp_file=$(root_path /etc/group)
+    [ -f "$_gp_file" ] || return 1
+    grep -q "^$1:" "$_gp_file" 2>/dev/null
+}
+
+known_sshd_name() {
+    case "$1" in
+        *bittern*.conf)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+known_ssh_service_dropin_name() {
+    case "$1" in
+        *bittern*.conf)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 unit_known() {
     _unit=$1
     for _base in /etc/systemd/system /run/systemd/system; do
@@ -221,7 +258,7 @@ unit_known() {
 
 unit_listed() {
     command -v systemctl >/dev/null 2>&1 || return 1
-    systemctl list-unit-files --no-legend --type=service "$1" 2>/dev/null |
+    systemctl list-unit-files --no-legend --type=service --type=path "$1" 2>/dev/null |
         grep -q "^$1" 2>/dev/null
 }
 
@@ -251,6 +288,57 @@ clean_state() {
             fail_check "$_path"
         fi
     done
+    for _file in $BITTERN_KIOSK_FILES; do
+        _path=$(root_path "$_file")
+        if path_exists "$_path"; then
+            fail_check "$_path"
+        fi
+    done
+    for _file in $BITTERN_ADMIN_FILES; do
+        _path=$(root_path "$_file")
+        if path_exists "$_path"; then
+            fail_check "$_path"
+        fi
+    done
+    if account_present "$BITTERN_ADMIN_USER"; then
+        fail_check "account $BITTERN_ADMIN_USER"
+    fi
+    if group_present "$BITTERN_ADMIN_USER"; then
+        fail_check "group $BITTERN_ADMIN_USER"
+    fi
+    _group_db=$(root_path /etc/group)
+    if [ -f "$_group_db" ] &&
+        grep -Eq "(^|[:,])$BITTERN_ADMIN_USER(,|$)" "$_group_db" 2>/dev/null; then
+        fail_check "group membership $BITTERN_ADMIN_USER"
+    fi
+    _admin_home=$(root_path "$BITTERN_ADMIN_HOME")
+    if path_exists "$_admin_home"; then
+        fail_check "$_admin_home"
+    fi
+    _sshd_dir=$(root_path "$BITTERN_SSHD_DIR")
+    if [ -d "$_sshd_dir" ] && [ ! -L "$_sshd_dir" ]; then
+        for _file in "$_sshd_dir"/*.conf; do
+            path_exists "$_file" || continue
+            if has_bittern_header "$_file" ||
+                known_sshd_name "${_file##*/}"; then
+                fail_check "$_file"
+            fi
+        done
+    fi
+    _ssh_service_dropin_dir=$(root_path "$BITTERN_SSH_SERVICE_DROPIN_DIR")
+    if [ -d "$_ssh_service_dropin_dir" ] && [ ! -L "$_ssh_service_dropin_dir" ]; then
+        for _file in "$_ssh_service_dropin_dir"/*.conf; do
+            path_exists "$_file" || continue
+            if has_bittern_header "$_file" ||
+                known_ssh_service_dropin_name "${_file##*/}"; then
+                fail_check "$_file"
+            fi
+        done
+    fi
+    _authorized_keys=$(root_path /etc/bittern/ssh/authorized_keys)
+    if path_exists "$_authorized_keys"; then
+        fail_check "$_authorized_keys"
+    fi
 
     _state=$(root_path /var/lib/bittern)
     if [ -d "$_state" ] && [ ! -L "$_state" ]; then
@@ -287,6 +375,21 @@ clean_state() {
         if path_exists "$_wants"; then
             fail_check "$_wants"
         fi
+    done
+    for _unit in $BITTERN_SSH_UNITS; do
+        unit_present "$_unit" || continue
+        _unit_state=$(systemctl is-enabled "$_unit" 2>/dev/null || true)
+        case "$_unit_state" in
+            enabled|enabled-runtime)
+                fail_check "unit $_unit enabled"
+                ;;
+        esac
+        _unit_active=$(systemctl is-active "$_unit" 2>/dev/null || true)
+        case "$_unit_active" in
+            active|activating|reloading)
+                fail_check "unit $_unit active"
+                ;;
+        esac
     done
 
     # The live generated network files are a documented exception. They carry
@@ -412,6 +515,13 @@ collect_units() {
             _changed=1
         fi
     done
+    for _unit in $BITTERN_SSH_UNITS; do
+        if unit_present "$_unit"; then
+            plan_line "stop and disable $_unit"
+            plan unit "$_unit"
+            _changed=1
+        fi
+    done
     if [ "$_changed" -eq 1 ]; then
         plan_line "reload the systemd manager configuration"
         plan daemon-reload
@@ -424,6 +534,91 @@ collect_binaries() {
         if path_exists "$_path"; then
             plan_line "remove binary $_path"
             plan remove "$_path"
+        fi
+    done
+}
+
+collect_kiosk_files() {
+    for _file in $BITTERN_KIOSK_FILES; do
+        _path=$(root_path "$_file")
+        if path_exists "$_path"; then
+            plan_line "remove kiosk configuration $_path"
+            plan remove "$_path"
+        fi
+    done
+}
+
+collect_admin() {
+    _admin_home=$(root_path "$BITTERN_ADMIN_HOME")
+    if path_exists "$_admin_home"; then
+        if path_is_mount "$_admin_home"; then
+            die "refusing to remove remote administrator home $_admin_home: it is a mount; unmount it first"
+        fi
+        if mount_below "$_admin_home"; then
+            die "refusing to remove remote administrator home $_admin_home: a filesystem is mounted below it"
+        fi
+    fi
+    for _file in $BITTERN_ADMIN_FILES; do
+        _path=$(root_path "$_file")
+        if path_exists "$_path"; then
+            plan_line "remove remote administration configuration $_path"
+            plan remove "$_path"
+        fi
+    done
+    if account_present "$BITTERN_ADMIN_USER" || group_present "$BITTERN_ADMIN_USER"; then
+        plan_line "remove the $BITTERN_ADMIN_USER account and its private group"
+        plan remove-account "$BITTERN_ADMIN_USER"
+    fi
+    if path_exists "$_admin_home"; then
+        plan_line "remove remote administrator home $_admin_home"
+        plan remove "$_admin_home"
+    fi
+}
+
+collect_sshd_config() {
+    _sshd_dir=$(root_path "$BITTERN_SSHD_DIR")
+    [ -d "$_sshd_dir" ] || return 0
+    if [ -L "$_sshd_dir" ]; then
+        warn "ownership not established for symlink $_sshd_dir; leaving it"
+        return 0
+    fi
+    for _file in "$_sshd_dir"/*.conf; do
+        path_exists "$_file" || continue
+        _base=${_file##*/}
+        if [ -L "$_file" ]; then
+            if known_sshd_name "$_base"; then
+                plan_line "remove known Bittern sshd drop-in symlink $_file"
+                plan remove-ssh "$_file"
+            else
+                warn "ownership not established for sshd config symlink $_file; leaving it"
+            fi
+        elif known_sshd_name "$_base" || has_bittern_header "$_file"; then
+            plan_line "remove Bittern sshd configuration $_file"
+            plan remove-ssh "$_file"
+        fi
+    done
+}
+
+collect_ssh_service_dropin() {
+    _dropin_dir=$(root_path "$BITTERN_SSH_SERVICE_DROPIN_DIR")
+    [ -d "$_dropin_dir" ] || return 0
+    if [ -L "$_dropin_dir" ]; then
+        warn "ownership not established for symlink $_dropin_dir; leaving it"
+        return 0
+    fi
+    for _file in "$_dropin_dir"/*.conf; do
+        path_exists "$_file" || continue
+        _base=${_file##*/}
+        if [ -L "$_file" ]; then
+            if known_ssh_service_dropin_name "$_base"; then
+                plan_line "remove known Bittern ssh.service drop-in symlink $_file"
+                plan remove-ssh-service-dropin "$_file"
+            else
+                warn "ownership not established for ssh.service drop-in symlink $_file; leaving it"
+            fi
+        elif known_ssh_service_dropin_name "$_base" || has_bittern_header "$_file"; then
+            plan_line "remove Bittern ssh.service drop-in $_file"
+            plan remove-ssh-service-dropin "$_file"
         fi
     done
 }
@@ -457,7 +652,7 @@ collect_docker() {
 collect_config() {
     _config=$(root_path /etc/bittern)
     if path_exists "$_config"; then
-        plan_line "remove configuration, secrets, TLS material and generated config $_config"
+        plan_line "remove configuration, secrets, TLS material, generated config and SSH authorized keys $_config"
         plan remove "$_config"
     fi
 }
@@ -680,6 +875,10 @@ collect_plan() {
     : > "$PLAN_FILE"
     collect_units
     collect_binaries
+    collect_kiosk_files
+    collect_admin
+    collect_ssh_service_dropin
+    collect_sshd_config
     collect_docker
     collect_config
     collect_media
@@ -766,6 +965,136 @@ remove_dnsmasq_file() {
         return 0
     fi
     remove_path "$_path"
+}
+
+remove_ssh_file() {
+    _path=$1
+    _base=${_path##*/}
+    if [ -L "$_path" ]; then
+        known_sshd_name "$_base" || {
+            warn "ownership changed for $_path; leaving it"
+            return 0
+        }
+    elif ! known_sshd_name "$_base" && ! has_bittern_header "$_path"; then
+        warn "ownership changed for $_path; leaving it"
+        return 0
+    fi
+    remove_path "$_path"
+}
+
+remove_ssh_service_dropin_file() {
+    _path=$1
+    _base=${_path##*/}
+    if [ -L "$_path" ]; then
+        known_ssh_service_dropin_name "$_base" || {
+            warn "ownership changed for $_path; leaving it"
+            return 0
+        }
+    elif ! known_ssh_service_dropin_name "$_base" && ! has_bittern_header "$_path"; then
+        warn "ownership changed for $_path; leaving it"
+        return 0
+    fi
+    remove_path "$_path"
+}
+
+remove_test_root_account_db() {
+    _rtd_db=$1
+    _rtd_user=$2
+    _rtd_file=$(root_path "/etc/$_rtd_db")
+    [ -f "$_rtd_file" ] && [ ! -L "$_rtd_file" ] || return 0
+    _rtd_tmp=$(mktemp "${_rtd_file}.bittern-cleanup.XXXXXX") ||
+        die "could not create a temporary file for $_rtd_file"
+    if [ "$_rtd_db" = group ] || [ "$_rtd_db" = gshadow ]; then
+        awk -F: -v OFS=: -v user="$_rtd_user" -v db="$_rtd_db" '
+            $1 == user { next }
+            {
+                first = (db == "gshadow") ? 3 : 4
+                for (field = first; field <= 4; field++) {
+                    out = ""
+                    n = split($field, members, ",")
+                    for (i = 1; i <= n; i++) {
+                        if (members[i] != "" && members[i] != user) {
+                            out = out (out == "" ? "" : ",") members[i]
+                        }
+                    }
+                    $field = out
+                }
+                print
+            }
+        ' "$_rtd_file" > "$_rtd_tmp" || {
+            rm -f "$_rtd_tmp"
+            die "could not update $_rtd_file"
+        }
+    else
+        awk -F: -v user="$_rtd_user" '$1 != user { print }' "$_rtd_file" > "$_rtd_tmp" || {
+            rm -f "$_rtd_tmp"
+            die "could not update $_rtd_file"
+        }
+    fi
+    chmod --reference="$_rtd_file" "$_rtd_tmp" 2>/dev/null || true
+    chown --reference="$_rtd_file" "$_rtd_tmp" 2>/dev/null || true
+    mv -f "$_rtd_tmp" "$_rtd_file" || {
+        rm -f "$_rtd_tmp"
+        die "could not replace $_rtd_file"
+    }
+}
+
+remove_account() {
+    _ra_user=$1
+    _ra_userdel=$(command -v userdel 2>/dev/null || true)
+    if [ "$ROOT" != / ]; then
+        case "$_ra_userdel" in
+            ""|/usr/sbin/userdel|/sbin/userdel|/usr/bin/userdel|/bin/userdel)
+                if account_present "$_ra_user"; then
+                    log "+ remove $_ra_user from $ROOT/etc/passwd and $ROOT/etc/shadow (test root)"
+                    if [ "$DRY_RUN" -eq 0 ]; then
+                        remove_test_root_account_db passwd "$_ra_user"
+                        remove_test_root_account_db shadow "$_ra_user"
+                    fi
+                fi
+                if group_present "$_ra_user"; then
+                    log "+ remove group $_ra_user from $ROOT/etc/group (test root)"
+                else
+                    log "+ remove $_ra_user memberships from $ROOT/etc/group (test root)"
+                fi
+                if [ "$DRY_RUN" -eq 0 ]; then
+                    remove_test_root_account_db group "$_ra_user"
+                    remove_test_root_account_db gshadow "$_ra_user"
+                fi
+                return 0
+                ;;
+        esac
+    fi
+    if account_present "$_ra_user"; then
+        case "$_ra_userdel" in
+            "")
+                die "userdel is required to remove the $_ra_user account"
+                ;;
+            /*)
+                log "+ userdel $_ra_user"
+                if [ "$DRY_RUN" -eq 0 ]; then
+                    "$_ra_userdel" "$_ra_user" ||
+                        die "could not remove the $_ra_user account; cleanup is incomplete"
+                fi
+                ;;
+        esac
+    fi
+    if group_present "$_ra_user"; then
+        _ra_groupdel=$(command -v groupdel 2>/dev/null || true)
+        if [ -n "$_ra_groupdel" ]; then
+            log "+ groupdel $_ra_user"
+            if [ "$DRY_RUN" -eq 0 ]; then
+                "$_ra_groupdel" "$_ra_user" ||
+                    warn "could not remove group $_ra_user; remove it by hand if it is no longer used"
+            fi
+        else
+            warn "groupdel is not available; group $_ra_user was left in place"
+        fi
+    fi
+    if [ "$ROOT" != / ] && [ "$DRY_RUN" -eq 0 ]; then
+        remove_test_root_account_db group "$_ra_user"
+        remove_test_root_account_db gshadow "$_ra_user"
+    fi
 }
 
 remove_conffile() {
@@ -972,6 +1301,15 @@ execute_plan() {
             remove)
                 remove_path "$_value"
                 ;;
+            remove-ssh)
+                remove_ssh_file "$_value"
+                ;;
+            remove-ssh-service-dropin)
+                remove_ssh_service_dropin_file "$_value"
+                ;;
+            remove-account)
+                remove_account "$_value"
+                ;;
             remove-empty-dir)
                 if [ -d "$_value" ] && [ ! -L "$_value" ]; then
                     log "+ rmdir $_value (if empty)"
@@ -1031,9 +1369,9 @@ execute_plan() {
 
 clean_state_summary() {
     if [ "$PURGE_NETWORK" -eq 1 ]; then
-        printf '%s' "no Bittern units, /etc/bittern, state except media, inet bittern table, Frigate container, generated network files, daemon.json, or setup token"
+        printf '%s' "no Bittern units, bittern-admin account or sudoers, Bittern sshd and ssh.service drop-ins, /etc/bittern including authorized keys, state except media, inet bittern table, Frigate container, generated network files, daemon.json, or setup token; ssh.service and ssh.socket are disabled"
     else
-        printf '%s' "no Bittern units, /etc/bittern, state except media, inet bittern table, Frigate container, daemon.json, or setup token; live generated network files are kept as the documented exception"
+        printf '%s' "no Bittern units, bittern-admin account or sudoers, Bittern sshd and ssh.service drop-ins, /etc/bittern including authorized keys, state except media, inet bittern table, Frigate container, daemon.json, or setup token; ssh.service and ssh.socket are disabled; live generated network files are kept as the documented exception"
     fi
 }
 

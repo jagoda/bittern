@@ -43,13 +43,13 @@ var uiRoutes = []route{
 	{
 		Name: "root", Method: http.MethodGet, Pattern: "/ui", Auth: true, Status: http.StatusSeeOther,
 		Handler: routeHandler(func(h *handler, w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, h.landingPath(), http.StatusSeeOther)
+			http.Redirect(w, r, h.landingPathFor(r), http.StatusSeeOther)
 		}),
 	},
 	{
 		Name: "root-slash", Method: http.MethodGet, Pattern: "/ui/{$}", Auth: true, Status: http.StatusSeeOther,
 		Handler: routeHandler(func(h *handler, w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, h.landingPath(), http.StatusSeeOther)
+			http.Redirect(w, r, h.landingPathFor(r), http.StatusSeeOther)
 		}),
 	},
 	{
@@ -233,6 +233,16 @@ var uiRoutes = []route{
 		Auth: true, Status: http.StatusUnprocessableEntity, Handler: routeHandler((*handler).submitConfiguration),
 	},
 	{
+		Name: "configuration-ssh-key-add", Method: http.MethodPost, Pattern: "/ui/configuration/ssh-keys",
+		Template: "configuration", Auth: true, Status: http.StatusUnprocessableEntity,
+		Handler: routeHandler((*handler).addSSHKey),
+	},
+	{
+		Name: "configuration-ssh-key-remove", Method: http.MethodPost, Pattern: "/ui/configuration/ssh-keys/remove",
+		Template: "configuration", Auth: true, Status: http.StatusUnprocessableEntity,
+		Handler: routeHandler((*handler).removeSSHKey),
+	},
+	{
 		Name: "status", Method: http.MethodGet, Pattern: "/ui/status", Template: "status",
 		Auth: true, Responsive: true, Status: http.StatusOK, Handler: routeHandler((*handler).showStatus),
 	},
@@ -269,6 +279,10 @@ var uiRoutes = []route{
 	{
 		Name: "status-updates-fragment", Method: http.MethodGet, Pattern: "/ui/status/updates/fragment", Template: "update-card-fragment",
 		Auth: true, Status: http.StatusOK, Handler: routeHandler((*handler).showUpdateFragment),
+	},
+	{
+		Name: "kiosk-session", Method: http.MethodGet, Pattern: "/ui/kiosk/session", Status: http.StatusOK,
+		Handler: routeHandler((*handler).showKioskSession),
 	},
 	{
 		Name: "static", Method: http.MethodGet, Pattern: "/ui/static/", Status: http.StatusOK,

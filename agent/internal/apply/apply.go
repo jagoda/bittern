@@ -244,6 +244,14 @@ func apply(cfg *config.Config, options Options, redactor, secretRedactor *redact
 	if err != nil {
 		return Result{}, err
 	}
+	wgValues, err := validateRemoteAccessSecrets(cfg, secretsPath)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(wgValues) > 0 {
+		redactor.Add(wgValues...)
+		secretRedactor.Add(wgValues...)
+	}
 	manifest, steps, err := buildApplyPlan(cfg, options, secretRedactor, generation, previousManifest, rendered)
 	if err != nil {
 		return Result{}, err
@@ -1056,6 +1064,12 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		}
 	}
 
+	for _, unit := range options.ForceRestartUnits {
+		if currentUnits[unit] {
+			changedUnits[unit] = true
+		}
+	}
+
 	var removals []Step
 	managedRemoved := make(map[string]bool)
 	for _, record := range previous.Files {
@@ -1399,6 +1413,10 @@ func sortUnits(units []string) {
 			return 10
 		case "nftables.service":
 			return 20
+		case "bittern-wireguard.service":
+			return 25
+		case "ssh.service":
+			return 26
 		case "dnsmasq.service":
 			return 30
 		case "chrony.service":

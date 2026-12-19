@@ -15,6 +15,7 @@ import (
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/render"
+	"bittern.invalid/agent/internal/sshkeys"
 	"bittern.invalid/agent/internal/update"
 )
 
@@ -79,6 +80,9 @@ func New(configPath string, options Options) *Builder {
 	}
 	if probes.Reset == nil {
 		probes.Reset = defaults.Reset
+	}
+	if probes.RemoteAccess == nil {
+		probes.RemoteAccess = defaults.RemoteAccess
 	}
 
 	redactor := options.Redactor
@@ -194,6 +198,7 @@ func (b *Builder) Build(ctx context.Context) Document {
 	document.Sections.Network = b.buildNetwork(ctx, &reasons)
 	document.Sections.Updates = buildUpdates(b.probes.Updates.Probe(ctx))
 	document.Sections.Reset = buildReset(b.probes.Reset.Probe(ctx))
+	document.Sections.RemoteAccess = b.buildRemoteAccess(configObservation.Config, ctx)
 	document.Sections.Hardware = b.buildHardware(ctx)
 
 	document.State, document.Reason = b.aggregate(document.Sections, reasons)
@@ -610,6 +615,57 @@ func (b *Builder) buildHardware(ctx context.Context) *HardwareSection {
 	}
 }
 
+func (b *Builder) buildRemoteAccess(cfg *config.Config, ctx context.Context) RemoteAccessSection {
+	section := RemoteAccessSection{
+		State:                     SectionUnknown,
+		Interface:                 "wg0",
+		AuthorizedKeyFingerprints: []string{},
+	}
+	if cfg == nil {
+		return section
+	}
+	wg := cfg.RemoteAccess.WireGuard
+	ssh := cfg.RemoteAccess.SSH
+	observation := b.probes.RemoteAccess.Probe(ctx, cfg)
+	summary := sshkeys.SummarizeAuthorizedKeys(ssh.AuthorizedKeys)
+	section.WireGuardConfigured = wg.Configured()
+	section.WireGuardEnabled = wg.Enabled
+	section.InterfaceUp = observation.InterfaceUp
+	section.LastHandshake = observation.LastHandshake
+	section.PeerPublicKey = wg.PeerPublicKeyValue()
+	section.Endpoint = wg.EndpointValue()
+	section.LastError = observation.WireGuardError
+	section.SSHConfigured = ssh.Enabled && wg.Enabled
+	section.SSHEnabled = ssh.Enabled
+	section.SSHTunnelListener = observation.SSHListener
+	section.SSHHostKeyFingerprint = observation.HostKeyFingerprint
+	section.AuthorizedKeyCount = summary.Count
+	section.AuthorizedKeyFingerprints = append([]string{}, summary.Fingerprints...)
+	if len(section.AuthorizedKeyFingerprints) == 0 {
+		section.AuthorizedKeyFingerprints = []string{}
+	}
+	section.State = SectionOK
+	if !wg.Enabled && !ssh.Enabled {
+		return section
+	}
+	if wg.Enabled && (!observation.InterfaceUp || observation.WireGuardError != "") {
+		section.State = SectionDegraded
+		if section.LastError == "" {
+			section.LastError = "the WireGuard interface is not up"
+		}
+	}
+	if ssh.Enabled && wg.Enabled && !observation.SSHListener {
+		section.State = SectionDegraded
+		if observation.SSHError != "" {
+			if section.LastError != "" {
+				section.LastError += "; "
+			}
+			section.LastError += observation.SSHError
+		}
+	}
+	return section
+}
+
 func (b *Builder) aggregate(sections Sections, reasons []string) (State, string) {
 	b.mu.RLock()
 	phase, phaseReason := b.phase, b.phaseReason
@@ -669,6 +725,13 @@ func (b *Builder) redactDocument(document *Document) {
 		entry := &document.Sections.Render.Validation[index]
 		entry.Name = redactor.String(entry.Name)
 		entry.Message = redactor.String(entry.Message)
+	}
+	document.Sections.RemoteAccess.LastError = redactor.String(document.Sections.RemoteAccess.LastError)
+	document.Sections.RemoteAccess.PeerPublicKey = redactor.String(document.Sections.RemoteAccess.PeerPublicKey)
+	document.Sections.RemoteAccess.Endpoint = redactor.String(document.Sections.RemoteAccess.Endpoint)
+	document.Sections.RemoteAccess.SSHHostKeyFingerprint = redactor.String(document.Sections.RemoteAccess.SSHHostKeyFingerprint)
+	for index := range document.Sections.RemoteAccess.AuthorizedKeyFingerprints {
+		document.Sections.RemoteAccess.AuthorizedKeyFingerprints[index] = redactor.String(document.Sections.RemoteAccess.AuthorizedKeyFingerprints[index])
 	}
 	document.Sections.Time.LastError = redactor.String(document.Sections.Time.LastError)
 	if document.Sections.Time.Source != nil {

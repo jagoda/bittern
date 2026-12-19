@@ -37,6 +37,7 @@ const (
 	CheckNft     = "nft"
 	CheckDnsmasq = "dnsmasq"
 	CheckChrony  = "chrony"
+	CheckSSH     = "sshd"
 	CheckFrigate = "frigate"
 )
 
@@ -355,18 +356,21 @@ type State struct {
 // Options configures one apply. A zero StateRoot, LiveRoot, System, Render,
 // Clock or Logger uses a production default.
 type Options struct {
-	StateRoot   string
-	LiveRoot    string
-	System      System
-	Render      func(*config.Config) ([]render.File, error)
-	ExtraFiles  []InputFile
-	Targets     []Target
-	Health      []Probe
-	Now         func() time.Time
-	Logger      Logger
-	Secrets     []string
-	SecretsPath string
-	LogValues   []string
+	StateRoot  string
+	LiveRoot   string
+	System     System
+	Render     func(*config.Config) ([]render.File, error)
+	ExtraFiles []InputFile
+	Targets    []Target
+	Health     []Probe
+	// ForceRestartUnits marks units whose runtime inputs changed outside the
+	// rendered files (for example a WireGuard key rotation in secrets.yaml).
+	ForceRestartUnits []string
+	Now               func() time.Time
+	Logger            Logger
+	Secrets           []string
+	SecretsPath       string
+	LogValues         []string
 
 	// BeforeStep is a test seam. Returning ErrPowerLoss stops the process
 	// model without rolling back or marking the current step complete.

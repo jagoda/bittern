@@ -25,13 +25,27 @@ const SetupTokenFilename = "setup-token"
 // in the operator's console block for the short lifetime and is never written
 // here.
 type Document struct {
-	SchemaVersion         int      `yaml:"schema_version"`
-	Identity              Identity `yaml:"identity"`
-	AdminPassword         string   `yaml:"admin_password,omitempty"`
-	SetupToken            string   `yaml:"setup_token,omitempty"`
-	SetupShortCodeHash    string   `yaml:"setup_short_code_hash,omitempty"`
-	SetupShortCodeExpires string   `yaml:"setup_short_code_expires_at,omitempty"`
-	TLS                   TLS      `yaml:"tls"`
+	SchemaVersion         int           `yaml:"schema_version"`
+	Identity              Identity      `yaml:"identity"`
+	AdminPassword         string        `yaml:"admin_password,omitempty"`
+	SetupToken            string        `yaml:"setup_token,omitempty"`
+	SetupShortCodeHash    string        `yaml:"setup_short_code_hash,omitempty"`
+	SetupShortCodeExpires string        `yaml:"setup_short_code_expires_at,omitempty"`
+	TLS                   TLS           `yaml:"tls"`
+	RemoteAccess          *RemoteAccess `yaml:"remote_access,omitempty"`
+}
+
+// RemoteAccess holds the WireGuard secrets for the opt-in tunnel. The
+// appliance.yaml file never carries these values.
+type RemoteAccess struct {
+	WireGuard WireGuardSecrets `yaml:"wireguard,omitempty"`
+}
+
+// WireGuardSecrets holds the interface private key and optional preshared
+// key. They are read only by the privileged runtime helper.
+type WireGuardSecrets struct {
+	PrivateKey   string `yaml:"private_key,omitempty"`
+	PresharedKey string `yaml:"preshared_key,omitempty"`
 }
 
 // Identity ties the generated secrets to the appliance identity record.
@@ -59,7 +73,27 @@ func Load(path string) (Document, error) {
 
 // Values returns every generated secret for registration with a redactor.
 func (d Document) Values() []string {
-	return []string{d.AdminPassword, d.SetupToken, d.TLS.PrivateKeyPEM}
+	values := []string{d.AdminPassword, d.SetupToken, d.TLS.PrivateKeyPEM}
+	if d.RemoteAccess != nil {
+		values = append(values, d.RemoteAccess.WireGuard.PrivateKey, d.RemoteAccess.WireGuard.PresharedKey)
+	}
+	return values
+}
+
+// WireGuardPrivateKey returns the stored WireGuard private key or empty.
+func (d Document) WireGuardPrivateKey() string {
+	if d.RemoteAccess == nil {
+		return ""
+	}
+	return d.RemoteAccess.WireGuard.PrivateKey
+}
+
+// WireGuardPresharedKey returns the stored optional preshared key or empty.
+func (d Document) WireGuardPresharedKey() string {
+	if d.RemoteAccess == nil {
+		return ""
+	}
+	return d.RemoteAccess.WireGuard.PresharedKey
 }
 
 // Save writes the document atomically with mode 0600.

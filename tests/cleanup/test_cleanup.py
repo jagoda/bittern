@@ -142,6 +142,39 @@ if "down" in sys.argv[1:]:
 sys.exit(0)
 """
 
+FAKE_USERDEL = """#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["BITTERN_FAKE_ROOT"])
+with (root / "fake-command.log").open("a", encoding="utf-8") as log:
+    log.write("userdel " + " ".join(sys.argv[1:]) + "\\n")
+user = sys.argv[-1]
+for name in ("passwd", "shadow"):
+    path = root / "etc" / name
+    if path.exists():
+        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith(user + ":")]
+        path.write_text("\\n".join(lines) + ("\\n" if lines else ""), encoding="utf-8")
+sys.exit(0)
+"""
+
+FAKE_GROUPDEL = """#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["BITTERN_FAKE_ROOT"])
+with (root / "fake-command.log").open("a", encoding="utf-8") as log:
+    log.write("groupdel " + " ".join(sys.argv[1:]) + "\\n")
+group = sys.argv[-1]
+path = root / "etc" / "group"
+if path.exists():
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if not line.startswith(group + ":")]
+    path.write_text("\\n".join(lines) + ("\\n" if lines else ""), encoding="utf-8")
+sys.exit(0)
+"""
+
 
 class CleanupTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -156,6 +189,8 @@ class CleanupTest(unittest.TestCase):
         self.write_fake("apt-get", FAKE_APT)
         self.write_fake("docker", FAKE_DOCKER)
         self.write_fake("docker-compose", FAKE_DOCKER_COMPOSE)
+        self.write_fake("userdel", FAKE_USERDEL)
+        self.write_fake("groupdel", FAKE_GROUPDEL)
         self.populate()
 
     def tearDown(self) -> None:
@@ -182,6 +217,10 @@ class CleanupTest(unittest.TestCase):
             "bittern-image-prewarm.service",
             "bitternd.service",
             "bittern-frigate.service",
+            "bittern-wireguard.service",
+            "bittern-kiosk.service",
+            "bittern-console-login.service",
+            "bittern-console-login.path",
         ):
             self.write(f"/etc/systemd/system/{unit}", "[Service]\nExecStart=/bin/true\n")
         self.write(
@@ -197,10 +236,60 @@ class CleanupTest(unittest.TestCase):
         self.write("/usr/libexec/bittern/bittern-baseline", "binary\n", 0o755)
         self.write("/usr/libexec/bittern/bitternd", "binary\n", 0o755)
         self.write("/usr/libexec/bittern/bittern-update", "binary\n", 0o755)
+        self.write("/usr/libexec/bittern/bittern-kiosk-session", "binary\n", 0o755)
+        self.write("/usr/lib/sysusers.d/bittern-kiosk.conf", "u bittern-kiosk\n")
+        self.write("/etc/pam.d/bittern-kiosk", "session required pam_systemd.so\n")
+        self.write(
+            "/etc/chromium/policies/managed/bittern-kiosk.json",
+            '{"DownloadRestrictions": 3}\n',
+        )
+        self.write("/usr/lib/sysusers.d/bittern-admin.conf", "u bittern-admin\n")
+        self.write("/usr/lib/tmpfiles.d/bittern-admin.conf", "d /home/bittern-admin 0700\n")
+        self.write(
+            "/etc/sudoers.d/bittern-admin",
+            "bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL\n",
+            0o440,
+        )
+        self.write(
+            "/etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\n"
+            "bittern-admin:x:1000:1000:Bittern remote administrator:/home/bittern-admin:/bin/bash\n",
+        )
+        self.write("/etc/shadow", "root:*:1:0:99999:7:::\nbittern-admin:!:1:0:99999:7:::\n", 0o600)
+        self.write("/etc/group", "root:x:0:\nsudo:x:27:bittern-admin\nbittern-admin:x:1000:\n")
+        self.write(
+            "/home/bittern-admin/.ssh/authorized_keys",
+            "ssh-ed25519 AAAATESTKEY harness-fixture\n",
+            0o600,
+        )
+        self.write(
+            "/etc/ssh/sshd_config.d/00-bittern-remote-access.conf",
+            HEADER + "Port 22\nPasswordAuthentication no\nPermitRootLogin no\n",
+        )
+        self.write(
+            "/etc/ssh/sshd_config.d/20-local.conf",
+            "# local administrator setting\nMaxAuthTries 4\n",
+        )
+        self.write(
+            "/etc/systemd/system/ssh.service.d/bittern-remote-access.conf",
+            HEADER + "[Unit]\nRequires=bittern-wireguard.service\n",
+        )
+        self.write(
+            "/etc/systemd/system/ssh.service.d/20-local.conf",
+            "# local ssh.service drop-in\n",
+        )
+        self.write("/etc/ssh/ssh_host_ed25519_key", "fixture-host-key\n", 0o600)
+        self.write("/etc/ssh/ssh_host_ed25519_key.pub", "ssh-ed25519 AAAAHOSTKEY\n")
+        self.write("/etc/systemd/system/ssh.service", "[Service]\nExecStart=/bin/true\n")
+        self.write("/etc/systemd/system/ssh.socket", "[Socket]\nListenStream=22\n")
 
         self.write("/etc/bittern/appliance.yaml", "schema_version: 2\n")
         self.write("/etc/bittern/secrets.yaml", f"setup_token: {SECRET}\n", 0o600)
         self.write("/etc/bittern/tls/server.crt", "certificate\n")
+        self.write(
+            "/etc/bittern/ssh/authorized_keys",
+            "ssh-ed25519 AAAATESTKEY owner@test\n",
+        )
 
         self.write("/var/lib/bittern/first-boot.json", "{}\n")
         self.write("/var/lib/bittern/identity.json", "{}\n")
@@ -323,6 +412,71 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(manual.exists())
         self.assertFalse(self.path("/etc/dnsmasq.d/bittern-reservation.conf").exists())
 
+    def test_plan_removes_admin_sudoers_and_sshd_state(self) -> None:
+        result = self.run_cleanup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stdout = result.stdout
+        for path in (
+            "/etc/sudoers.d/bittern-admin",
+            "/usr/lib/sysusers.d/bittern-admin.conf",
+            "/usr/lib/tmpfiles.d/bittern-admin.conf",
+            "/home/bittern-admin",
+            "/etc/systemd/system/bittern-wireguard.service",
+            "/etc/systemd/system/ssh.service.d/bittern-remote-access.conf",
+            "/etc/ssh/sshd_config.d/00-bittern-remote-access.conf",
+        ):
+            self.assertIn("remove", stdout)
+            self.assertIn(str(self.path(path)), stdout)
+        self.assertIn("SSH authorized keys", stdout)
+        self.assertIn(str(self.path("/etc/bittern")), stdout)
+        self.assertIn("remove the bittern-admin account and its private group", stdout)
+        self.assertIn("stop and disable ssh.service", stdout)
+        self.assertIn("stop and disable ssh.socket", stdout)
+        self.assertNotIn("systemctl mask", stdout)
+        self.assertNotIn("sshd_config.d/20-local.conf", stdout)
+        self.assertNotIn("ssh.service.d/20-local.conf", stdout)
+        self.assertNotIn("ssh_host_ed25519_key", stdout)
+
+    def test_cleanup_removes_admin_sudoers_and_sshd_state_idempotently(self) -> None:
+        result = self.run_cleanup("--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("clean state verified", result.stdout)
+        for path in (
+            "/etc/sudoers.d/bittern-admin",
+            "/usr/lib/sysusers.d/bittern-admin.conf",
+            "/usr/lib/tmpfiles.d/bittern-admin.conf",
+            "/home/bittern-admin",
+            "/etc/systemd/system/bittern-wireguard.service",
+            "/etc/systemd/system/ssh.service.d/bittern-remote-access.conf",
+            "/etc/ssh/sshd_config.d/00-bittern-remote-access.conf",
+            "/etc/bittern/ssh/authorized_keys",
+        ):
+            self.assertFalse(self.path(path).exists(), path)
+        self.assertNotIn("bittern-admin:", self.path("/etc/passwd").read_text(encoding="utf-8"))
+        self.assertNotIn("bittern-admin:", self.path("/etc/shadow").read_text(encoding="utf-8"))
+        self.assertNotIn("bittern-admin", self.path("/etc/group").read_text(encoding="utf-8"))
+        self.assertTrue(self.path("/etc/ssh/sshd_config.d/20-local.conf").exists())
+        self.assertTrue(self.path("/etc/systemd/system/ssh.service.d/20-local.conf").exists())
+        self.assertTrue(self.path("/etc/ssh/ssh_host_ed25519_key").exists())
+        self.assertTrue(self.path("/etc/ssh/ssh_host_ed25519_key.pub").exists())
+        log = self.command_log()
+        self.assertIn("systemctl disable --now ssh.service", log)
+        self.assertIn("systemctl disable --now ssh.socket", log)
+        self.assertIn("systemctl disable --now bittern-wireguard.service", log)
+        self.assertIn("userdel bittern-admin", log)
+        self.assertIn("groupdel bittern-admin", log)
+        self.assertNotIn("systemctl mask", log)
+
+        before = self.snapshot()
+        log_size = len(log)
+        second = self.run_cleanup("--yes")
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("already clean", second.stdout)
+        self.assertEqual(before, self.snapshot())
+        new_log = self.command_log()[log_size:]
+        for mutation in ("disable", "userdel", "groupdel", "daemon-reload"):
+            self.assertNotIn(mutation, new_log)
+
     def test_plan_restores_chrony_and_nftables_stock_conffiles(self) -> None:
         result = self.run_cleanup()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -361,6 +515,13 @@ class CleanupTest(unittest.TestCase):
         self.assertNotIn(SECRET, result.stdout + result.stderr)
         self.assertFalse(self.path("/etc/bittern").exists())
         self.assertFalse(self.path("/etc/systemd/system/bitternd.service").exists())
+        self.assertFalse(self.path("/etc/systemd/system/bittern-kiosk.service").exists())
+        self.assertFalse(
+            self.path("/etc/systemd/system/bittern-console-login.service").exists()
+        )
+        self.assertFalse(
+            self.path("/etc/systemd/system/bittern-console-login.path").exists()
+        )
         self.assertFalse(
             self.path("/etc/systemd/system/bittern-frigate.service.d").exists()
         )
@@ -372,6 +533,12 @@ class CleanupTest(unittest.TestCase):
         self.assertFalse(self.path("/usr/libexec/bittern/bittern-baseline").exists())
         self.assertFalse(self.path("/usr/libexec/bittern/bitternd").exists())
         self.assertFalse(self.path("/usr/libexec/bittern/bittern-update").exists())
+        self.assertFalse(self.path("/usr/libexec/bittern/bittern-kiosk-session").exists())
+        self.assertFalse(self.path("/usr/lib/sysusers.d/bittern-kiosk.conf").exists())
+        self.assertFalse(self.path("/etc/pam.d/bittern-kiosk").exists())
+        self.assertFalse(
+            self.path("/etc/chromium/policies/managed/bittern-kiosk.json").exists()
+        )
         self.assertEqual(
             self.path("/etc/chrony/chrony.conf").read_text(encoding="utf-8"),
             "# stock chrony conffile\n",

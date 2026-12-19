@@ -51,8 +51,9 @@ Copy `build/payload/bittern-beta-kit.tar.gz` and `build/payload/SHA256SUMS` to t
 - [ ] Set the time zone to UTC.
 - [ ] Create a local administrator with `sudo`, enable the OpenSSH server, and install your public
       key.
-- [ ] Keep the console usable until the temporary SSH rule is in place. The rendered firewall has
-      no SSH accept rule.
+- [ ] Keep the console usable. The rendered firewall has no SSH accept rule, and the installer
+      disables `ssh.service` and `ssh.socket` by default. Opt-in WireGuard remote access (ADR 0050)
+      is the remote path; the temporary SSH bridge is a legacy POC exception only.
 - [ ] Do not configure the two appliance NICs in NetworkManager, ifupdown, or a desktop network
       applet. First boot owns `lan0` and `cam0` through systemd-networkd.
 - [ ] Make SSH key-only before first boot, with password login disabled. Keep the console as the
@@ -226,7 +227,7 @@ sudo ./install.sh
 
 ```text
 verifying bundled SHA256SUMS
-installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony curl ca-certificates systemd-resolved qrencode
+installing Debian packages: docker.io docker-cli docker-compose nftables dnsmasq chrony tzdata curl ca-certificates openssl systemd-resolved qrencode sqlite3 cage chromium chromium-sandbox libpam-systemd fonts-dejavu-core libgl1-mesa-dri libva2 libva-drm2 intel-media-va-driver wireguard-tools openssh-server openssh-sftp-server sudo
 docker: Docker version ...
 docker-compose: Docker Compose version ...
 resolver: systemd-resolved.service owns /etc/resolv.conf and takes DNS from the lan0 DHCP lease
@@ -250,7 +251,8 @@ install complete
 ```sh
 systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.service \
   systemd-networkd.service systemd-resolved.service \
-  bittern-first-boot.service bittern-image-prewarm.service bitternd.service
+  bittern-first-boot.service bittern-image-prewarm.service bitternd.service \
+  bittern-kiosk.service bittern-console-login.service bittern-console-login.path
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 ```
 
@@ -260,6 +262,46 @@ stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
       dnsmasq or chrony. The rendered `bittern-frigate.service` does not exist yet; apply enables it
       on the first camera apply. If the installer reports that nftables has no `[Install]` section,
       it adds the explicit `WantedBy=multi-user.target` drop-in named in the output.
+
+- [ ] Confirm the kiosk account, console ownership and headless behavior:
+
+```sh
+id bittern-kiosk
+getent passwd bittern-kiosk
+systemctl is-enabled getty@tty1.service getty@tty2.service 2>/dev/null || true
+systemctl status bittern-kiosk.service --no-pager -l
+```
+
+      Expected: `bittern-kiosk` exists with `/usr/sbin/nologin` and is not uid 0; getty on tty1 and
+      tty2 is disabled; `bittern-kiosk.service` is `enabled`. On a machine with a DRM display it
+      starts cage and Chromium from `https://127.0.0.1:8443/ui` on tty1; on a headless machine the
+      service is skipped and recording, the network UI, first boot and updates still work. Ctrl+Alt+F2
+      reaches `bittern-console-login.service` on tty2 after first-boot setup writes
+      `/var/lib/bittern/auth.json`; `bittern-console-login.path` activates the service in the same
+      boot when that record appears. The helper command `/usr/bin/bittern console-login` must prompt
+      for the existing appliance administrator password before starting a root shell. VT switching
+      and the helper are verified on hardware, not by a fake test.
+
+- [ ] Confirm the remote-administration account, sudoers rule, authorized-keys directory, host
+      keys and default-off SSH state:
+
+```sh
+id bittern-admin
+getent passwd bittern-admin
+stat -c '%a %U:%G %n' /home/bittern-admin /etc/bittern/ssh /etc/sudoers.d/bittern-admin
+sudo -l -U bittern-admin
+sudo visudo -cf /etc/sudoers.d/bittern-admin
+systemctl is-enabled ssh.service ssh.socket 2>/dev/null || true
+systemctl is-active ssh.service ssh.socket 2>/dev/null || true
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+      Expected: `bittern-admin` exists with `/bin/bash`, home `/home/bittern-admin`, uid not 0 and a
+      locked password; `/home/bittern-admin` is `700 bittern-admin:bittern-admin`;
+      `/etc/bittern/ssh` is `750 root:root`; `/etc/sudoers.d/bittern-admin` is `440 root:root`,
+      passes `visudo -cf`, and grants `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`. `ssh.service`
+      and `ssh.socket` are not enabled or active; the installer does not mask them. Host keys exist
+      under `/etc/ssh` with private keys `600 root:root`.
 
 ## Recording software image
 
@@ -565,14 +607,18 @@ sudo systemctl start docker
 ## Temporary SSH rule
 
 The rendered nftables table allows the Bittern UI on 443 from `lan0`, so the browser wizard needs no
-manual firewall rule. The table has no SSH accept rule. While the console is available, add one live
-SSH rule after first boot. A separate nft table with an accept rule does not work here: accept is not
-final across base chains, so the rendered table's drop still runs. Insert the rule into
-`inet bittern input`:
+manual firewall rule. The table has no SSH accept rule, and the installer leaves
+`ssh.service` and `ssh.socket` disabled and stopped. Opt-in WireGuard remote access (ADR 0050) is
+the remote administration path. The legacy temporary lan0 SSH bridge below is not enabled by the
+installer: it requires starting `ssh.socket` explicitly as a named POC exception while the console
+is available, and it must be removed after use. A separate nft table with an accept rule does not
+work here: accept is not final across base chains, so the rendered table's drop still runs. Insert
+the rule into `inet bittern input`:
 
-- [ ] Add the temporary SSH rule:
+- [ ] Add the temporary SSH rule only if this legacy POC bridge is explicitly needed:
 
 ```sh
+sudo systemctl start ssh.socket
 sudo nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-poc-ssh"
 ```
 
@@ -593,8 +639,8 @@ First boot writes the setup block to the local console. It carries a QR for
 the QR with the phone or laptop that will run the wizard. The fragment stays in the browser and is
 cleared before the form is submitted.
 
-- [ ] If no local console is attached, print the same block on the console or over the temporary SSH
-      rule:
+- [ ] If no local console is attached, print the same block on the appliance terminal or over the
+      explicitly enabled legacy temporary SSH bridge or configured WireGuard tunnel:
 
 ```sh
 sudo bittern setup-token --qr
@@ -638,12 +684,14 @@ sudo grep -q '^setup_token:' /etc/bittern/secrets.yaml && echo setup-token-still
 sudo grep -Eq '^setup_short_code_(hash|expires_at):' /etc/bittern/secrets.yaml && echo short-code-still-present || echo short-code-removed
 ```
 
-- [ ] Remove the temporary SSH rule now that the UI answers on 443. List the handle and delete the
-      rule:
+- [ ] Remove the temporary SSH rule and return SSH to its disabled default now that the UI
+      answers on 443. List the handle and delete the rule:
 
 ```sh
 sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
 sudo nft delete rule inet bittern input handle <handle>
+sudo systemctl stop ssh.socket
+sudo systemctl disable ssh.socket ssh.service
 ```
 
 - [ ] Confirm the temporary SSH rule is gone:
@@ -651,6 +699,41 @@ sudo nft delete rule inet bittern input handle <handle>
 ```sh
 sudo nft list chain inet bittern input | grep -q bittern-poc-ssh && echo ssh-rule-still-present || echo ssh-rule-removed
 ```
+
+## Opt-in WireGuard remote access
+
+The remote-access implementation landed on 2026-12-19; see
+[the implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md). The
+installer prepares the packages, `bittern-admin` account, sudoers, host keys and default-off SSH;
+nothing listens on port 22 until the owner enables WireGuard and tunnel-only SSH in
+`/ui/configuration`. QEMU and HIL verification of the tunnel path are still open under
+[OQ-72](../open-questions.md#register); do not record a pass from unit tests alone.
+
+- [ ] Keep the local console attached. In `/ui/configuration`, enable WireGuard remote access,
+      fill the tunnel address, peer public key, endpoint, allowed IPs and keepalive, enter the
+      write-only private and optional preshared keys, enable tunnel-only SSH, and add one SSH public
+      key. Key possession is root-equivalent through passwordless sudo; treat it as the appliance
+      administrator credential. The remote peer must route the appliance tunnel address.
+- [ ] After apply, check status, listener, units and firewall. The status `remote_access` section
+      must report `wireguard_enabled: true`, `interface_up: true`, `ssh_tunnel_listener: true`,
+      the host-key fingerprint and the authorized-key count and fingerprints; `ss` must show port
+      22 only on the tunnel address, and the nftables input chain must have only the `wg0` SSH
+      accept:
+
+```sh
+sudo curl -fsS http://127.0.0.1:8080/api/status | python3 -m json.tool | grep -A24 remote_access
+sudo ss -ltnp | grep ':22'
+sudo nft list chain inet bittern input
+systemctl is-active bittern-wireguard.service ssh.service
+systemctl is-enabled ssh.service
+```
+
+- [ ] From the remote peer, route the appliance tunnel address, confirm key-only SSH and SFTP as
+      `bittern-admin` (including `sudo ./install.sh --dry-run` from an unpacked kit), confirm
+      forwarding is refused, then remove the key in `/ui/configuration` and confirm a new session
+      is rejected while an existing session stays up. Remove the key and disable the tunnel when
+      done; the kiosk and tty2 `bittern console-login` escape remain independent recovery paths.
+- [ ] Record the QEMU or HIL run under OQ-72 before claiming the tunnel path is verified.
 
 ## Add a camera
 
@@ -845,10 +928,12 @@ Keep the console attached until the network is back.
 
 - [ ] For a clean POC reinstall, use `packaging/cleanup.sh` from the payload as described in the
       [clean install runbook](gk41-clean-install.md#level-1-clean-the-existing-debian-install). It
-      stops and disables the Bittern units, removes their unit files and binaries, removes the
-      rendered dnsmasq, chrony, nftables and networkd files, deletes `inet bittern`, restores the
-      stock chrony and nftables conffiles, and disables nftables after the restore. Do not repeat
-      those removals by hand.
+      stops and disables the Bittern and SSH units without masking SSH, removes the Bittern unit
+      files and binaries, removes the `bittern-admin` account, home and sudoers drop-in, removes
+      Bittern sshd and `ssh.service.d` drop-ins, removes the rendered dnsmasq, chrony, nftables
+      and networkd files,
+      deletes `inet bittern`, restores the stock chrony and nftables conffiles, and disables
+      nftables after the restore. Do not repeat those removals by hand.
 
 - [ ] A payload built before `cleanup.sh` can use the script from a newer payload. The script reads
       the live generation tree and does not depend on the installed Bittern binaries.
@@ -875,7 +960,9 @@ sudo umount /var/lib/bittern/media
 - [ ] Reset is not implemented yet. There is no factory reset, config reset, media wipe, or
       decommission path in this POC. Starting over means reinstalling Debian and removing
       `/etc/bittern` and `/var/lib/bittern` after unmounting the recording drive. Never remove
-      `/var/lib/bittern` while the recording drive is mounted.
+      `/var/lib/bittern` while the recording drive is mounted. The core agent includes helpers to
+      clear authorized keys and regenerate SSH host keys for factory reset, but they are not wired
+      to the BIT-010 reset transaction yet.
 
 ## Record after the run
 

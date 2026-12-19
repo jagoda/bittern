@@ -1,0 +1,42 @@
+# Invalid schema version 5 document: idle timeout is out of range.
+schema_version: 5
+identity:
+  hostname: bittern
+  timezone: UTC
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.1.0/24
+  cam0:
+    mode: static
+    address: 10.77.0.1/24
+    dhcp:
+      pool_start: 10.77.0.50
+      pool_end: 10.77.0.199
+      reservation_start: 10.77.0.10
+      reservation_end: 10.77.0.49
+      gateway: 10.77.0.1
+      ntp_server: 10.77.0.1
+cameras: []
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+camera_management:
+  automatic: true
+detection:
+  enabled: true
+  objects:
+    - person
+kiosk:
+  idle_timeout: 13h
+storage:
+  recording:
+    drives: []
+    retention_days: 14
+    free_space_reserve_gb: 50
+updates:
+  channel: stable
+privacy:
+  tailscale:
+    enabled: false

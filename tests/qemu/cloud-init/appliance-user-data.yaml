@@ -30,6 +30,35 @@ packages:
   - nftables
 
 write_files:
+  # Harness-only management SSH on a non-product port. The product installer
+  # disables ssh.service and ssh.socket by default; this unit stays independent
+  # so the harness can keep driving the guest and assert the disabled state.
+  - path: /etc/systemd/system/bittern-harness-ssh.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Bittern QEMU harness management SSH
+      After=network.target
+
+      [Service]
+      ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/sshd
+      ExecStartPre=/usr/sbin/sshd -t -p __HARNESS_SSH_PORT__
+      ExecStart=/usr/sbin/sshd -D -p __HARNESS_SSH_PORT__ -o PidFile=/run/bittern-harness-sshd.pid
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+
+  # Keep /run/sshd when the installer stops ssh.service; the harness sshd still
+  # needs the privilege-separation directory while the product units are off.
+  - path: /etc/systemd/system/ssh.service.d/00-bittern-harness-runtime.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Service]
+      RuntimeDirectoryPreserve=yes
+
   - path: /usr/local/bin/bittern-rtsp-probe
     owner: root:root
     permissions: "0755"
@@ -65,6 +94,8 @@ runcmd:
   # /etc/dnsmasq.d/bittern.conf, so the harness appliance includes that
   # directory before first boot.
   - printf 'conf-dir=/etc/dnsmasq.d/,*.conf\n' > /etc/dnsmasq.conf
+  - systemctl daemon-reload
+  - systemctl enable --now bittern-harness-ssh.service
   - systemctl enable --now docker
   - sysctl -w net.ipv6.conf.cam0.disable_ipv6=1
   - sysctl -w net.ipv6.conf.cam0.accept_ra=0

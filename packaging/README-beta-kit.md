@@ -21,14 +21,24 @@ bundle is installed later through the update path.
 
 | File | Purpose |
 | --- | --- |
-| `bittern` | Operator CLI baseline: `detect`, `render`, `first-boot`, `setup-token --qr`, `image`, `update`; installed at `/usr/libexec/bittern/bittern-baseline` |
+| `bittern` | Operator CLI baseline: `detect`, `render`, `first-boot`, `setup-token --qr`, `console-login`, `image`, `update`; installed at `/usr/libexec/bittern/bittern-baseline` |
 | `bitternd` | Status API and TLS wizard daemon baseline |
 | `bittern-launch` | Fixed launcher installed at `/usr/bin/bittern` for the operator CLI, `/usr/libexec/bittern/bitternd` for the agent, and `/usr/libexec/bittern/bittern-update` for the update helper; execs the active bundle binary or the installed baseline |
 | `platform.json` | Provisional image platform metadata installed at `/usr/lib/bittern/platform.json` with generation 1 |
 | `bittern-first-boot.service` | Oneshot provisioning unit |
 | `bittern-image-prewarm.service` | Background prewarm of the pinned recording-software image |
 | `bittern-update.service` | Fixed app bundle update worker; reads the 0600 request record and exits |
-| `bitternd.service` | Status and UI daemon unit |
+| `bitternd.service` | Status and UI daemon unit, including the loopback kiosk listener |
+| `bittern-kiosk.service` | Optional tty1 kiosk session unit; skipped without a DRM display |
+| `bittern-console-login.service` | Authenticated tty2 console escape service |
+| `bittern-console-login.path` | Activates the console escape service when setup writes `auth.json` |
+| `bittern-kiosk-session.sh` | Kiosk launcher: cert SPKI pin, display check, cage and Chromium flags |
+| `bittern-kiosk.sysusers.conf` | Unprivileged `bittern-kiosk` account definition |
+| `bittern-kiosk.pam` | Minimal logind session PAM stack for the kiosk user |
+| `bittern-kiosk.policy.json` | Chromium kiosk policy for downloads, printing, sign-in and developer tools |
+| `bittern-admin.sysusers.conf` | Locked-password `bittern-admin` account with `/bin/bash`, `/home/bittern-admin` and `sudo` group membership |
+| `bittern-admin.tmpfiles.conf` | `bittern-admin` home and root-owned `/etc/bittern/ssh` authorized-keys directory |
+| `bittern-admin.sudoers` | Fixed `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL` drop-in validated with `visudo -cf` |
 | `install.sh` | Checksum-verified beta kit installer |
 | `cleanup.sh` | Idempotent test-device cleanup, not the product reset |
 | `storage-setup.sh` | Idempotent recording-drive setup, list and interactive choice |
@@ -81,20 +91,109 @@ local resolver can be obtained, it stops before apt with a clear message. It nev
 resolver. A dry run prints the planned bootstrap actions and changes nothing.
 
 `install.sh` installs `docker.io`, `docker-cli`, `docker-compose`, `nftables`, `dnsmasq`, `chrony`,
-`curl`, `ca-certificates`, `systemd-resolved`, `qrencode`, and `sqlite3` with
-`--no-install-recommends`. Debian 13 splits the Docker CLI (`/usr/bin/docker`) into `docker-cli`,
-which `docker.io` only recommends, so `docker-cli` is listed explicitly. The installer checks
-`/usr/bin/docker`, `/usr/bin/docker-compose`, `qrencode`, and `sqlite3` after the package step. The
-update database backup fails closed without `sqlite3`.
+`tzdata`, `curl`, `ca-certificates`, `openssl`, `systemd-resolved`, `qrencode`, `sqlite3`, `cage`,
+`chromium`, `chromium-sandbox`, `libpam-systemd`, `fonts-dejavu-core`, `libgl1-mesa-dri`, `libva2`,
+`libva-drm2`, `intel-media-va-driver`, `wireguard-tools`, `openssh-server`,
+`openssh-sftp-server`, and `sudo` with `--no-install-recommends`. `openssl` is explicit
+because the kiosk wrapper computes the certificate SPKI pin with it. Debian 13 splits the
+Docker CLI (`/usr/bin/docker`) into `docker-cli`, which `docker.io` only recommends, so
+`docker-cli` is listed explicitly. `chromium-sandbox` is listed explicitly because Debian ships the
+setuid sandbox fallback separately and skips it with `--no-install-recommends`; `libpam-systemd`
+supplies the logind PAM module and seat provider for libseat. `wireguard-tools` provides `wg` for
+the opt-in tunnel, `openssh-server` provides tunnel-only `sshd` and `ssh-keygen`, and
+`openssh-sftp-server` is explicit because `--no-install-recommends` skips the SFTP server even
+though beta kit transfer over SFTP needs it. `sudo` provides `visudo` and the `sudo` group for the
+`bittern-admin` drop-in. The installer checks `/usr/bin/docker`, `/usr/bin/docker-compose`,
+`qrencode`, `sqlite3`, `cage`, `/usr/bin/chromium`, the setuid `chrome-sandbox` helper,
+`pam_systemd.so`, the Intel VA-API driver, `openssl`, `wg`, `/usr/sbin/sshd`,
+`/usr/lib/openssh/sftp-server`, `sudo` and `ssh-keygen` after the package step. The update database
+backup fails closed without `sqlite3`.
 
 The installer enables every unit it installs in one verified step after the packages and unit files
 are in place: `docker.service`, `nftables.service`, `systemd-networkd.service`,
 `systemd-resolved.service`, `dnsmasq.service`, `chrony.service`,
-`bittern-first-boot.service`, `bittern-image-prewarm.service`, `bittern-update.service`, and
-`bitternd.service`. It clears failed state, enables each unit, checks `systemctl is-enabled`, and
-stops with a clear error naming the reboot consequence. It does not rely on the Debian package
-postinst for dnsmasq or chrony. The rendered `bittern-frigate.service` does not exist until the
-first camera apply, so apply owns its enablement and verifies it before starting the stack.
+`bittern-first-boot.service`, `bittern-image-prewarm.service`, `bittern-update.service`,
+`bitternd.service`, `bittern-kiosk.service`, `bittern-console-login.service`, and
+`bittern-console-login.path`. It clears failed state, enables each unit, checks
+`systemctl is-enabled`, and stops with a clear error naming the
+reboot consequence. It does not rely on the Debian package postinst for dnsmasq or chrony. The
+rendered `bittern-frigate.service` does not exist until the first camera apply, so apply owns its
+enablement and verifies it before starting the stack. The installer also disables `getty@tty1.service`
+and `getty@tty2.service` so the kiosk and authenticated console escape own those VTs.
+
+## Remote access account and default-off SSH
+
+The installer prepares the opt-in WireGuard remote-access path from
+[ADR 0050](../docs/adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md), implemented on
+2026-12-19; see the
+[implementation note](../docs/notes/2026-12-19-wireguard-remote-access-implementation.md). It
+prepares the path without turning it on. It applies `bittern-admin.sysusers.conf` through
+`systemd-sysusers` and
+`bittern-admin.tmpfiles.conf` through `systemd-tmpfiles`, creating the non-root `bittern-admin`
+account with `/bin/bash`, its `/home/bittern-admin` home mode 0700, `sudo` group membership and a
+locked password. It creates the root-owned `/etc/bittern/ssh` directory mode 0750 for the
+authoritative `authorized_keys` file; the core agent owns that file and the
+`/etc/ssh/sshd_config.d` drop-in that binds `sshd` only to the tunnel address with
+`PasswordAuthentication no`, `KbdInteractiveAuthentication no`, public-key-only auth, no root
+login, no forwarding and `AllowUsers bittern-admin`. Authorized keys are managed only from the
+authenticated web console, live root-owned outside `bittern-admin`'s write access, are updated
+atomically, and record fingerprint-only audit entries under the state root. The installer creates
+no key and no password.
+
+The installer installs `bittern-admin.sudoers` as a root-owned `/etc/sudoers.d/bittern-admin` drop-in
+mode 0440 containing the exact rule `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, and validates it
+with `visudo -cf` when available. That makes possession of an authorized SSH key root-equivalent:
+any key holder can run any command as root, including the beta kit installer. The web UI and this
+documentation must state that tradeoff; treat a configured key as the appliance administrator
+credential and remove it when it is no longer trusted.
+
+SSH is disabled by default. After package installation the installer runs
+`systemctl disable --now` on `ssh.socket` and `ssh.service`, never masks them, never enables them,
+and verifies both are neither enabled nor active. SSH host keys are generated with `ssh-keygen -A`
+if the package postinst did not create them, persist under `/etc/ssh`, and are verified root-owned
+mode 0600 for the private keys. The agent enables and starts `ssh.service` only when the owner
+enables WireGuard remote access and the tunnel interface exists; otherwise no OpenSSH listener
+runs on `lan0`, `cam0`, a tailnet or `0.0.0.0`. Running the installer over an established WireGuard
+SSH session stops new SSH listeners, but Debian's socket-activated session is not terminated, so a
+detached `sudo ./install.sh` can still finish. Reboot and local console recovery remain independent
+of SSH and the tunnel. No QEMU or HIL run has verified the tunnel handshake, route isolation,
+listener boundary or kit transfer over SFTP yet;
+[OQ-72](../docs/open-questions.md#register) tracks that work.
+
+These packages, the OS account, sudoers, host keys and base system units are an installer kit or
+OS image change, not an app bundle change. Existing devices need a new beta kit or `bittern-os`
+image under [ADR 0036](../docs/adr/0036-update-bundles-deliver-subsystem-changes.md) and ADR 0050;
+an app-only update cannot deliver them. The factory-reset host-key regeneration and authorized-key
+clearing helpers exist in the core agent but are not wired to the BIT-010 reset transaction yet.
+
+## Kiosk and console escape
+
+`bittern-kiosk.service` runs cage and Chromium as the unprivileged `bittern-kiosk` account on tty1,
+with no login shell and a locked password created from `/usr/lib/sysusers.d/bittern-kiosk.conf`. It
+uses a minimal `/etc/pam.d/bittern-kiosk` stack (`pam_permit` at the account stage and
+`pam_systemd.so` at the session stage) to allow the locked no-login account and register a logind
+session on tty1; libseat uses that logind session for DRM and input access, so no seatd
+daemon is installed. The browser points at `https://127.0.0.1:8443/ui`, the loopback kiosk listener
+started by `bitternd` with `--kiosk-listen 127.0.0.1:8443`. The session launcher pins only the
+appliance certificate's SHA-256 SPKI hash from `/etc/bittern/tls/server.crt` (passed through systemd
+`LoadCredential=`) with `--ignore-certificate-errors-spki-list`; it does not use the blanket ignore
+flag, does not disable Chromium's sandbox, and keeps the LAN and tailnet TLS validation unchanged.
+The profile, cache, config and data directories are unique per run under the systemd-managed,
+ephemeral `/run/bittern-kiosk` runtime directory and are cleared when the unit stops. The unit skips
+when no DRM card or connected display is present, has restart limits, and is not a dependency of
+`bitternd`, Frigate, the network UI or updates.
+
+`bittern-console-login.service` runs as root on tty2 with no autologin and starts
+`/usr/bin/bittern console-login`. The helper contract is: authenticate the existing appliance
+administrator password on the service TTY, and only then start an interactive root shell on that
+TTY; it should re-prompt in-process after a wrong password, and without a configured password it
+must refuse, with no default credential or passwordless shell. The unit requires
+`/var/lib/bittern/auth.json` so it stays inactive until setup writes the password record, and
+`bittern-console-login.path` (`PathExists=/var/lib/bittern/auth.json`) activates it in the same boot
+when that record appears. This is the local recovery path when the kiosk is wedged; cage runs with
+`-s` so VT switching is available. Both stdout and stderr go to tty2 so prompts and errors are
+visible on the escape hatch. Switching between tty1 and tty2 with the logind/libseat session still
+needs QEMU or HIL verification.
 
 The installer also installs the same fixed launcher binary at three entry points, all mode 0755 and
 root-owned: `/usr/bin/bittern` for the operator CLI, `/usr/libexec/bittern/bitternd` for the agent,
@@ -123,6 +222,11 @@ The installer writes `/etc/docker/daemon.json` with `iptables` disabled, `ip-for
 the default bridge set to `none`. Frigate uses host networking and the Frigate config check uses
 `--network none`. If a different `daemon.json` already exists, the installer reports it and stops
 instead of overwriting it.
+
+`install.sh` also installs the kiosk files, applies the kiosk and `bittern-admin` sysusers entries,
+installs the sudoers drop-in, and disables default SSH before enablement. Its dry run prints the
+package, network, Docker, resolver, dnsmasq, kiosk and admin user, sudoers, SSH disablement, host
+key, tty disablement, binary, file, and unit actions and changes nothing.
 
 `install.sh` also runs `storage-setup.sh` in its non-destructive mode after the package step, with
 stdin from `/dev/null` so it never prompts. A drive labelled `bittern-media` that already carries
@@ -164,7 +268,9 @@ survives a reinstall. The file is install-time input, not an `appliance.yaml` fi
 - Plug in the USB Coral before first boot so detection records it.
 - Connect the house LAN to one NIC and leave the camera NIC unplugged until the first boot has
   proposed the roles.
-- Keep a local console attached. The rendered firewall has no SSH accept rule.
+- Keep a local console attached. The rendered firewall has no SSH accept rule, and the installer
+  leaves `ssh.service` and `ssh.socket` disabled and stopped. Configure opt-in WireGuard remote
+  access from the web UI before relying on tunnel SSH.
 
 After first boot, the local console shows a QR for
 `https://<lan0-address>/ui/setup#token=<token>`, the grouped setup token, and a short one-time code.
@@ -175,8 +281,14 @@ redirect that output into a file, log, or support bundle.
 ## Cleanup
 
 `cleanup.sh` is a test and development tool, not the product factory reset. It removes the Bittern
-units and binaries, generated live config, `/etc/bittern`, state except the media recordings, the
-Bittern firewall table, and the Frigate container. It restores the Debian stock chrony and nftables
+units and binaries, including the apply-rendered `bittern-wireguard.service`, generated live
+config, the `bittern-admin` account, its home, sysusers and tmpfiles entries and sudoers drop-in,
+Bittern-generated sshd drop-ins under `/etc/ssh/sshd_config.d` (`00-bittern-remote-access.conf`),
+the Bittern `ssh.service.d/bittern-remote-access.conf` drop-in, `/etc/bittern` (including
+`/etc/bittern/ssh/authorized_keys`), state except the media recordings, the Bittern firewall table,
+and the Frigate container. It stops and disables `ssh.service` and `ssh.socket` without masking
+them, and leaves the Debian SSH host keys and unrelated sshd or `ssh.service.d` drop-ins for
+manual review. It restores the Debian stock chrony and nftables
 conffiles before it removes any dnsmasq file. By default it keeps the live generated `.link` and
 `.network` files. Run it without arguments for a plan, then with `--yes` to execute. Docker images
 and media recordings stay unless `--purge-images` or the guarded `--purge-media` is used.

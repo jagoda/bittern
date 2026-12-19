@@ -40,13 +40,13 @@ KEY_ID ?= $(shell sha256sum $(KEY_PUB) | cut -d' ' -f1)
 OS_GENERATION_MIN ?= 1
 OS_GENERATION_MAX ?= 1
 SCHEMA_MIN ?= 1
-SCHEMA_MAX ?= 4
+SCHEMA_MAX ?= 6
 # compatibility.updater_min is not set here. The packer derives it from what a
 # release uses: the manifest version, its declared units and migrations, and
 # schema_max. A hand-maintained number is what let a bundle that needed the
 # tolerant helper read ship with a floor of 1. See internal/release/capability.go.
 
-.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test unit-enablement-check version-check release-preflight qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-update qemu-update-camera qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd bittern-release apply-test first-boot-poc beta-payload
+.PHONY: help check schema link-check style-check design-check bundle-check cleanup-test storage-test kiosk-test unit-enablement-check version-check release-preflight qemu-test qemu-firstboot qemu-firstboot-stock qemu-firstboot-clean qemu-firstboot-late-camera qemu-adoption qemu-update qemu-update-camera qemu-stop assets test render detect render-poc status ui-test ui-browser-check bitternd bittern-release apply-test first-boot-poc beta-payload
 
 help:
 	@printf '%s\n' \
@@ -60,6 +60,7 @@ help:
 		'  make bundle-check Check the pinned Frigate fixture manifest' \
 		'  make cleanup-test Test packaging/cleanup.sh against a temporary root' \
 		'  make storage-test Test packaging/storage-setup.sh against fixture disks' \
+		'  make kiosk-test  Test the kiosk session wrapper against fake commands' \
 		'  make unit-enablement-check  Check units enabled by the payload against the QEMU reboot assertions' \
 		'  make version-check  Check the factory baseline and bundle version stamps stay distinct' \
 		'  make release-preflight  Check the release preconditions and print the next generation' \
@@ -115,6 +116,8 @@ check:
 	$(PYTHON) tests/fixtures/frigate/check.py || status=1; \
 	$(PYTHON) tests/cleanup/test_cleanup.py || status=1; \
 	$(PYTHON) tests/storage/test_storage_setup.py || status=1; \
+	$(PYTHON) tests/packaging/test_kiosk_session.py || status=1; \
+	$(PYTHON) tests/packaging/test_packaging.py || status=1; \
 	$(PYTHON) tests/checks/unit_enablement.py || status=1; \
 	$(PYTHON) tests/checks/release_asset_names.py || status=1; \
 	$(PYTHON) tests/checks/tag_corpus.py || status=1; \
@@ -132,6 +135,9 @@ cleanup-test:
 
 storage-test:
 	@$(PYTHON) tests/storage/test_storage_setup.py
+
+kiosk-test:
+	@$(PYTHON) tests/packaging/test_kiosk_session.py
 
 unit-enablement-check:
 	@$(PYTHON) tests/checks/unit_enablement.py
@@ -241,6 +247,16 @@ beta-payload: assets bittern-release
 	install -m 0644 agent/packaging/bittern-image-prewarm.service "$$kit/bittern-image-prewarm.service"; \
 	install -m 0644 agent/packaging/bittern-update.service "$$kit/bittern-update.service"; \
 	install -m 0644 agent/packaging/bitternd.service "$$kit/bitternd.service"; \
+	install -m 0644 agent/packaging/bittern-kiosk.service "$$kit/bittern-kiosk.service"; \
+	install -m 0644 agent/packaging/bittern-console-login.service "$$kit/bittern-console-login.service"; \
+	install -m 0644 agent/packaging/bittern-console-login.path "$$kit/bittern-console-login.path"; \
+	install -m 0755 packaging/bittern-kiosk-session.sh "$$kit/bittern-kiosk-session.sh"; \
+	install -m 0644 packaging/bittern-kiosk.sysusers.conf "$$kit/bittern-kiosk.sysusers.conf"; \
+	install -m 0644 packaging/bittern-kiosk.pam "$$kit/bittern-kiosk.pam"; \
+	install -m 0644 packaging/bittern-kiosk.policy.json "$$kit/bittern-kiosk.policy.json"; \
+	install -m 0644 packaging/bittern-admin.sysusers.conf "$$kit/bittern-admin.sysusers.conf"; \
+	install -m 0644 packaging/bittern-admin.tmpfiles.conf "$$kit/bittern-admin.tmpfiles.conf"; \
+	install -m 0644 packaging/bittern-admin.sudoers "$$kit/bittern-admin.sudoers"; \
 	install -m 0755 packaging/install.sh "$$kit/install.sh"; \
 	install -m 0755 packaging/cleanup.sh "$$kit/cleanup.sh"; \
 	install -m 0755 packaging/storage-setup.sh "$$kit/storage-setup.sh"; \

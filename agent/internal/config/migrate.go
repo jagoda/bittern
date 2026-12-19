@@ -14,11 +14,15 @@ func migrateDocument(document any) any {
 	}
 	switch version {
 	case 1:
-		return migrateV3ToV4(migrateV2ToV3(migrateV1ToV2(root)))
+		return migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrateV2ToV3(migrateV1ToV2(root)))))
 	case 2:
-		return migrateV3ToV4(migrateV2ToV3(root))
+		return migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrateV2ToV3(root))))
 	case 3:
-		return migrateV3ToV4(root)
+		return migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(root)))
+	case 4:
+		return migrateV5ToV6(migrateV4ToV5(root))
+	case 5:
+		return migrateV5ToV6(root)
 	default:
 		return document
 	}
@@ -78,6 +82,36 @@ func migrateV3ToV4(document map[string]any) map[string]any {
 	result["detection"] = map[string]any{
 		"enabled": true,
 		"objects": []any{"person"},
+	}
+	return result
+}
+
+// migrateV4ToV5 adds the kiosk policy with the provisional 15 minute idle
+// timeout default. Everything the version 4 document already set is preserved
+// unchanged.
+func migrateV4ToV5(document map[string]any) map[string]any {
+	result := cloneDocument(document).(map[string]any)
+	result["schema_version"] = 5
+	result["kiosk"] = map[string]any{
+		"idle_timeout": DefaultKioskIdleTimeoutText,
+	}
+	return result
+}
+
+// migrateV5ToV6 adds the opt-in remote-access block disabled by default.
+// Every value the version 5 document already set, including the kiosk idle
+// timeout, is preserved unchanged.
+func migrateV5ToV6(document map[string]any) map[string]any {
+	result := cloneDocument(document).(map[string]any)
+	result["schema_version"] = 6
+	result["remote_access"] = map[string]any{
+		"wireguard": map[string]any{
+			"enabled": false,
+		},
+		"ssh": map[string]any{
+			"enabled":         false,
+			"authorized_keys": []any{},
+		},
 	}
 	return result
 }

@@ -2,7 +2,9 @@ package status
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,7 +21,10 @@ import (
 	"bittern.invalid/agent/internal/frigateimage"
 	"bittern.invalid/agent/internal/hardware"
 	"bittern.invalid/agent/internal/render"
+	"bittern.invalid/agent/internal/sshkeys"
 	"bittern.invalid/agent/internal/update"
+	"bittern.invalid/agent/internal/wgctl"
+	"bittern.invalid/agent/internal/wireguard"
 )
 
 // ConfigObservation is the result of loading and validating appliance.yaml.
@@ -291,6 +296,168 @@ func hardwareAccelerators(accelerators hardware.Accelerators) []string {
 	return result
 }
 
+// RemoteAccessObservation is the read-only observation of the WireGuard
+// interface, the tunnel-only SSH listener, and the SSH host key.
+type RemoteAccessObservation struct {
+	InterfaceUp        bool
+	LastHandshake      *time.Time
+	WireGuardError     string
+	SSHListener        bool
+	SSHError           string
+	HostKeyFingerprint string
+}
+
+// RemoteAccessProbe observes the opt-in remote access feature.
+type RemoteAccessProbe interface {
+	Probe(context.Context, *config.Config) RemoteAccessObservation
+}
+
+// RemoteAccessProbeFunc adapts a function to RemoteAccessProbe.
+type RemoteAccessProbeFunc func(context.Context, *config.Config) RemoteAccessObservation
+
+// Probe calls f.
+func (f RemoteAccessProbeFunc) Probe(ctx context.Context, cfg *config.Config) RemoteAccessObservation {
+	return f(ctx, cfg)
+}
+
+// SystemRemoteAccessProbe reads the kernel interface through wgctl, checks
+// the SSH listener address through /proc/net/tcp*, and reads the SSH host
+// public key fingerprint. It never reads or prints secret key values.
+type SystemRemoteAccessProbe struct {
+	Controller *wgctl.Controller
+	HostKeyDir string
+	ProcNetDir string
+}
+
+// Probe reports the enabled interface state and tunnel-only SSH listener.
+func (p *SystemRemoteAccessProbe) Probe(ctx context.Context, cfg *config.Config) RemoteAccessObservation {
+	var observation RemoteAccessObservation
+	if cfg == nil {
+		return observation
+	}
+	hostKeyDir := "/etc/ssh"
+	if p != nil && p.HostKeyDir != "" {
+		hostKeyDir = p.HostKeyDir
+	}
+	if fingerprint, err := sshkeys.HostKeyFingerprint(hostKeyDir); err == nil {
+		observation.HostKeyFingerprint = fingerprint
+	}
+	wg := cfg.RemoteAccess.WireGuard
+	if wg.Enabled {
+		controller := (*wgctl.Controller)(nil)
+		if p != nil {
+			controller = p.Controller
+		}
+		if controller == nil {
+			controller = wgctl.NewController()
+		}
+		status := controller.ReadStatusContext(ctx, wg)
+		observation.InterfaceUp = status.InterfaceUp
+		observation.LastHandshake = status.LastHandshake
+		observation.WireGuardError = status.Error
+	}
+	if !cfg.RemoteAccess.SSH.Enabled || !wg.Enabled {
+		return observation
+	}
+	prefix, err := wireguard.ValidateAddress(wg.AddressValue())
+	if err != nil {
+		observation.SSHError = "the tunnel address is not valid"
+		return observation
+	}
+	directory := "/proc/net"
+	if p != nil && p.ProcNetDir != "" {
+		directory = p.ProcNetDir
+	}
+	listeners, err := tcpListeners(directory, 22)
+	if err != nil {
+		observation.SSHError = "read the kernel TCP listener table: " + err.Error()
+		return observation
+	}
+	tunnelAddress := prefix.Addr()
+	tunnelBound := false
+	otherBound := false
+	for _, listener := range listeners {
+		if listener.IsUnspecified() {
+			otherBound = true
+			continue
+		}
+		if listener.Equal(net.IP(tunnelAddress.AsSlice())) {
+			tunnelBound = true
+		} else {
+			otherBound = true
+		}
+	}
+	observation.SSHListener = tunnelBound && !otherBound
+	if !observation.SSHListener {
+		if tunnelBound && otherBound {
+			observation.SSHError = "SSH is listening on more than the WireGuard tunnel address"
+		} else {
+			observation.SSHError = "SSH is not listening on the WireGuard tunnel address"
+		}
+	}
+	return observation
+}
+
+func tcpListeners(directory string, port int) ([]net.IP, error) {
+	var result []net.IP
+	for _, name := range []string{"tcp", "tcp6"} {
+		data, err := os.ReadFile(filepath.Join(directory, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(string(data), "\n")[1:] {
+			fields := strings.Fields(line)
+			if len(fields) < 4 || fields[3] != "0A" {
+				continue
+			}
+			host, portHex, ok := strings.Cut(fields[1], ":")
+			if !ok {
+				continue
+			}
+			listenPort, err := strconv.ParseUint(portHex, 16, 16)
+			if err != nil || int(listenPort) != port {
+				continue
+			}
+			ip := procNetStatusIP(host)
+			if ip != nil {
+				result = append(result, ip)
+			}
+		}
+	}
+	return result, nil
+}
+
+func procNetStatusIP(value string) net.IP {
+	switch len(value) {
+	case 8:
+		decoded, err := hex.DecodeString(value)
+		if err != nil {
+			return nil
+		}
+		for left, right := 0, len(decoded)-1; left < right; left, right = left+1, right-1 {
+			decoded[left], decoded[right] = decoded[right], decoded[left]
+		}
+		return net.IP(decoded)
+	case 32:
+		decoded, err := hex.DecodeString(value)
+		if err != nil {
+			return nil
+		}
+		for word := 0; word < 4; word++ {
+			start := word * 4
+			for left, right := start, start+3; left < right; left, right = left+1, right-1 {
+				decoded[left], decoded[right] = decoded[right], decoded[left]
+			}
+		}
+		return net.IP(decoded)
+	default:
+		return nil
+	}
+}
+
 // Probes is the injectable set used by a Builder. A nil field uses the
 // production probe from DefaultProbes when the builder is constructed.
 type Probes struct {
@@ -303,6 +470,7 @@ type Probes struct {
 	Network      NetworkProbe
 	Updates      UpdateProbe
 	Reset        ResetProbe
+	RemoteAccess RemoteAccessProbe
 	Hardware     HardwareProbe
 }
 
@@ -318,6 +486,7 @@ func DefaultProbes() Probes {
 		Network:      SystemNetworkProbe{},
 		Updates:      &UpdateStateProbe{StateRoot: "/var/lib/bittern"},
 		Reset:        UnavailableResetProbe{},
+		RemoteAccess: &SystemRemoteAccessProbe{},
 		Hardware:     DetectionHardwareProbe{},
 	}
 }
