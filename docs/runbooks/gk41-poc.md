@@ -273,7 +273,9 @@ systemctl status bittern-kiosk.service --no-pager -l
 ```
 
       Expected: `bittern-kiosk` exists with `/usr/sbin/nologin` and is not uid 0; getty on tty1 and
-      tty2 is disabled; `bittern-kiosk.service` is `enabled`. On a machine with a DRM display it
+      tty2 is disabled for the next boot, and a getty still active during the install stays until
+      reboot, when the kiosk and console login units own those VTs; `bittern-kiosk.service` is
+      `enabled`. On a machine with a DRM display it
       starts cage and Chromium from `https://127.0.0.1:8443/ui` on tty1; on a headless machine the
       service is skipped and recording, the network UI, first boot and updates still work. Ctrl+Alt+F2
       reaches `bittern-console-login.service` on tty2 after first-boot setup writes
@@ -299,9 +301,11 @@ sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
       Expected: `bittern-admin` exists with `/bin/bash`, home `/home/bittern-admin`, uid not 0 and a
       locked password; `/home/bittern-admin` is `700 bittern-admin:bittern-admin`;
       `/etc/bittern/ssh` is `750 root:root`; `/etc/sudoers.d/bittern-admin` is `440 root:root`,
-      passes `visudo -cf`, and grants `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`. `ssh.service`
-      and `ssh.socket` are not enabled or active; the installer does not mask them. Host keys exist
-      under `/etc/ssh` with private keys `600 root:root`.
+      passes `visudo -cf`, and grants `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`. When the
+      installer ran from the local console, `ssh.service` and `ssh.socket` are not enabled or
+      active; when it ran inside an SSH session, both are not enabled and the current session and
+      listener stay active until the reboot, which closes the listener. The installer does not mask
+      them. Host keys exist under `/etc/ssh` with private keys `600 root:root`.
 
 ## Recording software image
 
@@ -607,11 +611,13 @@ sudo systemctl start docker
 ## Temporary SSH rule
 
 The rendered nftables table allows the Bittern UI on 443 from `lan0`, so the browser wizard needs no
-manual firewall rule. The table has no SSH accept rule, and the installer leaves
-`ssh.service` and `ssh.socket` disabled and stopped. Opt-in WireGuard remote access (ADR 0050) is
-the remote administration path. The legacy temporary lan0 SSH bridge below is not enabled by the
-installer: it requires starting `ssh.socket` explicitly as a named POC exception while the console
-is available, and it must be removed after use. A separate nft table with an accept rule does not
+manual firewall rule. The table has no SSH accept rule, and the installer leaves `ssh.service` and
+`ssh.socket` disabled. A console run also stops them; a run started from the temporary SSH session
+disables them for the next boot only, leaves that session and listener active, and warns to reboot
+to close the listener. Opt-in WireGuard remote access (ADR 0050) is the remote administration path.
+The legacy temporary lan0 SSH bridge below is not enabled by the installer: it requires starting
+`ssh.socket` explicitly as a named POC exception while the console is available, and it must be
+removed after use. A separate nft table with an accept rule does not
 work here: accept is not final across base chains, so the rendered table's drop still runs. Insert
 the rule into `inet bittern input`:
 
@@ -945,6 +951,13 @@ Keep the console attached until the network is back.
 sudo nft -a list chain inet bittern input | grep bittern-poc-ssh
 sudo nft delete rule inet bittern input handle <handle>
 ```
+
+- [ ] If an older kit was interrupted while disabling getty or SSH and left a blank console, boot
+      from the GRUB menu with `systemd.unit=rescue.target` and run
+      `systemctl enable getty@tty1.service`, or boot with `init=/bin/bash` with `/` remounted
+      read-write and run `systemctl --root=/ enable getty@tty1.service`. Reboot, sign in on tty1,
+      and rerun the fixed `install.sh`; do not assume the interrupted run enabled the appliance
+      units.
 
 - [ ] If you are unmounting the recording drive after cleanup, stop any remaining Frigate container:
 

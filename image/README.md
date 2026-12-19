@@ -46,9 +46,11 @@ directory mode 0750. The mkosi image build must do the same once implemented. Th
 only by the agent; no default password or login key is shipped.
 
 The installer and image package set include `openssh-server` without leaving a default OpenSSH
-listener: the installer disables and stops `ssh.service` and `ssh.socket` without masking them, so
-the agent can enable and bind `sshd` only on the WireGuard tunnel address when the owner turns on
-WireGuard and SSH. The installer generates or preserves persistent host keys under `/etc/ssh` with
+listener: the installer disables `ssh.service` and `ssh.socket` without masking them and stops both
+from a console run; from an active SSH session it disables them for the next boot only, leaves the
+current session and listener active, and warns to reboot to close the listener. The agent can then
+enable and bind `sshd` only on the WireGuard tunnel address when the owner turns on WireGuard and
+SSH. The installer generates or preserves persistent host keys under `/etc/ssh` with
 private keys mode 0600 and root ownership; `PasswordAuthentication no`,
 `KbdInteractiveAuthentication no`, public-key-only access and `AllowUsers bittern-admin` are part
 of the core-rendered sshd contract, not an installer default. The agent and core renderer own
@@ -70,7 +72,8 @@ live under [packaging](../packaging/) and [agent/packaging](../agent/packaging/)
 manifest copies them into the image.
 `bittern-kiosk.service` skips without a DRM display and is not a boot dependency. The image build
 must also disable `getty@tty1.service` and `getty@tty2.service` and apply the sysusers entry, as
-`packaging/install.sh` does, so the kiosk and authenticated console login own those VTs.
+`packaging/install.sh` does (the installer disables them for the next boot without stopping an
+active getty), so the kiosk and authenticated console login own those VTs.
 
 Status: the mkosi image build is not implemented yet; the beta preparation kit installs this package
 set, the kiosk and console-login units, and the default-off WireGuard/OpenSSH prerequisites

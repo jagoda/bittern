@@ -119,7 +119,9 @@ are in place: `docker.service`, `nftables.service`, `systemd-networkd.service`,
 reboot consequence. It does not rely on the Debian package postinst for dnsmasq or chrony. The
 rendered `bittern-frigate.service` does not exist until the first camera apply, so apply owns its
 enablement and verifies it before starting the stack. The installer also disables `getty@tty1.service`
-and `getty@tty2.service` so the kiosk and authenticated console escape own those VTs.
+and `getty@tty2.service` for the next boot without stopping an active getty, so a run started from
+tty1 or tty2 still reaches `enable_units` and the completion notes. Any getty active on those VTs
+ends at the reboot, when the kiosk and authenticated console escape take over.
 
 ## Remote access account and default-off SSH
 
@@ -147,18 +149,22 @@ any key holder can run any command as root, including the beta kit installer. Th
 documentation must state that tradeoff; treat a configured key as the appliance administrator
 credential and remove it when it is no longer trusted.
 
-SSH is disabled by default. After package installation the installer runs
-`systemctl disable --now` on `ssh.socket` and `ssh.service`, never masks them, never enables them,
-and verifies both are neither enabled nor active. SSH host keys are generated with `ssh-keygen -A`
-if the package postinst did not create them, persist under `/etc/ssh`, and are verified root-owned
-mode 0600 for the private keys. The agent enables and starts `ssh.service` only when the owner
-enables WireGuard remote access and the tunnel interface exists; otherwise no OpenSSH listener
-runs on `lan0`, `cam0`, a tailnet or `0.0.0.0`. Running the installer over an established WireGuard
-SSH session stops new SSH listeners, but Debian's socket-activated session is not terminated, so a
-detached `sudo ./install.sh` can still finish. Reboot and local console recovery remain independent
-of SSH and the tunnel. No QEMU or HIL run has verified the tunnel handshake, route isolation,
-listener boundary or kit transfer over SFTP yet;
-[OQ-72](../docs/open-questions.md#register) tracks that work.
+SSH is disabled by default. After package installation the installer disables `ssh.socket` and
+`ssh.service`, never masks them, and never enables them. When it runs from a local console it uses
+`systemctl disable --now`, stops both units, and verifies both are neither enabled nor active. When
+it detects an active SSH session it disables both units for the next boot only, leaves the current
+session and listener active, and prints a warning to reboot to close the SSH listener. Detection
+checks `SSH_CONNECTION` and `SSH_TTY` and also walks the process ancestry for the product
+`ssh.service` or `ssh.socket` cgroup, because Debian's `sudo` `env_reset` drops the SSH variables
+before the script starts; an unrelated sshd in another unit, such as the QEMU harness sshd on port
+2222, is not treated as the product listener. SSH host keys are generated with `ssh-keygen -A` if the
+package postinst did not create them, persist under `/etc/ssh`, and are verified root-owned mode
+0600 for the private keys. The agent enables and starts `ssh.service` only when the owner enables
+WireGuard remote access and the tunnel interface exists; otherwise no OpenSSH listener runs on
+`lan0`, `cam0`, a tailnet or `0.0.0.0`. Reboot and local console recovery remain independent of SSH
+and the tunnel. No QEMU or HIL run has verified the tunnel handshake, route isolation, listener
+boundary or kit transfer over SFTP yet; [OQ-72](../docs/open-questions.md#register) tracks that
+work.
 
 These packages, the OS account, sudoers, host keys and base system units are an installer kit or
 OS image change, not an app bundle change. Existing devices need a new beta kit or `bittern-os`
@@ -269,8 +275,9 @@ survives a reinstall. The file is install-time input, not an `appliance.yaml` fi
 - Connect the house LAN to one NIC and leave the camera NIC unplugged until the first boot has
   proposed the roles.
 - Keep a local console attached. The rendered firewall has no SSH accept rule, and the installer
-  leaves `ssh.service` and `ssh.socket` disabled and stopped. Configure opt-in WireGuard remote
-  access from the web UI before relying on tunnel SSH.
+  disables `ssh.service` and `ssh.socket`; a console run also stops them, while a run started from
+  an active SSH session leaves that session and listener active until the reboot, which closes the
+  listener. Configure opt-in WireGuard remote access from the web UI before relying on tunnel SSH.
 
 After first boot, the local console shows a QR for
 `https://<lan0-address>/ui/setup#token=<token>`, the grouped setup token, and a short one-time code.

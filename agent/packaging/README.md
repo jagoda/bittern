@@ -29,8 +29,9 @@ installs the root-owned 0440 `/etc/sudoers.d/bittern-admin` drop-in with the
 exact rule `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, validated with
 `visudo -cf`. The container ships `wireguard-tools`, `openssh-server`,
 `openssh-sftp-server`, and `sudo`; the installer disables `ssh.service` and
-`ssh.socket` without masking them and ensures persistent host keys under
-`/etc/ssh`. The core agent renderer owns `/etc/ssh/sshd_config.d`, the
+`ssh.socket` without masking them, stops both from a console run, leaves them
+active for the session and with a reboot warning when run over SSH, and ensures
+persistent host keys under `/etc/ssh`. The core agent renderer owns `/etc/ssh/sshd_config.d`, the
 WireGuard and SSH service configuration, authorized-key writes, and enabling
 SSH only while the tunnel is enabled. The agent units stay independent of the
 tunnel and SSH so local kiosk and console recovery still work when `sshd` or

@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -40,6 +41,70 @@ REQUIRED_PACKAGES = {
     "openssh-sftp-server",
     "sudo",
 }
+FAKE_INSTALL_SYSTEMCTL = """#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["FAKE_SYSTEMCTL_ROOT"])
+args = sys.argv[1:]
+with (root / "systemctl.log").open("a", encoding="utf-8") as log:
+    log.write(" ".join(args) + "\\n")
+
+
+def read_units(name: str) -> set[str]:
+    path = root / name
+    if not path.exists():
+        return set()
+    return {line for line in path.read_text(encoding="utf-8").splitlines() if line}
+
+
+def write_units(name: str, units: set[str]) -> None:
+    path = root / name
+    path.write_text("".join(f"{unit}\\n" for unit in sorted(units)), encoding="utf-8")
+
+
+command = args[0] if args else ""
+if command == "list-unit-files":
+    missing = set(os.environ.get("FAKE_MISSING_UNITS", "").split())
+    unit = args[-1]
+    if unit not in missing:
+        print(unit)
+    sys.exit(0)
+if command == "is-enabled":
+    unit = args[-1]
+    if unit in read_units("enabled") or unit in set(
+        os.environ.get("FAKE_STUBBORN_ENABLED", "").split()
+    ):
+        print("enabled")
+        sys.exit(0)
+    print("disabled")
+    sys.exit(1)
+if command == "is-active":
+    unit = args[-1]
+    if unit in read_units("active"):
+        print("active")
+        sys.exit(0)
+    print("inactive")
+    sys.exit(3)
+if command in ("disable", "stop"):
+    units = [arg for arg in args[1:] if not arg.startswith("-")]
+    stop = "--now" in args or command == "stop"
+    enabled_units = read_units("enabled")
+    active_units = read_units("active")
+    noop = set(os.environ.get("FAKE_DISABLE_NOOP", "").split())
+    for unit in units:
+        if unit in noop:
+            continue
+        if command == "disable":
+            enabled_units.discard(unit)
+        if stop:
+            active_units.discard(unit)
+    write_units("enabled", enabled_units)
+    write_units("active", active_units)
+    sys.exit(0)
+sys.exit(0)
+"""
 
 
 def read(path: Path) -> str:
@@ -162,9 +227,15 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("SSH_UNITS='ssh.socket ssh.service'", text)
         body = function_body(text, "disable_ssh_by_default")
         self.assertIn("systemctl disable --now", body)
+        self.assertIn('systemctl disable "$_ds_unit"', body)
+        self.assertIn("ssh_session_active", body)
         self.assertIn("systemctl is-enabled", body)
         self.assertIn("systemctl is-active", body)
         self.assertIn("not masked", body)
+        self.assertIn("SSH_CONNECTION", text)
+        self.assertIn("SSH_TTY", text)
+        self.assertIn("reboot", body)
+        self.assertIn("SSH listener", body)
         self.assertNotIn("systemctl mask", text)
         self.assertIn("\ndisable_ssh_by_default\n", text)
         enabled = enable_units_body(text)
@@ -178,6 +249,239 @@ class PackagingTest(unittest.TestCase):
         readme = read(README_KIT)
         self.assertIn("PasswordAuthentication no", readme)
         self.assertIn("root-equivalent", readme.lower())
+
+    def test_kiosk_console_disables_getty_without_stopping_active_tty(self) -> None:
+        text = read(INSTALL)
+        body = function_body(text, "configure_kiosk_console")
+        self.assertIn("getty@tty1.service getty@tty2.service", body)
+        self.assertIn('systemctl disable "$_kc_unit"', body)
+        self.assertNotIn("disable --now", body)
+        self.assertNotIn("systemctl stop", body)
+        self.assertIn("systemctl is-enabled", body)
+        self.assertNotIn("systemctl is-active", body)
+        self.assertIn("next boot", body)
+        self.assertIn("reboot", body)
+
+    def test_ssh_session_detection_matches_only_product_ssh_cgroups(self) -> None:
+        text = read(INSTALL)
+        body = function_body(text, "ssh_session_active")
+        self.assertIn("SSH_CONNECTION", body)
+        self.assertIn("SSH_TTY", body)
+        self.assertIn("/proc/", body)
+        match = re.search(r"grep -Eq '([^']+)'", body)
+        self.assertIsNotNone(match, "ssh_session_active has no cgroup grep pattern")
+        pattern = match.group(1)
+        for unit in ("ssh.service", "ssh.socket", "ssh@1-abc.service"):
+            self.assertRegex(f"/system.slice/{unit}", pattern)
+        self.assertNotRegex("/system.slice/bittern-harness-ssh.service", pattern)
+
+    def make_fake_systemctl(self, root: Path) -> Path:
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        script = bin_dir / "systemctl"
+        script.write_text(FAKE_INSTALL_SYSTEMCTL, encoding="utf-8")
+        script.chmod(0o755)
+        return bin_dir
+
+    def run_installer_shell(
+        self,
+        functions: tuple[str, ...],
+        invocation: str,
+        *,
+        enabled: tuple[str, ...] = (),
+        active: tuple[str, ...] = (),
+        dry_run: int = 0,
+        extra_env: dict[str, str] | None = None,
+        fake_env: dict[str, str] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], str, set[str], set[str]]:
+        text = read(INSTALL)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bin_dir = self.make_fake_systemctl(root)
+            (root / "enabled").write_text(
+                "".join(f"{unit}\n" for unit in enabled), encoding="utf-8"
+            )
+            (root / "active").write_text(
+                "".join(f"{unit}\n" for unit in active), encoding="utf-8"
+            )
+            bodies = [
+                f"{name}() {{\n{function_body(text, name)}}}" for name in functions
+            ]
+            ssh_units = re.search(r"^SSH_UNITS=.*$", text, re.MULTILINE)
+            self.assertIsNotNone(ssh_units, "install.sh has no SSH_UNITS assignment")
+            script = root / "run.sh"
+            script.write_text(
+                "#!/bin/sh\n"
+                "set -eu\n"
+                f"DRY_RUN={dry_run}\n"
+                f"{ssh_units.group(0)}\n"
+                "log() { printf '%s\\n' \"$*\"; }\n"
+                "warn() { printf 'warning: %s\\n' \"$*\" >&2; }\n"
+                "die() { printf 'error: %s\\n' \"$*\" >&2; exit 1; }\n"
+                + "\n".join(bodies)
+                + "\n"
+                + invocation
+                + "\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            for key in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+                env.pop(key, None)
+            env.update(
+                {
+                    "PATH": f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
+                    "FAKE_SYSTEMCTL_ROOT": str(root),
+                }
+            )
+            if extra_env:
+                env.update(extra_env)
+            if fake_env:
+                env.update(fake_env)
+            result = subprocess.run(
+                ["sh", str(script)],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            log_path = root / "systemctl.log"
+            log = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+            enabled_state = {
+                line
+                for line in (root / "enabled").read_text(encoding="utf-8").splitlines()
+                if line
+            }
+            active_state = {
+                line
+                for line in (root / "active").read_text(encoding="utf-8").splitlines()
+                if line
+            }
+        return result, log, enabled_state, active_state
+
+    def test_kiosk_console_shell_keeps_active_getty_until_reboot(self) -> None:
+        units = ("getty@tty1.service", "getty@tty2.service")
+        result, log, enabled, active = self.run_installer_shell(
+            ("configure_kiosk_console",),
+            "configure_kiosk_console",
+            enabled=units,
+            active=units,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("disable getty@tty1.service", log)
+        self.assertIn("disable getty@tty2.service", log)
+        self.assertNotIn("--now", log)
+        self.assertEqual(enabled, set())
+        self.assertEqual(active, set(units))
+        self.assertIn("ends at reboot", result.stdout)
+
+    def test_kiosk_console_shell_dry_run_plans_disable_without_stop(self) -> None:
+        units = ("getty@tty1.service", "getty@tty2.service")
+        result, log, enabled, active = self.run_installer_shell(
+            ("configure_kiosk_console",),
+            "configure_kiosk_console",
+            enabled=units,
+            active=units,
+            dry_run=1,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("+ systemctl disable getty@tty1.service", result.stdout)
+        self.assertIn("would verify: systemctl is-enabled getty@tty1.service is not enabled", result.stdout)
+        self.assertNotIn("--now", result.stdout)
+        self.assertFalse(
+            [line for line in log.splitlines() if line.startswith("disable")]
+        )
+        self.assertEqual(enabled, set(units))
+        self.assertEqual(active, set(units))
+
+    def test_kiosk_console_shell_fails_when_getty_stays_enabled(self) -> None:
+        result, _, _, _ = self.run_installer_shell(
+            ("configure_kiosk_console",),
+            "configure_kiosk_console",
+            enabled=("getty@tty1.service",),
+            active=("getty@tty1.service",),
+            fake_env={"FAKE_STUBBORN_ENABLED": "getty@tty1.service"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still enabled after installation", result.stderr)
+
+    def test_ssh_disable_shell_stops_units_from_console(self) -> None:
+        units = ("ssh.socket", "ssh.service")
+        result, log, enabled, active = self.run_installer_shell(
+            ("ssh_session_active", "disable_ssh_by_default"),
+            "disable_ssh_by_default",
+            enabled=units,
+            active=units,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("disable --now ssh.socket", log)
+        self.assertIn("disable --now ssh.service", log)
+        self.assertEqual(enabled, set())
+        self.assertEqual(active, set())
+        self.assertIn("disabled and stopped", result.stdout)
+        self.assertNotIn("warning:", result.stderr)
+
+    def test_ssh_disable_shell_keeps_active_session_alive(self) -> None:
+        units = ("ssh.socket", "ssh.service")
+        for name, value in (
+            ("SSH_CONNECTION", "192.0.2.10 40000 192.0.2.20 22"),
+            ("SSH_TTY", "/dev/pts/0"),
+        ):
+            with self.subTest(marker=name):
+                result, log, enabled, active = self.run_installer_shell(
+                    ("ssh_session_active", "disable_ssh_by_default"),
+                    "disable_ssh_by_default",
+                    enabled=units,
+                    active=units,
+                    extra_env={name: value},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("disable ssh.socket", log)
+                self.assertIn("disable ssh.service", log)
+                self.assertNotIn("--now", log)
+                self.assertEqual(enabled, set())
+                self.assertEqual(active, set(units))
+                self.assertIn("disabled for the next boot", result.stdout)
+                self.assertIn("reboot", result.stderr)
+                self.assertIn("SSH listener", result.stderr)
+
+    def test_ssh_disable_shell_dry_run_matches_session_and_console(self) -> None:
+        units = ("ssh.socket", "ssh.service")
+        result, log, enabled, active = self.run_installer_shell(
+            ("ssh_session_active", "disable_ssh_by_default"),
+            "disable_ssh_by_default",
+            enabled=units,
+            active=units,
+            dry_run=1,
+            extra_env={"SSH_TTY": "/dev/pts/0"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "+ systemctl disable ssh.socket (next boot only; active SSH session stays up)",
+            result.stdout,
+        )
+        self.assertIn("would verify: ssh.socket is not enabled", result.stdout)
+        self.assertNotIn("disable --now", result.stdout)
+        self.assertIn("reboot", result.stderr)
+        self.assertEqual(log, "")
+        self.assertEqual(enabled, set(units))
+        self.assertEqual(active, set(units))
+
+        console, console_log, console_enabled, console_active = self.run_installer_shell(
+            ("ssh_session_active", "disable_ssh_by_default"),
+            "disable_ssh_by_default",
+            enabled=units,
+            active=units,
+            dry_run=1,
+        )
+        self.assertEqual(console.returncode, 0, console.stdout + console.stderr)
+        self.assertIn("+ systemctl disable --now ssh.socket", console.stdout)
+        self.assertIn(
+            "would verify: ssh.socket is not enabled and not active", console.stdout
+        )
+        self.assertNotIn("warning:", console.stderr)
+        self.assertEqual(console_log, "")
+        self.assertEqual(console_enabled, set(units))
+        self.assertEqual(console_active, set(units))
 
     def test_kit_payload_membership_for_new_admin_files(self) -> None:
         verify = verify_payload_files(read(INSTALL))

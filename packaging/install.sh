@@ -1204,26 +1204,89 @@ ensure_ssh_host_keys() {
     log "ssh: persistent host keys are present under /etc/ssh and private keys are mode 0600 root-owned"
 }
 
+ssh_session_active() {
+    # SSH_CONNECTION and SSH_TTY are the usual markers, but Debian's sudo
+    # env_reset drops them before install.sh starts. Also check the process
+    # ancestry for the product ssh.service or ssh.socket cgroup: stopping
+    # those units under this process would cut the session running the
+    # installer. An unrelated sshd in another unit, such as a test harness on
+    # another port, does not own the product listeners.
+    if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
+        return 0
+    fi
+    _ssa_pid=$$
+    _ssa_depth=0
+    while [ "$_ssa_pid" -gt 1 ] && [ "$_ssa_depth" -lt 16 ]; do
+        if [ -r "/proc/$_ssa_pid/cgroup" ] &&
+            grep -Eq '(^|/)(ssh\.service|ssh\.socket|ssh@[^/]*\.service)(/|$)' \
+                "/proc/$_ssa_pid/cgroup" 2>/dev/null
+        then
+            return 0
+        fi
+        _ssa_stat=
+        if [ -r "/proc/$_ssa_pid/stat" ]; then
+            _ssa_stat=$(cat "/proc/$_ssa_pid/stat" 2>/dev/null || true)
+        fi
+        _ssa_stat=${_ssa_stat##*) }
+        _ssa_parent=${_ssa_stat#* }
+        _ssa_parent=${_ssa_parent%% *}
+        case "$_ssa_parent" in
+            ''|*[!0-9]*)
+                break
+                ;;
+        esac
+        [ "$_ssa_parent" -ne "$_ssa_pid" ] || break
+        _ssa_pid=$_ssa_parent
+        _ssa_depth=$((_ssa_depth + 1))
+    done
+    return 1
+}
+
 disable_ssh_by_default() {
     # SSH must not be reachable on lan0, cam0 or a tailnet before WireGuard is
     # configured. Disable without masking so the agent can enable the unit when
     # the owner turns on WireGuard remote access.
+    #
+    # Stopping ssh.service or ssh.socket while the installer runs inside an SSH
+    # session cuts that session before install_files and enable_units. In that
+    # case disable both for the next boot only, leave the current session and
+    # listener up, and warn that a reboot is required to close the listener. A
+    # console run keeps stopping and disabling both units and verifying inactive.
+    _ds_ssh_session=0
+    if ssh_session_active; then
+        _ds_ssh_session=1
+        warn "ssh: active SSH session detected; disabling ssh.service and ssh.socket for the next boot only so this session survives"
+    fi
     log "ssh: leaving SSH disabled by default; the agent enables it only when WireGuard is enabled"
     for _ds_unit in $SSH_UNITS; do
         if [ "$DRY_RUN" -eq 1 ]; then
-            log "+ systemctl disable --now $_ds_unit"
-            log "would verify: $_ds_unit is not enabled and not active"
+            if [ "$_ds_ssh_session" -eq 1 ]; then
+                log "+ systemctl disable $_ds_unit (next boot only; active SSH session stays up)"
+                log "would verify: $_ds_unit is not enabled"
+            else
+                log "+ systemctl disable --now $_ds_unit"
+                log "would verify: $_ds_unit is not enabled and not active"
+            fi
             continue
         fi
         if systemctl list-unit-files --no-legend "$_ds_unit" 2>/dev/null | grep -q .; then
-            systemctl disable --now "$_ds_unit" ||
-                die "could not disable $_ds_unit; SSH must not be exposed before WireGuard is configured"
+            if [ "$_ds_ssh_session" -eq 1 ]; then
+                systemctl disable "$_ds_unit" ||
+                    die "could not disable $_ds_unit; SSH must not be exposed before WireGuard is configured"
+            else
+                systemctl disable --now "$_ds_unit" ||
+                    die "could not disable $_ds_unit; SSH must not be exposed before WireGuard is configured"
+            fi
             _ds_state=$(systemctl is-enabled "$_ds_unit" 2>/dev/null || true)
             case "$_ds_state" in
                 enabled|enabled-runtime)
                     die "$_ds_unit is still enabled after install; SSH must not be exposed before WireGuard is configured"
                     ;;
             esac
+            if [ "$_ds_ssh_session" -eq 1 ]; then
+                log "$_ds_unit: disabled for the next boot; current SSH session and listener stay active until reboot (not masked; the agent enables it only when WireGuard is configured)"
+                continue
+            fi
             _ds_active=$(systemctl is-active "$_ds_unit" 2>/dev/null || true)
             case "$_ds_active" in
                 active|activating|reloading)
@@ -1235,6 +1298,9 @@ disable_ssh_by_default() {
             log "ssh: $_ds_unit is not installed; nothing to disable"
         fi
     done
+    if [ "$_ds_ssh_session" -eq 1 ]; then
+        warn "ssh: the current SSH session and listener stay active until reboot; reboot after the install to close the SSH listener"
+    fi
 }
 
 install_root_file() {
@@ -1418,14 +1484,18 @@ ensure_kiosk_user() {
 
 configure_kiosk_console() {
     # getty@tty1 would race the kiosk compositor and getty@tty2 would race the
-    # authenticated escape hatch. Disable both, leaving other VTs untouched.
+    # authenticated escape hatch. Disable both for the next boot only, leaving
+    # other VTs untouched: the installer may be running from tty1 or tty2, and
+    # stopping that getty would end the session before enable_units and the
+    # completion notes run. Any getty still active ends at the reboot, when the
+    # kiosk and console login units take over those VTs.
     for _kc_unit in getty@tty1.service getty@tty2.service; do
         _kc_state=$(systemctl is-enabled "$_kc_unit" 2>/dev/null || true)
         case "$_kc_state" in
             enabled|enabled-runtime)
-                log "+ systemctl disable --now $_kc_unit (tty owned by Bittern kiosk or console login)"
+                log "+ systemctl disable $_kc_unit (next boot only; the current TTY session stays up until reboot)"
                 if [ "$DRY_RUN" -eq 0 ]; then
-                    systemctl disable --now "$_kc_unit" ||
+                    systemctl disable "$_kc_unit" ||
                         die "could not disable $_kc_unit; it would conflict with the kiosk or console login on its TTY"
                 fi
                 ;;
@@ -1443,6 +1513,7 @@ configure_kiosk_console() {
                 die "$_kc_unit is still enabled after installation; it would conflict with the kiosk or console login on its TTY"
                 ;;
         esac
+        log "console: $_kc_unit is disabled for the next boot; an active getty ends at reboot"
     done
 }
 
@@ -1478,24 +1549,30 @@ or connected display is present, and no boot, recording, network UI, or update
 unit depends on it. Ctrl+Alt+F2 reaches bittern-console-login.service on tty2;
 bittern-console-login.path activates it when setup writes auth.json; it runs
 'bittern console-login' and requires the appliance administrator password
-before opening a root shell. getty@tty1 and getty@tty2 are disabled so
-neither VT is raced by an unauthenticated login prompt.
+before opening a root shell. getty@tty1 and getty@tty2 are disabled for the
+next boot so neither VT is raced by an unauthenticated login prompt; a getty
+active now ends at reboot, when tty1 switches to the kiosk and tty2 to the
+authenticated console escape.
 
 REMOTE ACCESS AND SSH
 SSH is disabled by default: ssh.service and ssh.socket are disabled and
-stopped, not masked. The bittern-admin account has a locked password, is in
-the sudo group, and has a root-owned 0440 sudoers drop-in granting NOPASSWD
-sudo so the owner can run a beta kit over the opt-in WireGuard SSH tunnel.
-Only SSH keys managed by the appliance UI can log in; a configured key is
-root-equivalent. The agent enables and manages SSH only when WireGuard remote
-access is configured. The rendered firewall also has no SSH accept rule.
+stopped, not masked. If the installer ran from an active SSH session, they
+were disabled for the next boot only and the current session and listener stay
+active until reboot; reboot to close the SSH listener. The bittern-admin
+account has a locked password, is in the sudo group, and has a root-owned 0440
+sudoers drop-in granting NOPASSWD sudo so the owner can run a beta kit over the
+opt-in WireGuard SSH tunnel. Only SSH keys managed by the appliance UI can log
+in; a configured key is root-equivalent. The agent enables and manages SSH
+only when WireGuard remote access is configured. The rendered firewall also
+has no SSH accept rule.
 
 TEMPORARY SSH (LEGACY POC)
-The legacy lan0 SSH bridge is not enabled by the installer: SSH is stopped and
-has no firewall accept rule. If a POC run truly needs it while no console is
-attached, enable and start ssh.socket for the session and use a live rule as a
-named temporary exception, then remove the rule and reboot to return to the
-default:
+The legacy lan0 SSH bridge is not enabled by the installer: SSH is disabled
+and has no firewall accept rule. If a POC run truly needs it while no console
+is attached, enable and start ssh.socket for the session and use a live rule as
+a named temporary exception, then remove the rule and reboot to return to the
+default. If the installer runs over that session, it disables the units for
+the next boot only and warns to reboot to close the listener:
 
   sudo nft insert rule inet bittern input iifname "lan0" tcp dport 22 accept comment "bittern-poc-ssh"
   sudo nft -a list chain inet bittern input | grep bittern-poc-ssh

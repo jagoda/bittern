@@ -191,10 +191,12 @@ The WireGuard remote-access and tunnel-only SSH implementation landed on 2026-12
 [the implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md). The
 installer installs `wireguard-tools`, `openssh-server`, `openssh-sftp-server` and `sudo`, creates
 the locked-password `bittern-admin` account with the root-owned 0440 NOPASSWD sudoers drop-in and
-root-owned `/etc/bittern/ssh`, ensures persistent host keys, and leaves `ssh.service` and
-`ssh.socket` disabled and stopped. No SSH listener runs on `lan0`, `cam0`, a tailnet or a wildcard
-address before the owner enables WireGuard and tunnel-only SSH in `/ui/configuration`, adds a
-public key, and configures the remote peer to route the appliance tunnel address. Key possession
+root-owned `/etc/bittern/ssh`, ensures persistent host keys, and disables `ssh.service` and
+`ssh.socket`. A console run also stops both units; a run started from an active SSH session
+disables them for the next boot only, leaves that session and listener active, and warns to reboot
+to close the listener. No SSH listener runs on `lan0`, `cam0`, a tailnet or a wildcard address
+before the owner enables WireGuard and tunnel-only SSH in `/ui/configuration`, adds a public key,
+and configures the remote peer to route the appliance tunnel address. Key possession
 is root-equivalent. Existing devices need a new beta kit or `bittern-os` image for these OS
 pieces; an app-only update cannot deliver them. QEMU and HIL verification of the tunnel, route
 isolation, firewall boundary and kit transfer over SFTP remain open under
@@ -526,8 +528,10 @@ Expected: `/etc/docker/daemon.json` is exactly
 `750 root:root`, `/home/bittern-admin` is `700 bittern-admin:bittern-admin`,
 `/etc/sudoers.d/bittern-admin` is `440 root:root` and passes `visudo -cf` with
 `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, `bittern-admin` is non-root with `/bin/bash` and a
-locked password, `ssh.service` and `ssh.socket` are not enabled or active, and host keys exist
-under `/etc/ssh` with private keys `600 root:root`. `/usr/lib/bittern` and `/usr/libexec/bittern`
+locked password, and host keys exist under `/etc/ssh` with private keys `600 root:root`. When the
+installer ran from the local console, `ssh.service` and `ssh.socket` are not enabled or active;
+when it ran inside an SSH session, both are not enabled and the current session and listener stay
+active until the reboot, which closes the listener. `/usr/lib/bittern` and `/usr/libexec/bittern`
 are root-owned, Docker and systemd-resolved are `active`, `readlink` prints
 `../run/systemd/resolve/stub-resolv.conf`, and `resolv-conf-present`, `cli-launcher-present`,
 `cli-baseline-present`, `launcher-present`, `helper-launcher-present`, and `no-docker0` print.
@@ -827,10 +831,11 @@ is the setup, not part of the Bittern acceptance path.
    container stack, and no unattended upgrades. Use UTC, a local administrator with `sudo`, the
    OpenSSH server, and a key. Keep the console usable because the rendered firewall has no SSH
    accept rule ([ADR 0009](../adr/0009-remote-access-via-tailscale.md)) and `install.sh` installs
-   `bittern-admin` while disabling and stopping `ssh.service` and `ssh.socket` by default. Opt-in
-   WireGuard remote access ([ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md))
-   is enabled from the web configuration after first boot; existing devices need a new kit or
-   image for the OS pieces.
+   `bittern-admin` while disabling `ssh.service` and `ssh.socket` by default; a console run also
+   stops them, while a run over SSH disables them for the next boot and warns to reboot to close
+   the listener. Opt-in WireGuard remote access
+   ([ADR 0050](../adr/0050-wireguard-remote-access-and-tunnel-only-ssh.md)) is enabled from the web
+   configuration after first boot; existing devices need a new kit or image for the OS pieces.
 3. Put the root filesystem on the OS drive, not on the recording drive. Leave the two appliance NICs
    unconfigured in NetworkManager, ifupdown, or a desktop applet; `install-network-bootstrap`
    detects and configures them.
