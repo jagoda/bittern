@@ -48,7 +48,8 @@ The owner accepted the kiosk design in ADR 0049 and built it through the image/s
   `agent/cmd/bitternd/main_test.go` covers the disabled default, loopback validation and the
   product service contract for `--kiosk-listen 127.0.0.1:8443`.
 - `tests/packaging/test_kiosk_session.py` covers the session wrapper's headless skip, certificate
-  SPKI pin, symlink refusal, missing certificate and unreachable endpoint failures;
+  SPKI pin, symlink refusal, missing certificate, unreachable endpoint failures, managed runtime
+  mountpoint acceptance, overridden runtime mountpoint refusal and the start log;
   `tests/cleanup/test_cleanup.py` covers kiosk and console file removal, and
   `tests/checks/unit_enablement.py` expects the new units.
 - `tests/browser/kiosk.mjs` is the opt-in Playwright kiosk check (`make ui-browser-check`, not part

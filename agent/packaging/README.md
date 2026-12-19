@@ -87,7 +87,10 @@ connected display, has restart limits, runs cage with `-s` for VT switching, and
 is never a dependency of `bitternd`, Frigate, the network UI or updates. The
 wrapper loads the appliance certificate through systemd `LoadCredential=`,
 pins only its SPKI hash for `https://127.0.0.1:8443/ui`, and starts Chromium
-with its sandbox on and an ephemeral profile under `/run/bittern-kiosk`.
+with its sandbox on and an ephemeral profile under `/run/bittern-kiosk`. The
+wrapper accepts the systemd `ReadWritePaths` bind mount at that default runtime
+path, still refuses a mountpoint at any overridden runtime path as well as
+symlinks and wrong ownership, and logs the start URL before exec.
 
 ## Console escape
 

@@ -25,11 +25,19 @@ else
     CERT_FROM_CREDENTIAL=0
 fi
 URL=${BITTERN_KIOSK_URL:-https://127.0.0.1:8443/ui}
-RUNTIME_DIR=${BITTERN_KIOSK_RUNTIME_DIR:-/run/bittern-kiosk}
+MANAGED_RUNTIME_DIR=/run/bittern-kiosk
+if [ -n "${BITTERN_KIOSK_RUNTIME_DIR:-}" ]; then
+    RUNTIME_DIR=$BITTERN_KIOSK_RUNTIME_DIR
+    RUNTIME_DIR_OVERRIDDEN=1
+else
+    RUNTIME_DIR=$MANAGED_RUNTIME_DIR
+    RUNTIME_DIR_OVERRIDDEN=0
+fi
 DRM_DIR=${BITTERN_KIOSK_DRM_DIR:-/sys/class/drm}
 CAGE=${BITTERN_KIOSK_CAGE:-/usr/bin/cage}
 CHROMIUM=${BITTERN_KIOSK_CHROMIUM:-/usr/bin/chromium}
 OPENSSL=${BITTERN_KIOSK_OPENSSL:-/usr/bin/openssl}
+FINDMNT=${BITTERN_KIOSK_FINDMNT:-findmnt}
 HOST=${BITTERN_KIOSK_HOST:-127.0.0.1}
 PORT=${BITTERN_KIOSK_PORT:-8443}
 WAIT_SECONDS=${BITTERN_KIOSK_WAIT_SECONDS:-60}
@@ -45,8 +53,8 @@ die() {
 
 is_mountpoint() {
     _path=$1
-    command -v findmnt >/dev/null 2>&1 || return 1
-    _target=$(findmnt -n -o TARGET --target "$_path" 2>/dev/null || true)
+    command -v "$FINDMNT" >/dev/null 2>&1 || return 1
+    _target=$("$FINDMNT" -n -o TARGET --target "$_path" 2>/dev/null || true)
     [ -n "$_target" ] || return 1
     _target_real=$(readlink -f -- "$_target" 2>/dev/null || printf '%s' "$_target")
     _path_real=$(readlink -f -- "$_path" 2>/dev/null || printf '%s' "$_path")
@@ -100,8 +108,16 @@ prepare_runtime() {
     [ "$RUNTIME_DIR" != / ] || die "refusing / as the runtime directory"
     [ ! -L "$RUNTIME_DIR" ] || die "refusing symlink runtime directory: $RUNTIME_DIR"
     [ -d "$RUNTIME_DIR" ] || die "runtime directory is missing: $RUNTIME_DIR"
-    is_mountpoint "$RUNTIME_DIR" &&
-        die "refusing a mountpoint as the runtime directory: $RUNTIME_DIR"
+    if is_mountpoint "$RUNTIME_DIR"; then
+        # systemd mounts the RuntimeDirectory writable through ReadWritePaths
+        # inside this service's namespace. Accept that bind mount only at the
+        # default systemd-managed path; every override or other mountpoint is
+        # still refused.
+        if [ "$RUNTIME_DIR_OVERRIDDEN" -eq 1 ] ||
+            [ "$RUNTIME_DIR" != "$MANAGED_RUNTIME_DIR" ]; then
+            die "refusing a mountpoint as the runtime directory: $RUNTIME_DIR"
+        fi
+    fi
     _runtime_uid=$(stat -c '%u' -- "$RUNTIME_DIR" 2>/dev/null) ||
         die "cannot establish the owner of $RUNTIME_DIR"
     [ "$_runtime_uid" = "$(id -u)" ] ||
@@ -172,6 +188,7 @@ XDG_DATA_HOME=$SESSION_DIR/data
 XDG_SESSION_TYPE=wayland
 export HOME XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_SESSION_TYPE
 
+log "starting cage and Chromium on $URL"
 exec "$CAGE" -s -d -m last -- "$CHROMIUM" \
     --kiosk \
     --ozone-platform=wayland \

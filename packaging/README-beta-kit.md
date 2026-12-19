@@ -185,9 +185,12 @@ appliance certificate's SHA-256 SPKI hash from `/etc/bittern/tls/server.crt` (pa
 `LoadCredential=`) with `--ignore-certificate-errors-spki-list`; it does not use the blanket ignore
 flag, does not disable Chromium's sandbox, and keeps the LAN and tailnet TLS validation unchanged.
 The profile, cache, config and data directories are unique per run under the systemd-managed,
-ephemeral `/run/bittern-kiosk` runtime directory and are cleared when the unit stops. The unit skips
-when no DRM card or connected display is present, has restart limits, and is not a dependency of
-`bitternd`, Frigate, the network UI or updates.
+ephemeral `/run/bittern-kiosk` runtime directory and are cleared when the unit stops. The launcher
+accepts the systemd `ReadWritePaths` bind mount only at that default runtime path, refuses a
+mountpoint at any overridden runtime path, still rejects symlinks and wrong ownership, and logs
+`starting cage and Chromium on <url>` before exec. The unit skips when no DRM card or connected
+display is present, has restart limits, and is not a dependency of `bitternd`, Frigate, the network
+UI or updates.
 
 `bittern-console-login.service` runs as root on tty2 with no autologin and starts
 `/usr/bin/bittern console-login`. The helper contract is: authenticate the existing appliance
