@@ -108,7 +108,7 @@ func (h *handler) showLive(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	grid := resolveLiveGrid(liveLayoutFromRequest(r), cameras, liveCSRF(r))
+	grid := resolveLiveGridWithPreference(liveLayoutFromRequest(r), cameras, liveCSRF(r), isKioskRequest(r))
 	h.annotateOneStreamReasons(&grid)
 	grid.Preview = h.preview
 	applyKioskViewer(&grid, viewer)
@@ -224,10 +224,6 @@ func (h *handler) oneStreamReason(cameraID string) string {
 // ADR 0034 section 5 keeps this route; ADR 0037 gives it the wall's pane and
 // overlay.
 func (h *handler) renderLive(w http.ResponseWriter, r *http.Request, cameras []config.Camera, id string) {
-	profile := strings.TrimSpace(r.URL.Query().Get("profile"))
-	if !livestream.ValidProfile(profile) {
-		profile = livestream.ProfileMain
-	}
 	var selected config.Camera
 	found := false
 	for _, camera := range cameras {
@@ -246,6 +242,17 @@ func (h *handler) renderLive(w http.ResponseWriter, r *http.Request, cameras []c
 			BackLabel: "Open live",
 		})
 		return
+	}
+	requestedProfile := strings.TrimSpace(r.URL.Query().Get("profile"))
+	profile := requestedProfile
+	if !livestream.ValidProfile(profile) {
+		profile = livestream.ProfileMain
+		// The kiosk single-camera route keeps the explicit profile link's
+		// choice, but an unqualified kiosk view prefers the distinct sub
+		// stream just like the wall's automatic pane.
+		if requestedProfile == "" && isKioskRequest(r) && liveHasDistinctSubProfile(selected) {
+			profile = livestream.ProfileSub
+		}
 	}
 	links := make([]liveCameraLink, 0, len(cameras))
 	for _, camera := range cameras {
@@ -326,6 +333,7 @@ func (h *handler) renderLive(w http.ResponseWriter, r *http.Request, cameras []c
 		ProfileHint:    selection.ProfileHint,
 		NextURL:        BasePath + "/live/" + url.PathEscape(selected.ID),
 		Preview:        h.preview,
+		PreferSub:      isKioskRequest(r),
 	}
 	grid.Selected.KioskViewer = viewer
 	pane.KioskViewer = viewer

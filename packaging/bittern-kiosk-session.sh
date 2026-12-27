@@ -34,6 +34,7 @@ else
     RUNTIME_DIR_OVERRIDDEN=0
 fi
 DRM_DIR=${BITTERN_KIOSK_DRM_DIR:-/sys/class/drm}
+RENDER_DEVICE=${BITTERN_KIOSK_RENDER_DEVICE:-/dev/dri/renderD128}
 CAGE=${BITTERN_KIOSK_CAGE:-/usr/bin/cage}
 CHROMIUM=${BITTERN_KIOSK_CHROMIUM:-/usr/bin/chromium}
 OPENSSL=${BITTERN_KIOSK_OPENSSL:-/usr/bin/openssl}
@@ -74,6 +75,18 @@ check_display() {
         log "no connected DRM display under $DRM_DIR; kiosk session skipped"
         exit 0
     fi
+}
+
+log_render_device() {
+    if [ ! -e "$RENDER_DEVICE" ]; then
+        log "warning: no render node at $RENDER_DEVICE; Chromium cannot use hardware video decode"
+        return 0
+    fi
+    if [ -r "$RENDER_DEVICE" ] && [ -w "$RENDER_DEVICE" ]; then
+        log "hardware video decode render node is accessible: $RENDER_DEVICE"
+        return 0
+    fi
+    log "warning: $RENDER_DEVICE is not readable and writable by $(id -un); Chromium cannot use hardware video decode"
 }
 
 check_certificate() {
@@ -173,6 +186,7 @@ esac
 [ -x "$CHROMIUM" ] || die "chromium is missing: $CHROMIUM"
 
 check_display
+log_render_device
 check_certificate
 prepare_runtime
 
@@ -213,7 +227,7 @@ exec "$CAGE" -s -d -m last -- "$CHROMIUM" \
     --touch-events=enabled \
     --overscroll-history-navigation=0 \
     --disable-features=Translate,MediaRouter \
-    --enable-features=VaapiVideoDecoder \
+    --enable-features=AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL \
     --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" \
     --no-proxy-server \
     --ignore-certificate-errors-spki-list="$SPKI" \

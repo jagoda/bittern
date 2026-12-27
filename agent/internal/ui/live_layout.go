@@ -251,6 +251,11 @@ type liveGrid struct {
 	// KioskViewer suppresses controls that require an authenticated server
 	// mutation on the unauthenticated kiosk live viewer.
 	KioskViewer bool
+	// PreferSub makes every automatic pane choose the sub stream when the
+	// camera has a distinct one. The kiosk sets it so a one-pane automatic
+	// wall does not decode the full main stream on the appliance GPU; a manual
+	// per-pane quality still wins, and a one-stream camera keeps its one stream.
+	PreferSub bool
 }
 
 // liveLayoutFromRequest parses the first-party per-device cookie. A missing or
@@ -339,6 +344,30 @@ func liveAutomaticQuality(layout int) string {
 	return livestream.ProfileSub
 }
 
+// liveHasDistinctSubProfile reports whether the camera has a sub profile whose
+// rendered source differs from main. A camera with one stream has no sub to
+// prefer.
+func liveHasDistinctSubProfile(camera config.Camera) bool {
+	for _, quality := range render.DistinctLiveQualities(camera) {
+		if quality == livestream.ProfileSub {
+			return true
+		}
+	}
+	return false
+}
+
+// liveAutomaticQualityForCamera resolves a pane the owner has not chosen. The
+// web surface keeps the layout table: main in the one-pane layout and sub in
+// every multi-pane layout. A kiosk automatic pane prefers the distinct sub
+// stream in every layout, including one pane, and falls back to the layout
+// default when the camera has only one stream.
+func liveAutomaticQualityForCamera(layout int, preferSub bool, camera config.Camera) string {
+	if preferSub && liveHasDistinctSubProfile(camera) {
+		return livestream.ProfileSub
+	}
+	return liveAutomaticQuality(layout)
+}
+
 // liveQualityFromValue returns a stored quality, or the automatic marker.
 func liveQualityFromValue(value string) string {
 	switch strings.TrimSpace(value) {
@@ -420,6 +449,13 @@ func writeLiveLayout(w http.ResponseWriter, layout liveLayout) {
 // beyond the current layout is rendered hidden so a layout change can reveal it
 // without rebuilding the wall.
 func resolveLiveGrid(layout liveLayout, cameras []config.Camera, csrf string) liveGrid {
+	return resolveLiveGridWithPreference(layout, cameras, csrf, false)
+}
+
+// resolveLiveGridWithPreference is resolveLiveGrid with the kiosk automatic
+// sub-stream preference. The web surface calls resolveLiveGrid, which keeps
+// preferSub false, so its automatic quality table is unchanged.
+func resolveLiveGridWithPreference(layout liveLayout, cameras []config.Camera, csrf string, preferSub bool) liveGrid {
 	byID := make(map[string]config.Camera, len(cameras))
 	for _, camera := range cameras {
 		byID[camera.ID] = camera
@@ -483,6 +519,7 @@ func resolveLiveGrid(layout liveLayout, cameras []config.Camera, csrf string) li
 		CSRF:        csrf,
 		Prior:       liveMaxTiles,
 		Panes:       make([]livePane, 0, liveMaxTiles),
+		PreferSub:   preferSub,
 	}
 	if len(cameras) > liveMaxTiles {
 		grid.NotInWall = len(cameras) - liveMaxTiles
@@ -511,7 +548,9 @@ func resolveLiveGrid(layout liveLayout, cameras []config.Camera, csrf string) li
 			pane.CameraName = camera.Name
 			pane.Manual = stored
 			pane.Automatic = stored == liveQualityAutomatic
-			if stored != liveQualityAutomatic {
+			if pane.Automatic {
+				pane.Quality = liveAutomaticQualityForCamera(count, preferSub, camera)
+			} else {
 				pane.Quality = stored
 			}
 			pane.OneStream = len(render.DistinctLiveQualities(camera)) < 2
@@ -542,7 +581,7 @@ func resolveLiveGrid(layout liveLayout, cameras []config.Camera, csrf string) li
 	grid.Qualities = grid.Selected.Qualities
 	grid.CameraChoices = grid.Selected.Cameras
 	for _, camera := range cameras {
-		grid.CameraTemplates = append(grid.CameraTemplates, *liveCameraTemplate(camera, count))
+		grid.CameraTemplates = append(grid.CameraTemplates, *liveCameraTemplate(camera, count, preferSub))
 	}
 	return grid
 }
@@ -694,8 +733,8 @@ func livePaneCameraOptions(cameras []config.Camera, assigned []string, index int
 
 // livePanePlayer is one pane's player island. The profile is the quality the
 // pane asks the proxy for; main and sub resolve to the camera's own streams.
-func liveCameraTemplate(camera config.Camera, layout int) *liveSelection {
-	quality := liveAutomaticQuality(layout)
+func liveCameraTemplate(camera config.Camera, layout int, preferSub bool) *liveSelection {
+	quality := liveAutomaticQualityForCamera(layout, preferSub, camera)
 	selection := livePanePlayer(camera, 0, layout, quality, true, len(render.DistinctLiveQualities(camera)) < 2)
 	selection.ElementID = "live-camera-template-" + camera.ID
 	return selection

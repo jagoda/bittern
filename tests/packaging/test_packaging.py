@@ -26,6 +26,8 @@ QEMU_RUN = ROOT / "tests" / "qemu" / "run.py"
 README_KIT = ROOT / "packaging" / "README-beta-kit.md"
 IMAGE_README = ROOT / "image" / "README.md"
 AGENT_PACKAGING_README = ROOT / "agent" / "packaging" / "README.md"
+KIOSK_SERVICE = ROOT / "agent" / "packaging" / "bittern-kiosk.service"
+KIOSK_WRAPPER = ROOT / "packaging" / "bittern-kiosk-session.sh"
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 SYSUSERS = ROOT / "packaging" / "bittern-admin.sysusers.conf"
 TMPFILES = ROOT / "packaging" / "bittern-admin.tmpfiles.conf"
@@ -166,6 +168,19 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("--no-install-recommends", install_text)
         self.assertIn("sftp", install_text.lower())
         self.assertIn("sftp", image_text.lower())
+
+    def test_kiosk_session_has_dri_groups_and_modern_vaapi_feature(self) -> None:
+        service = read(KIOSK_SERVICE)
+        self.assertRegex(service, r"(?m)^User=bittern-kiosk$")
+        self.assertRegex(service, r"(?m)^SupplementaryGroups=video render$")
+        self.assertRegex(service, r"(?m)^PAMName=bittern-kiosk$")
+        wrapper = read(KIOSK_WRAPPER)
+        self.assertIn(
+            "--enable-features=AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL",
+            wrapper,
+        )
+        self.assertNotIn("VaapiVideoDecoder", wrapper)
+        self.assertNotIn("--no-sandbox", wrapper)
 
     def test_installer_verifies_remote_access_commands_and_paths(self) -> None:
         text = read(INSTALL)

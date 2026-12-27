@@ -654,6 +654,57 @@ export const TWO_CAMERA_APPLIANCE_YAML = LIVE_APPLIANCE_YAML
 `,
     "",
   );
+// One camera with a distinct sub profile is the kiosk's boot layout: the
+// automatic one-pane wall must pick sub instead of decoding the main stream.
+export const ONE_CAMERA_PROFILES_APPLIANCE_YAML = APPLIANCE_YAML.replace(
+  `cameras:
+  - id: front_door
+    name: Front door
+    address: 10.77.0.20
+    rtsp_port: 554
+    rtsp_path: /stream1
+  - id: driveway
+    name: Driveway
+    address: 10.77.0.21
+    rtsp_port: 554
+    rtsp_path: /stream2
+  - id: side_gate
+    name: Side gate
+    address: 10.77.0.22
+    rtsp_port: 554
+    rtsp_path: /stream3
+  - id: back_garden
+    name: Back garden
+    address: 10.77.0.23
+    rtsp_port: 554
+    rtsp_path: /stream4
+`,
+  `cameras:
+  - id: front_door
+    name: Front door
+    address: 10.77.0.20
+    rtsp_port: 554
+    rtsp_path: /stream1
+    profiles:
+      main:
+        profile_token: Profile_1
+        rtsp_path: /stream1
+      sub:
+        profile_token: Profile_2
+        rtsp_path: /stream1_sub
+`,
+);
+export const ONE_CAMERA_ONE_STREAM_APPLIANCE_YAML = ONE_CAMERA_PROFILES_APPLIANCE_YAML.replace(
+  `    profiles:
+      main:
+        profile_token: Profile_1
+        rtsp_path: /stream1
+      sub:
+        profile_token: Profile_2
+        rtsp_path: /stream1_sub
+`,
+  "",
+);
 export const CAMERA_APPLIANCE_YAML = APPLIANCE_YAML;
 export const NO_CAMERA_APPLIANCE_YAML = APPLIANCE_YAML.replace(
   /cameras:\n(?:  - .*\n(?:    .*\n)*)+/,

@@ -139,7 +139,7 @@
 </section>
 {{else}}
 {{with .Live.Grid}}
-<div class="live-wall" data-live-grid="true" data-layout="{{.Layout}}" data-live-layout-value="{{.LayoutValue}}" data-live-auto-layout="{{.AutoLayout}}" data-device-prior="{{.Prior}}" data-live-count="0" data-live-capacity="{{.Prior}}" data-live-overlay="shown" role="group" aria-label="Live cameras">
+<div class="live-wall" data-live-grid="true" data-layout="{{.Layout}}" data-live-layout-value="{{.LayoutValue}}" data-live-auto-layout="{{.AutoLayout}}" data-live-prefer-sub="{{if .PreferSub}}true{{else}}false{{end}}" data-device-prior="{{.Prior}}" data-live-count="0" data-live-capacity="{{.Prior}}" data-live-overlay="shown" role="group" aria-label="Live cameras">
   {{range .Panes}}{{template "live-pane" .}}{{end}}
   {{template "live-overlay" .}}
   {{range .CameraTemplates}}<template data-live-camera-template="{{.ID}}">{{template "live-island" .}}</template>{{end}}

@@ -150,7 +150,7 @@
     this.playerRoot = this.root.querySelector("[data-live-player]");
     this.cameraID = this.root.getAttribute("data-camera-id") || "";
     this.oneStream = this.root.getAttribute("data-one-stream") === "true";
-    this.autoQuality = this.wall.autoQuality();
+    this.autoQuality = this.wall.autoQuality(this);
     if (this.playerRoot) {
       this.manual = this.playerRoot.getAttribute("data-manual-quality") || "";
       this.quality = this.playerRoot.getAttribute("data-quality") || this.autoQuality;
@@ -263,7 +263,7 @@
   // camera's old pane or cloned from its template. It never reloads the page.
   Pane.prototype.attachPlayer = function (node, cameraID, cameraName, oneStream) {
     this.clearPlayer();
-    var quality = this.wall.autoQuality();
+    var quality = this.wall.autoQuality({ oneStream: oneStream });
     node.setAttribute("data-live-player", "true");
     node.setAttribute("data-pane", String(this.number));
     node.setAttribute("data-camera-id", cameraID);
@@ -378,6 +378,7 @@
     this.layout = Number(root.getAttribute("data-layout")) || 1;
     this.storedLayout = root.getAttribute("data-live-layout-value") || String(this.layout);
     this.autoLayout = Number(root.getAttribute("data-live-auto-layout")) || this.layout;
+    this.preferSub = root.getAttribute("data-live-prefer-sub") === "true";
     this.single = !root.querySelector("[data-live-layout-form]");
     this.prior = BitternCapacity.priorForWidth(window.innerWidth || 0);
     this.capacity = BitternCapacity.create({
@@ -438,7 +439,8 @@
     this.hideAllOverlays();
   };
 
-  LiveWall.prototype.autoQuality = function () {
+  LiveWall.prototype.autoQuality = function (pane) {
+    if (this.preferSub && !(pane && pane.oneStream)) return "sub";
     return this.layout === 1 ? "main" : "sub";
   };
 

@@ -127,6 +127,7 @@ class KioskSessionTest(unittest.TestCase):
         env.pop("BITTERN_KIOSK_PORT", None)
         env.pop("BITTERN_KIOSK_HOST", None)
         env.pop("BITTERN_KIOSK_URL", None)
+        env.pop("BITTERN_KIOSK_RENDER_DEVICE", None)
         env.pop("FAKE_KIOSK_MOUNTS", None)
         env.update(overrides)
         return env
@@ -290,6 +291,12 @@ class KioskSessionTest(unittest.TestCase):
         self.assertIn(
             "--ignore-certificate-errors-spki-list=" + self.expected_spki(), chromium
         )
+        self.assertIn(
+            "--enable-features=AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL",
+            chromium,
+        )
+        self.assertNotIn("--enable-features=VaapiVideoDecoder", chromium)
+        self.assertNotIn("--disable-accelerated-video-decode", chromium)
         self.assertNotIn("--no-sandbox", chromium)
         self.assertNotIn("--ignore-certificate-errors", chromium)
         self.assertEqual(chromium[-1], "https://127.0.0.1:8443/ui")
@@ -318,6 +325,24 @@ class KioskSessionTest(unittest.TestCase):
         self.assertIn("did not accept connections within 1s", result.stderr)
         self.assertIn("--kiosk-listen 127.0.0.1:8443", result.stderr)
         self.assertEqual(self.logged_arguments(), [])
+
+    def test_render_device_diagnostic_reports_access(self) -> None:
+        device = self.base / "renderD128"
+        device.write_text("", encoding="utf-8")
+        device.chmod(0o600)
+        result = self.run_wrapper(BITTERN_KIOSK_RENDER_DEVICE=str(device))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            f"hardware video decode render node is accessible: {device}",
+            result.stderr,
+        )
+
+    def test_missing_render_device_warns_without_failing(self) -> None:
+        missing = self.base / "missing-render"
+        result = self.run_wrapper(BITTERN_KIOSK_RENDER_DEVICE=str(missing))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"warning: no render node at {missing}", result.stderr)
+        self.assertIn("starting cage and Chromium", result.stderr)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,9 @@ Type=simple
 # no auth stack and grants no password login.
 User=bittern-kiosk
 Group=bittern-kiosk
+# Give the session the card and render node groups in addition to the
+# logind uaccess ACL, so Chromium's VA-API decode can open /dev/dri/renderD128.
+SupplementaryGroups=video render
 PAMName=bittern-kiosk
 TTYPath=/dev/tty1
 StandardInput=tty

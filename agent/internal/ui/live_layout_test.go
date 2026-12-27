@@ -13,6 +13,7 @@ import (
 
 	"bittern.invalid/agent/internal/assets"
 	"bittern.invalid/agent/internal/config"
+	"bittern.invalid/agent/internal/livestream"
 )
 
 // liveLayoutCameras is the inventory the layout tests resolve against.
@@ -268,6 +269,61 @@ func TestLiveQualityDefaultsPerLayout(t *testing.T) {
 		}
 	}
 }
+
+// TestKioskAutomaticQualityPrefersDistinctSubInEveryLayout proves the kiosk
+// preference picks sub even in the one-pane layout when the camera has a
+// distinct sub profile, falls back to the layout default for a one-stream
+// camera, and never overrides a stored manual quality.
+func TestKioskAutomaticQualityPrefersDistinctSubInEveryLayout(t *testing.T) {
+	cameras := []config.Camera{
+		{
+			ID: "front_door", Name: "Front door", Address: "10.77.0.20",
+			Profiles: &config.CameraProfiles{
+				Main: &config.CameraProfile{ProfileToken: "Profile_1", RTSPPath: "/stream1"},
+				Sub:  &config.CameraProfile{ProfileToken: "Profile_2", RTSPPath: "/stream1_sub"},
+			},
+		},
+		{ID: "driveway", Name: "Driveway", Address: "10.77.0.21", RTSPPath: strPtr("/stream2")},
+	}
+	for _, count := range liveLayoutCounts {
+		layout := liveLayout{Stored: true, Layout: count, Tiles: []string{"front_door", "driveway"}}
+		grid := resolveLiveGridWithPreference(layout, cameras, "", true)
+		if !grid.PreferSub {
+			t.Fatalf("layout %d did not carry the kiosk preference", count)
+		}
+		if grid.Panes[0].Quality != liveQualitySub || grid.Panes[0].Player.Profile != livestream.ProfileSub {
+			t.Fatalf("layout %d distinct camera quality = %q profile = %q, want sub", count, grid.Panes[0].Quality, grid.Panes[0].Player.Profile)
+		}
+		if count == 1 {
+			continue
+		}
+		if grid.Panes[1].Quality != liveQualitySub || grid.Panes[1].Player.Profile != livestream.ProfileSub {
+			t.Fatalf("layout %d one-stream camera quality = %q profile = %q, want the layout sub fallback", count, grid.Panes[1].Quality, grid.Panes[1].Player.Profile)
+		}
+	}
+	onePane := resolveLiveGridWithPreference(liveLayout{Stored: true, Layout: 1, Tiles: []string{"front_door"}}, cameras, "", true)
+	if got := onePane.CameraTemplates[0].Quality; got != liveQualitySub {
+		t.Fatalf("kiosk camera template quality = %q, want sub for the distinct camera", got)
+	}
+	if got := onePane.CameraTemplates[1].Quality; got != liveQualityMain {
+		t.Fatalf("kiosk one-stream camera template quality = %q, want the one-stream main fallback", got)
+	}
+
+	manual := resolveLiveGridWithPreference(liveLayout{
+		Stored: true, Layout: 1, Tiles: []string{"front_door"}, Qualities: []string{liveQualityMain},
+	}, cameras, "", true)
+	if manual.Panes[0].Quality != liveQualityMain || manual.Panes[0].Manual != liveQualityMain ||
+		manual.Panes[0].Automatic || manual.Panes[0].Player.Profile != livestream.ProfileMain {
+		t.Fatalf("manual main was not preserved on the kiosk: %+v", manual.Panes[0])
+	}
+
+	web := resolveLiveGrid(liveLayout{Stored: true, Layout: 1, Tiles: []string{"front_door"}}, cameras, "")
+	if web.PreferSub || web.Panes[0].Quality != liveQualityMain {
+		t.Fatalf("web one-pane automatic quality changed: prefer=%v quality=%q", web.PreferSub, web.Panes[0].Quality)
+	}
+}
+
+func strPtr(value string) *string { return &value }
 
 // TestLayoutCookieCarriesPerPaneQuality proves the cookie keeps its name and
 // flags, carries the layout, the camera per pane and the quality per pane, and

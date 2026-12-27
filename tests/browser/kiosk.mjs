@@ -9,7 +9,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { checkLayout } from "./assertions.mjs";
-import { CAMERA_APPLIANCE_YAML, startBitternd } from "./server.mjs";
+import {
+  CAMERA_APPLIANCE_YAML,
+  ONE_CAMERA_ONE_STREAM_APPLIANCE_YAML,
+  ONE_CAMERA_PROFILES_APPLIANCE_YAML,
+  startBitternd,
+} from "./server.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCREENSHOT_DIR = path.resolve(HERE, "../../build/ui-screenshots");
@@ -21,7 +26,7 @@ const WIDTHS = [
   { name: "desktop-wide", width: 1920, height: 1080 },
 ];
 
-export const KIOSK_CHECK_COUNT = 4 * WIDTHS.length + 4;
+export const KIOSK_CHECK_COUNT = 4 * WIDTHS.length + 4 + 5;
 
 async function capture(page, slug, width, failures, warnings) {
   await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -150,6 +155,257 @@ async function runKeyboardBehavior(page) {
   return failures;
 }
 
+async function seedAdminPassword(browser, server) {
+  // Seed the administrator password through the web setup page so the kiosk
+  // sees a completed setup and a configured camera.
+  const bootstrap = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    ignoreHTTPSErrors: true,
+  });
+  try {
+    const setupPage = await bootstrap.newPage();
+    await setupPage.goto(`${server.baseURL}/ui/setup`, { waitUntil: "load" });
+    await setupPage.fill("#setup-token", server.setupToken);
+    await setupPage.fill("#setup-password", server.adminPassword);
+    await setupPage.fill("#setup-password-confirm", server.adminPassword);
+    await Promise.all([
+      setupPage.waitForURL("**/ui/wizard", { timeout: 20000 }),
+      setupPage.click("button[type='submit']"),
+    ]);
+  } finally {
+    await bootstrap.close();
+  }
+}
+
+async function liveQualityState(page) {
+  return page.evaluate(() => {
+    const wall = document.querySelector("[data-live-grid]");
+    const player = document.querySelector('[data-live-pane="1"] [data-live-player]');
+    return {
+      path: window.location.pathname,
+      layout: wall?.getAttribute("data-layout") || "",
+      preferSub: wall?.getAttribute("data-live-prefer-sub") || "",
+      quality: player?.getAttribute("data-quality") || "",
+      profile: player?.getAttribute("data-profile") || "",
+      manual: player?.getAttribute("data-manual-quality") || "",
+      mediaBase: player?.getAttribute("data-media-base") || "",
+      oneStream: player?.getAttribute("data-one-stream") || "",
+      jsAuto:
+        window.BitternLiveWall?.autoQuality(
+          window.BitternLiveWall.panes.find((pane) => pane.number === 1),
+        ) || "",
+    };
+  });
+}
+
+function assertLiveQuality(label, state, expected, failures) {
+  for (const [key, value] of Object.entries(expected)) {
+    if (state[key] !== value) {
+      failures.push(
+        `kiosk live quality ${label}: ${key} = ${JSON.stringify(state[key])}, want ${JSON.stringify(value)}`,
+      );
+    }
+  }
+}
+
+async function runLiveQualityChecks(browser, binary) {
+  const failures = [];
+  const server = await startBitternd({
+    binary,
+    applianceYAML: ONE_CAMERA_PROFILES_APPLIANCE_YAML,
+    setupComplete: true,
+    kiosk: true,
+  });
+  try {
+    await seedAdminPassword(browser, server);
+
+    // The unauthenticated kiosk viewer boots the automatic one-pane wall on
+    // the distinct sub stream.
+    const viewerContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const page = await viewerContext.newPage();
+      await page.goto(`${server.kioskURL}/ui`, { waitUntil: "load", timeout: 15000 });
+      await page.waitForSelector("[data-live-player]", { timeout: 10000 });
+      const state = await liveQualityState(page);
+      assertLiveQuality(
+        "kiosk viewer one-pane auto",
+        state,
+        {
+          path: "/ui/live",
+          layout: "1",
+          preferSub: "true",
+          quality: "sub",
+          profile: "sub",
+          manual: "",
+          mediaBase: "/ui/live/media/front_door/sub",
+          oneStream: "false",
+          jsAuto: "sub",
+        },
+        failures,
+      );
+    } catch (error) {
+      failures.push(`kiosk live quality viewer: ${error.message}`);
+    } finally {
+      await viewerContext.close();
+    }
+
+    // An explicit manual pane quality still wins over the kiosk preference.
+    const manualContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const values = new URLSearchParams();
+      values.set("v", "2");
+      values.set("p", "1");
+      values.append("t", "front_door");
+      values.append("q", "main");
+      await manualContext.addCookies([
+        {
+          name: "bittern_live_layout",
+          value: values.toString(),
+          domain: "127.0.0.1",
+          path: "/ui",
+          httpOnly: true,
+          secure: true,
+          sameSite: "Strict",
+        },
+      ]);
+      const page = await manualContext.newPage();
+      await page.goto(`${server.kioskURL}/ui/live`, { waitUntil: "load", timeout: 15000 });
+      await page.waitForSelector("[data-live-player]", { timeout: 10000 });
+      const state = await liveQualityState(page);
+      assertLiveQuality(
+        "kiosk viewer manual main",
+        state,
+        {
+          layout: "1",
+          preferSub: "true",
+          quality: "main",
+          profile: "main",
+          manual: "main",
+          mediaBase: "/ui/live/media/front_door/main",
+        },
+        failures,
+      );
+    } catch (error) {
+      failures.push(`kiosk live quality manual: ${error.message}`);
+    } finally {
+      await manualContext.close();
+    }
+
+    // An authenticated kiosk administrator keeps the same automatic sub
+    // preference on the wall.
+    const adminContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const page = await adminContext.newPage();
+      await page.goto(`${server.kioskURL}/ui/login`, { waitUntil: "load", timeout: 15000 });
+      await page.fill("#login-username", "admin");
+      await page.fill("#login-password", server.adminPassword);
+      await Promise.all([
+        page.waitForURL((url) => url.pathname === "/ui/live", { timeout: 15000 }),
+        page.click("button[type='submit']"),
+      ]);
+      await page.waitForSelector("[data-live-player]", { timeout: 10000 });
+      const state = await liveQualityState(page);
+      assertLiveQuality(
+        "kiosk admin one-pane auto",
+        state,
+        {
+          layout: "1",
+          preferSub: "true",
+          quality: "sub",
+          profile: "sub",
+          manual: "",
+          mediaBase: "/ui/live/media/front_door/sub",
+        },
+        failures,
+      );
+    } catch (error) {
+      failures.push(`kiosk live quality admin: ${error.message}`);
+    } finally {
+      await adminContext.close();
+    }
+
+    // The web desktop surface keeps main in the one-pane layout.
+    const webContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    });
+    try {
+      const page = await webContext.newPage();
+      await page.goto(`${server.baseURL}/ui/login`, { waitUntil: "load", timeout: 15000 });
+      await page.fill("#login-username", "admin");
+      await page.fill("#login-password", server.adminPassword);
+      await Promise.all([
+        page.waitForURL((url) => url.pathname === "/ui/live", { timeout: 15000 }),
+        page.click("button[type='submit']"),
+      ]);
+      await page.waitForSelector("[data-live-player]", { timeout: 10000 });
+      const state = await liveQualityState(page);
+      assertLiveQuality(
+        "web one-pane auto",
+        state,
+        {
+          layout: "1",
+          preferSub: "false",
+          quality: "main",
+          profile: "main",
+          manual: "",
+          mediaBase: "/ui/live/media/front_door/main",
+          jsAuto: "main",
+        },
+        failures,
+      );
+    } catch (error) {
+      failures.push(`kiosk live quality web: ${error.message}`);
+    } finally {
+      await webContext.close();
+    }
+
+    // Without a distinct sub profile the kiosk falls back to the one stream
+    // and says so instead of asking for a missing sub.
+    await server.setApplianceYAML(ONE_CAMERA_ONE_STREAM_APPLIANCE_YAML);
+    const fallbackContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+    try {
+      const page = await fallbackContext.newPage();
+      await page.goto(`${server.kioskURL}/ui/live`, { waitUntil: "load", timeout: 15000 });
+      await page.waitForSelector("[data-live-player]", { timeout: 10000 });
+      const state = await liveQualityState(page);
+      assertLiveQuality(
+        "kiosk viewer one-stream fallback",
+        state,
+        {
+          layout: "1",
+          preferSub: "true",
+          quality: "main",
+          profile: "main",
+          manual: "",
+          mediaBase: "/ui/live/media/front_door/main",
+          oneStream: "true",
+          jsAuto: "main",
+        },
+        failures,
+      );
+    } catch (error) {
+      failures.push(`kiosk live quality one-stream fallback: ${error.message}`);
+    } finally {
+      await fallbackContext.close();
+    }
+  } finally {
+    await server.stop();
+  }
+  return failures;
+}
+
 async function runViewerAndSignIn(browser, binary) {
   const failures = [];
   const warnings = [];
@@ -161,25 +417,7 @@ async function runViewerAndSignIn(browser, binary) {
     kiosk: true,
   });
   try {
-    // Seed the administrator password through the web setup page so the kiosk
-    // sees a completed setup and a configured camera.
-    const bootstrap = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-      ignoreHTTPSErrors: true,
-    });
-    try {
-      const setupPage = await bootstrap.newPage();
-      await setupPage.goto(`${server.baseURL}/ui/setup`, { waitUntil: "load" });
-      await setupPage.fill("#setup-token", server.setupToken);
-      await setupPage.fill("#setup-password", server.adminPassword);
-      await setupPage.fill("#setup-password-confirm", server.adminPassword);
-      await Promise.all([
-        setupPage.waitForURL("**/ui/wizard", { timeout: 20000 }),
-        setupPage.click("button[type='submit']"),
-      ]);
-    } finally {
-      await bootstrap.close();
-    }
+    await seedAdminPassword(browser, server);
 
     for (const width of WIDTHS) {
       const context = await browser.newContext({
@@ -286,8 +524,9 @@ async function runViewerAndSignIn(browser, binary) {
 export async function runKioskChecks({ browser, binary }) {
   const setup = await runSetupPages(browser, binary);
   const viewer = await runViewerAndSignIn(browser, binary);
+  const quality = await runLiveQualityChecks(browser, binary);
   return {
-    failures: [...setup.failures, ...viewer.failures],
+    failures: [...setup.failures, ...viewer.failures, ...quality],
     warnings: [...setup.warnings, ...viewer.warnings],
   };
 }

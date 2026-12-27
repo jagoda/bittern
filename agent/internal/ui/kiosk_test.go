@@ -39,10 +39,11 @@ type kioskTestOptions struct {
 	setupComplete bool
 	passwordSet   bool
 	idleTimeout   string
+	profiles      bool
 	now           time.Time
 }
 
-func kioskTestConfig(cameras int, idleTimeout string) string {
+func kioskTestConfig(cameras int, idleTimeout string, profiles bool) string {
 	if idleTimeout == "" {
 		idleTimeout = "15m"
 	}
@@ -51,6 +52,15 @@ func kioskTestConfig(cameras int, idleTimeout string) string {
 	for index := 0; index < cameras; index++ {
 		fmt.Fprintf(&cameraBlock, "  - id: camera_%d\n    name: Camera %d\n    address: 10.77.0.%d\n    rtsp_port: 554\n    rtsp_path: /stream%d\n",
 			index+1, index+1, 20+index, index+1)
+		if profiles && index == 0 {
+			cameraBlock.WriteString("    profiles:\n" +
+				"      main:\n" +
+				"        profile_token: Profile_1\n" +
+				"        rtsp_path: /stream1\n" +
+				"      sub:\n" +
+				"        profile_token: Profile_2\n" +
+				"        rtsp_path: /stream1_sub\n")
+		}
 	}
 	if cameras == 0 {
 		cameraBlock.WriteString("cameras: []\n")
@@ -122,7 +132,7 @@ func newKioskTestServer(t *testing.T, options kioskTestOptions) *kioskTestServer
 	if err := os.MkdirAll(stateRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(configPath, []byte(kioskTestConfig(options.cameras, options.idleTimeout)), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(kioskTestConfig(options.cameras, options.idleTimeout, options.profiles)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	const token = "kiosk-test-setup-token-0123456789"
@@ -262,6 +272,26 @@ func (s *kioskTestServer) postWeb(t *testing.T, target string, form url.Values) 
 	return s.request(t, s.webCli, http.MethodPost, s.web.URL+target, form, nil)
 }
 
+func (s *kioskTestServer) loginWeb(t *testing.T) {
+	t.Helper()
+	status, _, body := s.getWeb(t, "/ui/login", nil)
+	if status != http.StatusOK {
+		t.Fatalf("web login page status = %d\n%s", status, body)
+	}
+	csrf := csrfFromPage(t, body)
+	status, header, body := s.postWeb(t, "/ui/login", url.Values{
+		auth.CSRFFormField: {csrf},
+		"username":         {auth.AdministratorUsername},
+		"password":         {testPassword},
+	})
+	if status != http.StatusSeeOther {
+		t.Fatalf("web login status = %d, want 303\n%s", status, body)
+	}
+	if loc := header.Get("Location"); loc != BasePath+"/live" {
+		t.Fatalf("web login location = %q, want /ui/live", loc)
+	}
+}
+
 func (s *kioskTestServer) loginKiosk(t *testing.T) {
 	t.Helper()
 	status, _, body := s.getKiosk(t, "/ui/login", nil)
@@ -286,6 +316,109 @@ func disableClientRedirects(client *http.Client) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
+}
+
+func TestKioskLiveAutomaticQualityPrefersSubStream(t *testing.T) {
+	t.Run("viewer and admin prefer sub on a one-pane wall while web keeps main", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{cameras: 1, setupComplete: true, profiles: true})
+		disableClientRedirects(server.kiCli)
+		disableClientRedirects(server.webCli)
+
+		status, _, body := server.getKiosk(t, "/ui/live", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk viewer live status = %d\n%s", status, body)
+		}
+		assertContains(t, body,
+			`data-layout="1"`,
+			`data-live-prefer-sub="true"`,
+			`data-quality="sub" data-manual-quality="" data-profile="sub"`,
+			`data-media-base="/ui/live/media/camera_1/sub"`,
+		)
+		if strings.Contains(body, `data-media-base="/ui/live/media/camera_1/main"`) {
+			t.Fatal("the kiosk viewer one-pane automatic wall asked for the main stream")
+		}
+
+		// The single-camera route follows the same kiosk default, while an
+		// explicit profile query still wins.
+		status, _, body = server.getKiosk(t, "/ui/live/camera_1", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk viewer single camera status = %d\n%s", status, body)
+		}
+		assertContains(t, body, `data-profile="sub"`, `data-media-base="/ui/live/media/camera_1/sub"`)
+		status, _, body = server.getKiosk(t, "/ui/live/camera_1?profile=main", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk viewer explicit main status = %d\n%s", status, body)
+		}
+		assertContains(t, body, `data-profile="main"`, `data-media-base="/ui/live/media/camera_1/main"`)
+
+		// The authenticated kiosk admin gets the same automatic preference.
+		server.loginKiosk(t)
+		status, _, body = server.getKiosk(t, "/ui/live", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk admin live status = %d\n%s", status, body)
+		}
+		assertContains(t, body,
+			`data-live-prefer-sub="true"`,
+			`data-quality="sub" data-manual-quality="" data-profile="sub"`,
+			`data-media-base="/ui/live/media/camera_1/sub"`,
+		)
+
+		// An explicit manual pane quality the owner chooses is preserved.
+		csrf := csrfFromPage(t, body)
+		status, header, body := server.postKiosk(t, "/ui/live/pane", url.Values{
+			auth.CSRFFormField: {csrf},
+			"pane":             {"1"},
+			"action":           {"quality"},
+			"quality":          {"main"},
+		}, nil)
+		if status != http.StatusSeeOther {
+			t.Fatalf("kiosk admin manual main status = %d %q\n%s", status, header.Get("Location"), body)
+		}
+		status, _, body = server.getKiosk(t, "/ui/live", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk admin live after manual main = %d\n%s", status, body)
+		}
+		assertContains(t, body,
+			`data-quality="main" data-manual-quality="main" data-profile="main"`,
+			`data-media-base="/ui/live/media/camera_1/main"`,
+		)
+
+		// The web surface keeps its one-pane main default.
+		server.loginWeb(t)
+		status, _, body = server.getWeb(t, "/ui/live", nil)
+		if status != http.StatusOK {
+			t.Fatalf("web live status = %d\n%s", status, body)
+		}
+		assertContains(t, body,
+			`data-layout="1"`,
+			`data-live-prefer-sub="false"`,
+			`data-quality="main" data-manual-quality="" data-profile="main"`,
+			`data-media-base="/ui/live/media/camera_1/main"`,
+		)
+		status, _, body = server.getWeb(t, "/ui/live/camera_1", nil)
+		if status != http.StatusOK {
+			t.Fatalf("web single camera status = %d\n%s", status, body)
+		}
+		assertContains(t, body, `data-profile="main"`, `data-media-base="/ui/live/media/camera_1/main"`)
+	})
+
+	t.Run("one-stream camera falls back to its only stream on kiosk", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{cameras: 1, setupComplete: true})
+		status, _, body := server.getKiosk(t, "/ui/live", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk one-stream live status = %d\n%s", status, body)
+		}
+		assertContains(t, body,
+			`data-layout="1"`,
+			`data-live-prefer-sub="true"`,
+			`data-quality="main" data-manual-quality="" data-profile="main"`,
+			`data-media-base="/ui/live/media/camera_1/main"`,
+			`data-one-stream="true"`,
+		)
+		if strings.Contains(body, `data-media-base="/ui/live/media/camera_1/sub"`) {
+			t.Fatal("a one-stream kiosk camera asked for a non-existent sub stream")
+		}
+	})
 }
 
 func TestKioskPolicyIsSelectedOnlyByListenerContext(t *testing.T) {
