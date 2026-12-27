@@ -34,6 +34,15 @@ Environment=XDG_RUNTIME_DIR=/run/bittern-kiosk
 Environment=XDG_SESSION_TYPE=wayland
 Environment=LIBSEAT_BACKEND=logind
 Environment=WLR_RENDERER_ALLOW_SOFTWARE=1
+# Pin the XKB defaults so cage -s always receives the pc105 evdev keymap whose
+# srvr_ctrl(fkey2vt) type maps Ctrl+Alt+F1..F12 to XF86Switch_VT_1..12. An
+# inherited srvrkeys:none option or a custom keymap would otherwise make the
+# hardware VT shortcut do nothing.
+Environment=XKB_DEFAULT_RULES=evdev
+Environment=XKB_DEFAULT_MODEL=pc105
+Environment=XKB_DEFAULT_LAYOUT=us
+Environment=XKB_DEFAULT_VARIANT=
+Environment=XKB_DEFAULT_OPTIONS=
 # /etc/bittern stays 0750 root:root; systemd hands the session a readable,
 # read-only copy of the public certificate so the wrapper can compute the SPKI
 # pin without widening the configuration directory.

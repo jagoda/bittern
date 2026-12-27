@@ -285,6 +285,10 @@ var uiRoutes = []route{
 		Handler: routeHandler((*handler).showKioskSession),
 	},
 	{
+		Name: "kiosk-terminal", Method: http.MethodPost, Pattern: kioskTerminalRoute,
+		Status: http.StatusNotFound, Handler: routeHandler((*handler).switchKioskTerminal),
+	},
+	{
 		Name: "static", Method: http.MethodGet, Pattern: "/ui/static/", Status: http.StatusOK,
 		Handler: func(h *handler) http.Handler { return h.staticFiles() },
 	},

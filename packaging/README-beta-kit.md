@@ -21,7 +21,7 @@ bundle is installed later through the update path.
 
 | File | Purpose |
 | --- | --- |
-| `bittern` | Operator CLI baseline: `detect`, `render`, `first-boot`, `setup-token --qr`, `console-login`, `image`, `update`; installed at `/usr/libexec/bittern/bittern-baseline` |
+| `bittern` | Operator CLI baseline: `detect`, `render`, `first-boot`, `setup-token --qr`, `console-login`, `kiosk-terminal`, `image`, `update`; installed at `/usr/libexec/bittern/bittern-baseline` |
 | `bitternd` | Status API and TLS wizard daemon baseline |
 | `bittern-launch` | Fixed launcher installed at `/usr/bin/bittern` for the operator CLI, `/usr/libexec/bittern/bitternd` for the agent, and `/usr/libexec/bittern/bittern-update` for the update helper; execs the active bundle binary or the installed baseline |
 | `platform.json` | Provisional image platform metadata installed at `/usr/lib/bittern/platform.json` with generation 1 |
@@ -32,6 +32,7 @@ bundle is installed later through the update path.
 | `bittern-kiosk.service` | Optional tty1 kiosk session unit; skipped without a DRM display |
 | `bittern-console-login.service` | Authenticated tty2 console escape service |
 | `bittern-console-login.path` | Activates the console escape service when setup writes `auth.json` |
+| `bittern-kiosk-tty2.service` | On-demand root oneshot that switches the local display to tty2 for the kiosk Admin terminal control; not enabled at boot |
 | `bittern-kiosk-session.sh` | Kiosk launcher: cert SPKI pin, display check, cage and Chromium flags |
 | `bittern-kiosk.sysusers.conf` | Unprivileged `bittern-kiosk` account definition |
 | `bittern-kiosk.pam` | Minimal logind session PAM stack for the kiosk user |
@@ -109,12 +110,15 @@ though beta kit transfer over SFTP needs it. `sudo` provides `visudo` and the `s
 `/usr/lib/openssh/sftp-server`, `sudo` and `ssh-keygen` after the package step. The update database
 backup fails closed without `sqlite3`.
 
-The installer enables every unit it installs in one verified step after the packages and unit files
-are in place: `docker.service`, `nftables.service`, `systemd-networkd.service`,
+The installer enables every boot unit it installs in one verified step after the packages and unit
+files are in place: `docker.service`, `nftables.service`, `systemd-networkd.service`,
 `systemd-resolved.service`, `dnsmasq.service`, `chrony.service`,
 `bittern-first-boot.service`, `bittern-image-prewarm.service`, `bittern-update.service`,
 `bitternd.service`, `bittern-kiosk.service`, `bittern-console-login.service`, and
-`bittern-console-login.path`. It clears failed state, enables each unit, checks
+`bittern-console-login.path`. It also installs the fixed on-demand
+`bittern-kiosk-tty2.service` unit, which has no `[Install]` section and is deliberately not
+enabled; bitternd starts it only from the kiosk Admin terminal control. The installer clears
+failed state, enables each boot unit, checks
 `systemctl is-enabled`, and stops with a clear error naming the
 reboot consequence. It does not rely on the Debian package postinst for dnsmasq or chrony. The
 rendered `bittern-frigate.service` does not exist until the first camera apply, so apply owns its
@@ -200,9 +204,17 @@ must refuse, with no default credential or passwordless shell. The unit requires
 `/var/lib/bittern/auth.json` so it stays inactive until setup writes the password record, and
 `bittern-console-login.path` (`PathExists=/var/lib/bittern/auth.json`) activates it in the same boot
 when that record appears. This is the local recovery path when the kiosk is wedged; cage runs with
-`-s` so VT switching is available. Both stdout and stderr go to tty2 so prompts and errors are
-visible on the escape hatch. Switching between tty1 and tty2 with the logind/libseat session still
-needs QEMU or HIL verification.
+`-s` so VT switching is available, and the kiosk service pins explicit XKB defaults
+(`evdev`/`pc105`/`us`) so the pc105 keymap maps Ctrl+Alt+F1..F12 to `XF86_Switch_VT_*`. Both stdout
+and stderr go to tty2 so prompts and errors are visible on the escape hatch. When the prototype
+keyboard or XKB setup does not deliver that hardware shortcut, the kiosk pages also render an
+**Admin terminal** control once the administrator password exists. Its kiosk-only, CSRF-protected
+POST endpoint starts the fixed root oneshot `bittern-kiosk-tty2.service`, which runs
+`/usr/bin/bittern kiosk-terminal` with no arguments and activates tty2 through the `VT_ACTIVATE`
+ioctl on `/dev/tty0` outside bitternd's `PrivateDevices` sandbox. It cannot choose another VT or run
+arbitrary commands and is not a boot dependency. From tty2, press Ctrl+Alt+F1 or run `chvt 1` to
+return to the kiosk. Switching between tty1 and tty2 with the logind/libseat session and the
+on-screen control still needs QEMU or HIL verification.
 
 The installer also installs the same fixed launcher binary at three entry points, all mode 0755 and
 root-owned: `/usr/bin/bittern` for the operator CLI, `/usr/libexec/bittern/bitternd` for the agent,

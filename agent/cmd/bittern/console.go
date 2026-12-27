@@ -105,6 +105,7 @@ func runConsoleLoginWith(args []string, deps consoleLoginDeps) error {
 		return fmt.Errorf("console-login cannot open the authentication state: %w", err)
 	}
 
+	fmt.Fprintln(deps.out, "Bittern admin terminal. Press Ctrl+Alt+F1 or run chvt 1 to return to the kiosk.")
 	for attempt := 1; attempt <= *attempts; attempt++ {
 		password, readErr := deps.readPassword("Bittern administrator password: ", deps.out)
 		if readErr != nil {

@@ -274,6 +274,11 @@ func exerciseRoute(t *testing.T, route route) (int, string) {
 	case "static":
 		server, client := newTestServer(t, Options{})
 		return getPage(t, client, server.URL+path)
+	case "kiosk-terminal":
+		// The web listener never exposes the kiosk-only admin terminal
+		// endpoint; with no kiosk request context it is a plain 404.
+		server, client := newTestServer(t, Options{})
+		return postPage(t, client, server.URL+path, url.Values{})
 	case "not-found":
 		server, client := newTestServer(t, Options{})
 		return getPage(t, client, server.URL+path)

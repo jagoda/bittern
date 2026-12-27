@@ -250,6 +250,7 @@ beta-payload: assets bittern-release
 	install -m 0644 agent/packaging/bittern-kiosk.service "$$kit/bittern-kiosk.service"; \
 	install -m 0644 agent/packaging/bittern-console-login.service "$$kit/bittern-console-login.service"; \
 	install -m 0644 agent/packaging/bittern-console-login.path "$$kit/bittern-console-login.path"; \
+	install -m 0644 agent/packaging/bittern-kiosk-tty2.service "$$kit/bittern-kiosk-tty2.service"; \
 	install -m 0755 packaging/bittern-kiosk-session.sh "$$kit/bittern-kiosk-session.sh"; \
 	install -m 0644 packaging/bittern-kiosk.sysusers.conf "$$kit/bittern-kiosk.sysusers.conf"; \
 	install -m 0644 packaging/bittern-kiosk.pam "$$kit/bittern-kiosk.pam"; \

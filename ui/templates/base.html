@@ -45,6 +45,17 @@
     </nav>{{end}}
   </div>
 </header>
+{{if and .Kiosk .KioskTerminal}}
+<aside class="kiosk-terminal" data-kiosk-terminal="true" aria-label="Admin terminal">
+  <div class="wrap kiosk-terminal-row">
+    <p class="kiosk-terminal-hint" id="kiosk-terminal-hint"><strong>Admin terminal:</strong> switch this display to tty2 and sign in with the appliance administrator password. Press Ctrl+Alt+F1 or run <code>chvt 1</code> to return to the kiosk.</p>
+    <form method="post" action="/ui/kiosk/terminal" class="kiosk-terminal-form">
+      {{template "csrf" .}}
+      <button type="submit" class="button secondary" aria-describedby="kiosk-terminal-hint" data-kiosk-terminal-switch="true">Switch to admin terminal</button>
+    </form>
+  </div>
+</aside>
+{{end}}
 <main id="main" class="wrap" tabindex="-1">
 {{end}}
 

@@ -34,6 +34,7 @@ const usage = `usage:
   bittern first-boot [--state-root DIR] [--config-root DIR] [--live-root DIR] [--offline]
   bittern setup-token [--qr] [--state-root DIR] [--config-root DIR] [--auth-state PATH]
   bittern console-login [--auth-state PATH] [--attempts N]
+  bittern kiosk-terminal
   bittern image status [--state-path PATH]
   bittern image prewarm [--state-path PATH]
   bittern update check [--force]
@@ -91,6 +92,11 @@ func main() {
 	case "console-login":
 		if err := runConsoleLogin(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "bittern console-login:", err)
+			os.Exit(1)
+		}
+	case "kiosk-terminal":
+		if err := runKioskTerminal(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "bittern kiosk-terminal:", err)
 			os.Exit(1)
 		}
 	case "image":

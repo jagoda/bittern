@@ -26,6 +26,15 @@ FAKE_CAGE = """#!/bin/sh
         printf '%s\\0' "$arg"
     done
 } >> "$FAKE_KIOSK_LOG"
+if [ -n "${FAKE_KIOSK_ENV_LOG:-}" ]; then
+    {
+        printf 'XKB_DEFAULT_RULES=%s\\n' "${XKB_DEFAULT_RULES-}"
+        printf 'XKB_DEFAULT_MODEL=%s\\n' "${XKB_DEFAULT_MODEL-}"
+        printf 'XKB_DEFAULT_LAYOUT=%s\\n' "${XKB_DEFAULT_LAYOUT-}"
+        printf 'XKB_DEFAULT_VARIANT=%s\\n' "${XKB_DEFAULT_VARIANT-}"
+        printf 'XKB_DEFAULT_OPTIONS=%s\\n' "${XKB_DEFAULT_OPTIONS-}"
+    } > "$FAKE_KIOSK_ENV_LOG"
+fi
 exit 0
 """
 
@@ -129,6 +138,7 @@ class KioskSessionTest(unittest.TestCase):
         env.pop("BITTERN_KIOSK_URL", None)
         env.pop("BITTERN_KIOSK_RENDER_DEVICE", None)
         env.pop("FAKE_KIOSK_MOUNTS", None)
+        env.pop("FAKE_KIOSK_ENV_LOG", None)
         env.update(overrides)
         return env
 
@@ -315,6 +325,28 @@ class KioskSessionTest(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         sessions = [path for path in self.runtime.iterdir() if path.is_dir()]
         self.assertEqual(len(sessions), 2)
+
+    def test_session_forces_deterministic_xkb_keymap_for_vt_switching(self) -> None:
+        env_log = self.base / "xkb-env.log"
+        result = self.run_wrapper(
+            FAKE_KIOSK_ENV_LOG=str(env_log),
+            XKB_DEFAULT_RULES="bogus",
+            XKB_DEFAULT_MODEL="bogus",
+            XKB_DEFAULT_LAYOUT="bogus",
+            XKB_DEFAULT_VARIANT="bogus",
+            XKB_DEFAULT_OPTIONS="srvrkeys:none",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            env_log.read_text(encoding="utf-8").splitlines(),
+            [
+                "XKB_DEFAULT_RULES=evdev",
+                "XKB_DEFAULT_MODEL=pc105",
+                "XKB_DEFAULT_LAYOUT=us",
+                "XKB_DEFAULT_VARIANT=",
+                "XKB_DEFAULT_OPTIONS=",
+            ],
+        )
 
     def test_unreachable_local_endpoint_fails_with_the_contract(self) -> None:
         result = self.run_wrapper(

@@ -91,6 +91,11 @@ type Options struct {
 	// SSHHostKeyDir holds the appliance SSH host public keys for the
 	// fingerprint shown in the configuration UI. Empty uses /etc/ssh.
 	SSHHostKeyDir string
+	// KioskTerminal switches the local display to the authenticated tty2
+	// admin terminal. It is called only by the kiosk-only Admin terminal
+	// endpoint after the kiosk request context and CSRF check. Nil fails
+	// closed for preview/tests that do not configure it.
+	KioskTerminal func(context.Context) error
 }
 
 // CameraTimeNotifier marks cameras for one bounded time sync after adoption.
@@ -206,6 +211,7 @@ func newHandler(options Options) (*handler, *routeMux, error) {
 		renderQR:      options.RenderQR,
 		lanAddress:    options.LANAddress,
 		sshHostKeyDir: options.SSHHostKeyDir,
+		kioskTerminal: options.KioskTerminal,
 		liveLimiter:   newLiveLimiter(liveMaxConnections),
 		reviewCache:   newEventsReviewCache(),
 	}
@@ -241,6 +247,7 @@ type handler struct {
 	renderQR      func(io.Writer, string) error
 	lanAddress    func() (string, error)
 	sshHostKeyDir string
+	kioskTerminal func(context.Context) error
 	liveLimiter   *liveLimiter
 	reviewCache   *eventsReviewCache
 }
@@ -305,6 +312,7 @@ type pageData struct {
 	CertificateFingerprint string
 	Kiosk                  bool
 	KioskViewer            bool
+	KioskTerminal          bool
 	KioskSessionExpires    string
 	SetupBlock             *kioskSetupBlock
 	Authenticated          bool
@@ -394,6 +402,9 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request, code int, name 
 	data.CurrentPath = r.URL.Path
 	data.Kiosk = isKioskRequest(r)
 	if data.Kiosk {
+		if h.auth != nil && !h.auth.SetupRequired() {
+			data.KioskTerminal = true
+		}
 		if session := auth.SessionFromContext(r.Context()); session != nil && session.Authenticated {
 			if expiry := kioskSessionExpiry(session); !expiry.IsZero() {
 				data.KioskSessionExpires = expiry.UTC().Format(time.RFC3339Nano)

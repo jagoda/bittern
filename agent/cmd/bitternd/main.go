@@ -27,6 +27,7 @@ import (
 	"bittern.invalid/agent/internal/cameratime"
 	"bittern.invalid/agent/internal/config"
 	"bittern.invalid/agent/internal/discovery"
+	"bittern.invalid/agent/internal/kioskterminal"
 	"bittern.invalid/agent/internal/logging"
 	"bittern.invalid/agent/internal/redact"
 	"bittern.invalid/agent/internal/secrets"
@@ -276,6 +277,7 @@ func run() error {
 			StateRoot:              *stateRoot,
 			FrigateURL:             *uiFrigateURL,
 			SSHHostKeyDir:          *sshHostKeyDir,
+			KioskTerminal:          kioskterminal.RequestSwitch,
 			Now:                    time.Now,
 			MockPreview:            *uiMock,
 			Auth:                   authStore,

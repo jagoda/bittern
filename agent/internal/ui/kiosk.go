@@ -43,6 +43,11 @@ const (
 	kioskStateLiveViewer
 )
 
+// kioskTerminalRoute is the kiosk-only Admin terminal control endpoint. It
+// switches the local display to the authenticated console on tty2; it is not
+// mounted by any web surface context.
+const kioskTerminalRoute = BasePath + "/kiosk/terminal"
+
 // kioskUnauthState resolves the kiosk boot and camera state from the same
 // server-side sources the web landing uses. Configured means setup is complete
 // and the applied configuration has at least one camera; stream or engine
@@ -206,6 +211,36 @@ func kioskLiveAllowlisted(r *http.Request) bool {
 	}
 }
 
+func kioskTerminalRequest(r *http.Request) bool {
+	return r != nil && r.URL.Path == kioskTerminalRoute && r.Method == http.MethodPost
+}
+
+// kioskLivePageRequest reports whether an allowlisted unauthenticated live
+// request renders a page that carries the kiosk Admin terminal form. Media,
+// status polls and WebSocket upgrades do not create a guest session or CSRF
+// token.
+func kioskLivePageRequest(r *http.Request) bool {
+	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return false
+	}
+	path := r.URL.Path
+	if path == BasePath+"/live" {
+		return true
+	}
+	if !strings.HasPrefix(path, BasePath+"/live/") {
+		return false
+	}
+	rest := strings.TrimPrefix(path, BasePath+"/live/")
+	if rest == "" || strings.Contains(rest, "/") {
+		return false
+	}
+	switch rest {
+	case "layout", "pane", "media":
+		return false
+	}
+	return true
+}
+
 // kioskInteraction reports whether an authenticated kiosk request is a real
 // user interaction that may extend the idle deadline. Full-page navigation and
 // mutating form actions count. Static files, media segments, snapshots,
@@ -272,7 +307,7 @@ func (h *handler) authenticateKiosk(next http.Handler) http.Handler {
 		rootPath := path == BasePath || path == BasePath+"/"
 
 		if setupRequired && !authenticated {
-			if setupPath || rootPath {
+			if setupPath || rootPath || kioskTerminalRequest(r) {
 				session = h.ensureKioskGuestSession(w, r, session)
 				if session == nil {
 					return
@@ -293,11 +328,11 @@ func (h *handler) authenticateKiosk(next http.Handler) http.Handler {
 			state := h.kioskUnauthState()
 			switch state {
 			case kioskStateSetupSignIn, kioskStateSignIn:
-				if !loginPath && !rootPath {
+				if !loginPath && !rootPath && !kioskTerminalRequest(r) {
 					h.kioskRedirect(w, r, h.kioskUnauthTarget(r))
 					return
 				}
-				if loginPath {
+				if loginPath || kioskTerminalRequest(r) {
 					session = h.ensureKioskGuestSession(w, r, session)
 					if session == nil {
 						return
@@ -315,7 +350,7 @@ func (h *handler) authenticateKiosk(next http.Handler) http.Handler {
 					next.ServeHTTP(w, r)
 					return
 				}
-				if loginPath {
+				if loginPath || kioskTerminalRequest(r) {
 					session = h.ensureKioskGuestSession(w, r, session)
 					if session == nil {
 						return
@@ -329,6 +364,13 @@ func (h *handler) authenticateKiosk(next http.Handler) http.Handler {
 					return
 				}
 				if kioskLiveAllowlisted(r) {
+					if kioskLivePageRequest(r) {
+						session = h.ensureKioskGuestSession(w, r, session)
+						if session == nil {
+							return
+						}
+						r = r.WithContext(auth.WithSession(r.Context(), session))
+					}
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -447,6 +489,41 @@ func (h *handler) buildKioskSetupBlock(r *http.Request) *kioskSetupBlock {
 		block.ShortCodeExp = expires.UTC().Format(time.RFC3339)
 	}
 	return block
+}
+
+// switchKioskTerminal handles the kiosk-only Admin terminal control. The
+// browser cannot select any VT or command: the endpoint takes no parameters
+// and starts the fixed root oneshot that activates tty2, where
+// bittern-console-login.service presents the administrator password prompt.
+// The auth gate has already required the kiosk request context and a valid
+// CSRF token for either the guest or authenticated kiosk session.
+func (h *handler) switchKioskTerminal(w http.ResponseWriter, r *http.Request) {
+	if !isKioskRequest(r) {
+		http.NotFound(w, r)
+		return
+	}
+	if h.auth == nil || h.kioskTerminal == nil || h.auth.SetupRequired() {
+		h.render(w, r, http.StatusServiceUnavailable, "error", pageData{
+			Title:     "The admin terminal is not available",
+			Message:   "Bittern could not switch this display to tty2.",
+			NextStep:  "Try again. If the display does not change, press Ctrl+Alt+F2 on a connected keyboard, or use the network UI.",
+			BackURL:   h.kioskLandingPath(),
+			BackLabel: "Back to Bittern",
+		})
+		return
+	}
+	if err := h.kioskTerminal(r.Context()); err != nil {
+		h.render(w, r, http.StatusServiceUnavailable, "error", pageData{
+			Title:     "The admin terminal is not available",
+			Message:   "Bittern could not switch this display to tty2.",
+			NextStep:  "Try again. If the display does not change, press Ctrl+Alt+F2 on a connected keyboard, or use the network UI.",
+			BackURL:   h.kioskLandingPath(),
+			BackLabel: "Back to Bittern",
+		})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // showKioskSession is the non-extending check used by the kiosk client timer

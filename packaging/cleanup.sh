@@ -14,7 +14,7 @@
 set -eu
 # shellcheck shell=sh
 
-BITTERN_UNITS='bittern-first-boot.service bittern-image-prewarm.service bitternd.service bittern-frigate.service bittern-wireguard.service bittern-kiosk.service bittern-console-login.service bittern-console-login.path'
+BITTERN_UNITS='bittern-first-boot.service bittern-image-prewarm.service bitternd.service bittern-frigate.service bittern-wireguard.service bittern-kiosk.service bittern-console-login.service bittern-console-login.path bittern-kiosk-tty2.service'
 BITTERN_BINARIES='/usr/bin/bittern /usr/bin/bitternd /usr/libexec/bittern/bittern-baseline /usr/libexec/bittern/bitternd /usr/libexec/bittern/bittern-update /usr/libexec/bittern/bittern-kiosk-session'
 BITTERN_KIOSK_FILES='/usr/lib/sysusers.d/bittern-kiosk.conf /etc/pam.d/bittern-kiosk /etc/chromium/policies/managed/bittern-kiosk.json'
 BITTERN_ADMIN_USER='bittern-admin'

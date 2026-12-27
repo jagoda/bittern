@@ -61,6 +61,12 @@ CONDITIONAL_PACKAGE_UNITS = frozenset({"ssh.service"})
 # default disabled appliance does not have it enabled for a reboot assertion.
 CONDITIONAL_RENDERED_UNITS = frozenset({"bittern-wireguard.service"})
 
+# Fixed on-demand root helpers installed for an explicit user action and
+# deliberately not enabled or pulled in by boot. The kiosk Admin terminal
+# switch unit is started by bitternd only from the kiosk-only endpoint, so it
+# must not appear in enable_units or have an [Install] section.
+ON_DEMAND_UNITS = frozenset({"bittern-kiosk-tty2.service"})
+
 HARNESS_LISTS = (
     "BASELINE_UNITS",
     "INSTALL_ENABLED_UNITS",
@@ -220,7 +226,15 @@ def compare(
         problems.append(
             f"POST_APPLY_ENABLED_UNITS does not assert {unit}, which apply renders"
         )
-    for unit in sorted(installed - installer):
+    for unit in sorted(ON_DEMAND_UNITS - installed):
+        problems.append(
+            f"ON_DEMAND_UNITS names {unit}, which install.sh does not install under /etc/systemd/system"
+        )
+    for unit in sorted(ON_DEMAND_UNITS & installer):
+        problems.append(
+            f"ON_DEMAND_UNITS names {unit}, which enable_units enables; on-demand units must not be boot-enabled"
+        )
+    for unit in sorted(installed - installer - ON_DEMAND_UNITS):
         problems.append(
             f"install.sh installs {unit} but enable_units does not enable it"
         )

@@ -1574,6 +1574,7 @@ BITTERN_UNITS = (
     "bittern-kiosk.service",
     "bittern-console-login.service",
     "bittern-console-login.path",
+    "bittern-kiosk-tty2.service",
     "bittern-frigate.service",
 )
 REBOOT_ENABLED_UNITS = INSTALL_ENABLED_UNITS
@@ -1923,6 +1924,10 @@ def build_installer_payload(bittern: Path, bitternd: Path, launcher: Path) -> Pa
         / "agent"
         / "packaging"
         / "bittern-console-login.path",
+        "bittern-kiosk-tty2.service": ROOT
+        / "agent"
+        / "packaging"
+        / "bittern-kiosk-tty2.service",
         "bittern-kiosk-session.sh": ROOT / "packaging" / "bittern-kiosk-session.sh",
         "bittern-kiosk.sysusers.conf": ROOT / "packaging" / "bittern-kiosk.sysusers.conf",
         "bittern-kiosk.pam": ROOT / "packaging" / "bittern-kiosk.pam",

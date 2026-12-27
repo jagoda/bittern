@@ -26,7 +26,32 @@ const WIDTHS = [
   { name: "desktop-wide", width: 1920, height: 1080 },
 ];
 
-export const KIOSK_CHECK_COUNT = 4 * WIDTHS.length + 4 + 5;
+export const KIOSK_CHECK_COUNT = 4 * WIDTHS.length + 4 + 5 + 5 * WIDTHS.length + 1;
+
+async function checkTerminalControl(page, label, failures) {
+  const control = page.locator('[data-kiosk-terminal="true"]');
+  if ((await control.count()) !== 1) {
+    failures.push(`${label}: Admin terminal control is missing`);
+    return;
+  }
+  const form = control.locator("form.kiosk-terminal-form");
+  if ((await form.getAttribute("action")) !== "/ui/kiosk/terminal") {
+    failures.push(`${label}: Admin terminal form action is not /ui/kiosk/terminal`);
+  }
+  if ((await form.locator('input[name="csrf_token"]').count()) !== 1) {
+    failures.push(`${label}: Admin terminal form has no CSRF field`);
+  }
+  const button = page.getByRole("button", { name: "Switch to admin terminal" });
+  if ((await button.count()) !== 1 || !(await button.isVisible())) {
+    failures.push(`${label}: Switch to admin terminal button is missing or hidden`);
+  }
+  const text = await control.innerText();
+  for (const required of ["Admin terminal", "tty2", "Ctrl+Alt+F1", "chvt 1"]) {
+    if (!text.includes(required)) {
+      failures.push(`${label}: Admin terminal hint is missing ${JSON.stringify(required)}`);
+    }
+  }
+}
 
 async function capture(page, slug, width, failures, warnings) {
   await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -83,6 +108,11 @@ async function runSetupPages(browser, binary) {
         }
         if ((await page.locator('[data-kiosk-keyboard-panel="true"]').count()) !== 1) {
           failures.push(`kiosk setup ${width.width}px: on-screen keyboard is missing`);
+        }
+        if ((await page.locator('[data-kiosk-terminal="true"]').count()) !== 0) {
+          failures.push(
+            `kiosk setup ${width.width}px: Admin terminal control rendered before the administrator password exists`,
+          );
         }
         // The setup block is only on the kiosk surface, never the web one.
         await capture(page, "kiosk-setup", width, failures, warnings);
@@ -310,7 +340,7 @@ async function runLiveQualityChecks(browser, binary) {
       await page.fill("#login-password", server.adminPassword);
       await Promise.all([
         page.waitForURL((url) => url.pathname === "/ui/live", { timeout: 15000 }),
-        page.click("button[type='submit']"),
+        page.click("form[data-kiosk-form='true'] button[type='submit']"),
       ]);
       await page.waitForSelector("[data-live-player]", { timeout: 10000 });
       const state = await liveQualityState(page);
@@ -344,9 +374,12 @@ async function runLiveQualityChecks(browser, binary) {
       await page.fill("#login-password", server.adminPassword);
       await Promise.all([
         page.waitForURL((url) => url.pathname === "/ui/live", { timeout: 15000 }),
-        page.click("button[type='submit']"),
+        page.click("form[action='/ui/login'] button[type='submit']"),
       ]);
       await page.waitForSelector("[data-live-player]", { timeout: 10000 });
+      if ((await page.locator('[data-kiosk-terminal="true"]').count()) !== 0) {
+        failures.push("kiosk terminal: web live rendered the Admin terminal control");
+      }
       const state = await liveQualityState(page);
       assertLiveQuality(
         "web one-pane auto",
@@ -448,6 +481,7 @@ async function runViewerAndSignIn(browser, binary) {
         if (viewerText.includes("Recordings") || viewerText.includes("Configuration")) {
           failures.push(`kiosk viewer ${width.width}px: admin destinations rendered on live viewer`);
         }
+        await checkTerminalControl(page, `kiosk viewer ${width.width}px`, failures);
         await capture(page, "kiosk-live", width, failures, warnings);
 
         // A direct admin URL on the unauthenticated viewer redirects to live.
@@ -465,6 +499,7 @@ async function runViewerAndSignIn(browser, binary) {
         if ((await page.locator('[data-kiosk-keyboard-panel="true"]').count()) !== 1) {
           failures.push(`kiosk login ${width.width}px: on-screen keyboard is missing`);
         }
+        await checkTerminalControl(page, `kiosk login ${width.width}px`, failures);
         await capture(page, "kiosk-login", width, failures, warnings);
         if (keyboardFailures === null) {
           keyboardFailures = await runKeyboardBehavior(page);
@@ -492,12 +527,14 @@ async function runViewerAndSignIn(browser, binary) {
             failures.push(`kiosk admin ${width.width}px: navigation is missing ${href}`);
           }
         }
+        await checkTerminalControl(page, `kiosk admin live ${width.width}px`, failures);
         await capture(page, "kiosk-admin-live", width, failures, warnings);
         await page.goto(`${server.kioskURL}/ui/status`, { waitUntil: "load", timeout: 15000 });
         const statusText = await page.locator("main").innerText();
         if (!statusText.includes("Appliance status")) {
           failures.push(`kiosk admin ${width.width}px: status page did not render after sign-in`);
         }
+        await checkTerminalControl(page, `kiosk admin status ${width.width}px`, failures);
         await capture(page, "kiosk-admin-status", width, failures, warnings);
         await Promise.all([
           page.waitForURL((url) => url.pathname === "/ui/live", { timeout: 15000 }),

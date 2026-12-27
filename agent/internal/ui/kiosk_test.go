@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,18 +21,19 @@ import (
 )
 
 type kioskTestServer struct {
-	web     *httptest.Server
-	kiosk   *httptest.Server
-	webCli  *http.Client
-	kiCli   *http.Client
-	store   *auth.Store
-	clock   *time.Time
-	applier *fakeApplier
-	secrets string
-	state   string
-	config  string
-	root    string
-	token   string
+	web           *httptest.Server
+	kiosk         *httptest.Server
+	webCli        *http.Client
+	kiCli         *http.Client
+	store         *auth.Store
+	clock         *time.Time
+	applier       *fakeApplier
+	secrets       string
+	state         string
+	config        string
+	root          string
+	token         string
+	terminalCalls *int
 }
 
 type kioskTestOptions struct {
@@ -41,6 +43,7 @@ type kioskTestOptions struct {
 	idleTimeout   string
 	profiles      bool
 	now           time.Time
+	terminalErr   error
 }
 
 func kioskTestConfig(cameras int, idleTimeout string, profiles bool) string {
@@ -170,6 +173,8 @@ func newKioskTestServer(t *testing.T, options kioskTestOptions) *kioskTestServer
 		}
 	}
 	applier := &fakeApplier{}
+	terminalCalls := 0
+	terminalErr := options.terminalErr
 	uiOptions := Options{
 		Status:      MockStatusProvider{Now: func() time.Time { return *clock }},
 		Checks:      MockChecks{},
@@ -186,6 +191,10 @@ func newKioskTestServer(t *testing.T, options kioskTestOptions) *kioskTestServer
 			return err
 		},
 		LANAddress: func() (string, error) { return "192.168.1.50", nil },
+		KioskTerminal: func(context.Context) error {
+			terminalCalls++
+			return terminalErr
+		},
 	}
 	webHandler, err := NewHandler(uiOptions)
 	if err != nil {
@@ -209,18 +218,19 @@ func newKioskTestServer(t *testing.T, options kioskTestOptions) *kioskTestServer
 		return client
 	}
 	return &kioskTestServer{
-		web:     web,
-		kiosk:   kiosk,
-		webCli:  newClient(web),
-		kiCli:   newClient(kiosk),
-		store:   store,
-		clock:   clock,
-		applier: applier,
-		secrets: secretsPath,
-		state:   statePath,
-		config:  configPath,
-		root:    stateRoot,
-		token:   token,
+		web:           web,
+		kiosk:         kiosk,
+		webCli:        newClient(web),
+		kiCli:         newClient(kiosk),
+		store:         store,
+		clock:         clock,
+		applier:       applier,
+		secrets:       secretsPath,
+		state:         statePath,
+		config:        configPath,
+		root:          stateRoot,
+		token:         token,
+		terminalCalls: &terminalCalls,
 	}
 }
 
@@ -1280,4 +1290,248 @@ func TestKioskAuthenticatedAdminCanDisableKioskInConfiguration(t *testing.T) {
 	if kiosk == nil || kiosk.EnabledValue() || kiosk.IdleTimeout != "15m" {
 		t.Fatalf("kiosk request = %+v, want disabled with 15m", kiosk)
 	}
+}
+
+func TestKioskAdminTerminalControlAndEndpoint(t *testing.T) {
+	t.Run("sign-in and live viewer offer the control and switch to tty2 with CSRF", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{cameras: 1, setupComplete: true})
+		disableClientRedirects(server.kiCli)
+		disableClientRedirects(server.webCli)
+
+		// The unauthenticated live viewer carries the guest CSRF token and the
+		// kiosk-only Admin terminal form.
+		status, header, body := server.getKiosk(t, "/ui/live", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk live viewer = %d\n%s", status, body)
+		}
+		if header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("kiosk live Cache-Control = %q", header.Get("Cache-Control"))
+		}
+		assertContains(t, body,
+			`data-kiosk-terminal="true"`,
+			`action="/ui/kiosk/terminal"`,
+			`data-kiosk-terminal-switch="true"`,
+			"Admin terminal:",
+			"tty2",
+			"Ctrl+Alt+F1",
+			"chvt 1",
+			"Switch to admin terminal",
+		)
+		csrf := csrfFromPage(t, body)
+		// A wrong token on the guest viewer is rejected before the switch.
+		status, _, _ = server.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {"wrong-csrf"},
+		}, nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("guest terminal wrong CSRF = %d, want 403", status)
+		}
+		if *server.terminalCalls != 0 {
+			t.Fatalf("wrong CSRF called terminal switch %d times", *server.terminalCalls)
+		}
+		// Query parameters cannot choose a VT or command; the fixed action runs.
+		status, header, body = server.postKiosk(t, "/ui/kiosk/terminal?vt=1&command=sh", url.Values{
+			auth.CSRFFormField: {csrf},
+		}, nil)
+		if status != http.StatusNoContent {
+			t.Fatalf("guest terminal switch = %d\n%s", status, body)
+		}
+		if header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("guest terminal Cache-Control = %q", header.Get("Cache-Control"))
+		}
+		if *server.terminalCalls != 1 {
+			t.Fatalf("guest terminal switch calls = %d, want 1", *server.terminalCalls)
+		}
+
+		// A fresh viewer with no session cannot pass CSRF.
+		freshClient := server.kiosk.Client()
+		freshClient.Jar, _ = cookiejar.New(nil)
+		disableClientRedirects(freshClient)
+		status, _, _ = server.request(t, freshClient, http.MethodPost,
+			server.kiosk.URL+"/ui/kiosk/terminal",
+			url.Values{auth.CSRFFormField: {csrf}}, nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("guest terminal with no session = %d, want 403", status)
+		}
+		if *server.terminalCalls != 1 {
+			t.Fatalf("unauthenticated CSRF failure called switch %d times", *server.terminalCalls)
+		}
+
+		// The sign-in page (setup complete, no camera) also offers the control.
+		noCameras := newKioskTestServer(t, kioskTestOptions{cameras: 0, setupComplete: true})
+		disableClientRedirects(noCameras.kiCli)
+		status, _, body = noCameras.getKiosk(t, "/ui/login", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk no-camera login = %d\n%s", status, body)
+		}
+		assertContains(t, body, `data-kiosk-terminal="true"`, `action="/ui/kiosk/terminal"`)
+		csrf = csrfFromPage(t, body)
+		status, _, body = noCameras.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {csrf},
+		}, nil)
+		if status != http.StatusNoContent {
+			t.Fatalf("kiosk sign-in terminal switch = %d\n%s", status, body)
+		}
+		if *noCameras.terminalCalls != 1 {
+			t.Fatalf("sign-in terminal switch calls = %d, want 1", *noCameras.terminalCalls)
+		}
+
+		// The authenticated kiosk admin has the same control and CSRF rule.
+		server.loginKiosk(t)
+		status, _, body = server.getKiosk(t, "/ui/status", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk admin status = %d\n%s", status, body)
+		}
+		assertContains(t, body, `data-kiosk-terminal="true"`, `action="/ui/kiosk/terminal"`)
+		csrf = csrfFromPage(t, body)
+		status, _, _ = server.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {"wrong"},
+		}, nil)
+		if status != http.StatusForbidden {
+			t.Fatalf("admin terminal wrong CSRF = %d, want 403", status)
+		}
+		status, _, body = server.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {csrf},
+		}, nil)
+		if status != http.StatusNoContent {
+			t.Fatalf("admin terminal switch = %d\n%s", status, body)
+		}
+		if *server.terminalCalls != 2 {
+			t.Fatalf("admin terminal switch calls = %d, want 2", *server.terminalCalls)
+		}
+		// The endpoint is POST-only and not part of the live viewer allowlist
+		// for GET.
+		status, _, _ = server.getKiosk(t, "/ui/kiosk/terminal", nil)
+		if status != http.StatusNotFound {
+			t.Fatalf("kiosk admin GET terminal = %d, want 404 from the POST-only route", status)
+		}
+	})
+
+	t.Run("setup token state hides the control and refuses to switch", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{cameras: 0})
+		disableClientRedirects(server.kiCli)
+		status, _, body := server.getKiosk(t, "/ui/setup", nil)
+		if status != http.StatusOK {
+			t.Fatalf("kiosk setup = %d\n%s", status, body)
+		}
+		if strings.Contains(body, "data-kiosk-terminal") || strings.Contains(body, "/ui/kiosk/terminal") {
+			t.Fatalf("kiosk setup rendered the Admin terminal before the administrator password exists")
+		}
+		csrf := csrfFromPage(t, body)
+		status, _, body = server.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {csrf},
+		}, nil)
+		if status != http.StatusServiceUnavailable {
+			t.Fatalf("setup terminal switch = %d, want 503\n%s", status, body)
+		}
+		if *server.terminalCalls != 0 {
+			t.Fatalf("setup terminal switch ran %d times", *server.terminalCalls)
+		}
+		assertContains(t, body, "The admin terminal is not available", "What you can do next")
+	})
+
+	t.Run("switch failure renders an error without claiming success", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{
+			cameras:       1,
+			setupComplete: true,
+			terminalErr:   fmt.Errorf("systemctl failed"),
+		})
+		disableClientRedirects(server.kiCli)
+		_, _, body := server.getKiosk(t, "/ui/live", nil)
+		csrf := csrfFromPage(t, body)
+		status, header, body := server.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {csrf},
+		}, nil)
+		if status != http.StatusServiceUnavailable {
+			t.Fatalf("failed terminal switch = %d, want 503\n%s", status, body)
+		}
+		if header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("failed terminal switch Cache-Control = %q", header.Get("Cache-Control"))
+		}
+		if *server.terminalCalls != 1 {
+			t.Fatalf("failed terminal switch calls = %d, want 1", *server.terminalCalls)
+		}
+		assertContains(t, body, "The admin terminal is not available", "Ctrl&#43;Alt&#43;F2")
+	})
+
+	t.Run("web surface never exposes or executes the control", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{cameras: 1, setupComplete: true})
+		disableClientRedirects(server.webCli)
+		spoofHeaders := map[string]string{
+			"X-Bittern-Kiosk": "true",
+			"X-Kiosk":         "1",
+			"Host":            "127.0.0.1:8443",
+			"Origin":          "https://127.0.0.1:8443",
+			"Referer":         "https://127.0.0.1:8443/ui/live",
+			"Cookie":          auth.KioskSessionCookieName + "=forged",
+		}
+		status, header, body := server.request(t, server.webCli, http.MethodPost,
+			server.web.URL+"/ui/kiosk/terminal?vt=1", url.Values{}, spoofHeaders)
+		if status != http.StatusSeeOther || !strings.HasPrefix(header.Get("Location"), BasePath+"/login") {
+			t.Fatalf("web unauthenticated terminal = %d %q\n%s", status, header.Get("Location"), body)
+		}
+		if *server.terminalCalls != 0 {
+			t.Fatal("web spoofing called the terminal switch")
+		}
+		status, _, body = server.getWeb(t, "/ui/login", spoofHeaders)
+		if status != http.StatusOK {
+			t.Fatalf("web login spoof = %d, want 200", status)
+		}
+		if strings.Contains(body, "data-kiosk-terminal") || strings.Contains(body, "/ui/kiosk/terminal") {
+			t.Fatal("web login rendered kiosk terminal content")
+		}
+		status, _, body = server.getWeb(t, "/ui/live", spoofHeaders)
+		if status != http.StatusSeeOther || !strings.HasPrefix(header.Get("Location"), BasePath+"/login") {
+			t.Fatalf("web live spoof = %d %q, want login redirect", status, header.Get("Location"))
+		}
+		if strings.Contains(body, "data-kiosk-terminal") || strings.Contains(body, "/ui/kiosk/terminal") {
+			t.Fatal("web live spoof rendered kiosk terminal content")
+		}
+
+		server.loginWeb(t)
+		status, _, body = server.getWeb(t, "/ui/status", nil)
+		if status != http.StatusOK {
+			t.Fatalf("web admin status = %d\n%s", status, body)
+		}
+		if strings.Contains(body, "data-kiosk-terminal") || strings.Contains(body, "/ui/kiosk/terminal") {
+			t.Fatal("web admin page rendered the kiosk Admin terminal control")
+		}
+		csrf := csrfFromPage(t, body)
+		status, _, body = server.postWeb(t, "/ui/kiosk/terminal?vt=1", url.Values{
+			auth.CSRFFormField: {csrf},
+		})
+		if status != http.StatusNotFound {
+			t.Fatalf("web authenticated terminal = %d, want 404\n%s", status, body)
+		}
+		if *server.terminalCalls != 0 {
+			t.Fatal("web authenticated terminal called the kiosk switch")
+		}
+		// Missing CSRF on the web still hits the ordinary web CSRF rejection.
+		status, _, _ = server.postWeb(t, "/ui/kiosk/terminal", url.Values{})
+		if status != http.StatusForbidden {
+			t.Fatalf("web terminal without CSRF = %d, want 403", status)
+		}
+		if *server.terminalCalls != 0 {
+			t.Fatal("web CSRF failure called the kiosk switch")
+		}
+	})
+
+	t.Run("admin terminal interaction extends the kiosk idle deadline", func(t *testing.T) {
+		server := newKioskTestServer(t, kioskTestOptions{cameras: 1, setupComplete: true, idleTimeout: "5m"})
+		disableClientRedirects(server.kiCli)
+		server.loginKiosk(t)
+		_, _, body := server.getKiosk(t, "/ui/live", nil)
+		csrf := csrfFromPage(t, body)
+		*server.clock = server.clock.Add(4 * time.Minute)
+		status, _, _ := server.postKiosk(t, "/ui/kiosk/terminal", url.Values{
+			auth.CSRFFormField: {csrf},
+		}, nil)
+		if status != http.StatusNoContent {
+			t.Fatalf("kiosk admin terminal in idle window = %d", status)
+		}
+		*server.clock = server.clock.Add(4 * time.Minute)
+		status, _, _ = server.getKiosk(t, "/ui/status", nil)
+		if status != http.StatusOK {
+			t.Fatalf("status after terminal interaction = %d, want 200", status)
+		}
+	})
 }

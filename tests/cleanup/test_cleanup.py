@@ -221,6 +221,7 @@ class CleanupTest(unittest.TestCase):
             "bittern-kiosk.service",
             "bittern-console-login.service",
             "bittern-console-login.path",
+            "bittern-kiosk-tty2.service",
         ):
             self.write(f"/etc/systemd/system/{unit}", "[Service]\nExecStart=/bin/true\n")
         self.write(
@@ -521,6 +522,9 @@ class CleanupTest(unittest.TestCase):
         )
         self.assertFalse(
             self.path("/etc/systemd/system/bittern-console-login.path").exists()
+        )
+        self.assertFalse(
+            self.path("/etc/systemd/system/bittern-kiosk-tty2.service").exists()
         )
         self.assertFalse(
             self.path("/etc/systemd/system/bittern-frigate.service.d").exists()

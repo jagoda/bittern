@@ -1,0 +1,38 @@
+# Fixed on-demand switch from the kiosk display on tty1 to the authenticated
+# administrator console on tty2. bitternd requests this unit from the
+# kiosk-only Admin terminal control. It has no [Install] section and is not
+# enabled, so it is never a boot dependency. The helper takes no arguments and
+# always activates VT 2; the tty2 prompt is bittern-console-login.service.
+[Unit]
+Description=Switch the local display to the Bittern admin terminal on tty2
+Documentation=file:/usr/share/doc/bittern/README.md
+After=local-fs.target systemd-logind.service bittern-console-login.service
+Wants=bittern-console-login.service
+ConditionPathExists=/dev/tty0
+ConditionPathExists=/dev/tty2
+ConditionPathExists=/var/lib/bittern/auth.json
+
+[Service]
+Type=oneshot
+# /dev/tty0 is masked inside bitternd's PrivateDevices sandbox; this fixed
+# root helper runs in its own unit with no parameters or shell.
+ExecStart=/usr/bin/bittern kiosk-terminal
+User=root
+Group=root
+PrivateDevices=no
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+LockPersonality=true
+RemoveIPC=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+TimeoutStartSec=10s

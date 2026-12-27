@@ -2811,6 +2811,35 @@ body.recordings-page .timezone-note {
   min-block-size: var(--touch-target);
 }
 
+.kiosk-terminal {
+  border-bottom: var(--border-width) solid var(--color-border-subtle);
+  background: var(--color-notice-surface);
+  color: var(--color-notice-text);
+}
+
+.kiosk-terminal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  padding-block: var(--space-8);
+}
+
+.kiosk-terminal-hint {
+  margin: 0;
+  max-inline-size: var(--measure-hint);
+  font: var(--type-meta);
+}
+
+.kiosk-terminal-hint code {
+  color: inherit;
+}
+
+.kiosk-terminal-form {
+  margin: 0;
+}
+
 /* SSH authorized-key rows on the configuration screen. Each row is an
    independent list item inside the key list, not a card nested in a card. */
 .ssh-key-list,

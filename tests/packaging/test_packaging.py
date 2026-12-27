@@ -9,6 +9,8 @@ checks for the tunnel, sshd listener and sudo over SSH remain separate.
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import os
 import re
 import shutil
@@ -27,6 +29,7 @@ README_KIT = ROOT / "packaging" / "README-beta-kit.md"
 IMAGE_README = ROOT / "image" / "README.md"
 AGENT_PACKAGING_README = ROOT / "agent" / "packaging" / "README.md"
 KIOSK_SERVICE = ROOT / "agent" / "packaging" / "bittern-kiosk.service"
+KIOSK_TTY2_SERVICE = ROOT / "agent" / "packaging" / "bittern-kiosk-tty2.service"
 KIOSK_WRAPPER = ROOT / "packaging" / "bittern-kiosk-session.sh"
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 SYSUSERS = ROOT / "packaging" / "bittern-admin.sysusers.conf"
@@ -181,6 +184,141 @@ class PackagingTest(unittest.TestCase):
         )
         self.assertNotIn("VaapiVideoDecoder", wrapper)
         self.assertNotIn("--no-sandbox", wrapper)
+
+    def test_kiosk_admin_terminal_unit_and_kit_wiring(self) -> None:
+        service = read(KIOSK_TTY2_SERVICE)
+        self.assertRegex(service, r"(?m)^Type=oneshot$")
+        self.assertRegex(service, r"(?m)^ExecStart=/usr/bin/bittern kiosk-terminal$")
+        self.assertRegex(service, r"(?m)^User=root$")
+        self.assertRegex(service, r"(?m)^PrivateDevices=no$")
+        self.assertRegex(service, r"(?m)^Wants=bittern-console-login\.service$")
+        self.assertRegex(service, r"(?m)^ConditionPathExists=/dev/tty0$")
+        self.assertRegex(service, r"(?m)^ConditionPathExists=/dev/tty2$")
+        self.assertRegex(service, r"(?m)^ConditionPathExists=/var/lib/bittern/auth\.json$")
+        self.assertNotRegex(service, r"(?m)^\[Install\]$")
+        self.assertNotIn("WantedBy=", service)
+
+        install_text = read(INSTALL)
+        verify = verify_payload_files(install_text)
+        self.assertIn("bittern-kiosk-tty2.service", verify)
+        self.assertIn(
+            'install -o root -g root -m 0644 \\\n        "$SCRIPT_DIR/bittern-kiosk-tty2.service" \\\n        /etc/systemd/system/bittern-kiosk-tty2.service',
+            install_text,
+        )
+        self.assertNotIn("bittern-kiosk-tty2.service", enable_units_body(install_text))
+
+        cleanup_text = read(CLEANUP)
+        units = re.search(r"^BITTERN_UNITS='([^']*)'$", cleanup_text, re.MULTILINE)
+        self.assertIsNotNone(units)
+        self.assertIn("bittern-kiosk-tty2.service", units.group(1).split())
+
+        makefile = read(MAKEFILE)
+        self.assertRegex(
+            makefile,
+            r'install -m 0644 agent/packaging/bittern-kiosk-tty2\.service "\$\$kit/bittern-kiosk-tty2\.service"',
+        )
+        qemu = read(QEMU_RUN)
+        self.assertIn('"bittern-kiosk-tty2.service"', qemu)
+        kit_readme = read(README_KIT)
+        self.assertIn("`bittern-kiosk-tty2.service`", kit_readme)
+        self.assertIn("`kiosk-terminal`", kit_readme)
+
+        cli = read(ROOT / "agent" / "cmd" / "bittern" / "main.go")
+        self.assertIn('case "kiosk-terminal":', cli)
+        self.assertIn("runKioskTerminal", cli)
+        helper = read(ROOT / "agent" / "cmd" / "bittern" / "kiosk_terminal.go")
+        self.assertIn("len(args) != 0", helper)
+        self.assertIn("SwitchToAdminTerminal", helper)
+        enable_check = read(ROOT / "tests" / "checks" / "unit_enablement.py")
+        self.assertIn('ON_DEMAND_UNITS = frozenset({"bittern-kiosk-tty2.service"})', enable_check)
+
+    def test_kiosk_vt_switch_pins_xkb_keymap_and_maps_function_keys(self) -> None:
+        service = read(KIOSK_SERVICE)
+        for line in (
+            "Environment=XKB_DEFAULT_RULES=evdev",
+            "Environment=XKB_DEFAULT_MODEL=pc105",
+            "Environment=XKB_DEFAULT_LAYOUT=us",
+            "Environment=XKB_DEFAULT_VARIANT=",
+            "Environment=XKB_DEFAULT_OPTIONS=",
+        ):
+            self.assertIn(line, service)
+        wrapper = read(KIOSK_WRAPPER)
+        for line in (
+            "XKB_DEFAULT_RULES=evdev",
+            "XKB_DEFAULT_MODEL=pc105",
+            "XKB_DEFAULT_LAYOUT=us",
+            "XKB_DEFAULT_VARIANT=",
+            "XKB_DEFAULT_OPTIONS=",
+        ):
+            self.assertIn(line, wrapper)
+
+        library = ctypes.util.find_library("xkbcommon")
+        if not library:
+            self.skipTest("libxkbcommon is not installed on this host")
+        try:
+            lib = ctypes.CDLL(library)
+        except OSError as error:
+            self.skipTest(f"libxkbcommon cannot be loaded: {error}")
+
+        class Names(ctypes.Structure):
+            _fields_ = [
+                ("rules", ctypes.c_char_p),
+                ("model", ctypes.c_char_p),
+                ("layout", ctypes.c_char_p),
+                ("variant", ctypes.c_char_p),
+                ("options", ctypes.c_char_p),
+            ]
+
+        lib.xkb_context_new.argtypes = [ctypes.c_int]
+        lib.xkb_context_new.restype = ctypes.c_void_p
+        lib.xkb_keymap_new_from_names.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        lib.xkb_keymap_new_from_names.restype = ctypes.c_void_p
+        lib.xkb_state_new.argtypes = [ctypes.c_void_p]
+        lib.xkb_state_new.restype = ctypes.c_void_p
+        lib.xkb_state_update_mask.argtypes = [ctypes.c_void_p] + [ctypes.c_uint32] * 6
+        lib.xkb_state_key_get_syms.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32)),
+        ]
+        lib.xkb_state_key_get_syms.restype = ctypes.c_int
+        lib.xkb_keysym_get_name.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+        ]
+
+        context = lib.xkb_context_new(0)
+        self.assertTrue(context, "xkb_context_new failed")
+        names = Names(b"evdev", b"pc105", b"us", b"", b"")
+        keymap = lib.xkb_keymap_new_from_names(
+            context, ctypes.byref(names), 0
+        )
+        self.assertTrue(keymap, "xkb_keymap_new_from_names failed for kiosk defaults")
+        state = lib.xkb_state_new(keymap)
+        self.assertTrue(state, "xkb_state_new failed")
+        # Control and Alt (Mod1) depressed.
+        lib.xkb_state_update_mask(state, (1 << 2) | (1 << 3), 0, 0, 0, 0, 0)
+        keycodes = [67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 95, 96]
+        for index, keycode in enumerate(keycodes, start=1):
+            syms = ctypes.POINTER(ctypes.c_uint32)()
+            count = lib.xkb_state_key_get_syms(state, keycode, ctypes.byref(syms))
+            self.assertEqual(
+                count,
+                1,
+                f"F{index} on Ctrl+Alt returned {count} keysyms, want one",
+            )
+            buffer = ctypes.create_string_buffer(64)
+            lib.xkb_keysym_get_name(syms[0], buffer, len(buffer))
+            self.assertEqual(
+                buffer.value.decode("ascii"),
+                f"XF86Switch_VT_{index}",
+                f"Ctrl+Alt+F{index} did not map to XF86Switch_VT_{index}",
+            )
 
     def test_installer_verifies_remote_access_commands_and_paths(self) -> None:
         text = read(INSTALL)

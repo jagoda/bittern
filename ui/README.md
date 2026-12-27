@@ -251,6 +251,7 @@ The BIT-020 column is the route's responsive flag. Regenerate the table from `ag
 | GET | `/ui/status/fragment` | `status-panel` | Yes | No |
 | GET | `/ui/status/updates/fragment` | `update-card-fragment` | Yes | No |
 | GET | `/ui/kiosk/session` | - | No | No |
+| POST | `/ui/kiosk/terminal` | - | No | No |
 | GET | `/ui/static/` | - | No | No |
 | * | `/ui/` | `error` | Yes | Yes |
 

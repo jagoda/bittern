@@ -212,6 +212,7 @@ verify_payload() {
         bittern-kiosk.service \
         bittern-console-login.service \
         bittern-console-login.path \
+        bittern-kiosk-tty2.service \
         bittern-kiosk-session.sh \
         bittern-kiosk.sysusers.conf \
         bittern-kiosk.pam \
@@ -1404,6 +1405,13 @@ install_files() {
         "$SCRIPT_DIR/bittern-console-login.path" \
         /etc/systemd/system/bittern-console-login.path ||
         die "could not install bittern-console-login.path"
+    # On-demand Admin terminal switch unit. It has no [Install] section and is
+    # deliberately not in enable_units; bitternd starts it only from the
+    # kiosk-only Admin terminal control, so it is never a boot dependency.
+    run install -o root -g root -m 0644 \
+        "$SCRIPT_DIR/bittern-kiosk-tty2.service" \
+        /etc/systemd/system/bittern-kiosk-tty2.service ||
+        die "could not install bittern-kiosk-tty2.service"
 
     install_binary "$SCRIPT_DIR/bittern-kiosk-session.sh" "$KIOSK_SESSION_BIN"
     install_root_file "$SCRIPT_DIR/bittern-kiosk.sysusers.conf" \
@@ -1546,13 +1554,17 @@ On a machine with a DRM display, bittern-kiosk.service starts cage and
 Chromium as the unprivileged bittern-kiosk user on tty1 at
 https://127.0.0.1:8443/ui. The service is enabled but skipped when no DRM card
 or connected display is present, and no boot, recording, network UI, or update
-unit depends on it. Ctrl+Alt+F2 reaches bittern-console-login.service on tty2;
+unit depends on it. The kiosk pages offer an Admin terminal control that
+switches the local display to tty2 through the fixed on-demand
+bittern-kiosk-tty2.service unit; it is not enabled at boot and takes no
+parameters. Ctrl+Alt+F2 also reaches bittern-console-login.service on tty2;
 bittern-console-login.path activates it when setup writes auth.json; it runs
 'bittern console-login' and requires the appliance administrator password
-before opening a root shell. getty@tty1 and getty@tty2 are disabled for the
-next boot so neither VT is raced by an unauthenticated login prompt; a getty
-active now ends at reboot, when tty1 switches to the kiosk and tty2 to the
-authenticated console escape.
+before opening a root shell. From tty2, press Ctrl+Alt+F1 or run 'chvt 1' to
+return to the kiosk. getty@tty1 and getty@tty2 are disabled for the next boot
+so neither VT is raced by an unauthenticated login prompt; a getty active now
+ends at reboot, when tty1 switches to the kiosk and tty2 to the authenticated
+console escape.
 
 REMOTE ACCESS AND SSH
 SSH is disabled by default: ssh.service and ssh.socket are disabled and

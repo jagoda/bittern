@@ -74,6 +74,9 @@ func TestConsoleLoginSuccessStartsShell(t *testing.T) {
 	if strings.Contains(output.String(), consoleTestPassword) {
 		t.Fatal("console login output contained the password")
 	}
+	if !strings.Contains(output.String(), "Ctrl+Alt+F1") || !strings.Contains(output.String(), "chvt 1") {
+		t.Fatalf("console login output has no return-to-kiosk hint: %q", output.String())
+	}
 }
 
 func TestConsoleLoginWrongPasswordRetriesWithBackoffThenLocks(t *testing.T) {
