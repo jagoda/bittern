@@ -129,6 +129,7 @@ func baseConfigurationValues() url.Values {
 		"retention_days":       {"21"},
 		"detection_enabled":    {"on"},
 		"detection_objects":    {"car", "dog"},
+		"kiosk_enabled":        {"on"},
 		"kiosk_idle_timeout":   {"30m"},
 	}
 }
@@ -154,6 +155,9 @@ func TestConfigurationPageRendersEveryStoredValue(t *testing.T) {
 		`value="7"`,
 		`value="9"`,
 		`value="21"`,
+		`id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" checked="checked"`,
+		`id="kiosk-enabled-hint">Enabling runs the Chromium kiosk on an attached display and uses local CPU and GPU.`,
+		`Disabling stops local kiosk playback and leaves web-only operation; the web UI, recording, updates, and the console remain available.`,
 		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="30m"`,
 		`id="automatic" name="automatic" type="checkbox" value="on"`,
 		`id="detection_enabled" name="detection_enabled" type="checkbox" value="on" checked="checked"`,
@@ -278,6 +282,7 @@ func TestConfigurationWarningsRenderWithDefaultValues(t *testing.T) {
 	}
 	assertContains(t, body,
 		`value="14"`,
+		`id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" checked="checked"`,
 		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="15m"`,
 		"Shortening retention, or switching to events, removes existing recorded footage",
 		"Pruning runs periodically, and removed recordings cannot be recovered.",
@@ -311,6 +316,7 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 		"automatic":            {"on"},
 		"detection_enabled":    {"on"},
 		"detection_objects":    {"person", "car"},
+		"kiosk_enabled":        {"on"},
 		"kiosk_idle_timeout":   {"1h30m"},
 	}
 	statusCode, body := postPage(t, client, server.URL+"/ui/configuration", values)
@@ -326,6 +332,7 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 		`value="3"`,
 		`value="4"`,
 		`value="30"`,
+		`id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" checked="checked"`,
 		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="1h30m"`,
 		`id="automatic" name="automatic" type="checkbox" value="on" checked="checked"`,
 		`id="object-car" name="detection_objects" type="checkbox" value="car" checked="checked"`,
@@ -346,8 +353,8 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 	if applied.Storage.Recording.RetentionDays != 30 {
 		t.Fatalf("applied retention = %d", applied.Storage.Recording.RetentionDays)
 	}
-	if applied.Kiosk.IdleTimeout != "1h30m" {
-		t.Fatalf("applied kiosk idle timeout = %q", applied.Kiosk.IdleTimeout)
+	if applied.Kiosk.IdleTimeout != "1h30m" || !applied.Kiosk.EnabledValue() {
+		t.Fatalf("applied kiosk = %+v, want enabled with idle timeout 1h30m", applied.Kiosk)
 	}
 	if !applied.CameraManagement.Automatic {
 		t.Fatal("applied automatic camera management is off")
@@ -376,11 +383,65 @@ func TestConfigurationApplyChangesTheCuratedFieldsAndPreservesTheRest(t *testing
 		reloaded.Storage.Recording.RetentionDays != 30 ||
 		!reloaded.CameraManagement.Automatic ||
 		!reloaded.Detection.Enabled ||
-		strings.Join(reloaded.Detection.Objects, ",") != "person,car" {
+		strings.Join(reloaded.Detection.Objects, ",") != "person,car" ||
+		!reloaded.Kiosk.EnabledValue() || reloaded.Kiosk.IdleTimeout != "1h30m" {
 		t.Fatalf("written configuration did not keep the applied values: %+v", reloaded)
 	}
 	if len(reloaded.Cameras) != 2 {
 		t.Fatalf("written camera inventory = %+v, want two cameras", reloaded.Cameras)
+	}
+}
+
+func TestConfigurationDisablesKioskWhenCheckboxIsCleared(t *testing.T) {
+	configPath, secretsPath := writeConfigurationFixture(t)
+	stateRoot := t.TempDir()
+	writeConfigurationGeneration(t, stateRoot, 2, testNow.Add(-time.Hour))
+	var applied *config.Config
+	applier := AgentApplier{applyFn: func(cfg *config.Config, _ apply.Options) (apply.Result, error) {
+		applied = cfg
+		writeConfigurationGeneration(t, stateRoot, 3, testNow)
+		return apply.Result{Status: apply.StatusApplied, Generation: 3, PreviousGeneration: 2}, nil
+	}}
+	server, client := newTestServer(t, Options{
+		Applier:     applier,
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+		StateRoot:   stateRoot,
+	})
+	values := baseConfigurationValues()
+	values.Del("kiosk_enabled")
+	values.Set("kiosk_idle_timeout", "45m")
+	statusCode, body := postPage(t, client, server.URL+"/ui/configuration", values)
+	if statusCode != http.StatusOK {
+		t.Fatalf("configuration apply status = %d\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Configuration applied.",
+		`id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" aria-describedby="kiosk-enabled-hint"`,
+		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="45m"`,
+	)
+	if strings.Contains(body, `id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" checked="checked"`) {
+		t.Fatal("a disabled kiosk rendered the checkbox checked")
+	}
+	if applied == nil {
+		t.Fatal("the transaction did not receive the configuration")
+	}
+	if applied.Kiosk.EnabledValue() || applied.Kiosk.IdleTimeout != "45m" {
+		t.Fatalf("applied kiosk = %+v, want disabled with 45m", applied.Kiosk)
+	}
+	reloaded, validationErrors := config.Load(configPath)
+	if len(validationErrors) != 0 {
+		t.Fatalf("written configuration is invalid: %v", validationErrors)
+	}
+	if reloaded.Kiosk.EnabledValue() || reloaded.Kiosk.IdleTimeout != "45m" {
+		t.Fatalf("reloaded kiosk = %+v, want disabled with 45m", reloaded.Kiosk)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "kiosk:\n    enabled: false\n    idle_timeout: 45m") {
+		t.Fatalf("written configuration does not persist kiosk disabled:\n%s", data)
 	}
 }
 
@@ -592,5 +653,33 @@ func TestConfigurationNavigationStartsAfterSetupCompletes(t *testing.T) {
 	})
 	if strings.Contains(before, `href="/ui/configuration"`) {
 		t.Fatal("the header offers Configuration before the first run completes")
+	}
+}
+
+func TestConfigurationDisabledKioskStaysUncheckedOnValidationError(t *testing.T) {
+	configPath, secretsPath := writeConfigurationFixture(t)
+	applier := &fakeApplier{}
+	server, client := newTestServer(t, Options{
+		Applier:     applier,
+		ConfigPath:  configPath,
+		SecretsPath: secretsPath,
+	})
+	values := baseConfigurationValues()
+	values.Del("kiosk_enabled")
+	values.Set("kiosk_idle_timeout", "13h")
+	statusCode, body := postPage(t, client, server.URL+"/ui/configuration", values)
+	if statusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422\n%s", statusCode, body)
+	}
+	assertContains(t, body,
+		"Enter a duration from 1m to 12h",
+		`id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" aria-describedby="kiosk-enabled-hint"`,
+		`value="13h"`,
+	)
+	if strings.Contains(body, `id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" checked="checked"`) {
+		t.Fatal("a disabled kiosk re-rendered checked after a validation error")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatalf("a rejected configuration reached the applier: %+v", applier.calls)
 	}
 }

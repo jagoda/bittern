@@ -223,6 +223,12 @@ func TestMigrationAppliesOwnerPlaneDefaults(t *testing.T) {
 	if got := cfg.Detection.ObjectsValue(); len(got) != 1 || got[0] != "person" {
 		t.Errorf("detection objects default = %v, want [person]", got)
 	}
+	if !cfg.Kiosk.EnabledValue() {
+		t.Error("kiosk default is not enabled")
+	}
+	if cfg.Kiosk.IdleTimeout != DefaultKioskIdleTimeoutText {
+		t.Errorf("kiosk idle timeout default = %q, want %q", cfg.Kiosk.IdleTimeout, DefaultKioskIdleTimeoutText)
+	}
 }
 
 func TestSemanticRejectsPreCaptureAboveFrigateMaximum(t *testing.T) {

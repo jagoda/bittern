@@ -100,6 +100,11 @@ var goldenCases = []goldenCase{
 		configPath:  "tests/render/remote-access/appliance.yaml",
 		expectedDir: "tests/render/remote-access/expected",
 	},
+	{
+		name:        "kiosk-disabled",
+		configPath:  "tests/render/kiosk-disabled/appliance.yaml",
+		expectedDir: "tests/render/kiosk-disabled/expected",
+	},
 }
 
 // repoRoot walks up from the package directory until it finds the agent module,

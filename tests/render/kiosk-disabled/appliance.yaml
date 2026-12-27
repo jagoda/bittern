@@ -1,0 +1,63 @@
+# Render fixture: local kiosk mode disabled. The fixed packaged kiosk unit is
+# skipped at boot through an apply-managed drop-in and no kiosk browser runs.
+schema_version: 7
+
+identity:
+  hostname: bittern-kiosk-off
+  timezone: UTC
+
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.71.0/24
+    gateway: 192.168.71.1
+  cam0:
+    mode: static
+    address: 10.101.0.1/24
+    dhcp:
+      pool_start: 10.101.0.50
+      pool_end: 10.101.0.199
+      reservation_start: 10.101.0.10
+      reservation_end: 10.101.0.49
+      gateway: 10.101.0.1
+      ntp_server: 10.101.0.1
+
+cameras: []
+
+storage:
+  recording:
+    drives: []
+    retention_days: 14
+    free_space_reserve_gb: 50
+
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+
+camera_management:
+  automatic: true
+
+detection:
+  enabled: true
+  objects:
+    - person
+
+kiosk:
+  enabled: false
+  idle_timeout: 15m
+
+remote_access:
+  wireguard:
+    enabled: false
+  ssh:
+    enabled: false
+    authorized_keys: []
+
+updates:
+  channel: stable
+
+privacy:
+  tailscale:
+    enabled: false
+    camera_subnet_route: false

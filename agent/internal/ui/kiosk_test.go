@@ -1236,3 +1236,48 @@ func TestKioskLoginRateLimitStillApplies(t *testing.T) {
 		t.Fatalf("kiosk rate limit = %d\n%s", status, body)
 	}
 }
+
+func TestKioskAuthenticatedAdminCanDisableKioskInConfiguration(t *testing.T) {
+	server := newKioskTestServer(t, kioskTestOptions{cameras: 1, setupComplete: true})
+	disableClientRedirects(server.kiCli)
+	server.loginKiosk(t)
+
+	status, _, body := server.getKiosk(t, "/ui/configuration", nil)
+	if status != http.StatusOK {
+		t.Fatalf("kiosk admin configuration = %d\n%s", status, body)
+	}
+	assertContains(t, body,
+		`id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on" checked="checked"`,
+		"Enable kiosk display",
+		`id="kiosk_idle_timeout" name="kiosk_idle_timeout" type="text" value="15m"`,
+	)
+	for _, secret := range []string{"frigate-password", "PRIVATE KEY", server.token} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("kiosk configuration page exposed a secret %q", secret)
+		}
+	}
+	csrf := csrfFromPage(t, body)
+
+	status, header, _ := server.postKiosk(t, "/ui/configuration", url.Values{
+		auth.CSRFFormField:     {csrf},
+		"timezone":             {"UTC"},
+		"recording_mode":       {"continuous"},
+		"pre_capture_seconds":  {"5"},
+		"post_capture_seconds": {"5"},
+		"retention_days":       {"14"},
+		"automatic":            {"on"},
+		"detection_enabled":    {"on"},
+		"detection_objects":    {"person"},
+		"kiosk_idle_timeout":   {"15m"},
+	}, nil)
+	if status != http.StatusSeeOther || header.Get("Location") != BasePath+"/configuration?flash=applied" {
+		t.Fatalf("kiosk admin configuration submit = %d %q", status, header.Get("Location"))
+	}
+	if len(server.applier.calls) != 1 {
+		t.Fatalf("configuration apply calls = %d, want 1", len(server.applier.calls))
+	}
+	kiosk := server.applier.calls[0].Kiosk
+	if kiosk == nil || kiosk.EnabledValue() || kiosk.IdleTimeout != "15m" {
+		t.Fatalf("kiosk request = %+v, want disabled with 15m", kiosk)
+	}
+}

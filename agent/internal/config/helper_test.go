@@ -53,7 +53,7 @@ func TestHelperViewReadsANewerSchemaWithOnlyItsStableFields(t *testing.T) {
 // TestHelperViewReadsAVersionItDoesNotKnow is the same rule for a document
 // above the current schema, with a field that only a newer version could add.
 func TestHelperViewReadsAVersionItDoesNotKnow(t *testing.T) {
-	data := strings.Replace(string(readExample(t)), "schema_version: 6", fmt.Sprintf("schema_version: %d", SchemaVersion+1), 1)
+	data := strings.Replace(string(readExample(t)), fmt.Sprintf("schema_version: %d", SchemaVersion), fmt.Sprintf("schema_version: %d", SchemaVersion+1), 1)
 	data = strings.Replace(data, "privacy:", "future_section:\n  unknown: true\n\nprivacy:", 1)
 	view, err := ParseHelper([]byte(data), SchemaVersion)
 	if err != nil {
@@ -70,7 +70,7 @@ func TestHelperViewReadsAVersionItDoesNotKnow(t *testing.T) {
 // TestHelperViewRefusesANewerDocumentWithoutAStableField asserts the specific
 // reason and the action that helps. A bare config.invalid is not enough.
 func TestHelperViewRefusesANewerDocumentWithoutAStableField(t *testing.T) {
-	data := strings.Replace(string(readExample(t)), "schema_version: 6", fmt.Sprintf("schema_version: %d", SchemaVersion+1), 1)
+	data := strings.Replace(string(readExample(t)), fmt.Sprintf("schema_version: %d", SchemaVersion), fmt.Sprintf("schema_version: %d", SchemaVersion+1), 1)
 	data = strings.Replace(data, "updates:\n  channel: stable", "updates:\n  release_channel: stable", 1)
 	_, err := ParseHelper([]byte(data), SchemaVersion)
 	if err == nil {

@@ -217,6 +217,20 @@ type TimezoneSetter interface {
 	SetTimezone(root, name string) error
 }
 
+// KioskHost is the optional system query for the packaged local kiosk unit.
+// The installer installs and enables bittern-kiosk.service; a missing unit or
+// a headless machine without a DRM card is a normal state and must not fail an
+// apply. A System that does not implement it has no packaged kiosk unit to
+// manage, so apply skips the runtime stop and start steps.
+type KioskHost interface {
+	// KioskUnitPresent reports whether the fixed bittern-kiosk.service unit is
+	// installed under the live root.
+	KioskUnitPresent(liveRoot string) bool
+	// KioskDisplayPresent reports whether an attached DRM card satisfies the
+	// unit's display condition.
+	KioskDisplayPresent() bool
+}
+
 // AddressWaiter is the optional interface-readiness query used between unit
 // restarts. The plan restarts systemd-networkd first and asks this gate to wait
 // for the camera address before it restarts a unit that binds cam0. A System

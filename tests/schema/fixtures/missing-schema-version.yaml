@@ -39,6 +39,7 @@ storage:
     free_space_reserve_gb: 50
 
 kiosk:
+  enabled: true
   idle_timeout: 15m
 remote_access:
   wireguard:

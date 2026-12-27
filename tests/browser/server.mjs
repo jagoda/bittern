@@ -21,7 +21,7 @@ const BROWSER_WG_PEER_KEY = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
 const BROWSER_SSH_KEY =
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g owner@browser-check";
 
-const APPLIANCE_YAML = `schema_version: 6
+const APPLIANCE_YAML = `schema_version: 7
 
 identity:
   hostname: bittern
@@ -79,6 +79,7 @@ detection:
     - person
 
 kiosk:
+  enabled: true
   idle_timeout: 15m
 
 storage:

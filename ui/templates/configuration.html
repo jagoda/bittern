@@ -118,6 +118,10 @@
   <fieldset>
     <legend>Kiosk</legend>
     <div class="field">
+      <label for="kiosk_enabled"><input id="kiosk_enabled" name="kiosk_enabled" type="checkbox" value="on"{{if .Configuration.KioskEnabled}} checked="checked"{{end}} aria-describedby="kiosk-enabled-hint" /> Enable kiosk display</label>
+      <p class="hint" id="kiosk-enabled-hint">Enabling runs the Chromium kiosk on an attached display and uses local CPU and GPU. Disabling stops local kiosk playback and leaves web-only operation; the web UI, recording, updates, and the console remain available.</p>
+    </div>
+    <div class="field">
       <label for="kiosk_idle_timeout">Admin idle timeout</label>
       <p class="hint" id="kiosk-idle-timeout-hint">How long a signed-in kiosk administrator can stay idle before the display returns to live view or sign-in. Enter minutes or hours, for example 15m or 1h30m. Allowed range is 1m to 12h. The 12-hour absolute session limit still applies.</p>
       {{if hasError .Errors "kiosk_idle_timeout"}}<p class="field-error" id="kiosk_idle_timeout-error">{{index .Errors "kiosk_idle_timeout"}}</p>{{end}}

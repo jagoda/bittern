@@ -21,6 +21,13 @@ import (
 const (
 	defaultStateRoot = "/var/lib/bittern"
 	defaultLiveRoot  = "/"
+
+	// The fixed kiosk unit is packaged and enabled by the installer. Apply
+	// manages only the drop-in that skips it while disabled and the running
+	// state.
+	kioskUnit              = "bittern-kiosk.service"
+	kioskDropInSource      = "systemd/bittern-kiosk.service.d/disabled.conf"
+	kioskDropInDestination = "etc/systemd/system/bittern-kiosk.service.d/disabled.conf"
 )
 
 func normalizeOptions(options Options) Options {
@@ -349,6 +356,11 @@ func defaultTarget(source string) (Target, error) {
 		return Target{Source: clean, Destination: "etc/systemd/system/bittern-wireguard.service", Unit: "bittern-wireguard.service"}, nil
 	case clean == "systemd/ssh.service.d/bittern-remote-access.conf":
 		return Target{Source: clean, Destination: "etc/systemd/system/ssh.service.d/bittern-remote-access.conf", Unit: "ssh.service"}, nil
+	case clean == kioskDropInSource:
+		// The kiosk drop-in is paired with its own stop/start steps below,
+		// not the generic rendered-unit lifecycle, so it has no owning Unit
+		// record here. The fixed packaged unit stays enabled by the installer.
+		return Target{Source: clean, Destination: kioskDropInDestination}, nil
 	case clean == "ssh/sshd_config.d/00-bittern-remote-access.conf":
 		return Target{Source: clean, Destination: "etc/ssh/sshd_config.d/00-bittern-remote-access.conf", Unit: "ssh.service", Check: CheckSSH}, nil
 	case clean == "ssh/authorized_keys":

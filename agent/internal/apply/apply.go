@@ -661,7 +661,7 @@ func (r *runner) generationFile(generation int, source string) ([]byte, error) {
 }
 
 func (r *runner) buildRollbackPlan() ([]Step, error) {
-	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.journal.PreviousTimezone, r.options.Health)
+	return buildRollbackSteps(r.options.StateRoot, r.journal.Generation, r.journal.PreviousGeneration, r.journal.PreviousTimezone, r.options.Health, r.options)
 }
 
 // recordingImageTimeout bounds the image step. It covers waiting for the
@@ -1009,6 +1009,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	currentUnits := make(map[string]bool)
 	changedUnits := make(map[string]bool)
 	removedUnits := make(map[string]bool)
+	kioskDropInChanged := false
 	for _, record := range records {
 		currentDestinations[record.Destination] = true
 		if record.Unit != "" {
@@ -1027,6 +1028,9 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		}
 		if !changed {
 			continue
+		}
+		if record.Source == kioskDropInSource {
+			kioskDropInChanged = true
 		}
 		steps = append(steps, Step{
 			Key:         "write:" + record.Destination,
@@ -1076,6 +1080,9 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		if currentDestinations[record.Destination] {
 			continue
 		}
+		if record.Source == kioskDropInSource {
+			kioskDropInChanged = true
+		}
 		removals = append(removals, Step{
 			Key:         "remove:" + record.Destination,
 			Kind:        stepRemove,
@@ -1122,7 +1129,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 		)
 	}
 
-	if len(changedUnits) > 0 || len(stops) > 0 {
+	if len(changedUnits) > 0 || len(stops) > 0 || kioskDropInChanged {
 		steps = append(steps, Step{Key: "daemon-reload", Kind: stepDaemonReload})
 	}
 
@@ -1152,6 +1159,7 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	// inactive one. This covers a unit that the installer already started
 	// before the first apply, including dnsmasq and chrony.
 	steps = appendUnitRestarts(steps, "", units)
+	steps = appendKioskApplySteps(steps, cfg, options)
 
 	var recordExpectation *FrigateRecord
 	if changedUnits["bittern-frigate.service"] {
@@ -1164,7 +1172,53 @@ func buildApplyPlan(cfg *config.Config, options Options, redactor *redact.Redact
 	return manifest, steps, nil
 }
 
-func buildRollbackSteps(root string, generation, previousGeneration int, previousTimezone string, health []Probe) ([]Step, error) {
+// appendKioskApplySteps adds the runtime stop or start for the packaged kiosk
+// unit. Disabling always stops an installed unit so no kiosk browser keeps
+// running; enabling starts it only when the unit and a DRM display are present
+// and it is not already active. Rollback pairing is handled by
+// buildRollbackSteps from the rendered drop-in state.
+func appendKioskApplySteps(steps []Step, cfg *config.Config, options Options) []Step {
+	host, ok := options.System.(KioskHost)
+	if !ok || !host.KioskUnitPresent(options.LiveRoot) {
+		return steps
+	}
+	if !cfg.Kiosk.EnabledValue() {
+		return append(steps, Step{Key: "stop:" + kioskUnit, Kind: stepStop, Unit: kioskUnit})
+	}
+	if !host.KioskDisplayPresent() {
+		return steps
+	}
+	if active, known := unitActive(options.System, kioskUnit); known && active {
+		return steps
+	}
+	return append(steps, Step{Key: "start:" + kioskUnit, Kind: stepStart, Unit: kioskUnit})
+}
+
+func unitActive(system System, unit string) (bool, bool) {
+	state, ok := system.(UnitState)
+	if !ok {
+		return false, false
+	}
+	active, err := state.UnitActive(unit)
+	if err != nil {
+		return false, false
+	}
+	return active, true
+}
+
+func manifestHasKioskDropIn(manifest *Manifest) bool {
+	if manifest == nil {
+		return false
+	}
+	for _, record := range manifest.Files {
+		if record.Destination == kioskDropInDestination {
+			return true
+		}
+	}
+	return false
+}
+
+func buildRollbackSteps(root string, generation, previousGeneration int, previousTimezone string, health []Probe, options Options) ([]Step, error) {
 	previous, err := readManifest(root, previousGeneration)
 	if err != nil {
 		return nil, err
@@ -1180,6 +1234,8 @@ func buildRollbackSteps(root string, generation, previousGeneration int, previou
 	newManaged := manifestManagedUnits(newManifest)
 	previousHasLinks := manifestHasLinkFiles(previous)
 	newHasLinks := manifestHasLinkFiles(newManifest)
+	previousKioskDisabled := manifestHasKioskDropIn(previous)
+	newKioskDisabled := manifestHasKioskDropIn(newManifest)
 	previousRecord := frigateRecordFromGeneration(root, previousGeneration, previous)
 	var previousLinkNames []string
 	if previousHasLinks {
@@ -1249,7 +1305,7 @@ func buildRollbackSteps(root string, generation, previousGeneration int, previou
 		}
 	}
 
-	if len(previousUnits) > 0 || len(newUnits) > 0 {
+	if len(previousUnits) > 0 || len(newUnits) > 0 || previousKioskDisabled || newKioskDisabled {
 		steps = append(steps, Step{Key: "rollback:daemon-reload", Kind: stepDaemonReload})
 	}
 
@@ -1268,6 +1324,17 @@ func buildRollbackSteps(root string, generation, previousGeneration int, previou
 	}
 	sortUnits(units)
 	steps = appendUnitRestarts(steps, "rollback:", units)
+	if previousKioskDisabled != newKioskDisabled {
+		if host, ok := options.System.(KioskHost); ok && host.KioskUnitPresent(options.LiveRoot) {
+			if previousKioskDisabled {
+				steps = append(steps, Step{Key: "rollback:stop:" + kioskUnit, Kind: stepStop, Unit: kioskUnit})
+			} else if host.KioskDisplayPresent() {
+				if active, known := unitActive(options.System, kioskUnit); !known || !active {
+					steps = append(steps, Step{Key: "rollback:start:" + kioskUnit, Kind: stepStart, Unit: kioskUnit})
+				}
+			}
+		}
+	}
 
 	for _, probe := range healthProbes(health, previousUnits["bittern-frigate.service"], previousRecord) {
 		if previousGeneration == 0 {

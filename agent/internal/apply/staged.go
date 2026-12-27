@@ -322,7 +322,7 @@ func RollbackStaged(options Options, previousGeneration int) (result StagedApply
 	if previousTimezone == "" {
 		previousTimezone = timezone.SystemZone(options.LiveRoot)
 	}
-	steps, err := buildRollbackSteps(options.StateRoot, latest, previousGeneration, previousTimezone, nil)
+	steps, err := buildRollbackSteps(options.StateRoot, latest, previousGeneration, previousTimezone, nil, options)
 	if err != nil {
 		return result, err
 	}

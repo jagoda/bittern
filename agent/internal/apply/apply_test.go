@@ -76,6 +76,12 @@ type fakeSystem struct {
 	ensureDigest         string
 	ensureTimeout        time.Duration
 	timezone             string
+
+	// kioskUnitPresent and kioskDisplay model the packaged kiosk unit and
+	// attached DRM display. The zero value is a headless or unit-absent host,
+	// so older tests see no kiosk runtime step.
+	kioskUnitPresent bool
+	kioskDisplay     bool
 }
 
 func newFakeSystem() *fakeSystem {
@@ -170,6 +176,10 @@ func (f *fakeSystem) StopUnit(unit string) error {
 func (f *fakeSystem) UnitActive(unit string) (bool, error) {
 	return f.active[unit], nil
 }
+
+func (f *fakeSystem) KioskUnitPresent(string) bool { return f.kioskUnitPresent }
+
+func (f *fakeSystem) KioskDisplayPresent() bool { return f.kioskDisplay }
 
 func (f *fakeSystem) EnsureRecordingImage(reference, digest string, timeout time.Duration) (string, error) {
 	f.ensureCalls++

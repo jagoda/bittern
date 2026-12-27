@@ -1,6 +1,6 @@
 // Package config loads, validates and type-checks appliance.yaml schema
-// version 6. A version 1, version 2, version 3, version 4 or version 5
-// document is migrated to version 6 before validation.
+// version 7. A version 1, version 2, version 3, version 4, version 5 or
+// version 6 document is migrated to version 7 before validation.
 //
 // Validation runs in three stages: YAML parsing with duplicate-key rejection,
 // JSON Schema structural validation, and the cross-field semantic rules from
@@ -15,7 +15,7 @@ import (
 )
 
 // SchemaVersion is the appliance.yaml schema version this package understands.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // Config is a validated appliance.yaml document.
 type Config struct {
@@ -259,9 +259,16 @@ func (d Detection) ObjectsValue() []string {
 	return append([]string(nil), d.Objects...)
 }
 
-// Kiosk is the local kiosk mode session policy.
+// Kiosk is the local kiosk mode policy.
 type Kiosk struct {
+	Enabled     *bool  `yaml:"enabled,omitempty"`
 	IdleTimeout string `yaml:"idle_timeout"`
+}
+
+// EnabledValue applies the schema default for kiosk.enabled. A directly built
+// Config that omits the field keeps the shipped kiosk behaviour on.
+func (k Kiosk) EnabledValue() bool {
+	return k.Enabled == nil || *k.Enabled
 }
 
 // DefaultKioskIdleTimeout is the provisional kiosk admin idle timeout from

@@ -1,9 +1,9 @@
-# Bittern appliance configuration, schema version 6.
+# Bittern appliance configuration, schema version 7.
 #
 # This example has four cameras and one local recording drive. It contains no
 # credentials: camera entries reference keys in /etc/bittern/secrets.yaml, which
 # is mode 0600 and never committed. See AGENTS.md, "Hard rules".
-schema_version: 6
+schema_version: 7
 
 identity:
   hostname: bittern
@@ -69,9 +69,12 @@ detection:
   objects:
     - person
 
-# Kiosk mode session policy. The kiosk admin uses the existing administrator
-# password and the retained 12-hour absolute session cap.
+# Kiosk mode policy. Enabling the kiosk runs the local browser on an attached
+# display and consumes local CPU/GPU; disabling it leaves web-only operation.
+# The kiosk admin uses the existing administrator password and the retained
+# 12-hour absolute session cap.
 kiosk:
+  enabled: true
   idle_timeout: 15m
 
 # One dedicated local recording drive, no SMB, NFS, or cloud target. The

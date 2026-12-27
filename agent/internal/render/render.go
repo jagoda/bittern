@@ -191,6 +191,11 @@ func Render(cfg *config.Config) ([]File, error) {
 	}
 	files = append(files, frigate...)
 	files = append(files, remote...)
+	kiosk, err := kioskFiles(cfg)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, kiosk...)
 
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
@@ -377,6 +382,21 @@ func remoteAccessFiles(cfg *config.Config) ([]File, error) {
 	}
 	files = append(files, File{Path: "systemd/ssh.service.d/bittern-remote-access.conf", Data: dropIn})
 	return files, nil
+}
+
+// kioskFiles renders the drop-in that keeps the fixed bittern-kiosk.service
+// skipped while the owner disables local kiosk mode. The unit itself is
+// packaged and enabled by the installer, so apply owns only this drop-in and
+// the service start/stop action.
+func kioskFiles(cfg *config.Config) ([]File, error) {
+	if cfg.Kiosk.EnabledValue() {
+		return nil, nil
+	}
+	dropIn, err := execute("systemd/bittern-kiosk.service.d/disabled.conf.tmpl", cfg.SchemaVersion, struct{}{})
+	if err != nil {
+		return nil, err
+	}
+	return []File{{Path: "systemd/bittern-kiosk.service.d/disabled.conf", Data: dropIn}}, nil
 }
 
 // linkFiles renders a systemd .link file for each logical interface role that

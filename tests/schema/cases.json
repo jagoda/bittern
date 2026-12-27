@@ -1,5 +1,5 @@
 {
-  "description": "Expected outcomes for the reference appliance.yaml validator. Paths are relative to this file. Version 1, version 2, version 3, version 4 and version 5 documents are migrated to version 6 before validation.",
+  "description": "Expected outcomes for the reference appliance.yaml validator. Paths are relative to this file. Version 1, version 2, version 3, version 4, version 5 and version 6 documents are migrated to version 7 before validation.",
   "cases": [
     {
       "name": "four-camera example",
@@ -310,6 +310,31 @@
       "name": "valid version 6 remote access defaults",
       "file": "fixtures/valid-v6.yaml",
       "expected": []
+    },
+    {
+      "name": "valid version 7 kiosk disabled",
+      "file": "fixtures/valid-v7-kiosk-disabled.yaml",
+      "expected": []
+    },
+    {
+      "name": "kiosk enabled must be a boolean",
+      "file": "fixtures/invalid-v7-kiosk-enabled-type.yaml",
+      "expected": [
+        {
+          "path": "$.kiosk.enabled",
+          "rule": "schema.type"
+        }
+      ]
+    },
+    {
+      "name": "kiosk enabled is required",
+      "file": "fixtures/invalid-v7-kiosk-enabled-missing.yaml",
+      "expected": [
+        {
+          "path": "$.kiosk.enabled",
+          "rule": "schema.required"
+        }
+      ]
     },
     {
       "name": "wireguard enabled with missing fields",

@@ -1,4 +1,4 @@
-# Bittern POC profile for a Minisforum GK41, schema version 6.
+# Bittern POC profile for a Minisforum GK41, schema version 7.
 #
 # This file is not the reference appliance configuration and is not a BOM
 # decision. It sizes a two-camera hardware-in-the-loop proof on a Celeron J4125
@@ -7,7 +7,7 @@
 #
 # Camera credentials are referenced by key and live in
 # /etc/bittern/secrets.yaml, which is mode 0600 and never committed.
-schema_version: 6
+schema_version: 7
 
 identity:
   hostname: bittern-poc
@@ -66,9 +66,12 @@ detection:
   objects:
     - person
 
-# Kiosk mode session policy. The kiosk admin uses the existing administrator
-# password and the retained 12-hour absolute session cap.
+# Kiosk mode policy. Enabling the kiosk runs the local browser on an attached
+# display and consumes local CPU/GPU; disabling it leaves web-only operation.
+# The kiosk admin uses the existing administrator password and the retained
+# 12-hour absolute session cap.
 kiosk:
+  enabled: true
   idle_timeout: 15m
 
 # One 1 TB recording drive, named by its /dev/disk/by-id path. The reserve is

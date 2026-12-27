@@ -1,7 +1,7 @@
 # Minimal Bittern configuration written by first boot.
 # Change it through the wizard or CLI; the appliance re-renders managed files.
 
-schema_version: 6
+schema_version: 7
 identity:
     hostname: bittern
     timezone: UTC
@@ -42,6 +42,7 @@ detection:
     objects:
         - person
 kiosk:
+    enabled: true
     idle_timeout: 15m
 remote_access:
     wireguard:

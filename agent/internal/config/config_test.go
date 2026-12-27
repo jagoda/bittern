@@ -221,6 +221,83 @@ privacy:
     enabled: false
 `
 
+func TestKioskEnabledDefaultAndExplicitValue(t *testing.T) {
+	if !(Kiosk{}).EnabledValue() {
+		t.Fatal("empty Kiosk enabled default is not true")
+	}
+	disabled := false
+	if (Kiosk{Enabled: &disabled}).EnabledValue() {
+		t.Fatal("explicit kiosk.enabled=false was not respected")
+	}
+	enabled := true
+	if !(Kiosk{Enabled: &enabled}).EnabledValue() {
+		t.Fatal("explicit kiosk.enabled=true was not respected")
+	}
+	cfg, errors := Parse([]byte(`schema_version: 7
+` + validV7KioskDocument("false")))
+	if len(errors) != 0 {
+		t.Fatalf("valid disabled kiosk document rejected: %v", errors)
+	}
+	if cfg.Kiosk.EnabledValue() || cfg.Kiosk.IdleTimeout != "15m" {
+		t.Fatalf("parsed kiosk = %+v, want disabled with 15m", cfg.Kiosk)
+	}
+	if _, errors := Parse([]byte(`schema_version: 7
+` + validV7KioskDocument("\"yes\""))); len(errors) == 0 {
+		t.Fatal("mistyped kiosk.enabled was accepted")
+	}
+}
+
+func validV7KioskDocument(enabled string) string {
+	return `identity:
+  hostname: bittern
+  timezone: UTC
+network:
+  lan0:
+    mode: dhcp
+    subnet: 192.168.1.0/24
+  cam0:
+    mode: static
+    address: 10.77.0.1/24
+    dhcp:
+      pool_start: 10.77.0.50
+      pool_end: 10.77.0.199
+      reservation_start: 10.77.0.10
+      reservation_end: 10.77.0.49
+      gateway: 10.77.0.1
+      ntp_server: 10.77.0.1
+cameras: []
+storage:
+  recording:
+    drives: []
+    retention_days: 14
+    free_space_reserve_gb: 50
+recording:
+  mode: continuous
+  pre_capture_seconds: 5
+  post_capture_seconds: 5
+camera_management:
+  automatic: true
+detection:
+  enabled: true
+  objects:
+    - person
+kiosk:
+  enabled: ` + enabled + `
+  idle_timeout: 15m
+remote_access:
+  wireguard:
+    enabled: false
+  ssh:
+    enabled: false
+    authorized_keys: []
+updates:
+  channel: stable
+privacy:
+  tailscale:
+    enabled: false
+`
+}
+
 func TestKioskIdleTimeoutDefaultsAndRange(t *testing.T) {
 	for _, testCase := range []struct {
 		value string

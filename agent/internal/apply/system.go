@@ -73,6 +73,11 @@ type ExecSystem struct {
 	// Empty means /etc/chrony. A test sets a directory it controls so the
 	// check does not depend on being able to write the appliance directory.
 	ChronyConfigDir string
+	// KioskUnitPath overrides the packaged bittern-kiosk.service path for
+	// tests. Empty uses the fixed /etc/systemd/system/bittern-kiosk.service.
+	KioskUnitPath string
+	// DRMGlob overrides the DRM card glob for tests. Empty uses /dev/dri/card*.
+	DRMGlob string
 	// addressLookup is a test seam for interface addresses.
 	addressLookup func(string) ([]net.Addr, error)
 	// HTTPClient is used by HTTP health probes. Nil uses a short-timeout
@@ -234,6 +239,15 @@ func (s *ExecSystem) StartUnit(unit string) error {
 	if s.Offline {
 		return nil
 	}
+	if unit == kioskUnit {
+		if !s.KioskUnitPresent("/") || !s.KioskDisplayPresent() {
+			return nil
+		}
+		// The kiosk is optional and ordered after bittern-first-boot.service.
+		// Queue the start without blocking so a first-boot apply cannot wait
+		// on a job systemd holds until first boot finishes.
+		return s.unitCommandArgs("start", "--no-block", unit)
+	}
 	return s.unitCommand("start", unit)
 }
 
@@ -344,7 +358,41 @@ func (s *ExecSystem) StopUnit(unit string) error {
 	if s.Offline {
 		return nil
 	}
+	if unit == kioskUnit && !s.KioskUnitPresent("/") {
+		return nil
+	}
 	return s.unitCommand("stop", unit)
+}
+
+// KioskUnitPresent reports whether the fixed kiosk unit is installed. A missing
+// unit is a normal headless or uninstalled state, not an apply failure.
+func (s *ExecSystem) KioskUnitPresent(liveRoot string) bool {
+	if s.Offline {
+		return false
+	}
+	if s.KioskUnitPath != "" {
+		_, err := os.Stat(s.KioskUnitPath)
+		return err == nil
+	}
+	if strings.TrimSpace(liveRoot) == "" {
+		liveRoot = "/"
+	}
+	_, err := os.Stat(filepath.Join(liveRoot, filepath.FromSlash("etc/systemd/system/bittern-kiosk.service")))
+	return err == nil
+}
+
+// KioskDisplayPresent reports whether an attached DRM card satisfies the kiosk
+// unit's display condition. No card means the kiosk stays skipped.
+func (s *ExecSystem) KioskDisplayPresent() bool {
+	if s.Offline {
+		return false
+	}
+	pattern := s.DRMGlob
+	if pattern == "" {
+		pattern = "/dev/dri/card*"
+	}
+	matches, err := filepath.Glob(pattern)
+	return err == nil && len(matches) > 0
 }
 
 // UnitActive reports whether systemd considers the unit active. An inactive or
@@ -465,6 +513,14 @@ func (s *ExecSystem) WaitForInterfaces(names []string, timeout time.Duration) er
 }
 
 func (s *ExecSystem) unitCommand(action, unit string) error {
+	return s.unitCommandArgs(action, unit)
+}
+
+func (s *ExecSystem) unitCommandArgs(args ...string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	unit := args[len(args)-1]
 	timeout := s.timeout()
 	if timeout < unitCommandTimeout {
 		timeout = unitCommandTimeout
@@ -477,12 +533,13 @@ func (s *ExecSystem) unitCommand(action, unit string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "systemctl", action, unit).CombinedOutput()
+	output, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
 	if err != nil {
 		message := strings.TrimSpace(string(output))
 		if message == "" {
 			message = err.Error()
 		}
+		action := strings.Join(args[:len(args)-1], " ")
 		return fmt.Errorf("systemctl %s %s: %s", action, unit, message)
 	}
 	return nil

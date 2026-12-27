@@ -101,6 +101,7 @@ type minimalDetection struct {
 }
 
 type minimalKiosk struct {
+	Enabled     bool   `yaml:"enabled"`
 	IdleTimeout string `yaml:"idle_timeout"`
 }
 
@@ -219,7 +220,7 @@ func minimalConfig(hostname string, recordingConfigured bool, inventory hardware
 		},
 		CameraManagement: minimalCameraManagement{Automatic: true},
 		Detection:        minimalDetection{Enabled: true, Objects: []string{"person"}},
-		Kiosk:            minimalKiosk{IdleTimeout: config.DefaultKioskIdleTimeoutText},
+		Kiosk:            minimalKiosk{Enabled: true, IdleTimeout: config.DefaultKioskIdleTimeoutText},
 		RemoteAccess: minimalRemoteAccess{
 			WireGuard: minimalWireGuard{Enabled: false},
 			SSH:       minimalSSHAccess{Enabled: false, AuthorizedKeys: []string{}},

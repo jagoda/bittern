@@ -716,6 +716,8 @@ func destinationLabel(destination string) string {
 		return "the camera sign-in"
 	case destination == "var/lib/bittern/compose/compose.yaml":
 		return "the recording service settings"
+	case destination == "etc/systemd/system/bittern-kiosk.service.d/disabled.conf":
+		return "the local kiosk setting"
 	case strings.HasPrefix(destination, "etc/systemd/system/"):
 		return "the recording service"
 	default:
@@ -727,6 +729,8 @@ func unitLabel(unit string) string {
 	switch unit {
 	case "bittern-frigate.service":
 		return "the recording service"
+	case "bittern-kiosk.service":
+		return "the local kiosk display"
 	case "systemd-networkd.service":
 		return "the network connection"
 	case "dnsmasq.service":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reference validator for Bittern's appliance.yaml schema version 6.
+"""Reference validator for Bittern's appliance.yaml schema version 7.
 
 This is a development check, not the product CLI. It uses a real JSON Schema
 validator for structural rules and a small set of explicit cross-field checks
@@ -100,6 +100,9 @@ def migrate_document(document: object) -> object:
     version = document.get("schema_version")
     if version == 5:
         document = migrate_v5_to_v6(document)
+    version = document.get("schema_version")
+    if version == 6:
+        document = migrate_v6_to_v7(document)
     return document
 
 
@@ -160,6 +163,16 @@ def migrate_v5_to_v6(document: dict) -> dict:
         "wireguard": {"enabled": False},
         "ssh": {"enabled": False, "authorized_keys": []},
     }
+    return result
+
+
+def migrate_v6_to_v7(document: dict) -> dict:
+    """Version 6 to version 7 adds kiosk.enabled defaulting to true."""
+    result = copy.deepcopy(document)
+    result["schema_version"] = 7
+    kiosk = result.get("kiosk")
+    if isinstance(kiosk, dict) and "enabled" not in kiosk:
+        kiosk["enabled"] = True
     return result
 
 

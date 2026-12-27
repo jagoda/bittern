@@ -1,0 +1,5 @@
+# Rendered only while kiosk.enabled is false. The packaged
+# bittern-kiosk.service remains enabled by the installer; this drop-in makes
+# systemd skip it at boot and on start without editing the fixed unit.
+[Service]
+ExecCondition=/usr/bin/false

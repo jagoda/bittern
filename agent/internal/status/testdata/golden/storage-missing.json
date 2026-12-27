@@ -8,7 +8,7 @@
       "state": "ok",
       "path": "/etc/bittern/appliance.yaml",
       "present": true,
-      "schema_version": 6,
+      "schema_version": 7,
       "valid": true,
       "errors": []
     },

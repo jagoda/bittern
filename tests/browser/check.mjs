@@ -645,6 +645,43 @@ async function checkConfigurationControls(page, result) {
     `configuration checkbox/radio: ${controls.length} controls, widest ` +
       `${Math.round(widest)}px, farthest label gap ${Math.round(farthest)}px`,
   );
+  const kiosk = await page.evaluate(() => {
+    const input = document.getElementById("kiosk_enabled");
+    if (!input) return { present: false };
+    const label = input.closest("label");
+    const hint = document.getElementById("kiosk-enabled-hint");
+    return {
+      present: true,
+      type: input.type,
+      checked: Boolean(input.checked),
+      label: label ? label.textContent.trim() : "",
+      describedBy: input.getAttribute("aria-describedby") || "",
+      hint: hint ? hint.textContent.trim() : "",
+    };
+  });
+  if (!kiosk.present) {
+    result.failures.push("the configuration form has no kiosk enabled checkbox");
+    return;
+  }
+  if (kiosk.type !== "checkbox") {
+    result.failures.push(`kiosk enabled control is ${JSON.stringify(kiosk.type)}, want checkbox`);
+  }
+  if (!kiosk.label.includes("Enable kiosk display")) {
+    result.failures.push(`kiosk enabled checkbox label is ${JSON.stringify(kiosk.label)}`);
+  }
+  if (!kiosk.checked) {
+    result.failures.push("the default kiosk enabled checkbox is not checked");
+  }
+  if (!kiosk.describedBy.split(/\s+/).includes("kiosk-enabled-hint")) {
+    result.failures.push(
+      `kiosk enabled checkbox describedby is ${JSON.stringify(kiosk.describedBy)}`,
+    );
+  }
+  for (const phrase of ["local CPU and GPU", "Disabling stops local kiosk playback"]) {
+    if (!kiosk.hint.includes(phrase)) {
+      result.failures.push(`kiosk enabled hint is missing ${JSON.stringify(phrase)}`);
+    }
+  }
 }
 
 // The events filter is one line at 640 px and wider: the day control and the

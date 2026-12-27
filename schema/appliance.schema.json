@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:bittern:schema:appliance:6",
+  "$id": "urn:bittern:schema:appliance:7",
   "title": "Bittern appliance configuration",
-  "description": "Schema version 6 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials, WireGuard private keys, and preshared keys are referenced from /etc/bittern/secrets.yaml.",
+  "description": "Schema version 7 of appliance.yaml, the single source of truth for a Bittern appliance. Secrets are never stored in this document; camera credentials, WireGuard private keys, and preshared keys are referenced from /etc/bittern/secrets.yaml.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -22,8 +22,8 @@
   "properties": {
     "schema_version": {
       "type": "integer",
-      "const": 6,
-      "description": "Document schema version. Version 6 is current; version 1, version 2, version 3, version 4 and version 5 documents migrate to version 6 before validation."
+      "const": 7,
+      "description": "Document schema version. Version 7 is current; version 1, version 2, version 3, version 4, version 5 and version 6 documents migrate to version 7 before validation."
     },
     "identity": {
       "$ref": "#/$defs/identity"
@@ -393,10 +393,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "enabled",
         "idle_timeout"
       ],
-      "description": "Kiosk mode session policy. The kiosk admin session uses the existing administrator password and the retained 12-hour absolute session cap.",
+      "description": "Kiosk mode policy. Enabling kiosk mode runs the local browser on an attached display and consumes local CPU/GPU; disabling it keeps the appliance in web-only operation. The kiosk admin session uses the existing administrator password and the retained 12-hour absolute session cap.",
       "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the local kiosk browser service runs on an attached DRM display. Disabling stops local kiosk playback and leaves web-only operation; the fixed service is skipped at boot while disabled."
+        },
         "idle_timeout": {
           "type": "string",
           "minLength": 2,

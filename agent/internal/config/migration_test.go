@@ -134,9 +134,9 @@ func TestMigrationV2ToV3Golden(t *testing.T) {
 				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
 			}
 			// The adjacent step produces a version 3 document. The full chain
-			// then adds the version 4 owner blocks, version 5 kiosk policy and
-			// version 6 remote-access defaults.
-			current := migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrated)))
+			// then adds the version 4 owner blocks, version 5 kiosk policy,
+			// version 6 remote-access defaults and version 7 kiosk enabled flag.
+			current := migrateV6ToV7(migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrated))))
 			structural, err := structuralErrors(current)
 			if err != nil {
 				t.Fatal(err)
@@ -189,7 +189,7 @@ func TestMigrationV3ToV4Golden(t *testing.T) {
 			if !reflect.DeepEqual(migrated, expected) {
 				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
 			}
-			current := migrateV5ToV6(migrateV4ToV5(migrated))
+			current := migrateV6ToV7(migrateV5ToV6(migrateV4ToV5(migrated)))
 			structural, err := structuralErrors(current)
 			if err != nil {
 				t.Fatal(err)
@@ -294,7 +294,7 @@ func TestMigrationV4ToV5Golden(t *testing.T) {
 			if !reflect.DeepEqual(migrated, expected) {
 				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
 			}
-			current := migrateV5ToV6(migrated)
+			current := migrateV6ToV7(migrateV5ToV6(migrated))
 			structural, err := structuralErrors(current)
 			if err != nil {
 				t.Fatal(err)
@@ -310,8 +310,8 @@ func TestMigrationV4ToV5Golden(t *testing.T) {
 			if cfg.SchemaVersion != SchemaVersion {
 				t.Fatalf("parsed schema version = %d, want %d", cfg.SchemaVersion, SchemaVersion)
 			}
-			if cfg.Kiosk.IdleTimeout != DefaultKioskIdleTimeoutText {
-				t.Fatalf("kiosk idle timeout = %q, want %q", cfg.Kiosk.IdleTimeout, DefaultKioskIdleTimeoutText)
+			if cfg.Kiosk.IdleTimeout != DefaultKioskIdleTimeoutText || !cfg.Kiosk.EnabledValue() {
+				t.Fatalf("kiosk = %+v, want enabled with %q", cfg.Kiosk, DefaultKioskIdleTimeoutText)
 			}
 		})
 	}
@@ -321,6 +321,7 @@ func TestMigrationV5ToV6Golden(t *testing.T) {
 	root := repoRoot(t)
 	migrationDir := filepath.Join(root, "schema", "migrations", "v5_to_v6")
 	v5Schema := filepath.Join(root, "schema", "versions", "v5", "appliance.schema.json")
+	v6Schema := filepath.Join(root, "schema", "versions", "v6", "appliance.schema.json")
 	for _, name := range []string{"camera", "no-cameras"} {
 		t.Run(name, func(t *testing.T) {
 			inputData, input := readYAMLValue(t, filepath.Join(migrationDir, "input", name+".yaml"))
@@ -345,7 +346,9 @@ func TestMigrationV5ToV6Golden(t *testing.T) {
 			if !reflect.DeepEqual(migrated, expected) {
 				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
 			}
-			structural, err := structuralErrors(migrated)
+			validateAgainstFrozenSchema(t, v6Schema, migrated)
+			current := migrateV6ToV7(migrated)
+			structural, err := structuralErrors(current)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -359,23 +362,72 @@ func TestMigrationV5ToV6Golden(t *testing.T) {
 			if cfg.SchemaVersion != SchemaVersion {
 				t.Fatalf("parsed schema version = %d, want %d", cfg.SchemaVersion, SchemaVersion)
 			}
-			if cfg.Kiosk.IdleTimeout != "15m" || cfg.RemoteAccess.WireGuard.Enabled || cfg.RemoteAccess.SSH.Enabled || len(cfg.RemoteAccess.SSH.AuthorizedKeys) != 0 {
-				t.Fatalf("migrated defaults = kiosk %q remote %+v", cfg.Kiosk.IdleTimeout, cfg.RemoteAccess)
+			if cfg.Kiosk.IdleTimeout != "15m" || !cfg.Kiosk.EnabledValue() || cfg.RemoteAccess.WireGuard.Enabled || cfg.RemoteAccess.SSH.Enabled || len(cfg.RemoteAccess.SSH.AuthorizedKeys) != 0 {
+				t.Fatalf("migrated defaults = kiosk %+v remote %+v", cfg.Kiosk, cfg.RemoteAccess)
 			}
 		})
 	}
 }
 
-func TestMigrationLeavesV6Unchanged(t *testing.T) {
+func TestMigrationV6ToV7Golden(t *testing.T) {
+	root := repoRoot(t)
+	migrationDir := filepath.Join(root, "schema", "migrations", "v6_to_v7")
+	v6Schema := filepath.Join(root, "schema", "versions", "v6", "appliance.schema.json")
+	for name, wantIdle := range map[string]string{"camera": "1h30m", "no-cameras": "15m"} {
+		t.Run(name, func(t *testing.T) {
+			inputData, input := readYAMLValue(t, filepath.Join(migrationDir, "input", name+".yaml"))
+			_, expected := readYAMLValue(t, filepath.Join(migrationDir, "expected", name+".yaml"))
+			validateAgainstFrozenSchema(t, v6Schema, input)
+			before, err := yaml.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rootMap, ok := input.(map[string]any)
+			if !ok {
+				t.Fatal("version 6 fixture is not a mapping")
+			}
+			migrated := migrateV6ToV7(rootMap)
+			after, err := yaml.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("migration mutated its input")
+			}
+			if !reflect.DeepEqual(migrated, expected) {
+				t.Fatalf("migration output differs from the golden document\nwant: %#v\ngot:  %#v", expected, migrated)
+			}
+			structural, err := structuralErrors(migrated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(structural) != 0 {
+				t.Fatalf("migrated document does not validate against schema version %d: %v", SchemaVersion, structural)
+			}
+			cfg, validationErrors := Parse(inputData)
+			if len(validationErrors) != 0 {
+				t.Fatalf("Parse rejected a valid version 6 document: %v", validationErrors)
+			}
+			if cfg.SchemaVersion != SchemaVersion {
+				t.Fatalf("parsed schema version = %d, want %d", cfg.SchemaVersion, SchemaVersion)
+			}
+			if cfg.Kiosk.IdleTimeout != wantIdle || !cfg.Kiosk.EnabledValue() {
+				t.Fatalf("migrated kiosk = %+v, want enabled true and idle_timeout %s", cfg.Kiosk, wantIdle)
+			}
+		})
+	}
+}
+
+func TestMigrationLeavesV7Unchanged(t *testing.T) {
 	_, input := readYAMLValue(t,
-		filepath.Join(repoRoot(t), "tests", "schema", "fixtures", "valid-v6.yaml"))
+		filepath.Join(repoRoot(t), "tests", "schema", "fixtures", "valid-v7-kiosk-disabled.yaml"))
 	before := cloneDocument(input)
 	migrated := migrateDocument(input)
 	if !reflect.DeepEqual(migrated, before) {
-		t.Fatalf("version 6 document changed\nwant: %#v\ngot:  %#v", before, migrated)
+		t.Fatalf("version 7 document changed\nwant: %#v\ngot:  %#v", before, migrated)
 	}
 	if !reflect.DeepEqual(input, before) {
-		t.Fatal("migration mutated a version 6 document")
+		t.Fatal("migration mutated a version 7 document")
 	}
 }
 

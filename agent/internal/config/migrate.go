@@ -14,15 +14,17 @@ func migrateDocument(document any) any {
 	}
 	switch version {
 	case 1:
-		return migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrateV2ToV3(migrateV1ToV2(root)))))
+		return migrateV6ToV7(migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrateV2ToV3(migrateV1ToV2(root))))))
 	case 2:
-		return migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrateV2ToV3(root))))
+		return migrateV6ToV7(migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(migrateV2ToV3(root)))))
 	case 3:
-		return migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(root)))
+		return migrateV6ToV7(migrateV5ToV6(migrateV4ToV5(migrateV3ToV4(root))))
 	case 4:
-		return migrateV5ToV6(migrateV4ToV5(root))
+		return migrateV6ToV7(migrateV5ToV6(migrateV4ToV5(root)))
 	case 5:
-		return migrateV5ToV6(root)
+		return migrateV6ToV7(migrateV5ToV6(root))
+	case 6:
+		return migrateV6ToV7(root)
 	default:
 		return document
 	}
@@ -112,6 +114,23 @@ func migrateV5ToV6(document map[string]any) map[string]any {
 			"enabled":         false,
 			"authorized_keys": []any{},
 		},
+	}
+	return result
+}
+
+// migrateV6ToV7 adds the kiosk enabled flag defaulting to true so existing
+// devices keep the current local kiosk behaviour. Every value the version 6
+// document already set, including the kiosk idle timeout, is preserved
+// unchanged.
+func migrateV6ToV7(document map[string]any) map[string]any {
+	result := cloneDocument(document).(map[string]any)
+	result["schema_version"] = 7
+	kiosk, ok := result["kiosk"].(map[string]any)
+	if !ok {
+		return result
+	}
+	if _, present := kiosk["enabled"]; !present {
+		kiosk["enabled"] = true
 	}
 	return result
 }

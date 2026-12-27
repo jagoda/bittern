@@ -20,15 +20,16 @@ import (
 )
 
 const (
-	configurationTimezoneField  = "timezone"
-	configurationModeField      = "recording_mode"
-	configurationPreField       = "pre_capture_seconds"
-	configurationPostField      = "post_capture_seconds"
-	configurationRetentionField = "retention_days"
-	configurationAutomaticField = "automatic"
-	configurationDetectionField = "detection_enabled"
-	configurationObjectsField   = "detection_objects"
-	configurationKioskField     = "kiosk_idle_timeout"
+	configurationTimezoneField     = "timezone"
+	configurationModeField         = "recording_mode"
+	configurationPreField          = "pre_capture_seconds"
+	configurationPostField         = "post_capture_seconds"
+	configurationRetentionField    = "retention_days"
+	configurationAutomaticField    = "automatic"
+	configurationDetectionField    = "detection_enabled"
+	configurationObjectsField      = "detection_objects"
+	configurationKioskEnabledField = "kiosk_enabled"
+	configurationKioskField        = "kiosk_idle_timeout"
 
 	configurationMinCaptureSeconds = 0
 	configurationMaxCaptureSeconds = 60
@@ -87,6 +88,7 @@ type configurationView struct {
 	Automatic        bool
 	Detection        bool
 	Objects          []configurationObjectChoice
+	KioskEnabled     bool
 	KioskIdleTimeout string
 	Zones            []configurationZoneChoice
 	WireGuard        configurationWireGuardView
@@ -165,7 +167,8 @@ func (h *handler) submitConfiguration(w http.ResponseWriter, r *http.Request) {
 	retention := values.Retention
 	management := config.CameraManagement{Automatic: values.Automatic}
 	detection := config.Detection{Enabled: values.Detection, Objects: values.Objects}
-	kiosk := config.Kiosk{IdleTimeout: values.KioskIdle}
+	kioskEnabled := values.KioskEnabled
+	kiosk := config.Kiosk{Enabled: &kioskEnabled, IdleTimeout: values.KioskIdle}
 	authorizedKeys := append([]string(nil), cfg.RemoteAccess.SSH.AuthorizedKeys...)
 	remoteAccess := config.RemoteAccess{
 		WireGuard: values.WireGuard,
@@ -235,6 +238,7 @@ func (h *handler) configurationViewFromConfig(cfg *config.Config) configurationV
 		Automatic:                    cfg.CameraManagement.Automatic,
 		Detection:                    cfg.Detection.Enabled,
 		Objects:                      cfg.Detection.ObjectsValue(),
+		KioskEnabled:                 cfg.Kiosk.EnabledValue(),
 		KioskIdle:                    cfg.Kiosk.IdleTimeout,
 		WireGuardEnabled:             cfg.RemoteAccess.WireGuard.Enabled,
 		WireGuardAddress:             cfg.RemoteAccess.WireGuard.AddressValue(),
@@ -261,6 +265,7 @@ type configurationFormState struct {
 	Automatic                    bool
 	Detection                    bool
 	Objects                      []string
+	KioskEnabled                 bool
 	KioskIdle                    string
 	WireGuardEnabled             bool
 	WireGuardAddress             string
@@ -287,6 +292,7 @@ func (h *handler) configurationViewFromForm(cfg *config.Config, form configurati
 		Automatic:        form.Automatic,
 		Detection:        form.Detection,
 		Objects:          configurationObjectChoices(form.Objects),
+		KioskEnabled:     form.KioskEnabled,
 		KioskIdleTimeout: form.KioskIdle,
 		Zones:            configurationZoneChoices(form.Timezone),
 		SchemaVersion:    cfg.SchemaVersion,
@@ -356,6 +362,7 @@ func configurationFormFromRequest(r *http.Request) configurationFormState {
 		Automatic:                    configurationCheckbox(r, configurationAutomaticField),
 		Detection:                    configurationCheckbox(r, configurationDetectionField),
 		Objects:                      configurationSubmittedObjects(r),
+		KioskEnabled:                 configurationCheckbox(r, configurationKioskEnabledField),
 		KioskIdle:                    strings.TrimSpace(r.PostFormValue(configurationKioskField)),
 		WireGuardEnabled:             configurationCheckbox(r, configurationWireGuardEnabledField),
 		WireGuardAddress:             strings.TrimSpace(r.PostFormValue(configurationWireGuardAddressField)),
@@ -441,25 +448,27 @@ type configurationValues struct {
 	Automatic     bool
 	Detection     bool
 	Objects       []string
+	KioskEnabled  bool
 	KioskIdle     string
 	WireGuard     config.WireGuard
 	SSHEnabled    bool
 	WireGuardKeys secrets.WireGuardKeyUpdate
 }
 
-// parseConfigurationForm mirrors schema version 6. It never clamps a value:
+// parseConfigurationForm mirrors schema version 7. It never clamps a value:
 // every rejected field keeps what the owner typed and gets its own message.
 // Key values are write-only and never included in the returned view or errors.
 func (h *handler) parseConfigurationForm(r *http.Request, cfg *config.Config) (configurationValues, map[string]string) {
 	form := configurationFormFromRequest(r)
 	values := configurationValues{
-		Timezone:   form.Timezone,
-		Mode:       form.Mode,
-		Automatic:  form.Automatic,
-		Detection:  form.Detection,
-		Objects:    form.Objects,
-		KioskIdle:  form.KioskIdle,
-		SSHEnabled: form.SSHEnabled,
+		Timezone:     form.Timezone,
+		Mode:         form.Mode,
+		Automatic:    form.Automatic,
+		Detection:    form.Detection,
+		Objects:      form.Objects,
+		KioskEnabled: form.KioskEnabled,
+		KioskIdle:    form.KioskIdle,
+		SSHEnabled:   form.SSHEnabled,
 	}
 	fieldErrors := map[string]string{}
 	if !timezone.Valid(form.Timezone) {
@@ -640,6 +649,7 @@ func orderedConfigurationErrors(validationErrors map[string]string) []fieldError
 		{field: configurationPostField, label: "Post-capture seconds"},
 		{field: configurationRetentionField, label: "Retention (days)"},
 		{field: configurationObjectsField, label: "Tracked objects"},
+		{field: configurationKioskEnabledField, label: "Kiosk display"},
 		{field: configurationKioskField, label: "Kiosk admin idle timeout"},
 		{field: configurationWireGuardAddressField, label: "Tunnel address"},
 		{field: configurationWireGuardPeerKeyField, label: "Peer public key"},
@@ -776,6 +786,10 @@ func configurationFailureCode(key string) string {
 		return "udev"
 	case strings.HasPrefix(key, "daemon-reload"):
 		return "daemon-reload"
+	case key == "stop:bittern-kiosk.service":
+		return "kiosk-stop"
+	case key == "start:bittern-kiosk.service":
+		return "kiosk-start"
 	case strings.HasPrefix(key, "stop:"):
 		return "stop"
 	case strings.HasPrefix(key, "start:"), strings.HasPrefix(key, "restart:"), strings.HasPrefix(key, "enable:"):
@@ -815,6 +829,10 @@ func configurationFailureStep(code string) string {
 		return "stopping the recording service"
 	case code == "start":
 		return "starting the recording service"
+	case code == "kiosk-stop":
+		return "stopping the local kiosk display"
+	case code == "kiosk-start":
+		return "starting the local kiosk display"
 	case code == "disable":
 		return "turning off an appliance service"
 	case code == "health":
