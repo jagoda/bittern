@@ -216,9 +216,8 @@ func kioskTerminalRequest(r *http.Request) bool {
 }
 
 // kioskLivePageRequest reports whether an allowlisted unauthenticated live
-// request renders a page that carries the kiosk Admin terminal form. Media,
-// status polls and WebSocket upgrades do not create a guest session or CSRF
-// token.
+// request renders a page. Media, status polls and WebSocket upgrades do not
+// create a guest session or CSRF token.
 func kioskLivePageRequest(r *http.Request) bool {
 	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		return false

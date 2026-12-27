@@ -489,7 +489,9 @@ navigation and mutation extends it; media, polling, static files, WebSocket traf
 check do not. Admin responses carry `Cache-Control: no-store` and the expiry deadline; the kiosk
 client rechecks at that deadline and on visibility change. The on-screen keyboard is loaded only on
 the kiosk surface and is a complete mouse/touch path for sign-in and local setup while hardware
-keyboards still work.
+keyboards still work. The kiosk sign-in card ends with a quiet Admin terminal control that posts to
+`/ui/kiosk/terminal` with the guest CSRF token and switches the local display to tty2. It is absent
+from the kiosk setup page, live view and administrator pages, and from the web login.
 
 ## Live view
 
