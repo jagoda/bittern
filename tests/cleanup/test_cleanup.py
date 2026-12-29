@@ -291,6 +291,11 @@ class CleanupTest(unittest.TestCase):
             "/etc/bittern/ssh/authorized_keys",
             "ssh-ed25519 AAAATESTKEY owner@test\n",
         )
+        # The installed remote-access directories are root:bittern-admin 0750
+        # with a root-only 0600 secrets file; cleanup must remove them without
+        # printing secrets or leaving the private group behind.
+        self.path("/etc/bittern").chmod(0o750)
+        self.path("/etc/bittern/ssh").chmod(0o750)
 
         self.write("/var/lib/bittern/first-boot.json", "{}\n")
         self.write("/var/lib/bittern/identity.json", "{}\n")
@@ -371,9 +376,12 @@ class CleanupTest(unittest.TestCase):
             if path.is_symlink():
                 result[relative] = "link:" + os.readlink(path)
             elif path.is_file():
-                result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+                result[relative] = (
+                    f"{hashlib.sha256(path.read_bytes()).hexdigest()}"
+                    f":{path.stat().st_mode & 0o777:o}"
+                )
             else:
-                result[relative] = "dir"
+                result[relative] = f"dir:{path.stat().st_mode & 0o777:o}"
         return result
 
     def command_log(self) -> str:
@@ -437,6 +445,37 @@ class CleanupTest(unittest.TestCase):
         self.assertNotIn("sshd_config.d/20-local.conf", stdout)
         self.assertNotIn("ssh.service.d/20-local.conf", stdout)
         self.assertNotIn("ssh_host_ed25519_key", stdout)
+
+    def test_cleanup_removes_admin_config_with_restricted_modes_and_hides_secrets(self) -> None:
+        self.assertEqual(
+            self.path("/etc/bittern").stat().st_mode & 0o777,
+            0o750,
+        )
+        self.assertEqual(
+            self.path("/etc/bittern/ssh").stat().st_mode & 0o777,
+            0o750,
+        )
+        self.assertEqual(
+            self.path("/etc/bittern/secrets.yaml").stat().st_mode & 0o777,
+            0o600,
+        )
+        plan = self.run_cleanup()
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertIn("SSH authorized keys", plan.stdout)
+        self.assertIn(str(self.path("/etc/bittern")), plan.stdout)
+        self.assertIn("remove the bittern-admin account and its private group", plan.stdout)
+        self.assertNotIn(SECRET, plan.stdout + plan.stderr)
+        self.assertTrue(self.path("/etc/bittern").exists())
+
+        result = self.run_cleanup("--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("clean state verified", result.stdout)
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertFalse(self.path("/etc/bittern").exists())
+        self.assertFalse(self.path("/home/bittern-admin").exists())
+        group_db = self.path("/etc/group").read_text(encoding="utf-8")
+        self.assertNotIn("bittern-admin", group_db)
+        self.assertIn("groupdel bittern-admin", self.command_log())
 
     def test_cleanup_removes_admin_sudoers_and_sshd_state_idempotently(self) -> None:
         result = self.run_cleanup("--yes")

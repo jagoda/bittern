@@ -191,10 +191,10 @@ The WireGuard remote-access and tunnel-only SSH implementation landed on 2026-12
 [the implementation note](../notes/2026-12-19-wireguard-remote-access-implementation.md). The
 installer installs `wireguard-tools`, `openssh-server`, `openssh-sftp-server` and `sudo`, creates
 the locked-password `bittern-admin` account with the root-owned 0440 NOPASSWD sudoers drop-in and
-root-owned `/etc/bittern/ssh`, ensures persistent host keys, and disables `ssh.service` and
-`ssh.socket`. A console run also stops both units; a run started from an active SSH session
-disables them for the next boot only, leaves that session and listener active, and warns to reboot
-to close the listener. No SSH listener runs on `lan0`, `cam0`, a tailnet or a wildcard address
+the `0750 root:bittern-admin` `/etc/bittern` and `/etc/bittern/ssh` directories, ensures persistent
+host keys, and disables `ssh.service` and `ssh.socket`. A console run also stops both units; a run
+started from an active SSH session disables them for the next boot only, leaves that session and
+listener active, and warns to reboot to close the listener. No SSH listener runs on `lan0`, `cam0`, a tailnet or a wildcard address
 before the owner enables WireGuard and tunnel-only SSH in `/ui/configuration`, adds a public key,
 and configures the remote peer to route the appliance tunnel address. Key possession
 is root-equivalent. Existing devices need a new beta kit or `bittern-os` image for these OS
@@ -524,8 +524,8 @@ test ! -e /sys/class/net/docker0 && echo no-docker0
 
 Expected: `/etc/docker/daemon.json` is exactly
 `{"iptables": false, "ip-forward": false, "bridge": "none"}`, every unit in the list prints
-`enabled`, `/etc/bittern` and `/var/lib/bittern` are `750 root:root`, `/etc/bittern/ssh` is
-`750 root:root`, `/home/bittern-admin` is `700 bittern-admin:bittern-admin`,
+`enabled`, `/etc/bittern` and `/etc/bittern/ssh` are `750 root:bittern-admin`, `/var/lib/bittern`
+is `750 root:root`, `/home/bittern-admin` is `700 bittern-admin:bittern-admin`,
 `/etc/sudoers.d/bittern-admin` is `440 root:root` and passes `visudo -cf` with
 `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, `bittern-admin` is non-root with `/bin/bash` and a
 locked password, and host keys exist under `/etc/ssh` with private keys `600 root:root`. When the

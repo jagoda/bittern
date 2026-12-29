@@ -73,6 +73,7 @@ KIOSK_POLICY_FILE=/etc/chromium/policies/managed/bittern-kiosk.json
 # password; access is public-key only through keys managed by the agent, and
 # the sudoers drop-in grants NOPASSWD sudo over the WireGuard SSH tunnel.
 ADMIN_USER=bittern-admin
+ADMIN_GROUP=bittern-admin
 ADMIN_HOME=/home/bittern-admin
 ADMIN_SYSUSERS_FILE=/usr/lib/sysusers.d/bittern-admin.conf
 ADMIN_TMPFILES_FILE=/usr/lib/tmpfiles.d/bittern-admin.conf
@@ -1117,6 +1118,8 @@ ensure_admin_user() {
         log "+ systemd-sysusers $ADMIN_SYSUSERS_FILE"
         log "+ systemd-tmpfiles --create $ADMIN_TMPFILES_FILE"
         log "would verify: $ADMIN_USER is not uid 0, shell /bin/bash, home $ADMIN_HOME, member of sudo, password locked"
+        log "would verify: $ADMIN_GROUP group exists; $ADMIN_USER can traverse and read /etc/bittern and $ADMIN_SSH_DIR but cannot write them"
+        log "would verify: /etc/bittern/secrets.yaml remains 0600 root:root if present"
         return 0
     fi
     command -v systemd-sysusers >/dev/null 2>&1 ||
@@ -1126,6 +1129,9 @@ ensure_admin_user() {
     _au_passwd=$(getent passwd "$ADMIN_USER" || true)
     [ -n "$_au_passwd" ] ||
         die "the $ADMIN_USER account is missing after systemd-sysusers"
+    _au_group=$(getent group "$ADMIN_GROUP" || true)
+    [ -n "$_au_group" ] ||
+        die "the $ADMIN_GROUP group is missing after systemd-sysusers"
     _au_uid=$(printf '%s\n' "$_au_passwd" | cut -d: -f3)
     _au_home=$(printf '%s\n' "$_au_passwd" | cut -d: -f6)
     _au_shell=$(printf '%s\n' "$_au_passwd" | cut -d: -f7)
@@ -1134,6 +1140,9 @@ ensure_admin_user() {
         die "$ADMIN_USER home is $_au_home; expected $ADMIN_HOME"
     [ "$_au_shell" = /bin/bash ] ||
         die "$ADMIN_USER shell is $_au_shell; expected /bin/bash"
+    _au_primary=$(id -gn "$ADMIN_USER" 2>/dev/null || true)
+    [ "$_au_primary" = "$ADMIN_GROUP" ] ||
+        die "$ADMIN_USER primary group is $_au_primary; expected $ADMIN_GROUP"
     _au_groups=$(id -nG "$ADMIN_USER" 2>/dev/null || true)
     case " $_au_groups " in
         *" sudo "*)
@@ -1160,13 +1169,78 @@ ensure_admin_user() {
         die "systemd-tmpfiles is required to create $ADMIN_HOME"
     systemd-tmpfiles --create "$ADMIN_TMPFILES_FILE" ||
         die "could not apply $ADMIN_TMPFILES_FILE"
+    # tmpfiles.d creates or adjusts the directories. Enforce the same
+    # non-recursive metadata here so an existing-device kit rerun converges even
+    # if an older tmpfiles helper failed to re-group an existing directory.
+    # Only the directories change; secrets.yaml and all other files keep their
+    # own modes and ownership.
+    for _au_dir in /etc/bittern "$ADMIN_SSH_DIR"; do
+        [ -d "$_au_dir" ] && [ ! -L "$_au_dir" ] ||
+            die "$_au_dir is missing or a symlink after systemd-tmpfiles"
+        _au_dir_uid=$(stat -c '%u' -- "$_au_dir" 2>/dev/null) ||
+            die "cannot establish the owner of $_au_dir"
+        [ "$_au_dir_uid" = 0 ] ||
+            die "refusing $_au_dir owned by uid $_au_dir_uid, not root"
+        chown root:"$ADMIN_GROUP" "$_au_dir" ||
+            die "could not set the $ADMIN_GROUP group on $_au_dir"
+        chmod 0750 "$_au_dir" ||
+            die "could not set mode 0750 on $_au_dir"
+    done
     _au_home_meta=$(stat -c '%U:%G %a' -- "$ADMIN_HOME" 2>/dev/null || true)
     [ "$_au_home_meta" = "$ADMIN_USER:$ADMIN_USER 700" ] ||
         die "$ADMIN_HOME has owner/mode '$_au_home_meta'; expected '$ADMIN_USER:$ADMIN_USER 700'"
-    _au_ssh_meta=$(stat -c '%U:%G %a' -- "$ADMIN_SSH_DIR" 2>/dev/null || true)
-    [ "$_au_ssh_meta" = "root:root 750" ] ||
-        die "$ADMIN_SSH_DIR has owner/mode '$_au_ssh_meta'; expected 'root:root 750'"
-    log "remote access: $ADMIN_USER account ready (uid $_au_uid, locked password, sudo group, $ADMIN_HOME mode 0700; authorized keys location $ADMIN_SSH_DIR root:root 0750)"
+    for _au_dir in /etc/bittern "$ADMIN_SSH_DIR"; do
+        _au_dir_meta=$(stat -c '%U:%G %a' -- "$_au_dir" 2>/dev/null || true)
+        [ "$_au_dir_meta" = "root:$ADMIN_GROUP 750" ] ||
+            die "$_au_dir has owner/mode '$_au_dir_meta'; expected 'root:$ADMIN_GROUP 750'"
+    done
+    _au_secrets=/etc/bittern/secrets.yaml
+    if [ -e "$_au_secrets" ] || [ -L "$_au_secrets" ]; then
+        [ -f "$_au_secrets" ] && [ ! -L "$_au_secrets" ] ||
+            die "$_au_secrets is not a regular file; refusing to expose secrets to $ADMIN_USER"
+        _au_secrets_meta=$(stat -c '%a %U:%G' -- "$_au_secrets" 2>/dev/null || true)
+        [ "$_au_secrets_meta" = "600 root:root" ] ||
+            die "$_au_secrets has mode/owner '$_au_secrets_meta'; expected '600 root:root'"
+    fi
+    _au_authorized_keys=$ADMIN_SSH_DIR/authorized_keys
+    if [ -e "$_au_authorized_keys" ] || [ -L "$_au_authorized_keys" ]; then
+        [ -f "$_au_authorized_keys" ] && [ ! -L "$_au_authorized_keys" ] ||
+            die "$_au_authorized_keys is not a regular file; refusing unsafe authorized_keys"
+        _au_auth_meta=$(stat -c '%a %U:%G' -- "$_au_authorized_keys" 2>/dev/null || true)
+        [ "$_au_auth_meta" = "644 root:root" ] ||
+            die "$_au_authorized_keys has mode/owner '$_au_auth_meta'; expected '644 root:root'"
+    fi
+    _au_runuser=$(command -v runuser 2>/dev/null || true)
+    if [ -z "$_au_runuser" ] && [ -x /usr/sbin/runuser ]; then
+        _au_runuser=/usr/sbin/runuser
+    fi
+    if [ -z "$_au_runuser" ] && [ -x /sbin/runuser ]; then
+        _au_runuser=/sbin/runuser
+    fi
+    [ -n "$_au_runuser" ] ||
+        die "runuser is required to verify $ADMIN_USER can read $ADMIN_SSH_DIR"
+    "$_au_runuser" -u "$ADMIN_USER" -- test -x /etc/bittern ||
+        die "$ADMIN_USER cannot traverse /etc/bittern; sshd could not read authorized_keys as $ADMIN_USER"
+    "$_au_runuser" -u "$ADMIN_USER" -- test -x "$ADMIN_SSH_DIR" ||
+        die "$ADMIN_USER cannot traverse $ADMIN_SSH_DIR; sshd could not read authorized_keys as $ADMIN_USER"
+    "$_au_runuser" -u "$ADMIN_USER" -- test -r "$ADMIN_SSH_DIR" ||
+        die "$ADMIN_USER cannot read $ADMIN_SSH_DIR; sshd could not read authorized_keys as $ADMIN_USER"
+    "$_au_runuser" -u "$ADMIN_USER" -- test ! -w /etc/bittern ||
+        die "$ADMIN_USER can write /etc/bittern; the directory must remain root-only writable"
+    "$_au_runuser" -u "$ADMIN_USER" -- test ! -w "$ADMIN_SSH_DIR" ||
+        die "$ADMIN_USER can write $ADMIN_SSH_DIR; the directory must remain root-only writable"
+    if [ -f "$_au_authorized_keys" ]; then
+        "$_au_runuser" -u "$ADMIN_USER" -- test -r "$_au_authorized_keys" ||
+            die "$ADMIN_USER cannot read $_au_authorized_keys; sshd public-key authentication would fail"
+        "$_au_runuser" -u "$ADMIN_USER" -- test ! -w "$_au_authorized_keys" ||
+            die "$ADMIN_USER can write $_au_authorized_keys; the file must remain root-writable only"
+    fi
+    if [ -f "$_au_secrets" ]; then
+        if "$_au_runuser" -u "$ADMIN_USER" -- test -r "$_au_secrets"; then
+            die "$ADMIN_USER can read $_au_secrets; secrets must remain root-only"
+        fi
+    fi
+    log "remote access: $ADMIN_USER account ready (uid $_au_uid, primary group $ADMIN_GROUP, locked password, sudo group, $ADMIN_HOME mode 0700; authorized keys location $ADMIN_SSH_DIR root:$ADMIN_GROUP 0750; $ADMIN_USER can read but not write it; secrets remain root-only)"
 }
 
 ensure_ssh_host_keys() {
@@ -1435,8 +1509,17 @@ install_files() {
                 die "refusing $_dir owned by uid $_dir_uid, not root"
         fi
     done
-    run install -d -o root -g root -m 0750 /etc/bittern "$ADMIN_SSH_DIR" /var/lib/bittern ||
-        die "could not create /etc/bittern, $ADMIN_SSH_DIR and /var/lib/bittern"
+    # Keep an existing root:bittern-admin directory group on a kit rerun, and
+    # use root:root only before the account group exists on a fresh install.
+    # ensure_admin_user applies tmpfiles and verifies the final ownership.
+    _bittern_config_group=root
+    if getent group "$ADMIN_GROUP" >/dev/null 2>&1; then
+        _bittern_config_group=$ADMIN_GROUP
+    fi
+    run install -d -o root -g "$_bittern_config_group" -m 0750 /etc/bittern "$ADMIN_SSH_DIR" ||
+        die "could not create /etc/bittern and $ADMIN_SSH_DIR"
+    run install -d -o root -g root -m 0750 /var/lib/bittern ||
+        die "could not create /var/lib/bittern"
 
     install_channel
 

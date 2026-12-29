@@ -246,7 +246,8 @@ points at the systemd-resolved stub. It also checks the WireGuard and SSH packag
 (`wg`, `/usr/sbin/sshd`, `/usr/lib/openssh/sftp-server`, `sudo`, `ssh-keygen`), the locked-password
 `bittern-admin` account with `/bin/bash`, `/home/bittern-admin`, the `sudo` group, the 0440
 `/etc/sudoers.d/bittern-admin` rule with `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`, the
-root-owned `/etc/bittern/ssh` directory, persistent host keys, and that `ssh.service` and
+`0750 root:bittern-admin` `/etc/bittern` and `/etc/bittern/ssh` directories (with `runuser -u
+bittern-admin` read/traverse checks), persistent host keys, and that `ssh.service` and
 `ssh.socket` are neither enabled nor active after installation. It asserts the installer wrote the
 Docker daemon policy that disables iptables and the default bridge, and that it enabled every unit
 it installs: docker, nftables, networkd, resolved, dnsmasq, chrony,

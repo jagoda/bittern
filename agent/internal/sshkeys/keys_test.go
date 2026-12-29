@@ -139,7 +139,8 @@ func TestHostKeyFingerprint(t *testing.T) {
 func TestResetClearsAuthorizedKeysAndRegeneratesHostKeys(t *testing.T) {
 	dir := t.TempDir()
 	authPath := filepath.Join(dir, "ssh", "authorized_keys")
-	if err := os.MkdirAll(filepath.Dir(authPath), 0o750); err != nil {
+	directory := filepath.Dir(authPath)
+	if err := os.MkdirAll(directory, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(authPath, []byte(testPublicKey(t, "old")+"\n"), 0o644); err != nil {
@@ -154,6 +155,32 @@ func TestResetClearsAuthorizedKeysAndRegeneratesHostKeys(t *testing.T) {
 	}
 	if len(data) != 0 {
 		t.Fatalf("authorized_keys after reset = %q, want empty", data)
+	}
+	authInfo, err := os.Stat(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authInfo.Mode().Perm() != 0o644 {
+		t.Fatalf("authorized_keys mode after reset = %o, want 644", authInfo.Mode().Perm())
+	}
+	directoryInfo, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directoryInfo.Mode().Perm() != 0o750 {
+		t.Fatalf("authorized_keys directory mode after reset = %o, want 750", directoryInfo.Mode().Perm())
+	}
+
+	missing := filepath.Join(dir, "new-ssh", "authorized_keys")
+	if err := ClearAuthorizedKeys(missing); err != nil {
+		t.Fatal(err)
+	}
+	missingInfo, err := os.Stat(filepath.Dir(missing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missingInfo.Mode().Perm() != 0o750 {
+		t.Fatalf("new authorized_keys directory mode = %o, want 750", missingInfo.Mode().Perm())
 	}
 	hostDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(hostDir, "ssh_host_ed25519_key"), []byte("old"), 0o600); err != nil {

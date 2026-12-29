@@ -75,6 +75,8 @@ func TestRemoteAccessEnabledRendersTunnelOnlySSHAndFirewall(t *testing.T) {
 		"AuthenticationMethods publickey",
 		"AllowUsers bittern-admin",
 		"AuthorizedKeysFile /etc/bittern/ssh/authorized_keys",
+		"StrictModes yes",
+		"UsePAM yes",
 		"AllowAgentForwarding no",
 		"AllowTcpForwarding no",
 		"X11Forwarding no",

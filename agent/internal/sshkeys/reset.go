@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -17,7 +19,25 @@ func ClearAuthorizedKeys(path string) error {
 		return errors.New("authorized_keys path is empty")
 	}
 	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	if _, err := os.Lstat(directory); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(directory, 0o750); err != nil {
+			return err
+		}
+		// sshd opens AuthorizedKeysFile as the target user, so a newly created
+		// directory must stay root-owned and non-writable while being readable
+		// by the dedicated bittern-admin group. The installer and tmpfiles
+		// configuration own the same contract for existing directories.
+		if info, statErr := os.Lstat(directory); statErr == nil && info.IsDir() &&
+			info.Mode()&os.ModeSymlink == 0 && os.Geteuid() == 0 {
+			if group, lookupErr := user.LookupGroup("bittern-admin"); lookupErr == nil {
+				if gid, parseErr := strconv.Atoi(group.Gid); parseErr == nil {
+					if chownErr := os.Chown(directory, 0, gid); chownErr != nil {
+						return chownErr
+					}
+				}
+			}
+		}
+	} else if err != nil {
 		return err
 	}
 	if info, err := os.Lstat(directory); err == nil && info.Mode()&os.ModeSymlink != 0 {

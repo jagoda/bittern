@@ -337,6 +337,11 @@ class PackagingTest(unittest.TestCase):
         sysusers = read(SYSUSERS)
         self.assertRegex(
             sysusers,
+            r"(?m)^g bittern-admin -$",
+            "bittern-admin needs an explicit dedicated group for the read-only authorized-keys path",
+        )
+        self.assertRegex(
+            sysusers,
             r"(?m)^u bittern-admin - .* /home/bittern-admin /bin/bash$",
             "bittern-admin needs a locked-password sysusers entry with /bin/bash and its home",
         )
@@ -346,7 +351,8 @@ class PackagingTest(unittest.TestCase):
             tmpfiles,
             r"(?m)^d /home/bittern-admin 0700 bittern-admin bittern-admin -$",
         )
-        self.assertRegex(tmpfiles, r"(?m)^d /etc/bittern/ssh 0750 root root -$")
+        self.assertRegex(tmpfiles, r"(?m)^d /etc/bittern 0750 root bittern-admin -$")
+        self.assertRegex(tmpfiles, r"(?m)^d /etc/bittern/ssh 0750 root bittern-admin -$")
         sudoers = read(SUDOERS)
         rule_lines = [
             line.strip()
@@ -355,9 +361,86 @@ class PackagingTest(unittest.TestCase):
         ]
         self.assertEqual(rule_lines, ["bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL"])
 
+    def test_admin_authorized_keys_path_is_target_readable_and_secrets_stay_root_only(self) -> None:
+        """Model the installed POSIX modes for bittern-admin, sshd's target user.
+
+        sshd switches to bittern-admin while opening the authoritative
+        authorized_keys file. The parent directories must be traversable and
+        readable through the dedicated group but not writable by it, while
+        secrets.yaml stays unreadable even after traversal becomes possible.
+        """
+        entries = {}
+        for raw in read(TMPFILES).splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split()
+            if fields[0] == "d" and len(fields) >= 6:
+                entries[fields[1]] = (int(fields[2], 8), fields[3], fields[4])
+        self.assertEqual(entries["/etc/bittern"], (0o750, "root", "bittern-admin"))
+        self.assertEqual(entries["/etc/bittern/ssh"], (0o750, "root", "bittern-admin"))
+        self.assertEqual(entries["/home/bittern-admin"], (0o700, "bittern-admin", "bittern-admin"))
+
+        group_members = {
+            "root": (0, {0}),
+            "bittern-admin": (1000, {1000, 27}),
+            "unrelated": (1001, {1001}),
+        }
+        gids = {"root": 0, "bittern-admin": 1000}
+        uids = {"root": 0, "bittern-admin": 1000, "unrelated": 1001}
+
+        def allowed(mode: int, user: str, group: str, target: str, need: int) -> bool:
+            owner_uid = uids[user]
+            owner_gid = gids[group]
+            target_uid, target_gids = group_members[target]
+            if target_uid == owner_uid:
+                bits = (mode >> 6) & 0o7
+            elif owner_gid in target_gids:
+                bits = (mode >> 3) & 0o7
+            else:
+                bits = mode & 0o7
+            return bits & need == need
+
+        # /etc itself is the stock 0755 root:root parent.
+        self.assertTrue(allowed(0o755, "root", "root", "bittern-admin", 0o1))
+        for directory in ("/etc/bittern", "/etc/bittern/ssh"):
+            mode, owner, group = entries[directory]
+            self.assertTrue(
+                allowed(mode, owner, group, "bittern-admin", 0o1),
+                f"{directory} is not traversable by bittern-admin",
+            )
+            self.assertTrue(
+                allowed(mode, owner, group, "bittern-admin", 0o4),
+                f"{directory} is not readable by bittern-admin",
+            )
+            self.assertFalse(
+                allowed(mode, owner, group, "bittern-admin", 0o2),
+                f"{directory} is writable by bittern-admin",
+            )
+            self.assertFalse(
+                allowed(mode, owner, group, "unrelated", 0o1),
+                f"{directory} is exposed to an unrelated user",
+            )
+        # Root-owned 0644 authorized_keys is readable by the target user and
+        # not writable by it; OpenSSH StrictModes accepts root:root 0644.
+        self.assertTrue(allowed(0o644, "root", "root", "bittern-admin", 0o4))
+        self.assertFalse(allowed(0o644, "root", "root", "bittern-admin", 0o2))
+        self.assertEqual(0o644 & 0o022, 0)
+        # Root-owned 0600 secrets.yaml is unreadable by bittern-admin even
+        # though the parent directory is now traversable.
+        self.assertFalse(allowed(0o600, "root", "root", "bittern-admin", 0o4))
+        self.assertFalse(allowed(0o600, "root", "root", "bittern-admin", 0o2))
+        install_text = read(INSTALL)
+        ensure_admin = function_body(install_text, "ensure_admin_user")
+        self.assertIn("/etc/bittern/secrets.yaml", ensure_admin)
+        self.assertIn('"600 root:root"', ensure_admin)
+        self.assertIn('"644 root:root"', ensure_admin)
+        self.assertIn("runuser", ensure_admin)
+
     def test_installer_installs_account_sudoers_and_authorized_keys_location(self) -> None:
         text = read(INSTALL)
         self.assertIn("ADMIN_USER=bittern-admin", text)
+        self.assertIn("ADMIN_GROUP=bittern-admin", text)
         self.assertIn("ADMIN_HOME=/home/bittern-admin", text)
         self.assertIn("ADMIN_SYSUSERS_FILE=/usr/lib/sysusers.d/bittern-admin.conf", text)
         self.assertIn("ADMIN_TMPFILES_FILE=/usr/lib/tmpfiles.d/bittern-admin.conf", text)
@@ -371,9 +454,26 @@ class PackagingTest(unittest.TestCase):
         self.assertIn("systemd-sysusers", text)
         self.assertIn("systemd-tmpfiles --create", text)
         self.assertIn("ssh-keygen -A", text)
-        self.assertIn('install -d -o root -g root -m 0750 /etc/bittern "$ADMIN_SSH_DIR" /var/lib/bittern', text)
+        self.assertIn(
+            'run install -d -o root -g "$_bittern_config_group" -m 0750 /etc/bittern "$ADMIN_SSH_DIR"',
+            text,
+        )
+        self.assertIn(
+            'run install -d -o root -g root -m 0750 /var/lib/bittern',
+            text,
+        )
+        self.assertIn('if getent group "$ADMIN_GROUP" >/dev/null 2>&1; then', text)
         self.assertIn("install_root_file \"$SCRIPT_DIR/bittern-admin.sysusers.conf\"", text)
         self.assertIn("install_root_file \"$SCRIPT_DIR/bittern-admin.tmpfiles.conf\"", text)
+        ensure_admin = function_body(text, "ensure_admin_user")
+        self.assertIn('getent group "$ADMIN_GROUP"', ensure_admin)
+        self.assertIn("chown root:\"$ADMIN_GROUP\"", ensure_admin)
+        self.assertIn('"root:$ADMIN_GROUP 750"', ensure_admin)
+        self.assertIn('test -x /etc/bittern', ensure_admin)
+        self.assertIn('test -r "$ADMIN_SSH_DIR"', ensure_admin)
+        self.assertIn('test ! -w /etc/bittern', ensure_admin)
+        self.assertIn("secrets.yaml", ensure_admin)
+        self.assertIn("test -r \"$_au_secrets\"", ensure_admin)
 
     def test_ssh_is_disabled_by_default_and_never_masked(self) -> None:
         text = read(INSTALL)
@@ -704,6 +804,84 @@ class PackagingTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_sshd_dropin_precedence_and_effective_config(self) -> None:
+        sshd = shutil.which("sshd")
+        if sshd is None and os.access("/usr/sbin/sshd", os.X_OK):
+            sshd = "/usr/sbin/sshd"
+        ssh_keygen = shutil.which("ssh-keygen") or (
+            "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) else None
+        )
+        if sshd is None or ssh_keygen is None:
+            self.skipTest("sshd and ssh-keygen are not installed on this host")
+        golden_dropin = (
+            ROOT
+            / "tests"
+            / "render"
+            / "remote-access"
+            / "expected"
+            / "ssh"
+            / "sshd_config.d"
+            / "00-bittern-remote-access.conf"
+        )
+        self.assertTrue(golden_dropin.is_file())
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            dropin_dir = base / "sshd_config.d"
+            dropin_dir.mkdir()
+            shutil.copy2(golden_dropin, dropin_dir / golden_dropin.name)
+            # A later Debian/cloud drop-in must not override the first-value
+            # settings from the 00-bittern drop-in when Debian's sshd_config
+            # Includes the directory before its own defaults.
+            (dropin_dir / "50-cloud-init.conf").write_text(
+                "PasswordAuthentication yes\n"
+                "PermitRootLogin yes\n"
+                "StrictModes no\n"
+                "AuthorizedKeysFile .ssh/authorized_keys\n",
+                encoding="utf-8",
+            )
+            host_key = base / "ssh_host_ed25519_key"
+            subprocess.run(
+                [ssh_keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(host_key)],
+                check=True,
+                capture_output=True,
+            )
+            config = base / "sshd_config"
+            config.write_text(
+                f"Include {dropin_dir}/*.conf\n"
+                f"HostKey {host_key}\n"
+                "AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2\n"
+                "PasswordAuthentication yes\n"
+                "PermitRootLogin yes\n"
+                "StrictModes no\n"
+                "UsePAM no\n"
+                "Subsystem sftp /usr/lib/openssh/sftp-server\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sshd, "-T", "-f", str(config)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0 and "No such file or directory" in result.stderr and "/run/sshd" in result.stderr:
+                self.skipTest(f"sshd -T needs /run/sshd: {result.stderr.strip()}")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            effective = {}
+            for line in result.stdout.splitlines():
+                parts = line.split(None, 1)
+                if len(parts) == 2:
+                    effective[parts[0]] = parts[1]
+            self.assertEqual(effective.get("authorizedkeysfile"), "/etc/bittern/ssh/authorized_keys")
+            self.assertEqual(effective.get("strictmodes"), "yes")
+            self.assertEqual(effective.get("pubkeyauthentication"), "yes")
+            self.assertEqual(effective.get("passwordauthentication"), "no")
+            self.assertEqual(effective.get("kbdinteractiveauthentication"), "no")
+            self.assertEqual(effective.get("permitrootlogin"), "no")
+            self.assertEqual(effective.get("authenticationmethods"), "publickey")
+            self.assertEqual(effective.get("allowusers"), "bittern-admin")
+            self.assertEqual(effective.get("denyusers"), "root")
+            self.assertEqual(effective.get("usepam"), "yes")
 
     def test_docs_and_notices_name_the_new_packages_and_tradeoff(self) -> None:
         notices = read(NOTICES)

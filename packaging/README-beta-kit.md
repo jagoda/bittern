@@ -37,8 +37,8 @@ bundle is installed later through the update path.
 | `bittern-kiosk.sysusers.conf` | Unprivileged `bittern-kiosk` account definition |
 | `bittern-kiosk.pam` | Minimal logind session PAM stack for the kiosk user |
 | `bittern-kiosk.policy.json` | Chromium kiosk policy for downloads, printing, sign-in and developer tools |
-| `bittern-admin.sysusers.conf` | Locked-password `bittern-admin` account with `/bin/bash`, `/home/bittern-admin` and `sudo` group membership |
-| `bittern-admin.tmpfiles.conf` | `bittern-admin` home and root-owned `/etc/bittern/ssh` authorized-keys directory |
+| `bittern-admin.sysusers.conf` | Locked-password `bittern-admin` account with `/bin/bash`, `/home/bittern-admin`, its dedicated `bittern-admin` group and `sudo` group membership |
+| `bittern-admin.tmpfiles.conf` | `bittern-admin` home and `0750 root:bittern-admin` `/etc/bittern` and `/etc/bittern/ssh` authorized-keys directories |
 | `bittern-admin.sudoers` | Fixed `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL` drop-in validated with `visudo -cf` |
 | `install.sh` | Checksum-verified beta kit installer |
 | `cleanup.sh` | Idempotent test-device cleanup, not the product reset |
@@ -136,9 +136,12 @@ The installer prepares the opt-in WireGuard remote-access path from
 prepares the path without turning it on. It applies `bittern-admin.sysusers.conf` through
 `systemd-sysusers` and
 `bittern-admin.tmpfiles.conf` through `systemd-tmpfiles`, creating the non-root `bittern-admin`
-account with `/bin/bash`, its `/home/bittern-admin` home mode 0700, `sudo` group membership and a
-locked password. It creates the root-owned `/etc/bittern/ssh` directory mode 0750 for the
-authoritative `authorized_keys` file; the core agent owns that file and the
+account with `/bin/bash`, its `/home/bittern-admin` home mode 0700, its dedicated
+`bittern-admin` group, `sudo` group membership and a locked password. It creates `/etc/bittern`
+and `/etc/bittern/ssh` as `0750 root:bittern-admin` for the authoritative `authorized_keys` file,
+so `sshd` can read the root-owned 0644 file after switching to `bittern-admin` while the account
+cannot write the directories; root-only files such as `/etc/bittern/secrets.yaml` keep mode 0600
+root:root. The core agent owns that file and the
 `/etc/ssh/sshd_config.d` drop-in that binds `sshd` only to the tunnel address with
 `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, public-key-only auth, no root
 login, no forwarding and `AllowUsers bittern-admin`. Authorized keys are managed only from the

@@ -2408,8 +2408,14 @@ class FirstbootScenario:
             "case \"$shadow\" in !*|\\*) ;; *) exit 1;; esac; "
             "test -d /home/bittern-admin; "
             "test \"$(stat -c \"%a %U:%G\" /home/bittern-admin)\" = \"700 bittern-admin:bittern-admin\"; "
-            "test -d /etc/bittern/ssh; "
-            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:root\"; "
+            "test -d /etc/bittern; test -d /etc/bittern/ssh; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern)\" = \"750 root:bittern-admin\"; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:bittern-admin\"; "
+            "runuser -u bittern-admin -- test -x /etc/bittern; "
+            "runuser -u bittern-admin -- test -x /etc/bittern/ssh; "
+            "runuser -u bittern-admin -- test -r /etc/bittern/ssh; "
+            "runuser -u bittern-admin -- test ! -w /etc/bittern; "
+            "runuser -u bittern-admin -- test ! -w /etc/bittern/ssh; "
             "test \"$(stat -c \"%a %U:%G\" /etc/sudoers.d/bittern-admin)\" = \"440 root:root\"; "
             "grep -qx \"bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL\" /etc/sudoers.d/bittern-admin; "
             "visudo -cf /etc/sudoers.d/bittern-admin >/dev/null; "
@@ -2752,7 +2758,13 @@ class FirstbootScenario:
             "test \"$(getent passwd bittern-admin | cut -d: -f6)\" = /home/bittern-admin; "
             "test \"$(stat -c \"%a %U:%G\" /etc/sudoers.d/bittern-admin)\" = \"440 root:root\"; "
             "visudo -cf /etc/sudoers.d/bittern-admin >/dev/null; "
-            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:root\"; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern)\" = \"750 root:bittern-admin\"; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:bittern-admin\"; "
+            "runuser -u bittern-admin -- test -x /etc/bittern; "
+            "runuser -u bittern-admin -- test -x /etc/bittern/ssh; "
+            "runuser -u bittern-admin -- test -r /etc/bittern/ssh; "
+            "runuser -u bittern-admin -- test ! -w /etc/bittern; "
+            "runuser -u bittern-admin -- test ! -w /etc/bittern/ssh; "
             "! systemctl is-enabled ssh.service 2>/dev/null | grep -qx enabled; "
             "! systemctl is-enabled ssh.socket 2>/dev/null | grep -qx enabled'",
             timeout=60,
@@ -3367,6 +3379,22 @@ print("reply " + str(len(response)))
         ).stdout.strip()
         if secrets_stat != "600 root:root":
             raise HarnessError(f"secrets.yaml has mode/owner {secrets_stat!r}, expected 600 root:root")
+        path_access = self.appliance.ssh(
+            "sudo -n sh -c '"
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern)\" = \"750 root:bittern-admin\"; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh)\" = \"750 root:bittern-admin\"; "
+            "test \"$(stat -c \"%a %U:%G\" /etc/bittern/ssh/authorized_keys)\" = \"644 root:root\"; "
+            "runuser -u bittern-admin -- test -x /etc/bittern; "
+            "runuser -u bittern-admin -- test -x /etc/bittern/ssh; "
+            "runuser -u bittern-admin -- test -r /etc/bittern/ssh/authorized_keys; "
+            "runuser -u bittern-admin -- test ! -w /etc/bittern/ssh/authorized_keys; "
+            "! runuser -u bittern-admin -- test -r /etc/bittern/secrets.yaml'",
+            timeout=30,
+        )
+        self.capture(
+            "authorized-keys-path-access.txt",
+            path_access.stdout + path_access.stderr,
+        )
         token = self.appliance.ssh("sudo -n bittern setup-token", timeout=30).stdout.strip()
         if not token or any(char.isspace() for char in token):
             raise HarnessError("bittern setup-token did not return one token value")

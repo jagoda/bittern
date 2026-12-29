@@ -256,12 +256,14 @@ systemctl is-enabled docker.service nftables.service dnsmasq.service chrony.serv
 stat -c '%a %U:%G %n' /etc/bittern /var/lib/bittern
 ```
 
-- [ ] Every unit prints `enabled`. The installer enables all of them in one verified step after the
-      packages and unit files are in place and fails with a clear message naming the reboot
-      consequence if one cannot be enabled. It does not rely on the Debian package postinst for
-      dnsmasq or chrony. The rendered `bittern-frigate.service` does not exist yet; apply enables it
-      on the first camera apply. If the installer reports that nftables has no `[Install]` section,
-      it adds the explicit `WantedBy=multi-user.target` drop-in named in the output.
+- [ ] Every unit prints `enabled`, `/etc/bittern` is `750 root:bittern-admin`, and
+      `/var/lib/bittern` is `750 root:root`. The installer enables all units in one verified step
+      after the packages and unit files are in place and fails with a clear message naming the
+      reboot consequence if one cannot be enabled. It does not rely on the Debian package postinst
+      for dnsmasq or chrony. The rendered `bittern-frigate.service` does not exist yet; apply
+      enables it on the first camera apply. If the installer reports that nftables has no
+      `[Install]` section, it adds the explicit `WantedBy=multi-user.target` drop-in named in the
+      output.
 
 - [ ] Confirm the kiosk account, console ownership and headless behavior:
 
@@ -290,17 +292,22 @@ systemctl status bittern-kiosk.service --no-pager -l
 ```sh
 id bittern-admin
 getent passwd bittern-admin
-stat -c '%a %U:%G %n' /home/bittern-admin /etc/bittern/ssh /etc/sudoers.d/bittern-admin
+stat -c '%a %U:%G %n' /home/bittern-admin /etc/bittern /etc/bittern/ssh /etc/sudoers.d/bittern-admin
 sudo -l -U bittern-admin
 sudo visudo -cf /etc/sudoers.d/bittern-admin
+runuser -u bittern-admin -- test -x /etc/bittern
+runuser -u bittern-admin -- test -x /etc/bittern/ssh
+runuser -u bittern-admin -- test -r /etc/bittern/ssh
 systemctl is-enabled ssh.service ssh.socket 2>/dev/null || true
 systemctl is-active ssh.service ssh.socket 2>/dev/null || true
 sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
       Expected: `bittern-admin` exists with `/bin/bash`, home `/home/bittern-admin`, uid not 0 and a
-      locked password; `/home/bittern-admin` is `700 bittern-admin:bittern-admin`;
-      `/etc/bittern/ssh` is `750 root:root`; `/etc/sudoers.d/bittern-admin` is `440 root:root`,
+      locked password; `/home/bittern-admin` is `700 bittern-admin:bittern-admin`; `/etc/bittern`
+      and `/etc/bittern/ssh` are `750 root:bittern-admin`, and the `runuser` checks succeed so sshd
+      can read the root-owned authorized_keys file as `bittern-admin` without giving the account
+      write access; `/etc/sudoers.d/bittern-admin` is `440 root:root`,
       passes `visudo -cf`, and grants `bittern-admin ALL=(ALL:ALL) NOPASSWD: ALL`. When the
       installer ran from the local console, `ssh.service` and `ssh.socket` are not enabled or
       active; when it ran inside an SSH session, both are not enabled and the current session and
